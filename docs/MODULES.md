@@ -1,4 +1,4 @@
-> 当前版本 V3.0，整合 V1.2 接口、两张 J 参考页与 V3.0 新增的两个可选模块（ANN-PRA，含随它一起算的第4套核磁 / 模拟谱图）。操作入口见 [README](../README.md)。
+> 当前版本 V3.1，整合 V1.2 接口、两张 J 参考页与 V3.0 新增的两个可选模块（ANN-PRA，含随它一起算的第4套核磁 / 模拟谱图）。操作入口见 [README](../README.md)。
 
 # V2 模块、输入文件与计算依据
 
@@ -134,6 +134,8 @@ DU4 环境分类（`coupling_methods.classify_ch2`，逐构象记录到 `CH2_gem
 - 两分支均沿用气相 B3LYP/6-31G(d) 几何与 Shermo 布居，属自定义条件，导出时保留 `exploratory` 标记。
 - 文献资产仅含 C/H/O；其他元素（如 Si）按 `coupling_methods.FALLBACK_BASIS` 借用并记录（Bally: Si 6-31G(d)；DU4: Si 4-31G），属外推。
 - 与 V2.1 的差异：常规分支由普通 6-31G(d,p) 改为 Bally 的 H-only u+1s Gen 基组，数值会变；旧项目仍用各自冻结快照。
+
+V3.1的共用溶剂设置影响ORCA单点与NMR01–03，不改J/ECD各自的气相/溶剂输入。第四套仍为气相屏蔽，但共用的布居会跟随ORCA单点能更新。详见[溶剂设置](SOLVENTS.md)。
 
 ## 8. ANN-PRA 判读（V3.0，`ann_pra`）
 

@@ -656,6 +656,7 @@ def export_all(cfg, output, config_dir, destination=None):
     external = _external_traces(cfg, config_dir, pending, peaks, simulated, field_mhz)
     write_csv(pending/'spectrum_peaks.csv', list(peaks[0]), peaks)
     metadata = {'protocol': 'simulated_spectra', 'field_mhz': field_mhz,
+                'nmr_solvent_01_03':cfg.get('solvent','chloroform'),'method04_solvent':'gas phase',
                 'linewidth_fwhm_hz': fwhm, 'j_cutoff_hz': cutoff,
                 'drawn': drawn, 'skipped': skipped, 'experimental': experimental,
                 'warnings':warnings,

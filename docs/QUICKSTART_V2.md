@@ -1,4 +1,6 @@
-# Auto ConfoNMR V3.0 简明操作 SOP
+# Auto ConfoNMR V3.1 简明操作 SOP
+
+建项后也可在 `[方案] solvent = chloroform` 修改溶剂；开始计算后要换溶剂须另建项目。见[溶剂设置](SOLVENTS.md)。
 
 ## 第一次配置（一次）
 
@@ -29,6 +31,7 @@ bash 00_new_project.sh
 | 增加J | 精修模式输入y启用，默认n |
 | 增加ECD | 精修模式输入y启用，默认n |
 | 增加ANN-PRA | 基础NMR模式输入y启用，默认n；自动增加方法04，不另设annpra_nmr开关 |
+| 共用溶剂 | 回车默认氯仿；可选DMSO、MeOH、丙酮、水等，影响ORCA与NMR01–03；04保持气相 |
 | 聚类档位 | 1粗（默认）或2细；细分类不自动增加预算 |
 | NMR方案 | 1旧PCM/G09兼容（默认）；2 PCM/G16；3 SMD/G16；只影响基础0 |
 

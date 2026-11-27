@@ -2,9 +2,19 @@
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
-自动化构象加权核磁计算与候选结构评估 · **V3.0**
+自动化构象加权核磁计算与候选结构评估 · **V3.1**
 
 Auto ConfoNMR 从三维候选结构出发，完成构象搜索、几何优化、频率分析、单点能和构象加权核磁计算，再结合实验归属做 DP4+/STS 比较。也可以单独导出构象，或选算 H–H 耦合常数和 ECD。目前支持 Linux 集群上的 PBS 单节点任务。
+
+## V3.1 更新说明 · 2026-11-27
+
+这次增加了共用溶剂选项。建项时直接回车就用氯仿，也可以选 DMSO、MeOH、丙酮、水、乙腈、苯、THF 或二氯甲烷。
+
+- ORCA 单点能默认加入 `CPCM(chloroform)`；换溶剂后，自动替换成对应的 CPCM 设置，泛函和基组保留 wB97M-V/def2-TZVP。
+- 前三套核磁跟随同一个溶剂选择，保留原来的 IEFPCM/SMD 模型及 G09/G16 设置。第四套仍按原模板做气相屏蔽，不加溶剂。
+- ORCA 单点能变了，共用的构象布居也会更新，包括第四套加权结果所用的权重。几何、频率、采样及 J/ECD 自身的计算输入不跟着改。
+
+也可以在计算开始前修改 `project.ini` 的 `[方案] solvent`。选项和输入示例见 [溶剂设置](docs/SOLVENTS.md)。旧项目保留原有计算条件；要换溶剂，请另建项目。现有 DP4+/STS 校准参数没有重新拟合，非氯仿条件会在结果中明确标出差异。
 
 ## V3.0 更新说明 · 2026-11-27
 
@@ -21,7 +31,7 @@ Auto ConfoNMR 从三维候选结构出发，完成构象搜索、几何优化、
 
 ## 获取与配置
 
-V3.0 当前更新的是源码，独立运行包尚未发布。可以克隆本仓库，或[下载 main 分支源码](https://github.com/Zoanthamine/Auto-ConfoNMR/archive/refs/heads/main.zip)。[Releases](https://github.com/Zoanthamine/Auto-ConfoNMR/releases) 中的旧版安装包保留，不包含这次新增模块。
+V3.1 当前更新的是源码，独立运行包尚未发布。可以克隆本仓库，或[下载 main 分支源码](https://github.com/Zoanthamine/Auto-ConfoNMR/archive/refs/heads/main.zip)。[Releases](https://github.com/Zoanthamine/Auto-ConfoNMR/releases) 中的旧版安装包保留，不包含这次新增模块。
 
 源码包含辅助资源、参数和 DP4+/STS 工作簿。Gaussian、ORCA、CREST 3.0.2 等完整外部环境需自行配置；资源包里的旧 CREST 2.12 仅用于保留历史版本，不是当前默认后端。
 
@@ -293,12 +303,12 @@ PDB → 两相 RESP 混合电荷 → Sobtop 拓扑 → 三套退火 MD → VMD �
 |步骤|默认条件|
 |---|---|
 |优化 / 频率|气相 B3LYP-D3BJ/6-31G(d)|
-|单点能|气相 ORCA wB97M-V/def2-TZVP，RIJCOSX、def2/J|
+|单点能|ORCA wB97M-V/def2-TZVP，RIJCOSX、def2/J；CPCM，共用溶剂默认氯仿|
 |热力学|Shermo，298.15 K、1 atm，低频熵处理阈值 100 cm⁻¹，缩放因子 1|
 |NMR 01 / 比较|B3LYP/6-31G(d) / DP4+|
 |NMR 02 / 比较|mPW1PW91/6-311+G(d,p) / DP4+|
 |NMR 03 / 比较|wB97XD/6-31G(d) / STS，仅 ¹³C|
-|NMR 溶剂 / 默认值|IEFPCM 氯仿，GIAO，G09Defaults|
+|NMR 01–03 溶剂 / 默认值|跟随共用溶剂，默认 IEFPCM 氯仿、GIAO、G09Defaults；04始终气相|
 
 |聚类档位|GFN1 Edis / Gdis|GFN2、DFT Edis / Gdis|isostat 温度|
 |---|---|---|---|
@@ -338,7 +348,7 @@ cd Auto_ConfoNMR
 cp config/cluster.example.json config/cluster.json
 ```
 
-历史 V2.1/V2.2/V2.2.1 快照与下载保留；V3.0 只增加两个可选模块（`ann_pra` 默认关闭、`spectra` 默认开启）并把发行号从 V2.3 升到 V3.0，科学协议与冻结项目不追改；V2.3 将已测试的 CREST3兼容代码正式整理为当前本地/本站发行，科学方法和冻结项目不变。本站以后通过00新建的项目继承 V2.3；旧项目仍使用自己的版本，不追改其 VERSION。未创建公共V2.3 tag或release。
+历史版本和已有项目保留各自的固定程序。新项目使用当前模板的V3.1；V3.0新增ANN-PRA和模拟谱，V3.1增加共用溶剂设置。当前只更新源码，发行包和标签见Releases。
 
 随附辅助程序适用于 Linux x86-64。Gaussian/formchk、ORCA/匹配 OpenMPI、GROMACS、VMD、Open Babel、Python 和 PBS 仍需自行配置。Python 安装 `requirements.txt`，启用 ECD 再安装 `requirements-ecd.txt`。计算节点需能访问程序和项目目录。
 

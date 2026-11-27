@@ -1,4 +1,4 @@
-! wB97M-V def2-TZVP def2/J RIJCOSX SCFConvForced NOTRAH noautostart miniprint nopop 
+! wB97M-V def2-TZVP def2/J RIJCOSX SCFConvForced NOTRAH noautostart miniprint nopop CPCM(chloroform)
 %maxcore 3000
 %pal nprocs 16 end
 * xyz 0 1 

@@ -626,6 +626,8 @@ def export_all(cfg, output, config_dir, destination=None):
         summary.append(row)
     write_csv(pending/'annpra_summary.csv', list(summary[0]), summary)
     protocol = {'protocol': 'ANN_PRA_quality_gate', 'method': method,
+                'population_orca_solvation': cfg.get('orca_solvation',{'model':'gas'}),
+                'population_solvent': cfg.get('solvent','chloroform') if cfg.get('orca_solvation') else None,
                 'reference': reference, 'level': level_status(cfg, method, level),
                 'input_kind': ('the 18 published 13C shift-error statistics'
                                if published else 'C-only shift-error statistics (reproducible subset)'),

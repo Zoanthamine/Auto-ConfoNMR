@@ -20,7 +20,7 @@ Edis是isostat能量去重阈值（kcal/mol），Gdis是几何阈值（Å）。�
 
 GFN2集合按能量选最多max_conformers个构象，保留稳定ID。Gaussian气相B3LYP-D3(BJ)/6-31G(d)优化，失败时按三个固定模板逐级重试；成功后DFT聚类、频率计算。最低点要求模式数完整且所有频率严格大于零；有虚频的构象被记录并排除。
 
-ORCA在该几何计算气相wB97M-V/def2-TZVP单点（RIJCOSX、def2/J）。Shermo从Gaussian频率得到热力学校正，以该ORCA电子能替代原低级别电子能：
+V3.1的ORCA在该气相几何上计算wB97M-V/def2-TZVP单点（RIJCOSX、def2/J），加入所选溶剂的CPCM，默认氯仿。几何与频率保持气相，因此布居结合溶剂单点能和气相热校正。历史无orca_solvation标记的项目仍按气相处理。Shermo从Gaussian频率得到热力学校正，以该ORCA电子能替代原低级别电子能：
 
 ```text
 G_i = E_ORCA,i + G_thermal_correction,i
@@ -34,7 +34,7 @@ R与能量单位要一致；实现中Hartree差乘627.509474转换kcal/mol，R=0
 
 ## 3. GIAO屏蔽与平均
 
-每个入选构象在同一已优化几何做三种NMR单点。默认三者均NMR=GIAO、IEFPCM氯仿、G09Defaults，泛函/基组见README。原子a的加权屏蔽为 sigma_bar(a)=sum_i(w_i_NMR*sigma_i(a))。等价组内先平均原子，再构象加权；不把相同甲基实验信号当三条独立证据。
+每个入选构象在同一已优化几何做三种NMR单点。默认三者均NMR=GIAO、IEFPCM氯仿、G09Defaults；V3.1可替换共用溶剂，第四套独立保持气相，泛函/基组见README。原子a的加权屏蔽为 sigma_bar(a)=sum_i(w_i_NMR*sigma_i(a))。等价组内先平均原子，再构象加权；不把相同甲基实验信号当三条独立证据。
 
 屏蔽常数sigma不是实验化学位移delta。DP4+使用对应参数中的TMS参考做未标度转换 delta_u=sigma_TMS-sigma_bar；内部拟合再给出标度位移。STS则按碳化学环境分段由屏蔽换算，带支持范围内重原子修正。两种统计模型的拟合方向不一样，不能互换。
 

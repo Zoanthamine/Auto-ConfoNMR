@@ -332,23 +332,31 @@ def quantum(template, geom, cfg, directory, stage):
     return result
 
 
-def orca_sp(geom, cfg, directory):
-    directory.mkdir(parents=True, exist_ok=True)
-    text = (ROOT/'resources/05_tem.inp').read_text()
+def orca_input(cfg, geom=None, template=None):
+    from solvent_options import orca_text
+    text = orca_text(Path(template or ROOT/'resources/05_tem.inp').read_text(encoding='utf-8'),cfg)
     text = re.sub(r'%maxcore\s+\d+', '%maxcore {}'.format(cfg['orca_maxcore_mb']), text, flags=re.I)
     text = re.sub(r'nprocs\s+\d+', 'nprocs {}'.format(cfg['cores']), text, flags=re.I)
     text = re.sub(r'\* xyz\s+0\s+1', '* xyz {} {}'.format(cfg['charge'], cfg['multiplicity']), text)
-    text = text.replace('[GEOMETRY]', geometry_text(geom))
+    if geom is not None:
+        text = text.replace('[GEOMETRY]', geometry_text(geom))
+    return text
+
+
+def orca_sp(geom, cfg, directory):
+    directory.mkdir(parents=True, exist_ok=True)
+    text = orca_input(cfg,geom)
     stem = artifact_stem(directory, cfg, 'Orca', 'sp')
     inp, log = directory/(stem+'.inp'), directory/(stem+'.log')
     receipt = directory/'receipt.json'
     signature = hashlib.sha256(text.encode()).hexdigest()
     if receipt.exists():
         old = json.loads(receipt.read_text())
-        require(old['input_sha256'] == signature and old['output_sha256'] == digest(log), 'ORCA stage changed')
+        require(old['input_sha256'] == signature and old['output_sha256'] == digest(log)
+                and inp.is_file() and digest(inp)==signature, 'ORCA stage changed')
     else:
         require(not log.exists(), 'Unfinished ORCA stage {}; archive before retry'.format(directory))
-        inp.write_text(text)
+        with inp.open('w',encoding='utf-8',newline='\n') as stream:stream.write(text)
         env = os.environ.copy()
         env['NMR_DETAIL_LOG'] = '0'
         mpi = cfg['software']['openmpi']
@@ -362,7 +370,8 @@ def orca_sp(geom, cfg, directory):
     require('ORCA TERMINATED NORMALLY' in output and len(values) == 1, 'ORCA output invalid')
     energy = float(values[0])
     require(math.isfinite(energy), 'Invalid ORCA energy')
-    save(receipt, {'input_sha256': signature, 'output_sha256': digest(log)})
+    from solvent_options import metadata
+    save(receipt, {'input_sha256': signature, 'output_sha256': digest(log),'solvation':metadata(cfg)})
     return energy
 
 
@@ -579,7 +588,9 @@ def validate_config(cfg):
     require(cfg['methods'] and set(cfg['methods']) <= allowed_methods, 'Unknown method')
     require(len(set(cfg['methods'])) == len(cfg['methods']), 'Duplicate NMR method')
     require(cfg['charge'] == int(cfg['charge']) and cfg['multiplicity'] >= 1, 'Invalid charge/spin')
-    require(cfg['solvent'] == 'chloroform', 'Current calibrated interfaces support chloroform; version other solvents explicitly')
+    from solvent_options import canonical_solvent, orca_model
+    canonical_solvent(cfg.get('solvent','chloroform'))
+    orca_model(cfg)
     require(all(isinstance(cfg['shermo'][k],(int,float)) and not isinstance(cfg['shermo'][k],bool)
                 and math.isfinite(cfg['shermo'][k]) and cfg['shermo'][k]>0 for k in ('T','P')),
             'Invalid thermochemistry state')

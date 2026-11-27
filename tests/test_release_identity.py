@@ -9,7 +9,7 @@ import module_options as mo
 
 def test_release_and_example_default_keep_gromacs():
     version=(pc.ROOT/'VERSION').read_text().strip()
-    assert version=='V3.0'
+    assert version=='V3.1'
     site=json.loads((pc.ROOT/'config/cluster.example.json').read_text())
     assert site['software']['crest']=='/CHANGE_ME/software/crest3/crest'
     assert site['software']['gmx']=='gmx'

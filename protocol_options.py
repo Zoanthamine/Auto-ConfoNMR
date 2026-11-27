@@ -54,6 +54,10 @@ def apply_choices(cfg,nmr_profile='legacy_pcm_g09',clustering_profile='coarse'):
     if nmr_profile not in NMR_PROFILES:raise ValueError('未知NMR方案：'+nmr_profile)
     if clustering_profile not in CLUSTERS:raise ValueError('未知聚类档位：'+clustering_profile)
     cfg['protocol']='Auto_ConfoNMR_V2.1_custom'
+    from solvent_options import canonical_solvent, orca_model
+    cfg['solvent']=canonical_solvent(cfg.get('solvent','chloroform'))
+    if orca_model(cfg)=='CPCM':
+        cfg['protocol']='Auto_ConfoNMR_V3.1_solvent'
     cfg['method_layout']=LAYOUT
     cfg['nmr_profile']=nmr_profile
     model,defaults,_=NMR_PROFILES[nmr_profile]
@@ -63,7 +67,11 @@ def apply_choices(cfg,nmr_profile='legacy_pcm_g09',clustering_profile='coarse'):
     common=['Geometry uses gas B3LYP-D3BJ/6-31G(d); not original DP4+ B3LYP/6-31G(d) or STS solvent B3LYP-D3BJ/TZVP',
             'Weights use gas ORCA energies + Shermo quasi-RRHO; DP4+ originally uses corresponding NMR single-point energies at 298 K; STS uses solvent B3LYP-D3BJ/TZVP Gibbs energies',
             'Fixed DFT budget and legacy Sobtop guessed torsions limit conformer coverage']
-    if model=='SMD':common.append('NMR uses SMD chloroform; calibration tables require PCM/IEFPCM')
+    if orca_model(cfg)=='CPCM':
+        common[1]='Weights use ORCA CPCM '+cfg['solvent']+' single-point energies + gas-phase Shermo thermal corrections; original DP4+/STS weighting protocols differ'
+    if cfg['solvent']!='chloroform':
+        common.append('NMR solvent is '+cfg['solvent']+'; calibration solvent conditions were not recalibrated (STS retains CDCl3 parameters): exploratory comparison only')
+    if model=='SMD':common.append('NMR uses SMD '+cfg['solvent']+'; calibration tables require PCM/IEFPCM')
     if defaults=='G16':common.append('Gaussian 16 defaults differ from Gaussian 09 reference calculations')
     cfg['postprocessing']=[
         {'kind':kind,'method':mid,'parameter_key':functional+'|PCM|'+basis if kind=='dp4plus' else 'CDCl3',
@@ -88,6 +96,13 @@ def add_ann_pra_branch(cfg):
         cfg['methods']=list(cfg['methods'])+[FOURTH_SET['method']]
     if not any(branch['method']==FOURTH_SET['method'] for branch in cfg['postprocessing']):
         cfg['postprocessing'].append(copy.deepcopy(FOURTH_SET))
+    from solvent_options import metadata
+    weighting=metadata(cfg)
+    if weighting['model']=='CPCM':
+        note='Shared conformer weights use ORCA CPCM '+weighting['solvent']+' energies with gas-phase thermal corrections; method 04 shielding stays gas phase'
+        branch=next(b for b in cfg['postprocessing'] if b['method']=='04')
+        # Reconcile the note when an unstarted project changes solvent.
+        branch['differences']=[s for s in branch['differences'] if not s.startswith('Shared conformer weights use ORCA CPCM ')]+[note]
     return cfg
 
 
@@ -103,7 +118,8 @@ def nmr_text(text,cfg):
         raise ValueError('不支持的NMR溶剂模型/兼容设置')
     pattern=r'(?i)\bscrf\s*=?\s*\([^\n)]*\)'
     if len(re.findall(pattern,text))!=1:raise ValueError('NMR模板应只有一个SCRF配置')
-    text=re.sub(pattern,'SCRF=('+model+',Solvent=Chloroform)',text)
+    from solvent_options import gaussian_solvent
+    text=re.sub(pattern,'SCRF=('+model+',Solvent='+gaussian_solvent(cfg)+')',text)
     text=re.sub(r'(?i)\s+g09defaults\b','',text)
     if defaults=='G09Defaults':
         text=re.sub(r'(?m)^(#[^\n]*)$',r'\1 G09Defaults',text)
@@ -154,9 +170,13 @@ def overview(cfg):
         if isinstance(v,dict):lines.append('|{}|{}|{}|{}|{}|{}|'.format(stage,v['Edis'],v['Gdis'],v['T'],v['Nout'],v['Eout']))
     lines+=['','isostat的T只影响该工具布居显示；最终混合比例使用Shermo温度{} K。'.format(cfg['shermo']['T']),
             '最大DFT构象预算{}；累计布居{}仅针对完成的DFT集合。'.format(cfg['max_conformers'],cfg['population_coverage']),
-            '共同几何为气相B3LYP-D3BJ/6-31G(d)，布居来自气相ORCA/Shermo；与方法论文的几何和权重条件不同。',
+            '共同几何与频率仍为气相B3LYP-D3BJ/6-31G(d)，布居由ORCA单点能与Shermo热校正组合；与原文条件的差异见下方。',
             'DP4+/STS输出保留自定义方案标记。详细差异：']
     lines+=['- '+s for s in cfg['postprocessing'][0]['differences']]
+    from solvent_options import metadata, canonical_solvent
+    solvation=metadata(cfg)
+    lines+=['','共用溶剂：'+canonical_solvent(cfg.get('solvent','chloroform'))+'（用于NMR 01–03）；方法04始终气相。',
+            'ORCA单点：'+solvation['model']+(' / '+solvation['solvent'] if solvation['solvent'] else '')+'；泛函和基组保持wB97M-V/def2-TZVP。']
     from module_options import options,analysis
     m,a=options(cfg),analysis(cfg)
     lines+=['','## V2 模块选择','',

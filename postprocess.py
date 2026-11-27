@@ -344,6 +344,7 @@ def export(cfg, output, config_dir, destination=None):
         statistics[kind+'_'+method] = {'status':compatibility,'parameter_key':branch['parameter_key'],
              'differences':branch['differences'],'result':result}
     save(exports/'comparison_results.json', {'protocol':cfg['protocol'],'statistics':statistics,
+         'solvent':cfg.get('solvent','chloroform'),'orca_solvation':cfg.get('orca_solvation',{'model':'gas'}),
          'method_layout':cfg.get('method_layout','historical_v2_v3'),
          'nmr_settings':cfg.get('nmr_settings',{'solvent_model':'SMD','gaussian_defaults':'G16'}),
          'nmr_profile':cfg.get('nmr_profile','historical_smd_g16'),
@@ -452,8 +453,10 @@ def workbook_exports(cfg, assembled, exports):
         notes.append(['NMR level',functional+'/'+basis])
         notes.append(['Method layout',cfg.get('method_layout','historical_v2_v3')])
         settings = ({'solvent_model':'Gas Phase','template':'resources/09_annpra_nmr.gjf'}
-                    if branch['method']=='04' else cfg.get('nmr_settings',{'solvent_model':'SMD','gaussian_defaults':'G16'}))
+                    if branch['method']=='04' else dict(cfg.get('nmr_settings',{'solvent_model':'SMD','gaussian_defaults':'G16'}),solvent=cfg.get('solvent','chloroform')))
         notes.append(['NMR settings',json.dumps(settings)])
+        from solvent_options import metadata
+        notes.append(['ORCA solvation',json.dumps(metadata(cfg))])
         notes.append(['Clustering',json.dumps(cfg['clustering'])])
         notes.append(['Differences','; '.join(branch['differences'])])
         notes.append(['Note','Open in Excel to recalculate workbook formulas; JSON results are computed independently.'])

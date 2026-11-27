@@ -136,7 +136,9 @@ def export_all(cfg,output,config_dir):
     save(pending/'metadata.json',{'status':'ecd_exports_complete','settings':a,'modules':m,'coverage':coverage,'provenance':provenance,
          'experimental_sha256':digest(exp_path) if exp is not None else None,
          'units':'delta_epsilon: L mol^-1 cm^-1; Gaussian R: 10^-40 cgs',
-         'protocol_difference':'Gas-phase optimized geometries and gas-phase ORCA/Shermo populations; SMD solvent used in TDDFT only',
+         'protocol_difference':'Gas-phase optimized geometries and thermal corrections; ORCA weighting solvent is recorded separately; TDDFT uses its independent ECD solvent',
+         'population_orca_solvation':cfg.get('orca_solvation',{'model':'gas'}),
+         'population_solvent':cfg.get('solvent','chloroform') if cfg.get('orca_solvation') else None,
          'broadening_reference':'https://doi.org/10.1007/s11418-013-0768-x',
          'notes':['No experimental clipping/smoothing/baseline replacement/mirroring','No automatic shift, scale or candidate probability fit','30 states may not cover the requested short-wavelength range; inspect transitions and convergence']})
     final=parent/'ecd'

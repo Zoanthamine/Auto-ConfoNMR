@@ -1,5 +1,5 @@
 {
-  "protocol": "Auto_ConfoNMR_V2.1_custom",
+  "protocol": "Auto_ConfoNMR_V3.1_solvent",
   "charge": 0,
   "multiplicity": 1,
   "solvent": "chloroform",
@@ -81,7 +81,7 @@
       "allow_exploratory": false,
       "differences": [
         "Geometry uses gas B3LYP-D3BJ/6-31G(d); not original DP4+ B3LYP/6-31G(d) or STS solvent B3LYP-D3BJ/TZVP",
-        "Weights use gas ORCA energies + Shermo quasi-RRHO; DP4+ originally uses corresponding NMR single-point energies at 298 K; STS uses solvent B3LYP-D3BJ/TZVP Gibbs energies",
+        "Weights use ORCA CPCM chloroform single-point energies + gas-phase Shermo thermal corrections; original DP4+/STS weighting protocols differ",
         "Fixed DFT budget and legacy Sobtop guessed torsions limit conformer coverage"
       ]
     },
@@ -92,7 +92,7 @@
       "allow_exploratory": false,
       "differences": [
         "Geometry uses gas B3LYP-D3BJ/6-31G(d); not original DP4+ B3LYP/6-31G(d) or STS solvent B3LYP-D3BJ/TZVP",
-        "Weights use gas ORCA energies + Shermo quasi-RRHO; DP4+ originally uses corresponding NMR single-point energies at 298 K; STS uses solvent B3LYP-D3BJ/TZVP Gibbs energies",
+        "Weights use ORCA CPCM chloroform single-point energies + gas-phase Shermo thermal corrections; original DP4+/STS weighting protocols differ",
         "Fixed DFT budget and legacy Sobtop guessed torsions limit conformer coverage"
       ]
     },
@@ -103,7 +103,7 @@
       "allow_exploratory": false,
       "differences": [
         "Geometry uses gas B3LYP-D3BJ/6-31G(d); not original DP4+ B3LYP/6-31G(d) or STS solvent B3LYP-D3BJ/TZVP",
-        "Weights use gas ORCA energies + Shermo quasi-RRHO; DP4+ originally uses corresponding NMR single-point energies at 298 K; STS uses solvent B3LYP-D3BJ/TZVP Gibbs energies",
+        "Weights use ORCA CPCM chloroform single-point energies + gas-phase Shermo thermal corrections; original DP4+/STS weighting protocols differ",
         "Fixed DFT budget and legacy Sobtop guessed torsions limit conformer coverage"
       ]
     }
@@ -126,5 +126,8 @@
     "solvent_model": "IEFPCM",
     "gaussian_defaults": "G09Defaults"
   },
-  "clustering_profile": "coarse"
+  "clustering_profile": "coarse",
+  "orca_solvation": {
+    "model": "CPCM"
+  }
 }
