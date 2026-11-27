@@ -6,7 +6,7 @@ import shutil
 import math
 import os
 
-from nmrflow import ROOT, command, require, save, xyz_read, xyz_text, geometry_text, digest
+from nmrflow import ROOT, command, require, save, xyz_read, xyz_text, geometry_text, digest, ensemble_energy
 
 
 def stereo_volume(geom, neighbors):
@@ -175,7 +175,7 @@ def sample(source, cfg, work):
     if source.suffix.lower() == '.pdb':
         atoms = [line for line in source.read_text().splitlines() if line.startswith(('ATOM  ','HETATM'))]
         require(len(atoms) == len(geom), 'PDB conversion changed atom count')
-        original = [[line[76:78].strip()]+[float(line[a:b]) for a,b in [(30,38),(38,46),(46,54)]] for line in atoms]
+        original = [[line[76:78].strip().capitalize()]+[float(line[a:b]) for a,b in [(30,38),(38,46),(46,54)]] for line in atoms]
         from nmrflow import rms
         require(rms(original,geom) < 1e-3, 'PDB conversion changed atom order/geometry')
         save(work/'atom_map.json', [{'input_serial':int(line[6:11]),'calculation_atom':i,'element':a[0]}
@@ -234,6 +234,42 @@ def sample(source, cfg, work):
     return refine_trajectory(source,cfg,work,geom,stereo,complete,failures,topology_warnings,normalized)
 
 
+def read_crest_ensemble(stage, geom):
+    """Validate mdopt output and exclude CREST's failed-optimization sentinel.
+
+    The mdopt optimizer uses exactly 1.0 Eh for failed structures, which may
+    remain in the ensemble despite normal program termination. Keep the raw
+    output intact; this rule belongs here, not in the generic energy reader.
+    """
+    raw = stage/'crest_ensemble.xyz'
+    record = {'raw_sha256': digest(raw), 'energy_unit': 'Eh',
+              'accepted_blocks': 0, 'accepted_block_indices': [], 'rejected': []}
+    try:
+        blocks = xyz_read(raw)
+        require([a[0] for a in blocks[0][1]] == [a[0] for a in geom],
+                'CREST changed atom identities/order')
+        kept = []
+        for index, (comment, geometry) in enumerate(blocks, 1):
+            energy = ensemble_energy(comment)
+            if energy == 1.0:
+                record['rejected'].append({'block': index,
+                    'reason': 'CREST failed-optimization placeholder (1.0 Eh)'})
+            else:
+                kept.append((comment, geometry))
+                record['accepted_block_indices'].append(index)
+        record['input_blocks'] = len(blocks)
+        record['accepted_blocks'] = len(kept)
+        require(kept, 'No successfully optimized CREST conformers')
+    except ValueError as exc:
+        record['status'] = 'invalid'
+        record['error'] = str(exc)
+        save(stage/'crest_validation.json', record)
+        raise
+    record['status'] = 'validated'
+    save(stage/'crest_validation.json', record)
+    return kept
+
+
 def refine_trajectory(source,cfg,work,geom,stereo,complete,failures,topology_warnings,trajectory_path):
     """Shared post-MD entry, also used for verified recovery without repeating MD."""
     require(bool(os.environ.get('PBS_JOBID')) or cfg.get('allow_local_compute') is True,'GFN refinement requires a compute allocation')
@@ -252,13 +288,17 @@ def refine_trajectory(source,cfg,work,geom,stereo,complete,failures,topology_war
     for gfn in (1,2):
         stage = work/('gfn'+str(gfn))
         stage.mkdir()
-        command([sw['crest'],'-mdopt',previous,'-chrg',cfg['charge'],'-uhf',cfg['multiplicity']-1,
-                 '-gfn',gfn,'--screen','-opt','normal','-nproc',cfg['cores']],stage,stage/'crest.log')
+        # CREST 2.12 cannot open an input argument longer than 128 UTF-8 bytes
+        # ("coord file does not exist"); stage a short local copy instead of the
+        # full project path. It also ignores -nproc, so pass threads via -T.
+        staged = stage/'input.xyz'
+        shutil.copy2(previous,staged)
+        command([sw['crest'],'-mdopt',staged.name,'-chrg',cfg['charge'],'-uhf',cfg['multiplicity']-1,
+                 '-gfn',gfn,'--screen','-opt','normal','-T',cfg['cores']],stage,stage/'crest.log')
         log = (stage/'crest.log').read_text(errors='replace')
         require(re.search(r'CREST terminated normally|normal termination of CREST',log,re.I) is not None,
                 'CREST normal termination marker missing')
-        conformers = xyz_read(stage/'crest_ensemble.xyz')
-        require([a[0] for a in conformers[0][1]] == [a[0] for a in geom], 'CREST changed atom identities/order')
+        conformers = read_crest_ensemble(stage, geom)
         if stereo:
             conformers,rejected = filter_stereochemistry(conformers,stereo)
             stereo_rejected['GFN'+str(gfn)] = rejected

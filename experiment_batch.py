@@ -115,7 +115,7 @@ def validate_sample(item, cfg, out):
             warnings.append(row['signal']+': 位移超出常见范围，请核对核种、单位、小数点和实验来源')
     for nucleus in ('C', 'H'):
         values = [float(row['ppm']) for row in exp if row['nucleus'] == nucleus]
-        if values and (len(values) < 3 or max(values) == min(values)):
+        if len(cfg['candidates'])>=2 and values and (len(values) < 3 or max(values) == min(values)):
             raise ValueError(nucleus+': 每种参与拟合的核至少三条信号，且位移不能全部相同')
     candidates = [c['id'] for c in cfg['candidates']]
     keys = [(r['candidate'], r['signal']) for r in mapping]
@@ -149,9 +149,9 @@ def validate_sample(item, cfg, out):
             warnings.append(candidate+': 未纳入比较的 C/H 原子 '+','.join(map(str, omitted))+'；确认缺失信号、重叠峰或有意排除的原因')
     parameters = json.loads((Path(__file__).parent/'calibration.json').read_text())
     for branch in cfg['postprocessing']:
+        if len(candidates)<2:
+            continue
         validate_branch_data(branch, assembled, parameters)
-        if branch['kind'] in ('dp4', 'dp4plus') and len(candidates) < 2:
-            raise ValueError('DP4+ 相对比较至少需要两个候选；一个实验样品也可比较多个候选')
         if branch['kind'] == 'sts' and (len(candidates) > 12 or sum(e['nucleus'] == 'C' for e in exp) > 91):
             raise ValueError('上游 STS 工作簿最多12个候选、91条碳信号；实验样品文件数量没有此限制')
         if branch['kind'] == 'dp4plus' and (len(candidates) > 128 or len(exp) > 300):
@@ -269,6 +269,13 @@ def run_batch(project, cfg, settings, check_only=False):
                 try:
                     with log.open('w', encoding='utf-8') as stream, contextlib.redirect_stdout(stream), contextlib.redirect_stderr(stream):
                         export(point, out, project, destination=folder)
+                        from module_options import options
+                        if options(point)['ann_pra']:
+                            from ann_pra import export_all as export_ann
+                            export_ann(point,out,project,destination=folder/'module_exports/ann_pra')
+                        if options(point)['spectra']:
+                            from spectrum import export_all as export_spectra
+                            export_spectra(point,out,project,destination=folder/'module_exports/spectra')
                         review_results(folder, report)
                     entry['status'] = 'complete'; record()
                     atomic_text(project/'最终结果'/('最新_'+name+'_结果位置.txt'), str(folder)+'\n')
@@ -302,10 +309,12 @@ def collect_comparisons(project):
             target = project/'最终结果/实验比较'/index['run']/entry['sample']
             if source.is_symlink():
                 raise ValueError('比较结果不能为链接：'+str(source))
-            for file in source.iterdir():
+            for file in source.rglob('*'):
+                if file.is_symlink():
+                    raise ValueError('比较结果不能包含链接：'+str(file))
                 if file.is_file():
                     from project_views import link_file
-                    link_file(file, target/file.name, copy=True)
+                    link_file(file, target/file.relative_to(source), copy=True)
             inputs = project/entry['inputs']
             for file in inputs.iterdir():
                 if file.is_file():

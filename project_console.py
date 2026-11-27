@@ -113,17 +113,17 @@ def prepare(project,structures,charge=0,multiplicity=1,cap=6,nmr_profile='legacy
     install_resources(site,wf,needs_workbooks)
     atomic_text(wf/'config/cluster.json',json.dumps(site,ensure_ascii=False,indent=2)+'\n')
     atomic_text(wf/'cluster_runtime.sh',runtime_text(site))
-    p=wf/'run_nmr.pbs';s=p.read_text()
+    p=wf/'run_nmr.pbs';s=p.read_text(encoding='utf-8')
     pattern=r"(?m)^readonly WORKFLOW_HOME='[^'\n]*'$"
     if len(re.findall(pattern,s))!=1:raise ValueError('PBS程序路径格式已改变，请保留项目并检查')
     atomic_text(p,re.sub(pattern,lambda _:"readonly WORKFLOW_HOME='"+str(wf)+"'",s))
-    cfg=json.loads((project/'job.json').read_text())
+    cfg=json.loads((project/'job.json').read_text(encoding='utf-8'))
     cfg['output']='过程文件';cfg['output_layout']='direct_v1';cfg['max_conformers']=cap
     cfg['software']=dict(site['software'])
     cfg['modules']=modules or dict(mo.DEFAULT_MODULES)
     cfg['module_analysis']=module_analysis or dict(mo.DEFAULT_ANALYSIS)
-    mo.validate(cfg)
     apply_choices(cfg,nmr_profile,clustering_profile)
+    mo.validate(cfg)
     for b in cfg['postprocessing']:b['allow_exploratory']=True
     atomic_text(project/'job.json',json.dumps(cfg,ensure_ascii=False,indent=2)+'\n')
     atomic_text(project/'project.ini',settings_text(cfg))
@@ -162,18 +162,18 @@ def sync(project,write=True):
         raise ValueError('本版原始输出固定为本项目的过程文件目录；更换存储位置请调整新项目根目录')
     cfg['shermo']['T']=p.getfloat('计算','temperature');cfg['shermo']['P']=p.getfloat('计算','pressure')
     cfg['experiment']=p.get('对比','experiment').strip();cfg['assignments']=p.get('对比','assignments').strip()
-    for b in cfg['postprocessing']:b['allow_exploratory']=p.getboolean('对比','allow_exploratory')
     mo.read_settings(p,cfg)
+    for b in cfg['postprocessing']:b['allow_exploratory']=p.getboolean('对比','allow_exploratory')
     from nmrflow import validate_config,calculation_config
     validate_config(cfg)
     resolved=json.loads(json.dumps(cfg));resolved['output']=str((Path(project)/cfg['output']).resolve())
     for c in resolved['candidates']:c['input']=str((Path(project)/c['input']).resolve())
     # Do not lose a previous identity merely by editing output to a different directory.
-    prior=json.loads(path.read_text());oldout=(Path(project)/prior['output']).resolve()
+    prior=json.loads(path.read_text(encoding='utf-8'));oldout=(Path(project)/prior['output']).resolve()
     for c in prior['candidates']:
         state=oldout/c['id']/'state.json'
         if state.exists():
-            existing=json.loads(state.read_text())['identity']['config']
+            existing=json.loads(state.read_text(encoding='utf-8'))['identity']['config']
             if existing!=calculation_config(resolved):
                 raise ValueError('已有计算记录，计算配置发生变化。请新建项目；只改实验表/对比开关不需要新计算。')
     if not write:
@@ -191,8 +191,11 @@ def preview_inputs(project,cfg,workflow):
     """Publish exact NMR route choices, without inventing molecular coordinates."""
     from protocol_options import nmr_text
     for mid in (cfg['methods'] if mo.options(cfg)['base']=='nmr' else []):
-        source=Path(workflow)/'resources'/('06_tem'+mid+'_nmr.gjf')
-        text=nmr_text(source.read_text(),cfg)
+        from annpra_nmr import NUMBER, TEMPLATE
+        source=Path(workflow)/TEMPLATE if mid==NUMBER else Path(workflow)/'resources'/('06_tem'+mid+'_nmr.gjf')
+        text=source.read_text(encoding='utf-8')
+        if mid!=NUMBER:
+            text=nmr_text(text,cfg)
         text=re.sub(r'%mem=.*','%mem={}GB'.format(cfg['memory_gb']),text,flags=re.I)
         text=re.sub(r'%nprocshared=.*','%nprocshared={}'.format(cfg['cores']),text,flags=re.I)
         text=re.sub(r'(?m)^0 1$','{} {}'.format(cfg['charge'],cfg['multiplicity']),text)
@@ -217,14 +220,14 @@ def queue_guard(project):
     jobs=set()
     record=project/'提交记录.json'
     if record.exists():
-        jobs.update(row['job_id'] for row in json.loads(record.read_text()))
+        jobs.update(row['job_id'] for row in json.loads(record.read_text(encoding='utf-8')))
     submission=project/'SUBMISSION.json'
     if submission.is_file():
-        job=json.loads(submission.read_text()).get('job_id')
+        job=json.loads(submission.read_text(encoding='utf-8')).get('job_id')
         if job:jobs.add(job)
     ledger=project/'workflow/submissions.tsv'
     if ledger.is_file():
-        for line in ledger.read_text().splitlines():
+        for line in ledger.read_text(encoding='utf-8').splitlines():
             fields=line.split('\t')
             if len(fields)!=3:raise ValueError('底层提交台账格式异常，请先核对：'+str(ledger))
             jobs.add(fields[1])
@@ -248,7 +251,7 @@ def submit_once(project):
     queue_guard(project)
     path,cfg,_=sync(project)
     _,_,out=load_config(project)
-    complete=all((out/c['id']/'state.json').is_file() and json.loads((out/c['id']/'state.json').read_text())['status']=='complete' for c in cfg['candidates'])
+    complete=all((out/c['id']/'state.json').is_file() and json.loads((out/c['id']/'state.json').read_text(encoding='utf-8'))['status']=='complete' for c in cfg['candidates'])
     if complete:raise ValueError('本项目已经计算完成。复看用02，改实验数据用03，不重新提交。')
     print('检查配置、软件和输入，通过后提交一次……',flush=True)
     r=subprocess.run(['bash',str(ROOT/'submit.sh'),str(path)],cwd=str(project),capture_output=True,text=True)
@@ -258,7 +261,7 @@ def submit_once(project):
     if r.returncode:raise ValueError('检查或提交未成功；先查看运行日志/submit文件，不盲目再次提交')
     m=re.search(r'Submitted\s+(\S+)\.',r.stdout)
     if not m:raise ValueError('提交返回值无法识别；请检查submissions.tsv和队列，禁止直接重提')
-    record=Path(project)/'提交记录.json';rows=json.loads(record.read_text()) if record.exists() else []
+    record=Path(project)/'提交记录.json';rows=json.loads(record.read_text(encoding='utf-8')) if record.exists() else []
     rows.append({'job_id':m[1],'submitted':stamp,'config_sha256':hashlib.sha256(path.read_bytes()).hexdigest()})
     atomic_text(record,json.dumps(rows,ensure_ascii=False,indent=2)+'\n')
     print('以后运行02_status.sh查看；总日志在运行日志/run_*.log，量化正文在过程文件内独立软件日志。')
@@ -336,19 +339,21 @@ def main():
             weight={'1':'gfn2_energy','2':'free_energy'}[value]
         cap=int(input('DFT最多构象数[默认6，0全部；快速档不使用]：') or 6)
         top_n=int(input('导出前几个构象坐标与比例[默认6]：') or 6)
-        coupling=ecd=False
+        coupling=ecd=ann_pra=False
+        def yes_no(prompt):
+            value=input(prompt).strip().lower() or 'n'
+            if value not in ('y','n'):raise ValueError('附加模块选项应为y或n')
+            return value=='y'
         if weight=='free_energy':
-            def yes_no(prompt):
-                value=input(prompt).strip().lower() or 'n'
-                if value not in ('y','n'):raise ValueError('附加模块选项应为y或n')
-                return value=='y'
             coupling=yes_no('增加2耦合常数/dJ-DP4模块？y/n[默认n]：')
             ecd=yes_no('增加3圆二色谱ECD模块？y/n[默认n]：')
+        if base=='0':
+            ann_pra=yes_no('增加ANN-PRA单候选判读及第4套核磁？y/n[默认n]：')
         choice=input('聚类档位：1粗分类（旧标准，默认）；2细分类：').strip() or '1'
         if choice not in ('1','2'):raise ValueError('聚类选项应为1或2')
         nmr=input('NMR方案：1旧PCM+G09兼容（默认）；2 PCM+G16；3 SMD+G16探索：').strip() or '1'
         if nmr not in ('1','2','3'):raise ValueError('NMR选项应为1、2或3')
-        modules=dict(mo.DEFAULT_MODULES,base={'0':'nmr','1':'conformers'}[base],conformer_weight=weight,coupling=coupling,ecd=ecd)
+        modules=dict(mo.DEFAULT_MODULES,base={'0':'nmr','1':'conformers'}[base],conformer_weight=weight,coupling=coupling,ecd=ecd,ann_pra=ann_pra)
         prepare(Path(load_site()['projects_root'])/project,files,charge,multi,cap,{'1':'legacy_pcm_g09','2':'pcm_g16','3':'smd_g16'}[nmr],{'1':'coarse','2':'fine'}[choice],modules,dict(mo.DEFAULT_ANALYSIS,top_n=top_n))
     else:
         if not a.project:p.error('需要项目目录')

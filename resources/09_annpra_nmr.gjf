@@ -1,0 +1,8 @@
+%mem=60GB
+%nprocshared=16
+# mPW1PW91/6-31G(d) 6D NMR=GIAO Int=NoBasisTransform
+
+ANN-PRA training level: gas phase GIAO mPW1PW91/6-31G(d) single point
+
+0 1
+[GEOMETRY]

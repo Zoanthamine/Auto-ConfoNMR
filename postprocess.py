@@ -21,13 +21,14 @@ def write_csv(path, columns, rows):
         w.writerows(rows)
 
 
-def verify_nmr_source(log):
+def verify_nmr_source(log, method=None):
     """Validate the actual generated input as well as the accepted output."""
     log=Path(log)
     receipt=log.parent/'receipt.json'
     require(receipt.is_file(), 'NMR stage receipt/hash mismatch')
     record=json.loads(receipt.read_text())
-    require(record.get('stage')=='nmr' and record.get('output_sha256')==digest(log)
+    expected_stage = 'annpra_nmr' if method == '04' else 'nmr'
+    require(record.get('stage')==expected_stage and record.get('output_sha256')==digest(log)
             and log.with_suffix('.gjf').is_file()
             and record.get('input_sha256')==digest(log.with_suffix('.gjf')),
             'NMR stage receipt/input/output hash mismatch')
@@ -233,7 +234,7 @@ def export(cfg, output, config_dir, destination=None):
             sums, identity = {}, None
             for row in chosen:
                 parsed = gaussian_read(row['nmr'][method], 'nmr')
-                verify_nmr_source(row['nmr'][method])
+                verify_nmr_source(row['nmr'][method], method)
                 require(rms(parsed['geometry'],row['geometry']) < 1e-4, 'NMR geometry/manifest mismatch')
                 current = {i:el for i,(el,_) in parsed['shielding'].items()}
                 if identity is None:
@@ -315,6 +316,11 @@ def export(cfg, output, config_dir, destination=None):
     for branch in cfg['postprocessing']:
         method, kind = branch['method'], branch['kind']
         require(method in assembled, 'Postprocessing branch needs disabled method '+method)
+        if len(assembled[method]) < 2:
+            statistics[kind+'_'+method] = {'status':'single_candidate_relative_comparison_not_applicable',
+                'parameter_key':branch['parameter_key'], 'differences':branch['differences'],
+                'note':'Raw shieldings and descriptive errors exported; relative probabilities need at least two candidates.'}
+            continue
         validate_branch_data(branch,assembled[method],parameters)
         # Selected geometry/weighting and optional solvent/defaults differ from calibration.
         compatibility = 'exploratory_custom_protocol'
@@ -384,7 +390,15 @@ def workbook_exports(cfg, assembled, exports):
         data = assembled[branch['method']]
         candidates = list(data)
         first = data[candidates[0]]
-        if branch['kind'] == 'sts':
+        if len(candidates) == 1:
+            book = openpyxl.Workbook()
+            sheet = book.active
+            sheet.title = 'Single_candidate_input'
+            sheet.append(['Signal','Nucleus','Experimental ppm','Weighted shielding ppm'])
+            for row in first:
+                sheet.append([row['signal'],row['nucleus'],row['experimental_ppm'],row['shielding']])
+            sheet.cell(1,6,'Single candidate: no relative probability calculated')
+        elif branch['kind'] == 'sts':
             book = openpyxl.load_workbook(ROOT/'upstream/STS.xlsx')
             sheet = book[branch['parameter_key']]
             carbon = [r for r in first if r['nucleus'] == 'C']
@@ -437,7 +451,9 @@ def workbook_exports(cfg, assembled, exports):
         functional,basis,kind=method_map(cfg)[branch['method']]
         notes.append(['NMR level',functional+'/'+basis])
         notes.append(['Method layout',cfg.get('method_layout','historical_v2_v3')])
-        notes.append(['NMR settings',json.dumps(cfg.get('nmr_settings',{'solvent_model':'SMD','gaussian_defaults':'G16'}))])
+        settings = ({'solvent_model':'Gas Phase','template':'resources/09_annpra_nmr.gjf'}
+                    if branch['method']=='04' else cfg.get('nmr_settings',{'solvent_model':'SMD','gaussian_defaults':'G16'}))
+        notes.append(['NMR settings',json.dumps(settings)])
         notes.append(['Clustering',json.dumps(cfg['clustering'])])
         notes.append(['Differences','; '.join(branch['differences'])])
         notes.append(['Note','Open in Excel to recalculate workbook formulas; JSON results are computed independently.'])

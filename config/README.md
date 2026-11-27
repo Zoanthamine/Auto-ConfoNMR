@@ -6,6 +6,8 @@
 
 路径设置、软件设置和队列设置属于安装环境；泛函、溶剂、聚类和布居属于项目科学配置，分别保存，不要混用。
 
+V2.3 的 `software.crest` 指向已独立安装并验证的 **CREST 3.0.2**，不是随附资源中保留的旧 `bin/crest`（2.12）。示例路径需按目标机器填写，实际配置不由示例自动覆盖。本站 GROMACS 保留原 module 和 `gmx`/thread-MPI 调用，不连带升级；`software.openmpi` 仍是 ORCA 的匹配环境。新项目冻结该软件映射和 VERSION，旧项目不热更新。详见 [V2.3 指南](../docs/INTRO_V2.3.md)。
+
 |配置|填写示例或解释|
 |---|---|
 |python|`/home/user/envs/confonmr/bin/python`|

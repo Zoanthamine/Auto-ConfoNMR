@@ -25,3 +25,8 @@ submissions.tsv
 # Preserve the original corresponding-source archives shipped with these binaries.
 !confonmr-resources/sources/**/*.tar.gz
 !confonmr-resources/sources/*.tar.gz
+
+# Local handoff and review records
+/docs/HANDOFF_V3.0.md
+/docs/REVIEW_V3.0_20261127.md
+/docs/validation/V3.0_flow_fixes_20261127.json

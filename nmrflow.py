@@ -17,6 +17,7 @@ import time
 import tempfile
 import uuid
 from contextlib import contextmanager
+import annpra_nmr
 from protocol_options import cluster_options, method_map, nmr_text, template_method, validate_choices
 
 ROOT = Path(__file__).resolve().parent
@@ -175,7 +176,9 @@ def gaussian_read(path, stage):
     frequencies = [float(x.replace('D', 'E')) for row in re.findall(r'Frequencies --\s*([^\n]+)', text)
                    for x in row.split()]
     if stage == 'opt':
-        require('Optimization completed.' in text, '{}: optimization not converged'.format(path))
+        require('Optimization completed.' in text or
+                'Optimization completed on the basis of negligible forces.' in text,
+                '{}: optimization not converged'.format(path))
     if stage == 'freq':
         require(bool(frequencies), '{}: no frequencies'.format(path))
         require(len(frequencies) in (3*len(geom)-6,3*len(geom)-5), '{}: incomplete frequency list'.format(path))
@@ -186,7 +189,7 @@ def gaussian_read(path, stage):
         idx = int(a)
         require(idx not in shielding, '{}: multiple shielding tables; split Link1 jobs first'.format(path))
         shielding[idx] = (el, float(val.replace('D', 'E')))
-    if stage in ('nmr','coupling_shielding'):
+    if stage in ('nmr','annpra_nmr','coupling_shielding'):
         require(len(shielding) == len(geom), '{}: incomplete shielding table'.format(path))
         require(all(shielding[i+1][0] == a[0] for i, a in enumerate(geom)), 'Shielding atom identity mismatch')
     require(all(math.isfinite(x) for a in geom for x in a[1:]), 'Invalid Gaussian geometry')
@@ -397,7 +400,7 @@ def populations(records, cfg, directory):
     return sorted(records, key=lambda r: r['gibbs_hartree'])
 
 
-def run_candidate(candidate, cfg, run):
+def run_candidate(candidate, cfg, run, config_dir=None):
     from sampling import sample
     from module_options import options
     modules=options(cfg)
@@ -497,10 +500,20 @@ def run_candidate(candidate, cfg, run):
     for row in chosen:
         row['nmr_weight'] = row['weight']/covered
         row['nmr'] = {}
-        for method in (cfg['methods'] if modules['base']=='nmr' else []):
+        for method in ([mid for mid in cfg['methods'] if mid != annpra_nmr.NUMBER]
+                       if modules['base']=='nmr' else []):
             directory = run/'conformers'/row['id']/('nmr'+method)
             quantum(ROOT/'resources'/('06_tem'+template_method(method,cfg)+'_nmr.gjf'), row['geometry'], cfg, directory, 'nmr')
             row['nmr'][method] = str(directory/(artifact_stem(directory,cfg,'Gau',directory.name)+'.log'))
+        if modules['ann_pra'] and modules['base']=='nmr':
+            # The fourth set is part of the ANN-PRA switch: gas-phase GIAO at the training
+            # level, stored as method 04 so DP4+, the exports and the spectra treat it as a
+            # branch of its own.  It runs through a dedicated template because nmr_text()
+            # insists on exactly one SCRF line and this level is deliberately gas phase.
+            directory = run/'conformers'/row['id']/('nmr'+annpra_nmr.NUMBER)
+            quantum(ROOT/annpra_nmr.TEMPLATE, row['geometry'], cfg, directory, 'annpra_nmr')
+            row['nmr'][annpra_nmr.NUMBER] = str(
+                directory/(artifact_stem(directory,cfg,'Gau','annpra_nmr')+'.log'))
         if modules['coupling']:
             row['coupling']={}
             for stage,template in [('coupling','08_coupling_fc.gjf'),('coupling_du4','08_coupling_du4.gjf'),('coupling_shielding','08_coupling_shielding.gjf')]:
@@ -560,7 +573,10 @@ def validate_config(cfg):
     require(isinstance(cfg.get('md_threads',4),int) and 0 < cfg.get('md_threads',4) <= cfg['cores'], 'Invalid MD thread count')
     require(cfg['orca_maxcore_mb']*cfg['cores'] < cfg['memory_gb']*1024*.85, 'ORCA MaxCore leaves insufficient memory margin')
     require(0 < cfg['population_coverage'] <= 1, 'Coverage must be (0,1]')
-    require(cfg['methods'] and set(cfg['methods']) <= {'01','02','03'}, 'Unknown method')
+    allowed_methods = {'01','02','03'}
+    if (cfg.get('modules') or {}).get('ann_pra'):
+        allowed_methods.add(annpra_nmr.NUMBER)
+    require(cfg['methods'] and set(cfg['methods']) <= allowed_methods, 'Unknown method')
     require(len(set(cfg['methods'])) == len(cfg['methods']), 'Duplicate NMR method')
     require(cfg['charge'] == int(cfg['charge']) and cfg['multiplicity'] >= 1, 'Invalid charge/spin')
     require(cfg['solvent'] == 'chloroform', 'Current calibrated interfaces support chloroform; version other solvents explicitly')
@@ -584,7 +600,10 @@ def validate_config(cfg):
         group = {'dp4':'dp4_classic','dp4plus':'dp4','sts':'sts'}[kind]
         require(branch['parameter_key'] in parameters[group], 'Unknown calibration parameter key')
         require(isinstance(branch.get('allow_exploratory',False),bool), 'allow_exploratory must be a boolean')
-        if kind == 'dp4plus':
+        if kind == 'dp4plus' and method == annpra_nmr.NUMBER:
+            require(branch['parameter_key'] == annpra_nmr.parameter_key(),
+                    'The fourth set uses the gas-phase mPW1PW91/6-31G(d) parameters')
+        elif kind == 'dp4plus':
             expected = {mid:f+'|PCM|'+b for mid,(f,b,k) in method_map(cfg).items() if k=='dp4plus'}
             require(branch['parameter_key'] == expected.get(method), 'DP4+ parameter does not match this NMR template')
         if kind == 'sts':
@@ -594,13 +613,45 @@ def validate_config(cfg):
     require(len(set(c['id'] for c in cfg['candidates'])) == len(cfg['candidates']), 'Duplicate candidate ID')
 
 
+def module_preflight(cfg, config_dir, modules):
+    """Fail closed on missing inputs of the optional quality-control modules."""
+    from module_options import analysis
+    settings = analysis(cfg)
+    if modules['spectra']:
+        require((ROOT/'calibration.json').is_file(), 'Missing calibration table for spectra')
+        from module_options import spectrum_methods
+        spectrum_methods(settings['spectrum_method'], cfg['methods'])
+        for name in [item.strip() for item in str(settings.get('anmr_files') or '').split(',') if item.strip()]:
+            trace = Path(name)
+            if not trace.is_absolute():
+                trace = Path(config_dir)/trace
+            require(trace.is_file(), 'Missing ANMR trace: '+str(trace))
+            require(Path(name).suffix.lower() in ('.dat', '.txt', '.csv', '.out'),
+                    'ANMR trace must be a text table: '+str(name))
+    if modules['ann_pra']:
+        from ann_pra import network_path
+        network = network_path(cfg, config_dir)
+        require(settings['annpra_method'] in cfg['methods'], 'ANN-PRA method is not enabled')
+        annpra_nmr.checked(cfg)
+        require(annpra_nmr.NUMBER in cfg['methods'],
+                'ANN-PRA computes the fourth NMR set (method 04); cfg[methods] does not list it')
+        require((ROOT/annpra_nmr.TEMPLATE).is_file(), 'Missing module template 09_annpra_nmr.gjf')
+        annpra_nmr.reference()
+        if settings['annpra_requires_network']:
+            require(network.is_file(), 'ANN-PRA strict mode needs the network weights: '+str(network))
+        elif not network.is_file():
+            print('ANN-PRA: no network weights at '+str(network)+'; the run will write the input table '
+                  'and the transparent residual gate only (set annpra_requires_network=true to fail instead)',
+                  flush=True)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('action', choices=['check','run','post'])
     parser.add_argument('config')
     args = parser.parse_args()
     config_path = Path(args.config).resolve()
-    cfg = json.loads(config_path.read_text())
+    cfg = json.loads(config_path.read_text(encoding='utf-8'))
     for c in cfg['candidates']:
         c['input'] = str((config_path.parent/c['input']).resolve())
     cfg['output'] = str((config_path.parent/cfg['output']).resolve())
@@ -628,6 +679,7 @@ def main():
             require((ROOT/'resources'/filename).exists(), 'Missing workflow resource '+filename)
         for filename in (['08_coupling_fc.gjf','08_coupling_du4.gjf','08_coupling_shielding.gjf'] if modules['coupling'] else []) + (['07_tem'+m+'_ecd.gjf' for m in modules['ecd_methods']] if modules['ecd'] else []):
             require((ROOT/'resources'/filename).exists(),'Missing module template '+filename)
+        module_preflight(cfg, config_path.parent, modules)
         for c in cfg['candidates']:
             require(Path(c['input']).exists(), 'Missing input '+c['input'])
             for element in input_elements(c['input']):
@@ -668,7 +720,7 @@ def execute(action,cfg,output,config_dir):
                 require(available and int(available[1]) > (cfg['memory_gb']+4)*1024*1024,
                         'Node available memory is below application memory plus safety margin')
         for candidate in cfg['candidates']:
-            run_candidate(candidate, cfg, output/candidate['id'])
+            run_candidate(candidate, cfg, output/candidate['id'], config_dir)
     from module_options import options
     modules=options(cfg)
     for c in cfg['candidates']:
@@ -682,6 +734,12 @@ def execute(action,cfg,output,config_dir):
     if modules['coupling']:
         from coupling import export_all as export_coupling
         export_coupling(cfg,output,config_dir)
+    if modules['ann_pra']:
+        from ann_pra import export_all as export_ann_pra
+        export_ann_pra(cfg,output,config_dir)
+    if modules['spectra']:
+        from spectrum import export_all as export_spectrum
+        export_spectrum(cfg,output,config_dir)
     if modules['ecd']:
         from ecd import export_all as export_ecd
         export_ecd(cfg,output,config_dir)

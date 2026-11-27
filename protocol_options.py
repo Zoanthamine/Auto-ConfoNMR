@@ -32,9 +32,12 @@ CLUSTERS['gfn_coarse']['GFN2'].update(Edis=.3,Gdis=.2)
 
 def method_map(cfg):
     if cfg.get('method_layout')==LAYOUT:
-        return {'01':('B3LYP','6-31G(d)','dp4plus'),
+        methods = {'01':('B3LYP','6-31G(d)','dp4plus'),
                 '02':('mPW1PW91','6-311+G(d,p)','dp4plus'),
                 '03':('wB97XD','6-31G(d)','sts')}
+        if (cfg.get('modules') or {}).get('ann_pra') and '04' in cfg.get('methods', []):
+            methods['04'] = ('mPW1PW91','6-31G(d)','dp4plus')
+        return methods
     if cfg.get('method_layout') is not None:raise ValueError('未知方法编号版本')
     return {'01':('B3LYP','6-31G(d)','dp4plus'),
             '02':('wB97XD','6-31G(d)','sts'),
@@ -65,7 +68,26 @@ def apply_choices(cfg,nmr_profile='legacy_pcm_g09',clustering_profile='coarse'):
     cfg['postprocessing']=[
         {'kind':kind,'method':mid,'parameter_key':functional+'|PCM|'+basis if kind=='dp4plus' else 'CDCl3',
          'allow_exploratory':True,'differences':list(common)}
-        for mid,(functional,basis,kind) in method_map(cfg).items()]
+        for mid,(functional,basis,kind) in method_map(cfg).items() if mid != '04']
+    if (cfg.get('modules') or {}).get('ann_pra'):
+        add_ann_pra_branch(cfg)
+    else:
+        cfg['methods'] = [mid for mid in cfg.get('methods', []) if mid != '04']
+    return cfg
+
+
+FOURTH_SET = {'kind':'dp4plus','method':'04',
+              'parameter_key':'mPW1PW91|Gas Phase|6-31G(d)','allow_exploratory':True,
+              'differences':['Gas-phase GIAO mPW1PW91/6-31G(d) at the ANN-PRA training level; '
+                             'the geometry still differs from the MM/AM1/HF/3-21G training sets']}
+
+
+def add_ann_pra_branch(cfg):
+    """One switch: ANN-PRA, its fourth NMR set and the extra DP4+ branch."""
+    if 'methods' in cfg and FOURTH_SET['method'] not in cfg['methods']:
+        cfg['methods']=list(cfg['methods'])+[FOURTH_SET['method']]
+    if not any(branch['method']==FOURTH_SET['method'] for branch in cfg['postprocessing']):
+        cfg['postprocessing'].append(copy.deepcopy(FOURTH_SET))
     return cfg
 
 
@@ -146,4 +168,13 @@ def overview(cfg):
             'ECD：SMD '+m['ecd_solvent']+'，'+str(m['ecd_states'])+'态；方法 '+','.join(m['ecd_methods'])+'。',
             'ECD方法编号与NMR编号属于不同表：01 PBE0/TZVP；02 CAM-B3LYP/6-311G*；03 B3LYP/6-311G*。',
             'ECD不注入NMR溶剂或G09Defaults；仍使用共用气相几何和Shermo布居。']
+    lines+=['ANN-PRA：'+str(m['ann_pra'])+'；方法编号 '+a['annpra_method']+'，级别 '+a['annpra_level']
+            +'（training=用第4套核磁的屏蔽、与网络训练级别一致；nmr=沿用该分支、属外推），权重文件 '
+            +a['annpra_network']+'，严格模式 '+str(a['annpra_requires_network'])+'。',
+            '第4套核磁：随 ann_pra 一起开关，不单独配置；气相 GIAO mPW1PW91/6-31G(d) 单点（模板 resources/09_annpra_nmr.gjf），'
+            +'登记为方法 04 并作为一组 DP4+ 分支参与比较；TMS 参考取 calibration.json 的 mPW1PW91|Gas Phase|6-31G(d) 条目。',
+            '模拟谱：'+str(m['spectra'])+'（默认开，每个计算级别各一套图）；分支 '+a['spectrum_method']+'，'+str(a['spectrum_field_mhz'])+' MHz，线宽 '+str(a['spectrum_linewidth_hz'])+' Hz，忽略 <'+str(a['spectrum_j_cutoff_hz'])+' Hz 的耦合。STS 分支只有¹³C、且需归属表分类。',
+            '外部谱迹线：'+('、'.join(x for x in a['anmr_files'].split(',') if x) or '未设置')
+            +'（读 anmr -plain 写出的两列采样谱，抽峰后与本流程迹线同轴叠加；外部级别不校验）。',
+            '三个新模块都只在 base=nmr 下可用；ANN-PRA 的2013版权重已随包内置（resources/annpra_13_{mm,am1,hf}_18.json），可换自备网络；缺权重时只导出描述符与残差门控。']
     return '\n'.join(lines)+'\n'

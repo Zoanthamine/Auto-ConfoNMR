@@ -2,20 +2,30 @@
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
-自动化构象加权核磁计算与候选结构评估 · **V2.2**
+自动化构象加权核磁计算与候选结构评估 · **V3.0**
 
-Auto ConfoNMR 从三维候选结构出发，完成构象搜索、几何优化、频率分析、单点能和构象加权 NMR 计算，并根据实验归属进行 DP4+/STS 比较。V2.2 保留 V2.1 的多样品比较、单独构象搜索、耦合与 ECD 模块，把 H–H 耦合改为双轨（Bally 一般项 + DU4 同碳项），并明确含碘体系不在支持范围、VMD 轨迹元素归一化和总流程日志。适用于 Linux 集群，目前提供 PBS 单节点提交方式。
+Auto ConfoNMR 从三维候选结构出发，完成构象搜索、几何优化、频率分析、单点能和构象加权核磁计算，再结合实验归属做 DP4+/STS 比较。也可以单独导出构象，或选算 H–H 耦合常数和 ECD。目前支持 Linux 集群上的 PBS 单节点任务。
 
-日常使用下载 [V2.2 运行包](https://github.com/Zoanthamine/Auto-ConfoNMR/releases/download/V2.2/Auto_ConfoNMR_V2.2_runtime.zip)，解压后按后文配置。也可以克隆本仓库。也可以克隆本仓库。两种方式都包含辅助程序、配套参数和 DP4+/STS 工作簿；Gaussian、ORCA 等完整软件环境需另行准备。
+## V3.0 更新说明 · 2026-11-27
 
-|下载文件|用途|内容|
-|---|---|---|
-|`Auto_ConfoNMR_V2.2_runtime.zip`|日常计算|运行脚本、计算模板、说明、辅助程序和工作簿|
-|`Auto_ConfoNMR_V2.2_source.zip`|查看或维护源码|运行包内容，以及 `tests/` 和参数提取工具|
-|`Auto_ConfoNMR_V2.2_linux_resources.tar.gz`|单独配置辅助资源|辅助程序、参数、工作簿、许可及对应源码；前两个包已包含，无需重复下载|
-|`SHA256SUMS.txt`|检查下载文件|三个压缩包的 SHA256|
+这次主要加了两件事：检查单个候选结构，以及把算出的核磁数据画成谱图。
 
-软件路径、module 和队列写在 `config/cluster.json`，每次计算的条件写在带中文注释的 `project.ini`。辅助资源沿用 V1.2 的版本，目录与来源见 [confonmr-resources/](confonmr-resources/)。
+- **单个候选也能做 ANN-PRA 检查。** 建项时选择开启，程序会多算一套气相核磁（方法04），再与实验碳谱比较。没有实验数据也可以先把计算跑完，之后补表、运行03即可。输出的是两类分数和判读，不是“结构正确的概率”。有多个候选时，方法04也会参与 DP4+ 比较。
+- **每个计算级别分别出模拟谱。** 已算耦合常数时画一阶裂分，没算时显示位移单峰；STS 分支只画碳谱。谱图可以和外部 ANMR 迹线叠加，便于查看峰位和简单裂分。一阶模拟不能代替强耦合体系的完整自旋分析。
+- **补齐了几个实际使用中的断点。** 修复方法04的配置、回执和工作簿输出；单候选不再被 DP4+ 的双候选要求拦住。多份实验表会分别保存 ANN-PRA 结果和谱图，04收集时一起带走。模拟谱也修正了实验表读取、等价氢裂分和线宽。
+- **原来的计算条件保留。** 几何、构象布居、01–03三套核磁及 J/ECD 协议没有因本轮修复而改变。V2.3 的 CREST 3.0.2 精修兼容也一并收录，GROMACS 的原有调用保留。
+
+日常仍用01提交、02看进度、03比较或重新导出、04收集结果。ANN-PRA 默认关闭，建项时可选；模拟谱默认开启。已有项目继续使用自己的固定程序，不要直接覆盖正在运行的 workflow。
+
+本地回归已通过222项测试，另有6项跳过；包含单候选、多样品、方法04回执和四分支工作簿的检查。这次没有新增正式量化实算。详细设置见 [模块说明](docs/MODULES.md)，操作步骤见 [简明SOP](docs/QUICKSTART_V2.md)，修复记录见 [本次修复说明](docs/FIXES_V3.0_20261127.md)。
+
+## 获取与配置
+
+V3.0 当前更新的是源码，独立运行包尚未发布。可以克隆本仓库，或[下载 main 分支源码](https://github.com/Zoanthamine/Auto-ConfoNMR/archive/refs/heads/main.zip)。[Releases](https://github.com/Zoanthamine/Auto-ConfoNMR/releases) 中的旧版安装包保留，不包含这次新增模块。
+
+源码包含辅助资源、参数和 DP4+/STS 工作簿。Gaussian、ORCA、CREST 3.0.2 等完整外部环境需自行配置；资源包里的旧 CREST 2.12 仅用于保留历史版本，不是当前默认后端。
+
+软件路径、module 和队列填在 `config/cluster.json`，每个项目的计算条件填在带中文注释的 `project.ini`。第一次配置按后文“迁移配置”操作；资源目录与来源见 [confonmr-resources/](confonmr-resources/)。
 
 ## 选择计算内容
 
@@ -328,7 +338,7 @@ cd Auto_ConfoNMR
 cp config/cluster.example.json config/cluster.json
 ```
 
-V2.1 标签保留首次发布快照；V2.2 标签对应双轨耦合与兼容性更新版本，下载包见 releases 页面。
+历史 V2.1/V2.2/V2.2.1 快照与下载保留；V3.0 只增加两个可选模块（`ann_pra` 默认关闭、`spectra` 默认开启）并把发行号从 V2.3 升到 V3.0，科学协议与冻结项目不追改；V2.3 将已测试的 CREST3兼容代码正式整理为当前本地/本站发行，科学方法和冻结项目不变。本站以后通过00新建的项目继承 V2.3；旧项目仍使用自己的版本，不追改其 VERSION。未创建公共V2.3 tag或release。
 
 随附辅助程序适用于 Linux x86-64。Gaussian/formchk、ORCA/匹配 OpenMPI、GROMACS、VMD、Open Babel、Python 和 PBS 仍需自行配置。Python 安装 `requirements.txt`，启用 ECD 再安装 `requirements-ecd.txt`。计算节点需能访问程序和项目目录。
 
@@ -351,7 +361,7 @@ V2.1 标签保留首次发布快照；V2.2 标签对应双轨耦合与兼容性�
 |`scheduler.node_resource`|单节点资源格式，含 `{cores}`，可含 `{memory_gb}`|
 |`scheduler.extra_qsub_args`|账户等额外 qsub 参数，逐项填写，无则 `[]`|
 
-使用随附资源时，CREST 填 `confonmr-resources/bin/crest`，Shermo 填 `bin/Shermo`，Multiwfn 填 `multiwfn/Multiwfn_noGUI`，均使用完整绝对路径。建项时自动填写 Sobtop 的 Multiwfn/Open Babel 路径，环境脚本自动设置随附 xTB 参数目录。
+V2.3 的 CREST 填已验证的独立 **CREST 3.0.2** 执行文件完整路径（如 `/实际安装目录/crest3/crest`），不要把随附 `confonmr-resources/bin/crest` 的旧2.12误当作新默认。Shermo、Multiwfn和其它辅助资源仍沿用原配置。建项时自动填写 Sobtop 的 Multiwfn/Open Babel 路径，环境脚本仍设置随附 xTB 参数目录；GROMACS 与 ORCA/MPI 配置不连带改变。
 
 module 用于加载集群已有软件，不负责安装。将本站模块写入数组；无 module 时填写独立安装路径及必要库目录。ORCA/OpenMPI 需按发行要求配套。PBSPro 可使用 `select=1:ncpus={cores}:mem={memory_gb}gb`，Torque 可使用 `nodes=1:ppn={cores}`；Slurm/LSF 需要另写提交适配。
 
@@ -377,7 +387,7 @@ cd ..
 /path/to/env/bin/python cluster_config.py check
 ```
 
-源码包或仓库可运行 `python -m unittest discover -s tests -v`，运行包不含开发测试。随后用小规模项目检查目标节点的真实软件调用、文件输出和权重，再开展正式计算。完整资源版本、module 示例、菜单兼容及跨集群注意事项见 [MIGRATION.md](docs/MIGRATION.md)。
+源码包或仓库应运行 `python -m pytest -q`（测试环境需要pytest）；单独unittest discovery不会覆盖全部CREST兼容回归，不能替代完整测试。运行包不含开发测试。随后用小规模项目检查目标节点的真实软件调用、文件输出和权重，再开展正式计算。完整资源版本、module 示例、菜单兼容及跨集群注意事项见 [MIGRATION.md](docs/MIGRATION.md)。
 
 模板更新只影响后续新项目，已有项目保留自己的 `workflow/`。计算中的项目涉及绝对路径和状态文件，跨集群续跑需单独评估。
 

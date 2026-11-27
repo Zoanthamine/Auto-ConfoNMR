@@ -17,7 +17,7 @@ ConfoNMR通过脚本调用多个计算软件。V2.1运行包、源码包和仓�
 |Python环境|运行ConfoNMR、读CSV/Excel、数值处理|自己建环境，安装requirements.txt中的numpy和openpyxl；这两个包不会替你安装下方化学软件|
 |Gaussian及formchk|RESP静电势、DFT优化/频率、三套NMR屏蔽|使用目标集群合法可用的安装，formchk来自同一套Gaussian；还要初始化Gaussian运行环境|
 |ORCA及匹配的OpenMPI|高精度单点电子能|分别准备ORCA和其发行包要求的MPI；不能把任意MPI版本拼上去|
-|CREST及配套xTB环境|GFN1/GFN2构象精修|安装兼容本脚本参数的版本，并准备所需程序/数据/运行库；本版没有单独的software.xtb字段，需要把配套bin目录加入PATH|
+|CREST及配套xTB环境|GFN1/GFN2构象精修|V2.3 显式选择已安装并验证的 CREST3.0.2；旧资源CREST2.12保留但不作新默认。准备实际需要的程序/数据/运行库；没有单独的software.xtb字段，配套bin仍按原配置加入PATH|
 |GROMACS|退火动力学搜索|可使用集群module，也可自己安装；本脚本使用CPU单进程/多线程命令，不依赖GPU|
 |VMD|从轨迹提取构象|保留完整VMD安装，不能只拷一个二进制；配置中填写真实VMD执行文件，见下文|
 |Open Babel|PDB/MOL2/XYZ转换|可由独立安装或自己的Conda环境提供obabel|
@@ -167,7 +167,7 @@ python3 -m venv /home/yourname/envs/confonmr
 
 也可以使用已有Conda环境，把其Python绝对路径写入配置。`cluster_config.py check`只检查配置格式、Python路径和资源包是否齐全，不会检查所有软件真正能算。
 
-新环境中还需要Bash 4+以及qsub、qstat、flock、readlink、tee等系统命令。原环境已使用ORCA 6.1.0/OpenMPI 4.1.8、CREST 2.12（位于xTB 6.6.1配套目录）、Multiwfn 3.8 dev、Shermo 2.4.1；更换版本不能只看可执行文件存在，还要检查参数、交互菜单和输出解析。
+新环境中还需要Bash 4+以及qsub、qstat、flock、readlink、tee等系统命令。本站V2.3已验证的环境使用ORCA 6.1.0/其原配OpenMPI 4.1.8、独立CREST 3.0.2、Multiwfn 3.8 dev、Shermo 2.4.1；旧CREST2.12和原GROMACS2020环境仍保留；更换版本不能只看可执行文件存在，还要检查参数、交互菜单和输出解析。
 
 若要跑完整源码测试，把合法取得的两个工作簿复制到模板私有upstream目录，再执行：
 
@@ -211,6 +211,6 @@ command -v xtb
 
 ## V2.1随附资源配置
 
-resource_bundle填写程序目录下confonmr-resources的绝对路径；software.crest为bin/crest，software.shermo为bin/Shermo，software.multiwfn为multiwfn/Multiwfn_noGUI，均补全绝对路径。将资源bin加入path_prepend。
+历史V2.1的resource_bundle填写程序目录下confonmr-resources的绝对路径；software.shermo与software.multiwfn仍指向该资源。**V2.3 的 software.crest 改填独立CREST3.0.2可执行文件，不使用保留的旧bin/crest作为默认**；所有路径补全为绝对路径。详见 [V2.3指南](INTRO_V2.3.md)。将资源bin加入path_prepend。
 
 建项时只复制运行所需的辅助工具、参数和工作簿到固定workflow，不复制整份辅助源码档。Sobtop的Multiwfn/Open Babel命令从集中配置写入项目副本，原资源不改；环境脚本在share/xtb存在时设置XTBPATH。来源、版本、许可及校验表见程序目录confonmr-resources/README.md。
