@@ -201,6 +201,10 @@ def input_rows(cfg, output, config_dir, method, standards=None, level='nmr'):
     require(bool(measured) and bool(mapping), 'Empty experimental/assignment tables')
     carbon = [row for row in measured if row['nucleus'] == 'C']
     require(len(carbon) >= 4, 'ANN-PRA needs at least four assigned 13C signals')
+    require(all(row['signal'] for row in measured) and len({row['signal'] for row in measured}) == len(measured),
+            'Duplicate/empty experimental signal')
+    require(len({(row['candidate'],row['signal']) for row in mapping}) == len(mapping),
+            'Duplicate assignment row')
     if level == 'training':
         reference = training_reference()
         shifts = training_shielding(cfg, output)
@@ -212,11 +216,14 @@ def input_rows(cfg, output, config_dir, method, standards=None, level='nmr'):
     for candidate in cfg['candidates']:
         cid = candidate['id']
         rows[cid] = []
+        used_atoms = set()
         for signal in carbon:
             require((cid, signal['signal']) in lookup, 'Missing 13C assignment '+cid+':'+signal['signal'])
             assigned = lookup[(cid, signal['signal'])]
             atoms = [int(value) for value in assigned['atoms'].split(';')]
             require(bool(atoms) and len(set(atoms)) == len(atoms), 'Invalid 13C equivalence group')
+            require(not used_atoms.intersection(atoms), 'Duplicate 13C atom assignment for '+cid)
+            used_atoms.update(atoms)
             require(all(atom in shifts[cid] and shifts[cid][atom][0] == 'C' for atom in atoms),
                     'Assignment element/index mismatch for '+cid+':'+signal['signal'])
             sigma = sum(shifts[cid][atom][1] for atom in atoms)/len(atoms)
@@ -551,6 +558,8 @@ def export_all(cfg, output, config_dir, destination=None):
                   'needed':[str(experiment),str(assignments)],
                   'note':'Shielding calculations are retained. Supply experiment and assignments, then run 03.'}
         save(pending/'annpra_status.json', status)
+        from annpra_tables import write_bundle
+        write_bundle(pending,cfg,output,method)
         _publish_export(pending,final)
         print('ANN-PRA: awaiting experiment/assignment tables; calculations do not need to be repeated.')
         return status
@@ -653,6 +662,8 @@ def export_all(cfg, output, config_dir, destination=None):
                 'limitations': list(LIMITATIONS)}
     save(pending/'annpra_protocol.json', protocol)
     save(pending/'annpra_status.json', {'status':'complete','method':method,'network_status':status})
+    from annpra_tables import write_bundle
+    write_bundle(pending,cfg,output,method,summary,shift_rows,descriptor_rows,protocol)
     _publish_export(pending,final)
     if status != 'network_weights_loaded':
         print('ANN-PRA: network weights missing ('+str(network_file)+'); wrote the descriptor table '

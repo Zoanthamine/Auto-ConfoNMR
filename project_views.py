@@ -177,6 +177,8 @@ def collect(project,copy_logs=False):
     if copy_logs:
         from experiment_batch import collect_comparisons
         comparisons=collect_comparisons(project)
+        from annpra_posthoc import collect as collect_annpra
+        collect_annpra(project)
         for row in comparisons:
             for f in (project/row['result']).rglob('*'):
                 if f.is_file():

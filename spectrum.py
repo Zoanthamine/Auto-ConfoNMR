@@ -494,8 +494,11 @@ def _delta_table(cfg, output, method, carbon_types=None):
             table_out[cid] = entry
         return table_out, 'STS '+branch['parameter_key'], ('13C',)
     ref = reference(cfg, method)
+    # Gaussian reports every element; this exporter only draws 1H and 13C.
+    # Keep heteroatom shieldings in the source data, without inventing references.
     table_out = {cid: {atom: (element, ref['TMS'][element]-sigma)
-                       for atom, (element, sigma) in atoms.items()} for cid, atoms in shifts.items()}
+                       for atom, (element, sigma) in atoms.items() if element in ('H', 'C')}
+                 for cid, atoms in shifts.items()}
     return table_out, ref['parameter_key'], ('1H', '13C')
 
 

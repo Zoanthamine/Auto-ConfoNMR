@@ -6,9 +6,18 @@
 
 Auto ConfoNMR 从三维候选结构出发，完成构象搜索、几何优化、频率分析、单点能和构象加权核磁计算，再结合实验归属做 DP4+/STS 比较。也可以单独导出构象，或选算 H–H 耦合常数和 ECD。目前支持 Linux 集群上的 PBS 单节点任务。
 
-## V3.1 更新说明 · 2026-11-27
+## V3.1 更新说明 · 2026-11-28
 
-这次增加了共用溶剂选项。建项时直接回车就用氯仿，也可以选 DMSO、MeOH、丙酮、水、乙腈、苯、THF 或二氯甲烷。
+这次把实验数据后补、单候选检查和结果表一起整理进了 V3.1。
+
+- **一个候选也能比较。** DP4+/STS 保留逐信号表和误差，ANN-PRA 给出 correct/incorrect 分类分数；单候选不生成没有区分意义的相对概率。建项只选了一个结构时，会提醒考虑开启 ANN-PRA 和 J 耦合，由使用者决定。
+- **算完再放实验表。** 普通运行 `03_compare.sh`，按样品分别输出各模块结果；只做 ANN-PRA 时运行 `bash 03_compare.sh --annpra-only`。也可显式指定另一份实验表，原计算条件和旧结果不变。
+- **输出可填写的表。** ANN-PRA 新增 `annpra_report.xlsx`，含结果、逐碳对照、描述符和空白实验/归属页；未提供实验数据也会给出模板。改表后重新运行03即可，不必重新提交计算。
+- 修复含氧等杂原子的模拟谱导出，以及第04套Gaussian坐标段末尾空行。
+
+步骤、文件列名及缺少第04套数据时的处理见 [后期比较说明](docs/POSTPROCESS.md)。
+
+共用溶剂选项也保留在本版。建项时直接回车就用氯仿，也可以选 DMSO、MeOH、丙酮、水、乙腈、苯、THF 或二氯甲烷。
 
 - ORCA 单点能默认加入 `CPCM(chloroform)`；换溶剂后，自动替换成对应的 CPCM 设置，泛函和基组保留 wB97M-V/def2-TZVP。
 - 前三套核磁跟随同一个溶剂选择，保留原来的 IEFPCM/SMD 模型及 G09/G16 设置。第四套仍按原模板做气相屏蔽，不加溶剂。
@@ -31,7 +40,7 @@ Auto ConfoNMR 从三维候选结构出发，完成构象搜索、几何优化、
 
 ## 获取与配置
 
-V3.1 当前更新的是源码，独立运行包尚未发布。可以克隆本仓库，或[下载 main 分支源码](https://github.com/Zoanthamine/Auto-ConfoNMR/archive/refs/heads/main.zip)。[Releases](https://github.com/Zoanthamine/Auto-ConfoNMR/releases) 中的旧版安装包保留，不包含这次新增模块。
+[V3.1 正式下载](https://github.com/Zoanthamine/Auto-ConfoNMR/releases/tag/V3.1)提供运行包、源码包、Linux辅助资源包与SHA256校验文件。新用户优先下载 `Auto_ConfoNMR_V3.1_runtime.zip`；它包含脚本、文档和辅助资源，Gaussian、ORCA等外部软件仍需自行配置。也可以克隆仓库或[下载 main 分支源码](https://github.com/Zoanthamine/Auto-ConfoNMR/archive/refs/heads/main.zip)。旧版发行包保留。
 
 源码包含辅助资源、参数和 DP4+/STS 工作簿。Gaussian、ORCA、CREST 3.0.2 等完整外部环境需自行配置；资源包里的旧 CREST 2.12 仅用于保留历史版本，不是当前默认后端。
 

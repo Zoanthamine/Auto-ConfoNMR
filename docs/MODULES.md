@@ -200,3 +200,8 @@ V3.1的共用溶剂设置影响ORCA单点与NMR01–03，不改J/ECD各自的气
 - **参考屏蔽**：直接取 `calibration.json` 的 `mPW1PW91|Gas Phase|6-31G(d)` 条目（TMS C 193.86025、H 32.1158667），无需另算 TMS。
 - **输出**：与 01–03 同一套导出（`exports/per_conformer_shielding.csv`、`weighted_shielding.csv`、`<候选>_nmr04_result.txt`、DP4+ 比较结果里的方法 04 列）；ANN-PRA 协议里 `shielding_source` 记为 method 04。
 - **局限**：① 几何仍是本流程的 DFT 结构（气相近 B3LYP-D3BJ/6-31G(d)），三套网络训练用 MM/AM1/HF-3-21G 几何，几何级别差仍在，只是不再叠 GIAO 级别差；② 这是**气相**参数，样品在 CDCl₃ 里，溶剂差没有补偿；③ DP4+ 第 4 组与前三组不是同一级别，四列并列比较时要知道自己在比什么。
+
+
+## V3.1：单候选与后期ANN-PRA
+
+单候选也能用ANN-PRA；建项时会提醒考虑同时开启ANN-PRA及J，是否增加计算由使用者决定。算完后补实验CSV，普通03按样品生成DP4+/STS/ANN-PRA表；也可以 `bash 03_compare.sh --annpra-only` 只检查已有屏蔽。输出新增 `annpra_report.xlsx` 和可填写CSV模板，重复比较另存新版本。完整命令、表头及没有第04套数据时的处理见[后期比较说明](POSTPROCESS.md)。

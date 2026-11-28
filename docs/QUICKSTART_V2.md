@@ -117,3 +117,8 @@ V2在共享文件系统上使用统一目录互斥；系统返回ENOLCK时仍保
 基础NMR可准备任意数量experiment_样品名.csv，配套assignments_样品名.csv或共用assignments.csv。先运行bash 03_compare.sh --check-only，计算完成后再03正式比较，04收集所有样品与历史。J/ECD使用各自指定表，不混入位移样品。详见[MULTISAMPLE.md](MULTISAMPLE.md)。02按真实阶段回执显示当前构象和软件日志。单独构象/无实验时不需要填写实验表。
 
 J工作簿同时提供原始矩阵、仅用于³JHH的整页经验标度和Bally跨基组参考页；两页独立从原始值生成，不串联标度。实际普通基组未加+1s。详见[README](../README.md)。
+
+
+## V3.1：单候选与后期ANN-PRA
+
+单候选也能用ANN-PRA；建项时会提醒考虑同时开启ANN-PRA及J，是否增加计算由使用者决定。算完后补实验CSV，普通03按样品生成DP4+/STS/ANN-PRA表；也可以 `bash 03_compare.sh --annpra-only` 只检查已有屏蔽。输出新增 `annpra_report.xlsx` 和可填写CSV模板，重复比较另存新版本。完整命令、表头及没有第04套数据时的处理见[后期比较说明](POSTPROCESS.md)。

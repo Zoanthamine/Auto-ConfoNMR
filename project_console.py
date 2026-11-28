@@ -106,6 +106,9 @@ def prepare(project,structures,charge=0,multiplicity=1,cap=6,nmr_profile='legacy
     if project.exists():raise ValueError('项目目录已经存在，请换一个新名字：'+str(project))
     structures=[Path(p).resolve() for p in structures]
     if not structures or not all(p.is_file() for p in structures):raise ValueError('未找到明确指定的输入结构')
+    if len(structures)==1 and (modules or mo.DEFAULT_MODULES)['base']=='nmr':
+        print('单候选提示：建议同时开启ANN-PRA和J耦合常数。DP4+/STS仍可出对比表和误差，'
+              '但不能用单候选相对概率判断结构；这些附加计算不会自动开启。')
     site=load_site()
     needs_workbooks=(modules or mo.DEFAULT_MODULES)['base']=='nmr'
     missing=missing_resources(site,needs_workbooks)
@@ -284,8 +287,18 @@ def status(project):
     print('打开计算总览.html，或进入过程文件查看；这不会提交计算。')
 
 
-def compare(project,check_only=False):
+def compare(project,check_only=False,annpra_only=False,experiment=None,assignments=None,annpra_method='04'):
     if not check_only:queue_guard(project)
+    if annpra_only:
+        path,cfg,_=load_config(project)
+        settings=configparser.ConfigParser(interpolation=None)
+        settings.read(Path(project)/'project.ini',encoding='utf-8-sig')
+        from annpra_posthoc import run,collect as collect_annpra
+        result=run(project,cfg,settings,check_only,experiment,assignments,annpra_method)
+        if not check_only:collect_annpra(project)
+        return result
+    if experiment or assignments or annpra_method!='04':
+        raise ValueError('单独指定实验表/ANN-PRA方法时，请同时使用--annpra-only')
     path,cfg,p=sync(project,write=False) if check_only else sync(project)
     from experiment_batch import discover,run_batch
     if mo.options(cfg)['base']=='nmr' and discover(project,p,allow_empty=True):
@@ -327,12 +340,17 @@ def main():
     p.add_argument('--base',choices=['nmr','conformers'],default='nmr')
     p.add_argument('--conformer-weight',choices=['free_energy','gfn2_energy'],default='free_energy')
     p.add_argument('--coupling',action='store_true');p.add_argument('--ecd',action='store_true')
+    p.add_argument('--ann-pra',action='store_true',help='建项时增加第04套核磁及ANN-PRA，单候选建议开启')
     p.add_argument('--top-n',type=int,default=6)
     p.add_argument('--check-only',action='store_true',help='仅检查核磁实验表和原子归属，用于compare')
+    p.add_argument('--annpra-only',action='store_true',help='只用已有屏蔽做ANN-PRA后期比较，不提交计算')
+    p.add_argument('--experiment',help='ANN-PRA后期比较的实验CSV；不填则扫描现有实验表')
+    p.add_argument('--assignments',help='与--experiment配套的原子归属CSV')
+    p.add_argument('--annpra-method',choices=['01','02','04'],default='04',help='ANN-PRA已有屏蔽分支，默认04；01/02为显式外推')
     a=p.parse_args()
     if a.action=='prepare':
         if a.project and a.inputs:
-            m=dict(mo.DEFAULT_MODULES,base=a.base,conformer_weight=a.conformer_weight,coupling=a.coupling,ecd=a.ecd)
+            m=dict(mo.DEFAULT_MODULES,base=a.base,conformer_weight=a.conformer_weight,coupling=a.coupling,ecd=a.ecd,ann_pra=a.ann_pra)
             return prepare(a.project,a.inputs,a.charge,a.multiplicity,a.cap,a.nmr_profile,a.clustering_profile,m,dict(mo.DEFAULT_ANALYSIS,top_n=a.top_n),solvent=a.solvent)
         project=input('新项目英文名称（例如NMR_Molecule_20261013）：').strip()
         if not re.fullmatch(r'[A-Za-z0-9_-]+',project):raise ValueError('项目名称只能含英文、数字、下划线或短横线')
@@ -356,6 +374,8 @@ def main():
             if value not in ('y','n'):raise ValueError('附加模块选项应为y或n')
             return value=='y'
         if weight=='free_energy':
+            if len(files)==1 and base=='0':
+                print('只有一个候选：建议下面的耦合常数和ANN-PRA两项都选y；各自会增加量化计算。')
             coupling=yes_no('增加2耦合常数/dJ-DP4模块？y/n[默认n]：')
             ecd=yes_no('增加3圆二色谱ECD模块？y/n[默认n]：')
         if base=='0':
@@ -380,7 +400,7 @@ def main():
         project=Path(a.project).resolve()
         if a.action=='submit':submit(project)
         elif a.action=='status':status(project)
-        elif a.action=='compare':compare(project,a.check_only)
+        elif a.action=='compare':compare(project,a.check_only,a.annpra_only,a.experiment,a.assignments,a.annpra_method)
         else:print(json.dumps(collect(project,True),ensure_ascii=False))
 
 

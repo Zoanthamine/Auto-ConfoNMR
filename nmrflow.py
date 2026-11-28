@@ -289,6 +289,9 @@ def quantum(template, geom, cfg, directory, stage):
     text = re.sub(r'%nprocshared=.*', '%nprocshared={}'.format(cfg['cores']), text, flags=re.I)
     text = re.sub(r'^[ \t]*0[ \t]+1[ \t]*$', '{} {}'.format(cfg['charge'], cfg['multiplicity']), text, flags=re.M)
     text = text.replace('[GEOMETRY]', geometry_text(geom))
+    if stage == 'annpra_nmr':
+        # Gaussian requires an empty line after the Cartesian coordinates.
+        text = text.rstrip('\r\n') + '\n\n'
     if '[BASIS]' in text:
         from coupling_methods import basis_block
         kind = 'du4' if stage == 'coupling_du4' else 'bally'

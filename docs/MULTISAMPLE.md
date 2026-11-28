@@ -14,3 +14,8 @@
 J与ECD使用不同格式，分别由 `[模块后处理]` 的 `j_experiment`、`j_assignments`、`ecd_experiment` 指定。它们及 `*.template.csv` 不参与核磁 `experiment_*.csv` 样品扫描，避免混用。附加模块仍按各自显式指定的实验表独立导出，不自动把J/ECD复制匹配到每个核磁样品。J默认输出原始带符号FC矩阵和工作簿，无实验数据不输出比较概率。
 
 基础为 `conformers` 或没有核磁实验表时，03普通运行只刷新已有计算的原始导出和所选模块；`--check-only` 提示无核磁实验表且不刷新模块。01才提交计算，02查看，03导出/比较，04收集。运行中不应执行03。
+
+
+## V3.1：单候选与后期ANN-PRA
+
+单候选也能用ANN-PRA；建项时会提醒考虑同时开启ANN-PRA及J，是否增加计算由使用者决定。算完后补实验CSV，普通03按样品生成DP4+/STS/ANN-PRA表；也可以 `bash 03_compare.sh --annpra-only` 只检查已有屏蔽。输出新增 `annpra_report.xlsx` 和可填写CSV模板，重复比较另存新版本。完整命令、表头及没有第04套数据时的处理见[后期比较说明](POSTPROCESS.md)。
