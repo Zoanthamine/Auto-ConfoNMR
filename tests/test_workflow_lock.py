@@ -59,4 +59,57 @@ class SharedLockChecks(unittest.TestCase):
             self.assertFalse((out/'.workflow.guard').exists())
 
 
+class StaleGuardChecks(unittest.TestCase):
+    """A crashed run must not lock the project out forever."""
+
+    def _guard(self, out, owner):
+        guard=out/'.workflow.guard'
+        guard.mkdir(parents=True)
+        (guard/'owner.json').write_text(json.dumps(owner),encoding='utf-8')
+        return guard
+
+    def test_dead_owner_on_this_host_is_reclaimed(self):
+        import socket
+        with tempfile.TemporaryDirectory() as tmp:
+            out=Path(tmp)
+            self._guard(out,{'token':'dead','pid':999999,'host':socket.gethostname(),
+                             'pbs_job_id':None})
+            with nf.output_lock(out):
+                owner=json.loads((out/'.workflow.guard/owner.json').read_text())
+                self.assertEqual(owner['pid'],os.getpid())
+            self.assertFalse((out/'.workflow.guard').exists())
+
+    def test_live_owner_on_this_host_is_kept(self):
+        import socket
+        with tempfile.TemporaryDirectory() as tmp:
+            out=Path(tmp)
+            self._guard(out,{'token':'alive','pid':os.getpid(),'host':socket.gethostname(),
+                             'pbs_job_id':None})
+            with self.assertRaisesRegex(ValueError,'Another workflow'):
+                with nf.output_lock(out):self.fail('Stole a live gate')
+            self.assertTrue((out/'.workflow.guard/owner.json').is_file())
+
+    def test_unknown_scheduler_answer_keeps_the_gate(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out=Path(tmp)
+            self._guard(out,{'token':'remote','pid':4242,'host':'some-other-node',
+                             'pbs_job_id':'11595074.node1'})
+            with patch.object(nf,'_pbs_job_state',return_value=None):
+                with self.assertRaisesRegex(ValueError,'Another workflow'):
+                    with nf.output_lock(out):self.fail('Guessed that an unreachable job had finished')
+            self.assertTrue((out/'.workflow.guard/owner.json').is_file())
+
+    def test_unlock_releases_foreign_gate_and_refuses_live_owner(self):
+        import socket
+        with tempfile.TemporaryDirectory() as tmp:
+            out=Path(tmp)
+            self._guard(out,{'token':'alive','pid':os.getpid(),'host':socket.gethostname(),
+                             'pbs_job_id':None})
+            with self.assertRaisesRegex(ValueError,'still owned by a live run'):
+                nf.unlock_project(out)
+            nf.unlock_project(out,force=True)
+            self.assertFalse((out/'.workflow.guard').exists())
+            nf.unlock_project(out)
+
+
 if __name__=='__main__':unittest.main()

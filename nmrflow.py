@@ -33,6 +33,90 @@ def require(ok, message):
         raise ValueError(message)
 
 
+def _process_alive(pid):
+    if os.name=='nt':
+        # os.kill(pid,0) is NOT a probe on Windows: signal 0 is CTRL_C_EVENT and
+        # GenerateConsoleCtrlEvent(0,pid) broadcasts Ctrl+C to that process group,
+        # which kills the caller's own console session.
+        import ctypes
+        kernel=ctypes.WinDLL('kernel32',use_last_error=True)
+        handle=kernel.OpenProcess(0x1000,False,int(pid))  # PROCESS_QUERY_LIMITED_INFORMATION
+        if not handle:
+            error=ctypes.get_last_error()
+            if error in (87,1168):   # ERROR_INVALID_PARAMETER / ERROR_NOT_FOUND
+                return False
+            return True if error==5 else None  # ERROR_ACCESS_DENIED: exists
+        try:
+            code=ctypes.c_uint()
+            if not kernel.GetExitCodeProcess(handle,ctypes.byref(code)):
+                return None
+            return code.value==259  # STILL_ACTIVE
+        finally:
+            kernel.CloseHandle(handle)
+    try:
+        os.kill(pid,0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    except OSError:
+        return None
+    return True
+
+
+def _pbs_job_state(pbs_job_id):
+    """'running' / 'finished' when the scheduler answers, None when it cannot be asked.
+
+    A crashed PBS job leaves its atomic gate behind, and the next submission would
+    be refused forever. Only a definite scheduler answer unblocks the project;
+    "cannot connect" must never be read as "job finished".
+    """
+    if not pbs_job_id:
+        return None
+    qstat=shutil.which('qstat')
+    if not qstat:
+        return None
+    try:
+        done=subprocess.run([qstat,str(pbs_job_id).split('.')[0]],capture_output=True,text=True,timeout=15)
+    except (OSError,subprocess.SubprocessError):
+        return None
+    text=(done.stdout or '')+(done.stderr or '')
+    if re.search(r'Unknown Job|cannot connect|Connection refused|Unauthorized|Cannot connect',
+                 text,re.I):
+        return 'finished' if re.search(r'Unknown Job',text,re.I) else None
+    return 'running' if done.returncode==0 else None
+
+
+def _guard_owner(path):
+    try:
+        owner=json.loads(Path(path).read_text(encoding='utf-8'))
+    except (OSError,ValueError):
+        return None
+    return owner if isinstance(owner,dict) else None
+
+
+def guard_is_stale(owner):
+    """True only when the recorded owner is provably gone.
+
+    Unreadable owners stay authoritative: an unscheduled process may still be
+    writing its record, so the gate is released only by evidence.
+    """
+    if not owner or not isinstance(owner.get('pid'),int):
+        return False
+    if owner.get('host')==socket.gethostname():
+        return _process_alive(owner['pid']) is False
+    return _pbs_job_state(owner.get('pbs_job_id'))=='finished'
+
+
+def reclaim_stale_guard(guard):
+    """Remove a provably abandoned gate. Returns the stale owner record or None."""
+    owner=_guard_owner(guard/'owner.json')
+    if not guard_is_stale(owner):
+        return None
+    shutil.rmtree(guard)
+    return owner
+
+
 @contextmanager
 def output_lock(output):
     """One atomic shared gate on every node; kernel locks provide an extra check."""
@@ -41,7 +125,17 @@ def output_lock(output):
     try:
         guard.mkdir()
     except FileExistsError as exc:
-        raise ValueError('Another workflow/postprocessor is using '+str(output)+'; inspect '+str(guard/'owner.json')) from exc
+        stale=reclaim_stale_guard(guard)
+        if stale is None:
+            raise ValueError('Another workflow/postprocessor is using '+str(output)+'; inspect '
+                             +str(guard/'owner.json')+' (a gate left by a crashed run can be removed '
+                             'with: nmrflow.py unlock <job.json>)') from exc
+        print('Workflow gate left by crashed run reclaimed: '+str(stale),file=sys.stderr)
+        try:
+            guard.mkdir()
+        except FileExistsError as retry_exc:
+            raise ValueError('Another workflow/postprocessor is using '+str(output)+'; inspect '
+                             +str(guard/'owner.json')) from retry_exc
     owner_path=guard/'owner.json'
     owner={'token':uuid.uuid4().hex,'pid':os.getpid(),'host':socket.gethostname(),
            'pbs_job_id':os.environ.get('PBS_JOBID'),'started':time.strftime('%Y-%m-%d %H:%M:%S'),
@@ -81,6 +175,24 @@ def output_lock(output):
             require(json.loads(owner_path.read_text())['token']==owner['token'],'Workflow gate ownership changed; retained '+str(guard))
             owner_path.unlink()
         guard.rmdir()
+
+
+def unlock_project(output, force=False):
+    """Release a workflow gate by hand when the scheduler cannot prove it stale."""
+    guard=Path(output)/'.workflow.guard'
+    if not guard.exists():
+        print('No workflow gate to release: '+str(guard))
+        return
+    owner=_guard_owner(guard/'owner.json') if guard.is_dir() else None
+    if owner and not guard_is_stale(owner) and not force:
+        raise ValueError('Workflow gate is still owned by a live run: '
+                         +json.dumps(owner,ensure_ascii=False)
+                         +'; rerun with --force only after confirming that run is gone')
+    if guard.is_dir():
+        shutil.rmtree(guard)
+    else:
+        guard.unlink()
+    print('Released workflow gate: '+str(guard))
 
 
 def digest(path):
@@ -863,8 +975,10 @@ def module_preflight(cfg, config_dir, modules):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('action', choices=['check','run','post'])
+    parser.add_argument('action', choices=['check','run','post','unlock'])
     parser.add_argument('config')
+    parser.add_argument('--force', action='store_true',
+                        help='unlock: release the gate even when its owner still looks alive')
     args = parser.parse_args()
     config_path = Path(args.config).resolve()
     cfg = json.loads(config_path.read_text(encoding='utf-8'))
@@ -874,6 +988,9 @@ def main():
     if cfg.get('output_layout')=='direct_v1':
         require(cfg['output']==str(config_path.parent/'过程文件') and not (config_path.parent/'过程文件').is_symlink(),
                 'Direct layout requires a real project/过程文件 directory')
+    if args.action=='unlock':
+        unlock_project(cfg['output'],force=args.force)
+        return
     validate_config(cfg)
     if args.action == 'check':
         from module_options import options
