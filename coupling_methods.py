@@ -148,12 +148,16 @@ def describe_ch2(graph, order, geometry):
         if len(hs) != 2:
             continue
         heavy = [j for j in graph.get(i, ()) if geometry[j - 1][0] != "H"]
+        is_sp2_ch2 = any(order.get(frozenset((i, j))) == "2" for j in heavy)
         sp2 = [j for j in heavy
                if any(order.get(frozenset((j, k))) in ("2", "ar") for k in graph.get(j, ()))]
         rings = sorted(ring_sizes(graph, i))
-        if rings and min(rings) in (3, 4):
+        if is_sp2_ch2:
+            hint = "sp2"
+            note = "terminal sp2 =CH2 alkene"
+        elif rings and min(rings) in (3, 4):
             hint = "small_ring"
-            note = "3/4-membered ring: DU4 has no ring fit, values are extrapolative"
+            note = "3/4-membered ring CH2 (DU4 small_ring fit)"
         elif sp2:
             hint = "sp3_adjacent_sp2"
             note = "adjacent to sp2 carbon/oxygen"

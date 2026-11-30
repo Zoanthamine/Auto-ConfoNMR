@@ -59,7 +59,8 @@ def stage_label(cwd,run):
     parts=cwd.relative_to(run).parts
     stage=parts[-1] if parts else ''
     labels={'freq':'频率','sp':'ORCA单点','resp_gas':'气相RESP','resp_solvent':'溶剂RESP',
-            'gfn1':'GFN1优化/聚类','gfn2':'GFN2优化/聚类','coupling':'J耦合','coupling_shielding':'J分支屏蔽'}
+            'xtb_charge':'xTB采样电荷','gfn1':'GFN1优化/聚类','gfn2':'GFN2优化/聚类',
+            'coupling':'J耦合','coupling_du4':'CH2 DU4耦合','coupling_shielding':'J分支屏蔽'}
     if re.fullmatch(r'nmr\d+',stage):label=stage.upper()
     elif re.fullmatch(r'opt\d*',stage):label='DFT优化'+stage[3:]
     elif re.fullmatch(r'ecd\d+',stage):label=stage.upper()
@@ -99,7 +100,10 @@ def candidate_snapshot(candidate,cfg,output,events):
     completed=set.intersection(*(stages.get('nmr'+m,set()) for m in methods)) if methods else set()
     target=len(manifest.get('nmr_ids',[]))*len(methods) if manifest else None
     property_stages=['nmr'+m for m in methods]
-    if modules.get('coupling'):property_stages+=['coupling','coupling_shielding']
+    if modules.get('coupling'):
+        property_stages += (['coupling','coupling_du4']
+                            if cfg.get('coupling_mode','legacy_dj')=='bally_du4'
+                            else ['coupling','coupling_shielding'])
     if modules.get('ecd'):property_stages+=['ecd'+m for m in modules.get('ecd_methods',['01','02','03'])]
     properties={m:len(stages.get(m,set())) for m in property_stages}
     property_completed=set.intersection(*(stages.get(m,set()) for m in property_stages)) if property_stages else set()

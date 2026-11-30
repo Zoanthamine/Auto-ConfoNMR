@@ -4,6 +4,10 @@ import math
 import re
 
 LAYOUT='dp4_dp4_sts_v4'
+BUDGET_PROFILES = {
+    'rigid': {'max_conformers': 10, 'gfn2_energy_window_kcal': 5.0},
+    'flexible': {'max_conformers': 15, 'gfn2_energy_window_kcal': 5.0},
+}
 NMR_PROFILES={
     'legacy_pcm_g09':('IEFPCM','G09Defaults','IEFPCM + G09Defaults'),
     'pcm_g16':('IEFPCM','G16','PCM/IEFPCM + G16默认值（版本差异对照）'),
@@ -54,7 +58,7 @@ def apply_choices(cfg,nmr_profile='legacy_pcm_g09',clustering_profile='coarse'):
     if nmr_profile not in NMR_PROFILES:raise ValueError('未知NMR方案：'+nmr_profile)
     if clustering_profile not in CLUSTERS:raise ValueError('未知聚类档位：'+clustering_profile)
     cfg['protocol']='Auto_ConfoNMR_V2.1_custom'
-    from solvent_options import canonical_solvent, orca_model
+    from solvent_options import canonical_solvent, orca_model, sts_parameter_key, STS_SOLVENTS
     cfg['solvent']=canonical_solvent(cfg.get('solvent','chloroform'))
     if orca_model(cfg)=='CPCM':
         cfg['protocol']='Auto_ConfoNMR_V3.1_solvent'
@@ -64,18 +68,34 @@ def apply_choices(cfg,nmr_profile='legacy_pcm_g09',clustering_profile='coarse'):
     cfg['nmr_settings']={'solvent_model':model,'gaussian_defaults':defaults}
     cfg['clustering_profile']=clustering_profile
     cfg['clustering']=copy.deepcopy(CLUSTERS[clustering_profile])
-    common=['Geometry uses gas B3LYP-D3BJ/6-31G(d); not original DP4+ B3LYP/6-31G(d) or STS solvent B3LYP-D3BJ/TZVP',
+    opt_engine=cfg.get('opt_engine','gaussian')
+    if opt_engine=='orca_r2scan3c':
+        opt_note='Geometry uses ORCA r2SCAN-3c ({})'.format('CPCM '+cfg['solvent'] if cfg.get('opt_solvation','none')=='cpcm' else 'gas phase')+'; not original DP4+ B3LYP/6-31G(d) or STS B3LYP-D3BJ/TZVP'
+    else:
+        opt_note='Geometry uses gas B3LYP-D3BJ/6-31G(d); not original DP4+ B3LYP/6-31G(d) or STS solvent B3LYP-D3BJ/TZVP'
+    common=[opt_note,
             'Weights use gas ORCA energies + Shermo quasi-RRHO; DP4+ originally uses corresponding NMR single-point energies at 298 K; STS uses solvent B3LYP-D3BJ/TZVP Gibbs energies',
-            'Fixed DFT budget and legacy Sobtop guessed torsions limit conformer coverage']
+            'Fixed DFT budget and sampling protocol limit conformer coverage']
     if orca_model(cfg)=='CPCM':
         common[1]='Weights use ORCA CPCM '+cfg['solvent']+' single-point energies + gas-phase Shermo thermal corrections; original DP4+/STS weighting protocols differ'
+    sts_key=sts_parameter_key(cfg['solvent'])
+    dp4_diff=list(common)
+    sts_diff=list(common)
     if cfg['solvent']!='chloroform':
-        common.append('NMR solvent is '+cfg['solvent']+'; calibration solvent conditions were not recalibrated (STS retains CDCl3 parameters): exploratory comparison only')
-    if model=='SMD':common.append('NMR uses SMD '+cfg['solvent']+'; calibration tables require PCM/IEFPCM')
-    if defaults=='G16':common.append('Gaussian 16 defaults differ from Gaussian 09 reference calculations')
+        dp4_diff.append('NMR solvent is '+cfg['solvent']+'; DP4+ calibration solvent conditions were not recalibrated: exploratory comparison only')
+        if cfg['solvent'] in STS_SOLVENTS:
+            sts_diff.append('STS uses matched '+sts_key+' calibration table (calibration solvent matched; geometry/weighting protocol differs)')
+        else:
+            sts_diff.append('NMR solvent is '+cfg['solvent']+'; STS calibration solvent conditions were not recalibrated (STS retains CDCl3 parameters): exploratory comparison only')
+    if model=='SMD':
+        dp4_diff.append('NMR uses SMD '+cfg['solvent']+'; calibration tables require PCM/IEFPCM')
+        sts_diff.append('NMR uses SMD '+cfg['solvent']+'; calibration tables require PCM/IEFPCM')
+    if defaults=='G16':
+        dp4_diff.append('Gaussian 16 defaults differ from Gaussian 09 reference calculations')
+        sts_diff.append('Gaussian 16 defaults differ from Gaussian 09 reference calculations')
     cfg['postprocessing']=[
-        {'kind':kind,'method':mid,'parameter_key':functional+'|PCM|'+basis if kind=='dp4plus' else 'CDCl3',
-         'allow_exploratory':True,'differences':list(common)}
+        {'kind':kind,'method':mid,'parameter_key':functional+'|PCM|'+basis if kind=='dp4plus' else sts_key,
+         'allow_exploratory':True,'differences':list(sts_diff if kind=='sts' else dp4_diff)}
         for mid,(functional,basis,kind) in method_map(cfg).items() if mid != '04']
     if (cfg.get('modules') or {}).get('ann_pra'):
         add_ann_pra_branch(cfg)
@@ -173,8 +193,11 @@ def overview(cfg):
                 cfg.get('sampling_charge', 'resp2'),
                 bool(cfg.get('merge_md_trajectories', False)),
                 (cfg.get('openconf') or {}).get('enabled', False)),
-            '最大DFT构象预算{}；累计布居{}仅针对完成的DFT集合。'.format(cfg['max_conformers'],cfg['population_coverage']),
-            '共同几何与频率仍为气相B3LYP-D3BJ/6-31G(d)，布居由ORCA单点能与Shermo热校正组合；与原文条件的差异见下方。',
+            '优化/频率引擎：{}（优化溶剂：{}）；构象预算档位：{}，最大构象数 {}，GFN2 窗口 {} kcal/mol；累计布居{}仅针对完成集合。'.format(
+                cfg.get('opt_engine', 'gaussian'), cfg.get('opt_solvation', 'none'),
+                cfg.get('budget_profile', 'custom'), cfg['max_conformers'],
+                cfg.get('gfn2_energy_window_kcal', '不限'), cfg['population_coverage']),
+            '耦合模式：{}。'.format(cfg.get('coupling_mode', 'legacy_dj')),
             'DP4+/STS输出保留自定义方案标记。详细差异：']
     lines+=['- '+s for s in cfg['postprocessing'][0]['differences']]
     from solvent_options import metadata, canonical_solvent

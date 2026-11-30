@@ -1,0 +1,7 @@
+! r2SCAN-3c Opt miniprint nopop
+%maxcore 3000
+%pal nprocs 16 end
+%geom MaxIter 150 end
+* xyz 0 1
+[GEOMETRY]
+*

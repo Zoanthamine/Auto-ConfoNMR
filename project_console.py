@@ -15,7 +15,7 @@ import shlex
 from cluster_config import load_site, install_resources, runtime_text, missing_resources
 
 from project_views import atomic_text, collect, load_config
-from protocol_options import apply_choices, overview, LAYOUT, NMR_PROFILES, CLUSTERS
+from protocol_options import apply_choices, overview, LAYOUT, NMR_PROFILES, CLUSTERS, BUDGET_PROFILES
 from solvent_options import canonical_solvent, SOLVENTS
 import module_options as mo
 
@@ -46,8 +46,10 @@ solvent = {solvent}
 # 分子总电荷，中性为0；自旋多重度，闭壳层通常为1。
 charge = {charge}
 multiplicity = {multiplicity}
-# 最多送去DFT的低GFN2能量构象数；0=全部，成本可能明显上升。
+# 最多送去优化的低GFN2能量构象数；0=全部，成本可能明显上升。
 max_conformers = {max_conformers}
+# GFN2 相对能量窗口 (kcal/mol)；与 max_conformers 联用防漏低能构象。留空或 none 表示不限窗口。
+gfn2_energy_window_kcal = {window_str}
 # 对已完成DFT集合的累计分布覆盖；0.99不代表整个构象空间覆盖99%。
 population_coverage = {population_coverage}
 # 新项目直接写入本项目“过程文件”，不是链接；无需修改此项。
@@ -77,6 +79,7 @@ experiment_pattern = experiment_*.csv
 # 兼容单表experiment.csv；不存在时不读取。一般多样品使用上面的命名即可。
 experiment = experiment.csv
 '''.format(**cfg,T=cfg['shermo']['T'],P=cfg['shermo']['P'],
+            window_str='none' if cfg.get('gfn2_energy_window_kcal') is None else cfg.get('gfn2_energy_window_kcal'),
             exploratory='true')+mo.settings_text(cfg)
 
 def install_entries(project,workflow,python=None):
@@ -98,7 +101,7 @@ def manifest(project,workflow):
     atomic_text(project/'程序版本SHA256.json',json.dumps({str(p.relative_to(workflow)):hashlib.sha256(p.read_bytes()).hexdigest() for p in sorted(files)},ensure_ascii=False,indent=2)+'\n')
 
 
-def prepare(project,structures,charge=0,multiplicity=1,cap=6,nmr_profile='legacy_pcm_g09',clustering_profile='coarse',modules=None,module_analysis=None,solvent='chloroform'):
+def prepare(project,structures,charge=0,multiplicity=1,cap=None,nmr_profile='legacy_pcm_g09',clustering_profile='coarse',modules=None,module_analysis=None,solvent='chloroform',budget_profile='rigid',opt_engine='orca_r2scan3c',opt_solvation='none'):
     if nmr_profile not in NMR_PROFILES or clustering_profile not in CLUSTERS:raise ValueError('无效方案，尚未建立项目')
     project=Path(project).resolve()
     if project==ROOT.resolve() or ROOT.resolve() in project.parents:
@@ -125,7 +128,16 @@ def prepare(project,structures,charge=0,multiplicity=1,cap=6,nmr_profile='legacy
     if len(re.findall(pattern,s))!=1:raise ValueError('PBS程序路径格式已改变，请保留项目并检查')
     atomic_text(p,re.sub(pattern,lambda _:"readonly WORKFLOW_HOME='"+str(wf)+"'",s))
     cfg=json.loads((project/'job.json').read_text(encoding='utf-8'))
-    cfg['output']='过程文件';cfg['output_layout']='direct_v1';cfg['max_conformers']=cap
+    if budget_profile not in BUDGET_PROFILES and budget_profile != 'custom':
+        raise ValueError('无效构象预算档位：'+str(budget_profile))
+    preset = BUDGET_PROFILES.get(budget_profile, {'max_conformers': 10, 'gfn2_energy_window_kcal': 5.0})
+    cfg['output']='过程文件';cfg['output_layout']='direct_v1'
+    cfg['budget_profile']=budget_profile if cap is None else 'custom'
+    cfg['max_conformers']=preset['max_conformers'] if cap is None else cap
+    cfg['gfn2_energy_window_kcal']=preset['gfn2_energy_window_kcal']
+    cfg['opt_engine']=opt_engine
+    cfg['opt_solvation']=opt_solvation
+    cfg['coupling_mode']='bally_du4'
     cfg['software']=dict(site['software'])
     cfg['sampling_charge']='xtb'
     cfg['merge_md_trajectories']=True
@@ -161,14 +173,21 @@ def sync(project,write=True):
     if not ini.is_file():raise ValueError('缺少项目配置；请先通过00_new_project.sh建立项目')
     p=configparser.ConfigParser(interpolation=None);p.read(ini,encoding='utf-8-sig')
     known_calc={'charge','multiplicity','max_conformers','population_coverage','output','cores','md_threads','memory_gb','orca_maxcore_mb','temperature','pressure'}
+    optional_calc={'gfn2_energy_window_kcal'}
     known_post={'allow_exploratory','assignments','experiment','experiment_pattern','upper_experiment','lower_experiment','upper_assignments','lower_assignments'}
     required_post={'allow_exploratory','assignments','experiment'}
-    if set(p.sections()) not in ({'方案','计算','对比'},{'方案','计算','对比','模块','模块后处理'}) or not {'clustering_profile','nmr_profile'} <= set(p['方案']) <= {'clustering_profile','nmr_profile','solvent'} or set(p['计算'])!=known_calc or not required_post <= set(p['对比']) or not set(p['对比']) <= known_post:
+    if set(p.sections()) not in ({'方案','计算','对比'},{'方案','计算','对比','模块','模块后处理'}) or not {'clustering_profile','nmr_profile'} <= set(p['方案']) <= {'clustering_profile','nmr_profile','solvent'} or not known_calc <= set(p['计算']) <= (known_calc | optional_calc) or not required_post <= set(p['对比']) or not set(p['对比']) <= known_post:
         raise ValueError('配置的节名或字段有遗漏/拼写错误，请参考原始project.ini')
     if cfg.get('method_layout')!=LAYOUT:raise ValueError('该项目使用历史编号；请用原固定程序，或建立新项目')
     cfg['solvent']=canonical_solvent(p.get('方案','solvent',fallback=cfg.get('solvent','chloroform')))
     apply_choices(cfg,p.get('方案','nmr_profile').strip(),p.get('方案','clustering_profile').strip())
     for key in ['charge','multiplicity','max_conformers','cores','md_threads','memory_gb','orca_maxcore_mb']:cfg[key]=p.getint('计算',key)
+    if 'gfn2_energy_window_kcal' in p['计算']:
+        raw_win=p.get('计算','gfn2_energy_window_kcal').strip()
+        if raw_win.lower() in ('','none','null'):
+            cfg.pop('gfn2_energy_window_kcal', None)
+        else:
+            cfg['gfn2_energy_window_kcal']=float(raw_win)
     cfg['population_coverage']=p.getfloat('计算','population_coverage');cfg['output']=p.get('计算','output').strip()
     if not cfg['output']:raise ValueError('output不能为空')
     if cfg.get('output_layout')=='direct_v1' and (Path(project)/cfg['output']).resolve() != (Path(project)/'过程文件').resolve():
@@ -204,9 +223,14 @@ def preview_inputs(project,cfg,workflow):
     """Publish exact NMR route choices, without inventing molecular coordinates."""
     from protocol_options import nmr_text
     if mo.options(cfg)['conformer_weight']=='free_energy':
-        from nmrflow import orca_input
+        from nmrflow import orca_input, orca_opt_freq_input
         atomic_text(Path(project)/'参数预览/ORCA_单点_模板_含坐标占位符.inp',
                     orca_input(cfg,template=Path(workflow)/'resources/05_tem.inp'))
+        if cfg.get('opt_engine','gaussian')=='orca_r2scan3c':
+            atomic_text(Path(project)/'参数预览/ORCA_优化_模板_含坐标占位符.inp',
+                        orca_opt_freq_input(Path(workflow)/'resources/03_orca_opt_tem1.inp',cfg))
+            atomic_text(Path(project)/'参数预览/ORCA_频率_模板_含坐标占位符.inp',
+                        orca_opt_freq_input(Path(workflow)/'resources/04_orca_freq_tem.inp',cfg))
     for mid in (cfg['methods'] if mo.options(cfg)['base']=='nmr' else []):
         from annpra_nmr import NUMBER, TEMPLATE
         source=Path(workflow)/TEMPLATE if mid==NUMBER else Path(workflow)/'resources'/('06_tem'+mid+'_nmr.gjf')
@@ -218,7 +242,10 @@ def preview_inputs(project,cfg,workflow):
         text=re.sub(r'(?m)^0 1$','{} {}'.format(cfg['charge'],cfg['multiplicity']),text)
         atomic_text(Path(project)/'参数预览'/('NMR_'+mid+'_模板_含坐标占位符.gjf'),text)
     names=[];m=mo.options(cfg)
-    if m['coupling']:names+=['08_coupling_fc.gjf','08_coupling_shielding.gjf']
+    if m['coupling']:
+        names+=['08_coupling_fc.gjf','08_coupling_du4.gjf']
+        if cfg.get('coupling_mode','legacy_dj')!='bally_du4':
+            names.append('08_coupling_shielding.gjf')
     if m['ecd']:names+=['07_tem'+mid+'_ecd.gjf' for mid in m['ecd_methods']]
     for name in names:
         text=(Path(workflow)/'resources'/name).read_text(encoding='utf-8')
@@ -337,7 +364,10 @@ def refresh_modules(project,cfg):
             export_ecd(c,out,Path(project))
 
 def main():
-    p=argparse.ArgumentParser(description=__doc__);p.add_argument('action',choices=['prepare','submit','status','compare','collect']);p.add_argument('project',nargs='?');p.add_argument('--inputs',nargs='+');p.add_argument('--charge',type=int,default=0);p.add_argument('--multiplicity',type=int,default=1);p.add_argument('--cap',type=int,default=6)
+    p=argparse.ArgumentParser(description=__doc__);p.add_argument('action',choices=['prepare','submit','status','compare','collect']);p.add_argument('project',nargs='?');p.add_argument('--inputs',nargs='+');p.add_argument('--charge',type=int,default=0);p.add_argument('--multiplicity',type=int,default=1);p.add_argument('--cap',type=int,default=None)
+    p.add_argument('--budget-profile',choices=list(BUDGET_PROFILES),default='rigid',help='构象预算档位：rigid(5kcal/mol,10) 或 flexible(5kcal/mol,15)')
+    p.add_argument('--opt-engine',choices=['orca_r2scan3c','gaussian'],default='orca_r2scan3c',help='几何优化与频率引擎：默认orca_r2scan3c')
+    p.add_argument('--opt-solvation',choices=['none','cpcm'],default='none',help='几何优化溶剂化：none(气相)或cpcm')
     p.add_argument('--nmr-profile',choices=list(NMR_PROFILES),default='legacy_pcm_g09')
     p.add_argument('--solvent',default='chloroform',help='ORCA/NMR01–03共用溶剂；默认chloroform，04保持气相')
     p.add_argument('--clustering-profile',choices=list(CLUSTERS),default='coarse')
@@ -355,7 +385,7 @@ def main():
     if a.action=='prepare':
         if a.project and a.inputs:
             m=dict(mo.DEFAULT_MODULES,base=a.base,conformer_weight=a.conformer_weight,coupling=a.coupling,ecd=a.ecd,ann_pra=a.ann_pra)
-            return prepare(a.project,a.inputs,a.charge,a.multiplicity,a.cap,a.nmr_profile,a.clustering_profile,m,dict(mo.DEFAULT_ANALYSIS,top_n=a.top_n),solvent=a.solvent)
+            return prepare(a.project,a.inputs,a.charge,a.multiplicity,a.cap,a.nmr_profile,a.clustering_profile,m,dict(mo.DEFAULT_ANALYSIS,top_n=a.top_n),solvent=a.solvent,budget_profile=a.budget_profile,opt_engine=a.opt_engine,opt_solvation=a.opt_solvation)
         project=input('新项目英文名称（例如NMR_Molecule_20261013）：').strip()
         if not re.fullmatch(r'[A-Za-z0-9_-]+',project):raise ValueError('项目名称只能含英文、数字、下划线或短横线')
         folder=Path(input('已上传PDB所在目录：').strip()).expanduser();files=sorted(folder.glob('*.pdb'))
@@ -370,7 +400,11 @@ def main():
             value=input('构象布居：1快速GFN2电子能；2精修自由能（默认）：').strip() or '2'
             if value not in ('1','2'):raise ValueError('布居选项应为1或2')
             weight={'1':'gfn2_energy','2':'free_energy'}[value]
-        cap=int(input('DFT最多构象数[默认6，0全部；快速档不使用]：') or 6)
+        budget_choice=input('构象预算档位：1刚性分子(5 kcal/mol, 上限10，默认)；2柔性分子(5 kcal/mol, 上限15)：').strip() or '1'
+        if budget_choice not in ('1','2'):raise ValueError('构象预算选项应为1或2')
+        budget_profile={'1':'rigid','2':'flexible'}[budget_choice]
+        cap_raw=input('自定义最大优化构象数[直接回车按档位，0全部；快速档不使用]：').strip()
+        cap=int(cap_raw) if cap_raw else None
         top_n=int(input('导出前几个构象坐标与比例[默认6]：') or 6)
         coupling=ecd=ann_pra=False
         def yes_no(prompt):
@@ -385,7 +419,16 @@ def main():
         if base=='0':
             ann_pra=yes_no('增加ANN-PRA单候选判读及第4套核磁？y/n[默认n]：')
         solvent='chloroform'
+        opt_engine='orca_r2scan3c'
+        opt_solvation='none'
         if weight=='free_energy':
+            opt_choice=input('几何优化与频率引擎：1 ORCA r2SCAN-3c(更快，默认)；2 Gaussian B3LYP-D3BJ/6-31G*：').strip() or '1'
+            if opt_choice not in ('1','2'):raise ValueError('优化引擎选项应为1或2')
+            opt_engine={'1':'orca_r2scan3c','2':'gaussian'}[opt_choice]
+            if opt_engine=='orca_r2scan3c':
+                osolv=input('优化溶剂设置：1 气相(默认)；2 CPCM跟随共用溶剂：').strip() or '1'
+                if osolv not in ('1','2'):raise ValueError('优化溶剂选项应为1或2')
+                opt_solvation={'1':'none','2':'cpcm'}[osolv]
             menu=list(SOLVENTS)
             print('共用溶剂（ORCA与NMR 01–03，04仍气相）：'+ '；'.join(str(i)+' '+SOLVENTS[name][0] for i,name in enumerate(menu,1)))
             choice_solvent=input('选择编号或名称[回车默认1 氯仿]：').strip() or '1'
@@ -398,7 +441,7 @@ def main():
         nmr=input('NMR方案：1旧PCM+G09兼容（默认）；2 PCM+G16；3 SMD+G16探索：').strip() or '1'
         if nmr not in ('1','2','3'):raise ValueError('NMR选项应为1、2或3')
         modules=dict(mo.DEFAULT_MODULES,base={'0':'nmr','1':'conformers'}[base],conformer_weight=weight,coupling=coupling,ecd=ecd,ann_pra=ann_pra)
-        prepare(Path(load_site()['projects_root'])/project,files,charge,multi,cap,{'1':'legacy_pcm_g09','2':'pcm_g16','3':'smd_g16'}[nmr],{'1':'coarse','2':'fine'}[choice],modules,dict(mo.DEFAULT_ANALYSIS,top_n=top_n),solvent=solvent)
+        prepare(Path(load_site()['projects_root'])/project,files,charge,multi,cap,{'1':'legacy_pcm_g09','2':'pcm_g16','3':'smd_g16'}[nmr],{'1':'coarse','2':'fine'}[choice],modules,dict(mo.DEFAULT_ANALYSIS,top_n=top_n),solvent=solvent,budget_profile=budget_profile,opt_engine=opt_engine,opt_solvation=opt_solvation)
     else:
         if not a.project:p.error('需要项目目录')
         project=Path(a.project).resolve()

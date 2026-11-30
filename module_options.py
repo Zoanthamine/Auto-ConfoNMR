@@ -73,7 +73,12 @@ def validate(cfg):
     # the fourth set is computed whenever the switch is on.
     require(m['conformer_weight']=='free_energy' or (m['base']=='conformers' and not m['coupling'] and not m['ecd']),
             'GFN2 electronic-energy mode is only for standalone conformers')
-    require(m['ecd_solvent'] in ('methanol','chloroform','acetonitrile','water','DMSO'), 'Unsupported explicit ECD solvent')
+    from solvent_options import canonical_solvent
+    try:
+        ecd_solv = canonical_solvent(m['ecd_solvent'])
+    except ValueError:
+        ecd_solv = None
+    require(ecd_solv in ('methanol','chloroform','acetonitrile','water','dmso','pyridine'), 'Unsupported explicit ECD solvent')
     require(m['ecd_methods'] and set(m['ecd_methods']) <= {'01','02','03'} and len(set(m['ecd_methods']))==len(m['ecd_methods']), 'Invalid ECD methods')
     require(isinstance(m['ecd_states'],int) and not isinstance(m['ecd_states'],bool) and m['ecd_states']>0,'Invalid ECD state count')
     require(not m['ecd'] or cfg['multiplicity']==1,'This ECD module currently supports closed-shell singlet TDDFT only')
@@ -105,9 +110,12 @@ def validate(cfg):
 
 def ecd_text(text,cfg):
     import re
+    from solvent_options import canonical_solvent
     m=options(cfg)
+    sname=canonical_solvent(m['ecd_solvent'])
+    gaussian_name='DMSO' if sname=='dmso' else sname
     return re.sub(r'nstates=\d+', 'nstates='+str(m['ecd_states']),
-                  re.sub(r'solvent=methanol', 'solvent='+m['ecd_solvent'],text,flags=re.I),flags=re.I)
+                  re.sub(r'solvent=[^\s,)]+', 'solvent='+gaussian_name,text,flags=re.I),flags=re.I)
 
 
 def settings_text(cfg):

@@ -473,14 +473,16 @@ def _delta_table(cfg, output, method, carbon_types=None):
         if not carbon_types:
             raise UnavailableCalibration('The STS branch '+method+' needs an assignments table to classify carbons')
         table_out = {}
+        skipped_carbons = []
         for cid, atoms in shifts.items():
             entry = {}
             for atom, (element, sigma) in atoms.items():
                 if element != 'C':
                     continue
                 key = (cid, int(atom))
-                require(key in carbon_types,
-                        'Atom '+str(atom)+' of '+cid+' has no carbon class in the assignments table')
+                if key not in carbon_types:
+                    skipped_carbons.append('{}:C{}'.format(cid, atom))
+                    continue
                 kind, heavy = carbon_types[key]
                 require(kind in params['scale'], 'Unknown STS carbon type '+kind)
                 value = sigma
@@ -492,6 +494,10 @@ def _delta_table(cfg, output, method, carbon_types=None):
                 first, second = params['scale'][kind]
                 entry[atom] = ('C', first*value+second)
             table_out[cid] = entry
+        if not any(table_out.values()):
+            raise UnavailableCalibration('The STS branch '+method+' has no classified carbons in the assignments table')
+        if skipped_carbons:
+            print('Spectra STS warning: omitted unassigned carbons from plot: ' + ', '.join(skipped_carbons), flush=True)
         return table_out, 'STS '+branch['parameter_key'], ('13C',)
     ref = reference(cfg, method)
     # Gaussian reports every element; this exporter only draws 1H and 13C.

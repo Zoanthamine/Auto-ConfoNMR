@@ -12,7 +12,13 @@ SOLVENTS = {
     'benzene': ('苯','Benzene','benzene',('c6d6','苯')),
     'thf': ('THF / 四氢呋喃','TetraHydroFuran','thf',('tetrahydrofuran','thf-d8','四氢呋喃')),
     'dichloromethane': ('二氯甲烷','DiChloroMethane','dichloromethane',('dcm','ch2cl2','cd2cl2','二氯甲烷')),
+    'pyridine': ('吡啶','Pyridine','pyridine',('c5d5n','pyridine-d5','吡啶')),
 }
+STS_SOLVENTS = {'chloroform': 'CDCl3', 'dmso': 'DMSO', 'methanol': 'CD3OD'}
+
+
+def sts_parameter_key(solvent='chloroform'):
+    return STS_SOLVENTS.get(canonical_solvent(solvent), 'CDCl3')
 
 
 def canonical_solvent(value='chloroform'):

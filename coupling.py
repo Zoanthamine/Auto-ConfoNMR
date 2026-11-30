@@ -95,7 +95,7 @@ def worksheet_title(prefix,identifier):
     return prefix+identifier[:31-len(prefix)-11]+'_'+suffix
 
 
-def add_scaled_j_sheet(book,raw_sheet,scheme='dj_dp4'):
+def add_scaled_j_sheet(book,raw_sheet,scheme='dj_dp4',basis_matched=False):
     """Add a numeric reference sheet; keep raw cells and probability inputs untouched."""
     from nmrflow import require
     from openpyxl.styles import Alignment,Font,PatternFill
@@ -119,14 +119,17 @@ def add_scaled_j_sheet(book,raw_sheet,scheme='dj_dp4'):
         '²JHH及长程J的本页数值仅是代入公式的结果，未经过相应校准验证；对角线留空。',
     ]
     if bally:
+        note5=('当前原始J已采用Bally-Rablen H-only u+1s (8s1p) + 非氢6-31G(d,p)基组计算，几何/自由能权重来自本流程。'
+               if basis_matched else
+               '当前原始J使用普通6-31G(d,p)：本页为跨基组外推参考，未按本体系验证，不代表实际使用了+1s。')
         notes=[
             'Bally–Rablen H–H参考标度（Hz）；从原始矩阵 '+raw_sheet.title+' 独立生成。',
             '公式：J_reference = 0.9155 × J_raw（乘法，无截距；保留正负号）。',
             '来源：'+BALLY_REFERENCE['source']+'；推荐H-only协议/Figure 4。',
             '文献协议：B3LYP/6-31G(d,p)u+1s[H]，气相，FC-only；u为去收缩，+1s为增加紧s函数。',
-            '当前原始J使用普通6-31G(d,p)：本页为跨基组外推参考，未按本体系验证，不代表实际使用了+1s。',
+            note5,
             '整张H–H矩阵数值标度，含²J/³J/长程J，由使用者自行挑选；这是总体H–H标度，不是²J专属拟合。',
-            '不自动用于dJ-DP4概率，不作第二次标度；等价氢先平均原始带符号J。',
+            'CH2同碳²JHH请优先参考CH2_scaling_worksheet.csv中的DU4专用拟合；等价氢先平均原始带符号J。',
         ]
     last_column=len(atoms)+1
     for row,text in enumerate(notes,1):
@@ -152,21 +155,21 @@ def add_scaled_j_sheet(book,raw_sheet,scheme='dj_dp4'):
     for column in range(2,last_column+1):
         from openpyxl.utils import get_column_letter
         sheet.column_dimensions[get_column_letter(column)].width=12
-    return {'sheet':sheet.title,'raw_sheet':raw_sheet.title,'scope':BALLY_REFERENCE['scope'] if bally else 'all_HH_pairs_numerically_scaled_calibration_valid_for_3JHH_only',
+    return {'sheet':sheet.title,'raw_sheet':raw_sheet.title,'scope':'bally_u1s_matched_HH_reference' if (bally and basis_matched) else (BALLY_REFERENCE['scope'] if bally else 'all_HH_pairs_numerically_scaled_calibration_valid_for_3JHH_only'),
             'unique_pairs_scaled':included,'selection':'manual_by_user_no_connectivity_filter',
             'formula':'J_raw * factor' if bally else '(J_raw - j_intercept) / j_slope',
             'parameters':dict(BALLY_REFERENCE) if bally else {k:PARAMETERS[k] for k in ('j_slope','j_intercept')},
-            'status':'reference_only_custom_geometry_population','values':'numeric_once_scaled_signed_pairs'}
+            'status':'bally_u1s_custom_geometry_population' if (bally and basis_matched) else 'reference_only_custom_geometry_population','values':'numeric_once_scaled_signed_pairs'}
 
 
-def add_bally_j_sheet(book,raw_sheet):
-    return add_scaled_j_sheet(book,raw_sheet,scheme='bally_reference')
+def add_bally_j_sheet(book,raw_sheet,basis_matched=False):
+    return add_scaled_j_sheet(book,raw_sheet,scheme='bally_reference',basis_matched=basis_matched)
 
 
 def probabilities(data):
     """Authors' scaled C/H plus scaled J likelihoods, evaluated in log space."""
     from nmrflow import require
-    from postprocess import linear_fit,student_tail,normalize
+    from postprocess import linear_fit,log_student_tail,normalize
     require(len(data)>=2,'dJ-DP4 relative comparison requires at least two candidates')
     likelihoods={};details=[]
     for cid,rows in data.items():
@@ -183,10 +186,12 @@ def probabilities(data):
             for r in subset:
                 unscaled=r['calculated'] if nucleus=='J' else PARAMETERS['TMS'][nucleus]-r['calculated']
                 scaled=(unscaled-intercept)/slope;error=scaled-r['experimental']
-                tail=student_tail(error/PARAMETERS['sigma'][nucleus],int(PARAMETERS['df'][nucleus]))
-                require(tail>0,'dJ-DP4 tail underflow; review data and calibration')
-                total+=math.log(tail)
-                details.append(dict(r,candidate=cid,scaled=scaled,error=error,tail=tail,slope=slope,intercept=intercept))
+                log_tail,clamped=log_student_tail(error/PARAMETERS['sigma'][nucleus],int(PARAMETERS['df'][nucleus]))
+                total+=log_tail
+                details.append(dict(r,candidate=cid,scaled=scaled,error=error,
+                                    tail=(0.0 if clamped else math.exp(log_tail)),
+                                    log_tail=log_tail,underflow_clamped=clamped,
+                                    slope=slope,intercept=intercept))
             sums[nucleus]=total
         require('J' in sums and ('C' in sums or 'H' in sums),'dJ-DP4 requires J and at least one shift nucleus')
         sums['C+H']=sum(sums[k] for k in ('C','H') if k in sums)
@@ -296,7 +301,7 @@ def export_all(cfg,output,config_dir):
                 if a==b or row['geometry'][a-1][0]!='H' or row['geometry'][b-1][0]!='H':continue
                 matrices[cid][pair]=matrices[cid].get(pair,0)+row['nmr_weight']*value
                 raw.append({'candidate':cid,'conformer':row['id'],'atom_a':a,'atom_b':b,'fc_hz':value,'weight':row['nmr_weight']})
-            for atom,(element,value) in parsed['coupling_shielding']['shielding'].items():
+            for atom,(element,value) in (parsed.get('coupling_shielding') or {}).get('shielding',{}).items():
                 shifts[cid][atom]=(element,shifts[cid].get(atom,(element,0))[1]+row['nmr_weight']*value)
             weights.append({'candidate':cid,'conformer':row['id'],'full_weight':row['weight'],'property_weight':row['nmr_weight']})
         h=[i+1 for i,a in enumerate(geometries[cid]) if a[0]=='H']
@@ -308,71 +313,128 @@ def export_all(cfg,output,config_dir):
     write_csv(pending/'per_conformer_J.csv',list(raw[0]),raw)
     write_csv(pending/'weights.csv',list(weights[0]),weights)
     averaged=[{'candidate':c,'atom':a,'element':el,'shielding_ppm':v} for c,atoms in shifts.items() for a,(el,v) in atoms.items() if el in ('C','H')]
-    write_csv(pending/'weighted_dJ_shielding.csv',list(averaged[0]),averaged)
-    status={'status':'raw_complete_experiment_or_assignment_required','scientific_status':'custom_geometry_population_exploratory',
-            'protocol_differences':['Gas-phase DFT geometry instead of MMFF','ORCA/Shermo free-energy populations instead of original DFT electronic-energy weights'],
-            'parameters':PARAMETERS,'provenance':provenance}
-    book=openpyxl.Workbook();main=book.active;main.title='Main';main.append(['Type','Signal','Experimental']+[c['id'] for c in cfg['candidates']])
+    if averaged:
+        write_csv(pending/'weighted_dJ_shielding.csv',list(averaged[0]),averaged)
+    bally_du4_mode = (cfg.get('coupling_mode', 'legacy_dj') == 'bally_du4')
+    status={'status':'raw_complete_experiment_or_assignment_required',
+            'coupling_mode':cfg.get('coupling_mode','legacy_dj'),
+            'scientific_status':'bally_u1s_and_du4_orthogonal_validation' if bally_du4_mode else 'custom_geometry_population_exploratory',
+            'protocol_differences':['Custom geometry and ORCA/Shermo free-energy populations; Bally-Rablen H-only u+1s and DU4 CH2 geminal bases used directly'],
+            'parameters':BALLY_REFERENCE if bally_du4_mode else PARAMETERS,'provenance':provenance}
+    book=openpyxl.Workbook();main=book.active;main.title='Main'
     expj=config_dir/settings['j_experiment'];mapj=config_dir/settings['j_assignments']
     exps=config_dir/cfg['experiment'];maps=config_dir/cfg['assignments']
-    if all(p.is_file() for p in (expj,mapj,exps,maps)):
-        ej,es=table(expj),table(exps);mj,ms=table(mapj),table(maps)
-        require(ej and es,'Empty J/shift experimental tables')
-        require(len({r['signal'] for r in ej})==len(ej) and len({r['signal'] for r in es})==len(es),'Duplicate experimental signal')
-        lj={(r['candidate'],r['signal']):r for r in mj};ls={(r['candidate'],r['signal']):r for r in ms}
-        require(len(lj)==len(mj) and len(ls)==len(ms),'Duplicate atom mapping')
-        data={}
-        for cid in matrices:
-            data[cid]=[];used_atoms=set();used_pairs=set()
-            mol2=output/cid/'sampling/molecule.mol2'
-            require(mol2.is_file(),'3J connectivity verification requires the sampled molecule.mol2; XYZ J comparison is not supported')
-            graph=graph_from_mol2(mol2)
-            for e in es:
-                require(e['nucleus'] in ('C','H') and (cid,e['signal']) in ls,'Missing shift atom assignment')
-                atoms=[int(a) for a in ls[(cid,e['signal'])]['atoms'].split(';')]
-                require(atoms and len(set(atoms))==len(atoms) and not used_atoms&set(atoms),'Duplicate shift atom assignment')
-                require(all(a in shifts[cid] and shifts[cid][a][0]==e['nucleus'] for a in atoms),'Shift element/index mismatch')
-                used_atoms.update(atoms);value=sum(shifts[cid][a][1] for a in atoms)/len(atoms)
-                data[cid].append({'type':e['nucleus'],'signal':e['signal'],'experimental':float(e['ppm']),'calculated':value})
+    if bally_du4_mode:
+        main.append(['Signal','Mode','Experimental_Hz']+[c['id']+'_Bally_Hz' for c in cfg['candidates']])
+        if expj.is_file() and mapj.is_file():
+            ej,mj=table(expj),table(mapj)
+            require(ej,'Empty J experimental table')
+            require(len({r['signal'] for r in ej})==len(ej),'Duplicate experimental J signal')
+            lj={(r['candidate'],r['signal']):r for r in mj}
+            require(len(lj)==len(mj),'Duplicate J atom mapping')
+            detail_rows=[];metrics={}
+            for cid in matrices:
+                mol2=output/cid/'sampling/molecule.mol2'
+                graph=graph_from_mol2(mol2) if mol2.is_file() else None
+                used_pairs=set();errs=[]
+                for e in ej:
+                    require((cid,e['signal']) in lj,'Missing J assignment '+cid+':'+e['signal'])
+                    r=lj[(cid,e['signal'])];a=[int(v) for v in r['atoms_a'].split(';')];b=[int(v) for v in r['atoms_b'].split(';')]
+                    require(all(0<v<=len(geometries[cid]) and geometries[cid][v-1][0]=='H' for v in a+b),'J assignments must identify H calculation atoms')
+                    bond_count=int(e.get('bond_count') or 3)
+                    if graph is not None and bond_count in (2,3):
+                        require(all(distance(graph,x,y)==bond_count for x in a for y in b),
+                                'Assigned J pair does not match bond_count={} path'.format(bond_count))
+                    pairs={pair_key(x,y) for x in a for y in b}
+                    require(not used_pairs&pairs,'One J pair used by multiple experimental signals');used_pairs.update(pairs)
+                    fc_raw=group_average(matrices[cid],a,b)
+                    j_bally=BALLY_REFERENCE['factor']*fc_raw
+                    require(e['mode'] in ('signed','magnitude'),'J mode must be signed or magnitude')
+                    if e['mode']=='magnitude':
+                        j_bally=abs(j_bally)
+                    experimental=float(e['j_hz'])
+                    require(e['mode']!='magnitude' or experimental>=0,'Magnitude J experiment must be nonnegative')
+                    err=j_bally-experimental
+                    errs.append(err)
+                    detail_rows.append({'candidate':cid,'signal':e['signal'],'mode':e['mode'],'bond_count':bond_count,
+                                        'experimental_hz':experimental,'fc_raw_hz':fc_raw,'bally_j_hz':j_bally,'error_hz':err})
+                metrics[cid]={'n_signals':len(errs),'MAE_hz':sum(abs(v) for v in errs)/len(errs),
+                              'RMSE_hz':math.sqrt(sum(v*v for v in errs)/len(errs)),
+                              'MaxErr_hz':max(abs(v) for v in errs),
+                              'mean_signed_error_hz':sum(errs)/len(errs)}
             for e in ej:
-                require((cid,e['signal']) in lj and int(e['bond_count'])==3,'Missing J assignment or not 3JHH')
-                r=lj[(cid,e['signal'])];a=[int(v) for v in r['atoms_a'].split(';')];b=[int(v) for v in r['atoms_b'].split(';')]
-                require(all(0<v<=len(geometries[cid]) and geometries[cid][v-1][0]=='H' for v in a+b),'J assignments must identify H calculation atoms')
-                require(all(distance(graph,x,y)==3 for x in a for y in b),'Assigned J pair is not a vicinal 3JHH bond path')
-                pairs={pair_key(x,y) for x in a for y in b}
-                require(not used_pairs&pairs,'One J pair used by multiple experimental signals');used_pairs.update(pairs)
-                value=group_average(matrices[cid],a,b)
-                require(e['mode'] in ('signed','magnitude'),'J mode must be signed or magnitude')
-                if e['mode']=='magnitude':value=abs(value)
-                experimental=float(e['j_hz'])
-                require(e['mode']!='magnitude' or experimental>=0,'Magnitude J experiment must be nonnegative')
-                data[cid].append({'type':'J','signal':e['signal'],'experimental':experimental,'calculated':value})
-            require(all(math.isfinite(r['experimental']) and math.isfinite(r['calculated']) for r in data[cid]),'Nonfinite experimental/calculated value')
-        first=next(iter(data.values()));rows=[]
-        for i,r in enumerate(first):
-            row={'type':r['type'],'signal':r['signal'],'experimental':r['experimental'],**{c:d[i]['calculated'] for c,d in data.items()}}
-            rows.append(row);main.append(list(row.values()))
-        write_csv(pending/'dJ_DP4_input.csv',list(rows[0]),rows)
-        # Export remains possible when the default calibrated geometry does not match.
-        status['status']='input_table_complete_exploratory_disabled'
-        if settings['coupling_allow_exploratory']:
-            result,details=probabilities(data);status.update(status='exploratory_comparison_complete',probabilities_percent=result)
-            write_csv(pending/'dJ_DP4_errors.csv',list(details[0]),details)
-            sheet=book.create_sheet('Probabilities');sheet.append(['Data']+list(data))
-            for g,v in result.items():sheet.append([g]+[v[c] for c in data])
+                vals=[next(d['bally_j_hz'] for d in detail_rows if d['candidate']==c['id'] and d['signal']==e['signal']) for c in cfg['candidates']]
+                main.append([e['signal'],e['mode'],float(e['j_hz'])]+vals)
+            write_csv(pending/'J_comparison_bally.csv',list(detail_rows[0]),detail_rows)
+            save(pending/'J_summary_metrics.json',metrics)
+            msheet=book.create_sheet('J_Metrics')
+            msheet.append(['Candidate','N_signals','MAE_Hz','RMSE_Hz','MaxErr_Hz','MeanSignedErr_Hz'])
+            for cid,m in metrics.items():
+                msheet.append([cid,m['n_signals'],m['MAE_hz'],m['RMSE_hz'],m['MaxErr_hz'],m['mean_signed_error_hz']])
+            status.update(status='bally_error_comparison_complete',j_metrics=metrics)
+    else:
+        main.append(['Type','Signal','Experimental']+[c['id'] for c in cfg['candidates']])
+        if all(p.is_file() for p in (expj,mapj,exps,maps)):
+            ej,es=table(expj),table(exps);mj,ms=table(mapj),table(maps)
+            require(ej and es,'Empty J/shift experimental tables')
+            require(len({r['signal'] for r in ej})==len(ej) and len({r['signal'] for r in es})==len(es),'Duplicate experimental signal')
+            lj={(r['candidate'],r['signal']):r for r in mj};ls={(r['candidate'],r['signal']):r for r in ms}
+            require(len(lj)==len(mj) and len(ls)==len(ms),'Duplicate atom mapping')
+            data={}
+            for cid in matrices:
+                data[cid]=[];used_atoms=set();used_pairs=set()
+                mol2=output/cid/'sampling/molecule.mol2'
+                require(mol2.is_file(),'3J connectivity verification requires the sampled molecule.mol2; XYZ J comparison is not supported')
+                graph=graph_from_mol2(mol2)
+                for e in es:
+                    require(e['nucleus'] in ('C','H') and (cid,e['signal']) in ls,'Missing shift atom assignment')
+                    atoms=[int(a) for a in ls[(cid,e['signal'])]['atoms'].split(';')]
+                    require(atoms and len(set(atoms))==len(atoms) and not used_atoms&set(atoms),'Duplicate shift atom assignment')
+                    require(all(a in shifts[cid] and shifts[cid][a][0]==e['nucleus'] for a in atoms),'Shift element/index mismatch')
+                    used_atoms.update(atoms);value=sum(shifts[cid][a][1] for a in atoms)/len(atoms)
+                    data[cid].append({'type':e['nucleus'],'signal':e['signal'],'experimental':float(e['ppm']),'calculated':value})
+                for e in ej:
+                    require((cid,e['signal']) in lj and int(e['bond_count'])==3,'Missing J assignment or not 3JHH')
+                    r=lj[(cid,e['signal'])];a=[int(v) for v in r['atoms_a'].split(';')];b=[int(v) for v in r['atoms_b'].split(';')]
+                    require(all(0<v<=len(geometries[cid]) and geometries[cid][v-1][0]=='H' for v in a+b),'J assignments must identify H calculation atoms')
+                    require(all(distance(graph,x,y)==3 for x in a for y in b),'Assigned J pair is not a vicinal 3JHH bond path')
+                    pairs={pair_key(x,y) for x in a for y in b}
+                    require(not used_pairs&pairs,'One J pair used by multiple experimental signals');used_pairs.update(pairs)
+                    value=group_average(matrices[cid],a,b)
+                    require(e['mode'] in ('signed','magnitude'),'J mode must be signed or magnitude')
+                    if e['mode']=='magnitude':value=abs(value)
+                    experimental=float(e['j_hz'])
+                    require(e['mode']!='magnitude' or experimental>=0,'Magnitude J experiment must be nonnegative')
+                    data[cid].append({'type':'J','signal':e['signal'],'experimental':experimental,'calculated':value})
+                require(all(math.isfinite(r['experimental']) and math.isfinite(r['calculated']) for r in data[cid]),'Nonfinite experimental/calculated value')
+            first=next(iter(data.values()));rows=[]
+            for i,r in enumerate(first):
+                row={'type':r['type'],'signal':r['signal'],'experimental':r['experimental'],**{c:d[i]['calculated'] for c,d in data.items()}}
+                rows.append(row);main.append(list(row.values()))
+            write_csv(pending/'dJ_DP4_input.csv',list(rows[0]),rows)
+            # Export remains possible when the default calibrated geometry does not match.
+            status['status']='input_table_complete_exploratory_disabled'
+            if settings['coupling_allow_exploratory']:
+                result,details=probabilities(data);status.update(status='exploratory_comparison_complete',probabilities_percent=result)
+                write_csv(pending/'dJ_DP4_errors.csv',list(details[0]),details)
+                sheet=book.create_sheet('Probabilities');sheet.append(['Data']+list(data))
+                for g,v in result.items():sheet.append([g]+[v[c] for c in data])
     scaled_sheets=[]
     for cid,matrix in matrices.items():
         sheet=book.create_sheet(worksheet_title('J_',cid));h=[i+1 for i,a in enumerate(geometries[cid]) if a[0]=='H']
         sheet.append(['H atom']+h)
         for a in h:sheet.append([a]+[None if a==b else matrix[pair_key(a,b)] for b in h])
-        scaled_sheets.append(add_scaled_j_sheet(book,sheet))
-        scaled_sheets.append(add_bally_j_sheet(book,sheet))
+        if not bally_du4_mode:
+            scaled_sheets.append(add_scaled_j_sheet(book,sheet))
+        scaled_sheets.append(add_bally_j_sheet(book,sheet,basis_matched=bally_du4_mode))
     status['scaled_j_worksheets']=scaled_sheets
     sheet=book.create_sheet('Protocol_metadata')
     for k,v in status.items():
         if k!='provenance':sheet.append([k,json.dumps(v,ensure_ascii=False) if isinstance(v,(dict,list)) else str(v)])
     sheet=book.create_sheet('Source_provenance');sheet.append(['candidate','conformer','stage','sha256','path'])
     for r in provenance:sheet.append(list(r.values()))
+    if bally_du4_mode:
+        book.save(pending/'coupling_bally_du4.xlsx')
     book.save(pending/'dJ_DP4_tables.xlsx');save(pending/'comparison_status.json',status)
     final=parent/'coupling'
     if final.exists():final.rename(parent/('coupling_previous_'+time.strftime('%Y%m%d_%H%M%S')+'_'+pending.name[-6:]))

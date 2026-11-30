@@ -84,6 +84,30 @@ def student_tail(x, df):
     return max(0.0, min(.5, val/2))
 
 
+def log_student_tail(x, df):
+    """Natural log of one-sided Student-t tail, falling back to asymptotic series on underflow."""
+    require(df > 0 and math.isfinite(x), 'Invalid t distribution argument')
+    val = student_tail(x, df)
+    if val > 0.0:
+        return math.log(val), False
+    x = abs(x)
+    log_z = math.log(df) - 2.0 * math.log(math.hypot(x, math.sqrt(df)))
+    log_p = (math.lgamma((df + 1.0) / 2.0) - math.lgamma(df / 2.0)
+             - 0.5 * math.log(math.pi) - math.log(df)
+             + (df / 2.0) * log_z)
+    return min(math.log(0.5), log_p), True
+
+
+def log_normal_two_tailed(z):
+    """Natural log of two-tailed standard normal tail, with asymptotic fallback on underflow."""
+    require(math.isfinite(z) and z >= 0.0, 'Invalid normal tail argument')
+    val = math.erfc(z / math.sqrt(2.0))
+    if val > 0.0:
+        return math.log(val), False
+    log_p = -0.5 * z * z - math.log(z) - 0.5 * math.log(math.pi / 2.0)
+    return min(0.0, log_p), True
+
+
 def linear_fit(x, y):
     require(len(x) == len(y) and len(x) >= 3, 'At least three assigned signals per fitted nucleus required')
     mx, my = sum(x)/len(x), sum(y)/len(y)
@@ -105,6 +129,7 @@ def normalize(log_values):
 def dp4plus(data, params):
     """Workbook convention: regress calculated shifts on experimental, then invert."""
     log_scores, detail = {}, {}
+    underflow_count = 0
     for cid, rows in data.items():
         scores = {'H_scaled':0.0,'H_unscaled':0.0,'C_scaled':0.0,'C_unscaled':0.0}
         used = set()
@@ -126,11 +151,11 @@ def dp4plus(data, params):
                 error_u = u-row['experimental_ppm']
                 error_s = (u-intercept)/slope-row['experimental_ppm']
                 # Excel's legacy TDIST truncates degrees of freedom to integers.
-                pu = student_tail((error_u-mu)/sigma,int(df))
-                ps = student_tail(error_s/s_sigma,int(s_df))
-                require(pu > 0 and ps > 0, 'Probability underflow; inspect extreme errors')
-                scores[element+'_unscaled'] += math.log(pu)
-                scores[element+'_scaled'] += math.log(ps)
+                lpu, u_clamped = log_student_tail((error_u-mu)/sigma,int(df))
+                lps, s_clamped = log_student_tail(error_s/s_sigma,int(s_df))
+                underflow_count += int(u_clamped) + int(s_clamped)
+                scores[element+'_unscaled'] += lpu
+                scores[element+'_scaled'] += lps
         require(bool(used), 'No DP4+ signals')
         scores = {k:v for k,v in scores.items() if k[0] in used}
         for element in used:
@@ -140,7 +165,7 @@ def dp4plus(data, params):
         detail[cid] = {'fits':fit_info,'log_likelihoods':scores}
     keys = set.intersection(*(set(v) for v in log_scores.values()))
     return {'probabilities_percent':{k:normalize({c:v[k] for c,v in log_scores.items()}) for k in sorted(keys)},
-            'details':detail}
+            'details':detail,'underflow_asymptotic_count':underflow_count}
 
 
 def dp4(data, params):
@@ -150,6 +175,7 @@ def dp4(data, params):
     TMS-referenced shifts and inverting; the reference cancels from this model.
     """
     scores, fits = {}, {}
+    underflow_count = 0
     for cid,rows in data.items():
         scores[cid],fits[cid] = {},{}
         for nucleus in ['C','H']:
@@ -162,20 +188,22 @@ def dp4(data, params):
             for row in subset:
                 error = (row['shielding']-intercept)/slope-row['experimental_ppm']
                 z = abs((error-params['mean'][nucleus])/params['sigma'][nucleus])
-                probability = math.erfc(z/math.sqrt(2))
-                require(probability > 0,'Classic DP4 normal tail underflow; inspect errors')
-                logs.append(math.log(probability))
+                log_p, clamped = log_normal_two_tailed(z)
+                underflow_count += int(clamped)
+                logs.append(log_p)
             scores[cid][nucleus] = sum(logs)
             fits[cid][nucleus] = {'slope':slope,'intercept':intercept}
         require(bool(scores[cid]),'No classic DP4 signals')
         scores[cid]['combined'] = sum(scores[cid].values())
     keys = set.intersection(*(set(x) for x in scores.values()))
     return {'probabilities_percent':{k:normalize({c:v[k] for c,v in scores.items()}) for k in sorted(keys)},
-            'fits':fits,'model':'Classic DP4, Goodman normal-error model'}
+            'fits':fits,'model':'Classic DP4, Goodman normal-error model',
+            'underflow_asymptotic_count':underflow_count}
 
 
 def sts(data, params):
     result, logp = {}, {}
+    underflow_count = 0
     for cid, rows in data.items():
         subset = [r for r in rows if r['nucleus'] == 'C']
         require(len(subset) >= 3, 'STS requires at least three carbon signals')
@@ -198,13 +226,14 @@ def sts(data, params):
         logs = []
         for row,error in zip(subset,errors):
             sigma,df = params['error'][row['carbon_type']]
-            p = 2*student_tail(error/sigma,df)
-            require(p > 0, 'STS tail underflow')
-            logs.append(math.log(p))
+            log_tail, clamped = log_student_tail(error/sigma, df)
+            underflow_count += int(clamped)
+            logs.append(math.log(2.0) + log_tail)
         logp[cid] = sum(logs)
         result[cid] = {'MAE':sum(abs(e) for e in errors)/len(errors),
                        'RMSE':math.sqrt(sum(e*e for e in errors)/len(errors)),
-                       'Pmean':math.exp(sum(logs)/len(logs)), 'slope':slope,'intercept':intercept}
+                       'Pmean':math.exp(sum(logs)/len(logs)), 'slope':slope,'intercept':intercept,
+                       'underflow_asymptotic_count':underflow_count}
     relative = normalize(logp)
     for cid in result:
         result[cid]['Prel_percent'] = relative[cid]

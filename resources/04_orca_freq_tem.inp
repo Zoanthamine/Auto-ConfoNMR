@@ -1,0 +1,6 @@
+! r2SCAN-3c Freq miniprint nopop
+%maxcore 3000
+%pal nprocs 16 end
+* xyz 0 1
+[GEOMETRY]
+*

@@ -147,8 +147,16 @@ def ensemble_energy(comment):
     return energy
 
 
-def select_ensemble(blocks, limit):
+def select_ensemble(blocks, limit, energy_window_kcal=None):
     indexed = [(i,c,g) for i,(c,g) in enumerate(blocks,1)]
+    if energy_window_kcal is not None and indexed:
+        energies = {i:ensemble_energy(c) for i,c,_ in indexed}
+        indexed.sort(key=lambda r:(energies[r[0]],r[0]))
+        low = energies[indexed[0][0]]
+        indexed = [r for r in indexed if (energies[r[0]]-low)*627.509474 <= energy_window_kcal + 1e-12]
+        if limit and len(indexed) > limit:
+            indexed = indexed[:limit]
+        return indexed
     if limit and len(indexed) > limit:
         energies = {i:ensemble_energy(c) for i,c,_ in indexed}
         indexed.sort(key=lambda r:(energies[r[0]],r[0]))
@@ -204,6 +212,72 @@ def gaussian_read(path, stage):
         from ecd import parse_transitions
         result['transitions']=parse_transitions(text)
     return result
+
+
+def _orca_last_cartesian(text):
+    blocks = re.findall(
+        r'CARTESIAN COORDINATES \(ANGSTROEM\)\s*\n\s*-+\s*\n(.*?)(?:\n\s*\n|\n\s*-{4,}|\Z)',
+        text, re.S)
+    require(bool(blocks), 'ORCA log missing atomic geometry')
+    geom = []
+    for row in blocks[-1].splitlines():
+        p = row.split()
+        if not p:
+            continue
+        require(len(p) == 4 and p[0] in ELEMENTS[1:], 'Unsupported ORCA coordinate row: ' + row)
+        coords = [float(v) for v in p[1:]]
+        require(all(math.isfinite(v) for v in coords), 'Nonfinite ORCA coordinate')
+        geom.append([p[0]] + coords)
+    require(bool(geom), 'Empty ORCA geometry block')
+    return geom
+
+
+def _orca_frequencies(text, natoms):
+    pos = text.rfind('VIBRATIONAL FREQUENCIES')
+    require(pos != -1, 'ORCA freq log missing VIBRATIONAL FREQUENCIES')
+    all_modes = []
+    started = False
+    for line in text[pos:].splitlines()[1:]:
+        match = re.match(r'^\s*(\d+):\s+([-+]?\d+(?:\.\d+)?)\s+cm\*\*-1', line)
+        if match:
+            started = True
+            all_modes.append((int(match.group(1)), float(match.group(2))))
+        elif started and (line.strip().startswith('NORMAL MODES') or line.strip().startswith('----')):
+            break
+    require(len(all_modes) == 3 * natoms, 'Incomplete ORCA frequency mode count')
+    # Strip the 5 (linear) or 6 (nonlinear) translational/rotational zero modes.
+    zero_count = 0
+    for idx, val in all_modes[:6]:
+        if abs(val) < 1e-6:
+            zero_count += 1
+        else:
+            break
+    vib = [val for idx, val in all_modes[zero_count:]]
+    require(len(vib) in (3 * natoms - 6, 3 * natoms - 5), 'Unexpected ORCA vibrational mode count')
+    require(all(math.isfinite(v) for v in vib), 'Nonfinite ORCA frequency')
+    return vib
+
+
+def orca_read(path, stage, xyz_path=None):
+    text = Path(path).read_text(errors='replace')
+    require('ORCA TERMINATED NORMALLY' in text and 'aborting the run' not in text.lower(),
+            '{}: ORCA did not terminate normally'.format(path))
+    energies = re.findall(r'FINAL SINGLE POINT ENERGY\s+(' + NUMBER + ')', text)
+    require(bool(energies), '{}: missing ORCA SCF energy'.format(path))
+    energy = float(energies[-1].replace('D', 'E').replace('d', 'e'))
+    require(math.isfinite(energy), 'Nonfinite ORCA energy')
+    if stage == 'opt':
+        require('THE OPTIMIZATION HAS CONVERGED' in text, '{}: ORCA optimization not converged'.format(path))
+    if xyz_path is not None and Path(xyz_path).is_file():
+        geom = xyz_read(xyz_path)[-1][1]
+    else:
+        geom = _orca_last_cartesian(text)
+    frequencies = []
+    if stage == 'freq':
+        frequencies = _orca_frequencies(text, len(geom))
+        if min(frequencies) <= 0:
+            raise ValueError('{}: imaginary/zero frequencies {}'.format(path, min(frequencies)))
+    return {'geometry': geom, 'energy': energy, 'frequencies': frequencies, 'shielding': {}}
 
 
 def rms(a, b):
@@ -346,6 +420,67 @@ def orca_input(cfg, geom=None, template=None):
     return text
 
 
+def orca_opt_freq_input(template, cfg, geom=None):
+    from solvent_options import canonical_solvent, SOLVENTS
+    text = Path(template).read_text(encoding='utf-8').replace('\r\n', '\n')
+    opt_solv = cfg.get('opt_solvation', 'none')
+    if opt_solv == 'cpcm':
+        sname = canonical_solvent(cfg.get('solvent', 'chloroform'))
+        keyword = ' CPCM(' + SOLVENTS[sname][2] + ')'
+        routes = re.findall(r'(?m)^![^\n]*', text)
+        require(len(routes) == 1, 'ORCA template should contain one simple input line')
+        if not re.search(r'(?i)\bCPCM\(', routes[0]):
+            text = text.replace(routes[0], routes[0].rstrip() + keyword, 1)
+    text = re.sub(r'%maxcore\s+\d+', '%maxcore {}'.format(cfg['orca_maxcore_mb']), text, flags=re.I)
+    text = re.sub(r'nprocs\s+\d+', 'nprocs {}'.format(cfg['cores']), text, flags=re.I)
+    text = re.sub(r'\* xyz\s+0\s+1', '* xyz {} {}'.format(cfg['charge'], cfg['multiplicity']), text)
+    if geom is not None:
+        text = text.replace('[GEOMETRY]', geometry_text(geom))
+    return text
+
+
+def _orca_env(cfg):
+    env = os.environ.copy()
+    env['NMR_DETAIL_LOG'] = '0'
+    mpi = cfg['software']['openmpi']
+    orca_dir = str(Path(cfg['software']['orca']).parent)
+    env['PATH'] = mpi + '/bin:' + orca_dir + ':/usr/bin:/bin'
+    env['LD_LIBRARY_PATH'] = mpi + '/lib:' + orca_dir + ':' + env.get('LD_LIBRARY_PATH', '')
+    env.update(OMP_NUM_THREADS='1', OPENBLAS_NUM_THREADS='1', MKL_NUM_THREADS='1', OMPI_MCA_btl='self,vader,tcp')
+    return env
+
+
+def orca_opt_freq(template, geom, cfg, directory, stage):
+    directory.mkdir(parents=True, exist_ok=True)
+    text = orca_opt_freq_input(template, cfg, geom)
+    stem = artifact_stem(directory, cfg, 'Orca', stage)
+    inp, log = directory / (stem + '.inp'), directory / (stem + '.log')
+    xyz_out = directory / (stem + '.xyz')
+    receipt = directory / 'receipt.json'
+    signature = hashlib.sha256(text.encode()).hexdigest()
+    if receipt.exists():
+        old = json.loads(receipt.read_text())
+        require(old['input_sha256'] == signature and digest(log) == old['output_sha256'],
+                'Changed ORCA input/output in {}; choose a new run directory'.format(directory))
+        return orca_read(log, stage, xyz_path=(xyz_out if stage == 'opt' else None))
+    require(not log.exists(), 'Unfinished ORCA stage {}; archive it before retrying'.format(directory))
+    with inp.open('w', encoding='utf-8', newline='\n') as handle:
+        handle.write(text)
+    command([cfg['software']['orca'], inp.name], directory, log, env=_orca_env(cfg))
+    try:
+        result = orca_read(log, stage, xyz_path=(xyz_out if stage == 'opt' else None))
+    except ValueError as exc:
+        if stage == 'freq' and 'imaginary/zero frequencies' in str(exc):
+            save(receipt, {'input_sha256': signature, 'output_sha256': digest(log), 'stage': stage, 'status': 'rejected_frequency'})
+        raise
+    if stage == 'freq':
+        require(rms(geom, result['geometry']) < 1e-4, 'ORCA freq geometry changed')
+    save(receipt, {'input_sha256': signature, 'output_sha256': digest(log), 'stage': stage,
+                   'opt_solvation': cfg.get('opt_solvation', 'none'),
+                   'solvent': cfg.get('solvent', 'chloroform') if cfg.get('opt_solvation', 'none') == 'cpcm' else None})
+    return result
+
+
 def orca_sp(geom, cfg, directory):
     directory.mkdir(parents=True, exist_ok=True)
     text = orca_input(cfg,geom)
@@ -360,14 +495,7 @@ def orca_sp(geom, cfg, directory):
     else:
         require(not log.exists(), 'Unfinished ORCA stage {}; archive before retry'.format(directory))
         with inp.open('w',encoding='utf-8',newline='\n') as stream:stream.write(text)
-        env = os.environ.copy()
-        env['NMR_DETAIL_LOG'] = '0'
-        mpi = cfg['software']['openmpi']
-        orca_dir = str(Path(cfg['software']['orca']).parent)
-        env['PATH'] = mpi+'/bin:'+orca_dir+':/usr/bin:/bin'
-        env['LD_LIBRARY_PATH'] = mpi+'/lib:'+orca_dir+':'+env.get('LD_LIBRARY_PATH', '')
-        env.update(OMP_NUM_THREADS='1', OPENBLAS_NUM_THREADS='1', MKL_NUM_THREADS='1', OMPI_MCA_btl='self,vader,tcp')
-        command([cfg['software']['orca'], inp.name], directory, log, env=env)
+        command([cfg['software']['orca'], inp.name], directory, log, env=_orca_env(cfg))
     output = log.read_text(errors='replace')
     values = re.findall(r'FINAL SINGLE POINT ENERGY\s+('+NUMBER+')', output)
     require('ORCA TERMINATED NORMALLY' in output and len(values) == 1, 'ORCA output invalid')
@@ -443,10 +571,17 @@ def run_candidate(candidate, cfg, run, config_dir=None):
     stereo = json.loads((run/'sampling/stereocenters.json').read_text()) if (run/'sampling/stereocenters.json').exists() else []
     limit = cfg['max_conformers']
     require(limit == 0 or limit > 0, 'Invalid conformer cap')
-    selected = select_ensemble(blocks,limit)
+    selected = select_ensemble(blocks, limit, cfg.get('gfn2_energy_window_kcal'))
     electrons = sum(ELEMENTS.index(a[0]) for a in selected[0][2])-cfg['charge']
     require(electrons >= cfg['multiplicity']-1 and (electrons-(cfg['multiplicity']-1)) % 2 == 0,
             'Electron count incompatible with charge/multiplicity')
+    from sampling import _load_rdkit_ref_mol, filter_rdkit_chemistry, filter_stereochemistry
+    mol2_path = run / 'sampling' / 'molecule.mol2'
+    ref_info = _load_rdkit_ref_mol(source, mol2_path if mol2_path.is_file() else None, selected[0][2])
+    opt_engine = cfg.get('opt_engine', 'gaussian')
+    opt_templates = (('03_orca_opt_tem1.inp', '03_orca_opt_tem2.inp')
+                     if opt_engine == 'orca_r2scan3c'
+                     else ('03_tem1.gjf', '03_tem2.gjf', '03_tem3.gjf'))
     opt_rows, exclusions = [], []
     for index, comment, geom in selected:
         cid = 'c{:04d}'.format(index)
@@ -455,21 +590,45 @@ def run_candidate(candidate, cfg, run, config_dir=None):
         source_name = 'Geom_source_{}_{}.xyz'.format(candidate['id'],cid.upper()) if cfg.get('output_layout')=='direct_v1' else 'source.xyz'
         (work/source_name).write_text(xyz_text(geom, comment))
         optimized = None
-        for attempt in (1, 2, 3):
+        current_geom = geom
+        for attempt, template_name in enumerate(opt_templates, 1):
             attempt_dir = work/('opt'+str(attempt))
             try:
-                optimized = quantum(ROOT/'resources'/('03_tem'+str(attempt)+'.gjf'), geom, cfg, attempt_dir, 'opt')
-                if stereo:
-                    from sampling import filter_stereochemistry
-                    filter_stereochemistry([('',optimized['geometry'])],stereo)
-                break
+                if opt_engine == 'orca_r2scan3c':
+                    candidate_opt = orca_opt_freq(ROOT/'resources'/template_name, current_geom, cfg, attempt_dir, 'opt')
+                else:
+                    candidate_opt = quantum(ROOT/'resources'/template_name, current_geom, cfg, attempt_dir, 'opt')
             except ValueError as exc:
                 if (attempt_dir/'receipt.json').exists():
                     raise
                 exclusions.append({'id': cid, 'attempt': attempt, 'reason': str(exc)})
-                # A failed optimization remains archived. Retry starts from source geometry.
-        require(optimized is not None, 'All optimization attempts failed for '+cid)
+                # Carry forward last available coordinates on restart when compatible.
+                if opt_engine == 'orca_r2scan3c':
+                    xyz_fallback = attempt_dir/(artifact_stem(attempt_dir, cfg, 'Orca', 'opt')+'.xyz')
+                    if xyz_fallback.is_file():
+                        try:
+                            next_geom = xyz_read(xyz_fallback)[-1][1]
+                            if [a[0] for a in next_geom] == [a[0] for a in current_geom]:
+                                current_geom = next_geom
+                        except ValueError:
+                            pass
+                continue
+            try:
+                if ref_info is not None:
+                    filter_rdkit_chemistry([('', candidate_opt['geometry'])], ref_info)
+                elif stereo:
+                    filter_stereochemistry([('', candidate_opt['geometry'])], stereo)
+            except ValueError as exc:
+                exclusions.append({'id': cid, 'attempt': attempt, 'reason': 'Post-opt stereochemistry/connectivity rejected: ' + str(exc)})
+                optimized = None
+                break
+            optimized = candidate_opt
+            break
+        if optimized is None:
+            exclusions.append({'id': cid, 'reason': 'All optimization attempts failed or rejected'})
+            continue
         opt_rows.append({'id': cid, 'geometry': optimized['geometry'], 'opt_energy': optimized['energy']})
+    require(bool(opt_rows), 'All optimization attempts failed for every selected conformer')
     dedup = run/'dft_dedup'
     dedup.mkdir(exist_ok=True)
     opt_xyz = dedup/'optimized.xyz'
@@ -491,14 +650,18 @@ def run_candidate(candidate, cfg, run, config_dir=None):
     for row in kept:
         work = run/'conformers'/row['id']
         try:
-            freq = quantum(ROOT/'resources/04_tem.gjf', row['geometry'], cfg, work/'freq', 'freq')
+            if opt_engine == 'orca_r2scan3c':
+                freq = orca_opt_freq(ROOT/'resources/04_orca_freq_tem.inp', row['geometry'], cfg, work/'freq', 'freq')
+            else:
+                freq = quantum(ROOT/'resources/04_tem.gjf', row['geometry'], cfg, work/'freq', 'freq')
         except ValueError as exc:
             if 'imaginary/zero frequencies' not in str(exc):
                 raise
             exclusions.append({'id': row['id'], 'reason': str(exc)})
             continue
         freq_dir = work/'freq'
-        row.update(frequency=str(freq_dir/(artifact_stem(freq_dir,cfg,'Gau','freq')+'.log')), geometry=freq['geometry'])
+        freq_sw = 'Orca' if opt_engine == 'orca_r2scan3c' else 'Gau'
+        row.update(frequency=str(freq_dir/(artifact_stem(freq_dir,cfg,freq_sw,'freq')+'.log')), geometry=freq['geometry'])
         row['sp_energy'] = orca_sp(row['geometry'], cfg, work/'sp')
         records.append(row)
     require(bool(records), 'No frequency-qualified conformers')
@@ -528,7 +691,10 @@ def run_candidate(candidate, cfg, run, config_dir=None):
                 directory/(artifact_stem(directory,cfg,'Gau','annpra_nmr')+'.log'))
         if modules['coupling']:
             row['coupling']={}
-            for stage,template in [('coupling','08_coupling_fc.gjf'),('coupling_du4','08_coupling_du4.gjf'),('coupling_shielding','08_coupling_shielding.gjf')]:
+            c_stages = [('coupling','08_coupling_fc.gjf'),('coupling_du4','08_coupling_du4.gjf')]
+            if cfg.get('coupling_mode', 'legacy_dj') != 'bally_du4':
+                c_stages.append(('coupling_shielding','08_coupling_shielding.gjf'))
+            for stage,template in c_stages:
                 directory=run/'conformers'/row['id']/stage
                 quantum(ROOT/'resources'/template,row['geometry'],cfg,directory,stage)
                 row['coupling'][stage]=str(directory/(artifact_stem(directory,cfg,'Gau',directory.name)+'.log'))
@@ -603,6 +769,18 @@ def validate_config(cfg):
                     for v in cfg['md_seeds']), 'Three distinct fixed MD seeds required')
     require(isinstance(cfg['grompp_maxwarn'],int) and cfg['grompp_maxwarn'] >= 0, 'Invalid grompp warning limit')
     require(0 <= cfg['resp2']['delta'] <= 1 and cfg['resp2']['solvent'] == 'water', 'RESP2 requires delta in [0,1] and water')
+    opt_engine = cfg.get('opt_engine', 'gaussian')
+    require(opt_engine in ('gaussian', 'orca_r2scan3c'), 'opt_engine must be gaussian or orca_r2scan3c')
+    opt_solvation = cfg.get('opt_solvation', 'none')
+    require(opt_solvation in ('none', 'cpcm'), 'opt_solvation must be none or cpcm')
+    budget_profile = cfg.get('budget_profile', 'custom')
+    require(budget_profile in ('rigid', 'flexible', 'custom'), 'budget_profile must be rigid, flexible or custom')
+    window = cfg.get('gfn2_energy_window_kcal')
+    if window is not None:
+        require(isinstance(window, (int, float)) and not isinstance(window, bool) and math.isfinite(window) and window > 0,
+                'gfn2_energy_window_kcal must be a finite positive number or null')
+    coupling_mode = cfg.get('coupling_mode', 'legacy_dj')
+    require(coupling_mode in ('legacy_dj', 'bally_du4'), 'coupling_mode must be legacy_dj or bally_du4')
     sampling_charge = cfg.get('sampling_charge', 'resp2')
     require(sampling_charge in ('xtb', 'resp2'), 'sampling_charge must be xtb or resp2')
     if 'merge_md_trajectories' in cfg:
@@ -637,7 +815,10 @@ def validate_config(cfg):
             expected = {mid:f+'|PCM|'+b for mid,(f,b,k) in method_map(cfg).items() if k=='dp4plus'}
             require(branch['parameter_key'] == expected.get(method), 'DP4+ parameter does not match this NMR template')
         if kind == 'sts':
-            require(method_map(cfg)[method][2] == 'sts' and branch['parameter_key'] == 'CDCl3', 'STS requires the wB97XD branch and CDCl3 parameters')
+            from solvent_options import sts_parameter_key
+            expected_sts = sts_parameter_key(cfg.get('solvent', 'chloroform'))
+            require(method_map(cfg)[method][2] == 'sts' and branch['parameter_key'] in (expected_sts, 'CDCl3'),
+                    'STS requires the wB97XD branch and a matching STS solvent parameter key')
     for c in cfg['candidates']:
         require(re.fullmatch(r'[A-Za-z0-9_-]+', c['id']) is not None, 'Unsafe candidate ID')
     require(len(set(c['id'] for c in cfg['candidates'])) == len(cfg['candidates']), 'Duplicate candidate ID')
@@ -709,10 +890,17 @@ def main():
         import openpyxl
         if modules['ecd']:
             import matplotlib
-        for filename in ['03_tem1.gjf','03_tem2.gjf','03_tem3.gjf','04_tem.gjf','05_tem.inp',
-                         '06_tem01_nmr.gjf','06_tem02_nmr.gjf','06_tem03_nmr.gjf','isostat','sobtop','atomtype','shermo_settings.ini']:
+        opt_engine = cfg.get('opt_engine', 'gaussian')
+        req_templates = ['05_tem.inp','06_tem01_nmr.gjf','06_tem02_nmr.gjf','06_tem03_nmr.gjf',
+                         'isostat','sobtop','atomtype','shermo_settings.ini']
+        if opt_engine == 'orca_r2scan3c':
+            req_templates += ['03_orca_opt_tem1.inp','03_orca_opt_tem2.inp','04_orca_freq_tem.inp']
+        else:
+            req_templates += ['03_tem1.gjf','03_tem2.gjf','03_tem3.gjf','04_tem.gjf']
+        for filename in req_templates:
             require((ROOT/'resources'/filename).exists(), 'Missing workflow resource '+filename)
-        for filename in (['08_coupling_fc.gjf','08_coupling_du4.gjf','08_coupling_shielding.gjf'] if modules['coupling'] else []) + (['07_tem'+m+'_ecd.gjf' for m in modules['ecd_methods']] if modules['ecd'] else []):
+        c_templates = (['08_coupling_fc.gjf','08_coupling_du4.gjf'] + ([] if cfg.get('coupling_mode', 'legacy_dj') == 'bally_du4' else ['08_coupling_shielding.gjf'])) if modules['coupling'] else []
+        for filename in c_templates + (['07_tem'+m+'_ecd.gjf' for m in modules['ecd_methods']] if modules['ecd'] else []):
             require((ROOT/'resources'/filename).exists(),'Missing module template '+filename)
         module_preflight(cfg, config_path.parent, modules)
         for c in cfg['candidates']:
@@ -725,7 +913,7 @@ def main():
                 if quick:
                     require(cfg.get('input_energy_model')=='gfn2','Fast XYZ input requires explicit input_energy_model=gfn2')
                     for comment,_ in blocks:ensemble_energy(comment)
-                select_ensemble(blocks,cfg['max_conformers'])
+                select_ensemble(blocks, cfg['max_conformers'], cfg.get('gfn2_energy_window_kcal'))
             else:
                 for filename in ['md01.mdp','md02.mdp','md03.mdp','sobtop.ini','mol2_xyz','xyz2QC','bonded_param.dat',
                                  'assign_AT.dat','ATOMTYPE_GFF.DEF','LJ_param.dat']:
