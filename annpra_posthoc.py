@@ -27,19 +27,27 @@ def run(project, cfg, settings, check_only=False, experiment=None, assignments=N
     require(ann_pra.network_path(point,project).is_file(),'缺少ANN-PRA网络权重文件')
     if experiment:
         exp=(project/experiment).resolve()
-        mapping=(project/(assignments or settings.get('对比','assignments',fallback='assignments.csv'))).resolve()
+        mapping_path=(project/(assignments or settings.get('对比','assignments',fallback='assignments.csv'))).resolve()
+        mapping = mapping_path if (assignments or mapping_path.is_file()) else None
         items=[{'sample':'single','experiment':exp,'assignments':mapping}]
     else:
         require(not assignments,'--assignments需与--experiment一起使用')
-        items=discover(project,settings)
+        items=discover(project,settings,require_assignments=False)
     reports=[]
     for item in items:
-        # ANN-PRA needs carbon hybridization but not STS-specific carbon classes or H data.
+        # ANN-PRA needs carbon hybridization; without assignments.csv it falls back to 3D geometry + ranked matching.
         read_table(item['experiment'],EXPERIMENT_COLUMNS)
-        read_table(item['assignments'],ASSIGNMENT_COLUMNS)
-        c=json.loads(json.dumps(point));c.update(experiment=str(item['experiment']),assignments=str(item['assignments']))
-        ann_pra.input_rows(c,out,project,method,level='training' if method=='04' else 'nmr')
-        reports.append(dict(item,experiment_sha256=digest(item['experiment']),assignments_sha256=digest(item['assignments'])))
+        c=json.loads(json.dumps(point));c.update(experiment=str(item['experiment']))
+        if item['assignments'] is not None:
+            read_table(item['assignments'],ASSIGNMENT_COLUMNS)
+            c['assignments']=str(item['assignments'])
+            ann_pra.input_rows(c,out,project,method,level='training' if method=='04' else 'nmr')
+            assign_sha=digest(item['assignments'])
+        else:
+            c['assignments']='assignments.csv'
+            ann_pra.assignment_free_input_rows(c,out,project,method,level='training' if method=='04' else 'nmr')
+            assign_sha=None
+        reports.append(dict(item,experiment_sha256=digest(item['experiment']),assignments_sha256=assign_sha))
     if check_only:
         return {'status':'checked','method':method,'samples':[{'sample':r['sample']} for r in reports]}
     with output_lock(out):
@@ -51,9 +59,11 @@ def run(project, cfg, settings, check_only=False, experiment=None, assignments=N
         try:
             for report in reports:
                 name=report['sample'];inputs=root/('_inputs_'+name);inputs.mkdir()
-                for key in ('experiment','assignments'):
-                    shutil.copy2(report[key],inputs/(key+'.csv'))
-                    require(digest(inputs/(key+'.csv'))==report[key+'_sha256'],'检查后输入发生变化，请重新运行03')
+                shutil.copy2(report['experiment'],inputs/'experiment.csv')
+                require(digest(inputs/'experiment.csv')==report['experiment_sha256'],'检查后输入发生变化，请重新运行03')
+                if report['assignments'] is not None:
+                    shutil.copy2(report['assignments'],inputs/'assignments.csv')
+                    require(digest(inputs/'assignments.csv')==report['assignments_sha256'],'检查后输入发生变化，请重新运行03')
                 c=json.loads(json.dumps(point));c.update(experiment=str(inputs/'experiment.csv'),assignments=str(inputs/'assignments.csv'))
                 atomic_text(inputs/'job_post.json',json.dumps(c,ensure_ascii=False,indent=2)+'\n')
                 folder=root/name/'module_exports/ann_pra'

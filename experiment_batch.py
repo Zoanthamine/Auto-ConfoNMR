@@ -33,7 +33,7 @@ def read_table(path, columns):
     return rows
 
 
-def discover(project, settings, allow_empty=False):
+def discover(project, settings, allow_empty=False, require_assignments=True):
     project = Path(project)
     pattern = settings.get('对比', 'experiment_pattern', fallback='experiment_*.csv').strip()
     if not pattern or '/' in pattern or '\\' in pattern or '..' in pattern:
@@ -58,8 +58,11 @@ def discover(project, settings, allow_empty=False):
         specific = project/('assignments_'+sample+'.csv')
         mapping = project/assignment if assignment else specific if specific.is_file() else project/settings.get('对比', 'assignments')
         if not mapping.is_file():
-            raise ValueError(sample+': 缺少原子归属表 '+str(mapping))
-        found[sample.casefold()] = {'sample': sample, 'experiment': path, 'assignments': mapping.resolve()}
+            if require_assignments:
+                raise ValueError(sample+': 缺少原子归属表 '+str(mapping))
+            found[sample.casefold()] = {'sample': sample, 'experiment': path, 'assignments': None}
+        else:
+            found[sample.casefold()] = {'sample': sample, 'experiment': path, 'assignments': mapping.resolve()}
     # Explicit legacy names are supported, but no longer limit the sample count.
     for key, sample, akey in [('experiment', 'single', 'assignments'),
                              ('upper_experiment', 'upper', 'upper_assignments'),
@@ -94,7 +97,7 @@ def atom_elements(out, candidate):
 
 
 def validate_sample(item, cfg, out):
-    from postprocess import validate_branch_data
+    from postprocess import validate_branch_data, detect_halogen_alpha_carbons
     exp = read_table(item['experiment'], EXPERIMENT_COLUMNS)
     mapping = read_table(item['assignments'], ASSIGNMENT_COLUMNS)
     signals = {row['signal']: row for row in exp}
@@ -147,6 +150,22 @@ def validate_sample(item, cfg, out):
         omitted = sorted(a for a, el in elements.items() if el in ('C', 'H') and a not in used)
         if omitted:
             warnings.append(candidate+': 未纳入比较的 C/H 原子 '+','.join(map(str, omitted))+'；确认缺失信号、重叠峰或有意排除的原因')
+        manifest_path = Path(out)/candidate/'conformers.json'
+        if manifest_path.is_file():
+            records = json.loads(manifest_path.read_text(encoding='utf-8')).get('records') or []
+            if records and records[0].get('geometry'):
+                alpha_map = detect_halogen_alpha_carbons(records[0]['geometry'])
+                for row in assembled[candidate]:
+                    if row['nucleus'] != 'C':
+                        continue
+                    for atom in [int(a) for a in row['atoms'].split(';')]:
+                        halogens = alpha_map.get(atom)
+                        expected_heavy = {f'C-{h}' for h in halogens} | set(halogens) if halogens else set()
+                        if halogens and (row.get('heavy_atom') or '').strip() not in expected_heavy:
+                            warnings.append(
+                                f"[HALA 预警] {candidate}:{row['signal']} (C{atom}) 与 {','.join(halogens)} 相连："
+                                f"未标注对应的 STS heavy_atom（{','.join('C-' + h for h in halogens)}），非相对论 GIAO 存在强 HALA 误差风险"
+                            )
     parameters = json.loads((Path(__file__).parent/'calibration.json').read_text())
     for branch in cfg['postprocessing']:
         if len(candidates)<2:
@@ -156,11 +175,15 @@ def validate_sample(item, cfg, out):
             raise ValueError('上游 STS 工作簿最多12个候选、91条碳信号；实验样品文件数量没有此限制')
         if branch['kind'] == 'dp4plus' and (len(candidates) > 128 or len(exp) > 300):
             raise ValueError('上游 DP4+ 工作簿容量超限')
+    allow_cross_class = bool(cfg.get('allow_cross_class_candidates', False))
     for signal in signals:
         rows = [r for r in mapping if r['signal'] == signal]
         fields = ['hybridization'] + (['carbon_type', 'heavy_atom'] if signals[signal]['nucleus'] == 'C' else [])
-        if any(len({r[field] for r in rows}) != 1 for field in fields):
-            raise ValueError(signal+': 上游工作簿共用分类，候选间分类不一致；请审核真实分类，不要为通过检查改分类')
+        differing = [field for field in fields if len({r[field] for r in rows}) != 1]
+        if differing:
+            if not allow_cross_class:
+                raise ValueError(signal+': 上游工作簿共用分类，候选间分类不一致；请审核真实分类，不要为通过检查改分类')
+            warnings.append(signal+': 候选间 '+','.join(differing)+' 分类不同（跨分类比较模式；Excel 将输出 Cross_class_input 工作表）')
     return {'sample': item['sample'], 'experiment': str(item['experiment']), 'assignments': str(item['assignments']),
             'experiment_sha256': digest(item['experiment']), 'assignments_sha256': digest(item['assignments']),
             'atom_map_sha256': {c: digest(Path(out)/c/'sampling/atom_map.json') for c in candidates if (Path(out)/c/'sampling/atom_map.json').is_file()},
@@ -180,6 +203,15 @@ def review_results(destination, report):
     result = json.loads((destination/'comparison_results.json').read_text())
     residuals = []
     warnings = list(report['warnings'])
+    for hw in result.get('hala_warnings') or []:
+        if hw not in warnings:
+            warnings.append(hw)
+    for sw in (result.get('diastereotopic_swaps') or {}).get('swaps') or []:
+        warnings.append(
+            f"[非对映异构 CH2 自动交换] {sw['method']}/{sw['candidate']} (C{sw['carbon_atom']}): "
+            f"{sw['signal_a']} <-> {sw['signal_b']}（原子 {sw['original_atoms']} -> {sw['swapped_atoms']}，"
+            f"1H MAE {sw['h_mae_before']:.3f} -> {sw['h_mae_after']:.3f} ppm）"
+        )
     for method, candidates in result['descriptive_fits'].items():
         inputs = table(destination/('method'+method+'_comparison_input.csv'))
         for candidate, nuclei in candidates.items():

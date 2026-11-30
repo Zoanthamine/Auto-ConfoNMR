@@ -240,13 +240,230 @@ def sts(data, params):
     return result
 
 
+_COVALENT_RADII = {
+    'H': 0.31, 'B': 0.84, 'C': 0.76, 'N': 0.71, 'O': 0.66, 'F': 0.57,
+    'Si': 1.11, 'P': 1.07, 'S': 1.05, 'Cl': 1.02, 'Br': 1.20, 'I': 1.39,
+}
+
+
+def bonded_neighbors(geometry):
+    """Return 1-based covalent adjacency map from a Cartesian geometry."""
+    n = len(geometry)
+    neighbors = {i: [] for i in range(1, n + 1)}
+    for i in range(1, n + 1):
+        el1, x1, y1, z1 = geometry[i - 1]
+        r1 = _COVALENT_RADII.get(el1, 1.10)
+        for j in range(i + 1, n + 1):
+            el2, x2, y2, z2 = geometry[j - 1]
+            r2 = _COVALENT_RADII.get(el2, 1.10)
+            dist = math.sqrt((x1 - x2) ** 2 + (y1 - y2) ** 2 + (z1 - z2) ** 2)
+            if 0.4 < dist <= (r1 + r2) * 1.25:
+                neighbors[i].append(j)
+                neighbors[j].append(i)
+    return neighbors
+
+
+def find_diastereotopic_h_pairs(geometry):
+    """Identify sp3 CH2 geminal proton pairs [(c_idx, h1, h2), ...] (1-based)."""
+    neighbors = bonded_neighbors(geometry)
+    pairs = []
+    for idx, (el, *_) in enumerate(geometry, 1):
+        if el != 'C':
+            continue
+        nbrs = neighbors[idx]
+        if len(nbrs) != 4:
+            continue
+        hs = sorted(n for n in nbrs if geometry[n - 1][0] == 'H')
+        if len(hs) == 2:
+            pairs.append((idx, hs[0], hs[1]))
+    return pairs
+
+
+def detect_halogen_alpha_carbons(geometry):
+    """Return {carbon_1based_idx: sorted(['Br'|'Cl', ...])} for C-Br / C-Cl carbons."""
+    neighbors = bonded_neighbors(geometry)
+    result = {}
+    for idx, (el, *_) in enumerate(geometry, 1):
+        if el != 'C':
+            continue
+        halogens = sorted({geometry[n - 1][0] for n in neighbors[idx] if geometry[n - 1][0] in ('Br', 'Cl')})
+        if halogens:
+            result[idx] = halogens
+    return result
+
+
+def _parse_atoms(field):
+    return [int(x) for x in str(field).split(';') if x.strip()]
+
+
+def _h_fit_mae(h_rows):
+    a, b = linear_fit([r['shielding'] for r in h_rows], [r['experimental_ppm'] for r in h_rows])
+    return sum(abs(a * r['shielding'] + b - r['experimental_ppm']) for r in h_rows) / len(h_rows)
+
+
+def apply_diastereotopic_swaps(cfg, assembled, geometries):
+    """Optimize geminal CH2 1H pairings per (method, candidate) when enabled, logging every swap."""
+    if not bool(cfg.get('auto_swap_diastereotopic', False)):
+        return {'enabled': False, 'swaps': []}
+    swaps = []
+    for method, data in assembled.items():
+        for cid, rows in data.items():
+            geom = geometries.get(cid)
+            if not geom:
+                continue
+            h_rows = [r for r in rows if r['nucleus'] == 'H']
+            if len(h_rows) < 3:
+                continue
+            by_atom = {}
+            for r in h_rows:
+                atoms = _parse_atoms(r['atoms'])
+                if len(atoms) == 1:
+                    by_atom[atoms[0]] = r
+            matched = []
+            for c_idx, h1, h2 in find_diastereotopic_h_pairs(geom):
+                if h1 in by_atom and h2 in by_atom:
+                    matched.append((c_idx, by_atom[h1], by_atom[h2]))
+            if not matched:
+                continue
+            try:
+                base_mae = _h_fit_mae(h_rows)
+            except ValueError:
+                continue
+            orig_state = [(r1['atoms'], r1['shielding'], r2['atoms'], r2['shielding']) for _, r1, r2 in matched]
+            chosen_mask = [False] * len(matched)
+            best_mae = base_mae
+            if len(matched) <= 8:
+                for bits in range(1, 1 << len(matched)):
+                    for idx, (_, r1, r2) in enumerate(matched):
+                        a1, s1, a2, s2 = orig_state[idx]
+                        if (bits >> idx) & 1:
+                            r1['atoms'], r1['shielding'], r2['atoms'], r2['shielding'] = a2, s2, a1, s1
+                        else:
+                            r1['atoms'], r1['shielding'], r2['atoms'], r2['shielding'] = a1, s1, a2, s2
+                    try:
+                        mae = _h_fit_mae(h_rows)
+                    except ValueError:
+                        continue
+                    cur_count = sum(chosen_mask)
+                    bit_count = bin(bits).count('1')
+                    if mae < best_mae - 1e-6 or (abs(mae - best_mae) <= 1e-6 and any(chosen_mask) and bit_count < cur_count):
+                        best_mae = mae
+                        chosen_mask = [bool((bits >> i) & 1) for i in range(len(matched))]
+                for idx, (_, r1, r2) in enumerate(matched):
+                    a1, s1, a2, s2 = orig_state[idx]
+                    if chosen_mask[idx] and best_mae < base_mae - 1e-6:
+                        r1['atoms'], r1['shielding'], r2['atoms'], r2['shielding'] = a2, s2, a1, s1
+                    else:
+                        r1['atoms'], r1['shielding'], r2['atoms'], r2['shielding'] = a1, s1, a2, s2
+            else:
+                for _ in range(3):
+                    improved = False
+                    for idx, (_, r1, r2) in enumerate(matched):
+                        r1['atoms'], r2['atoms'] = r2['atoms'], r1['atoms']
+                        r1['shielding'], r2['shielding'] = r2['shielding'], r1['shielding']
+                        try:
+                            mae = _h_fit_mae(h_rows)
+                        except ValueError:
+                            mae = best_mae + 1.0
+                        if mae < best_mae - 1e-6:
+                            best_mae = mae
+                            chosen_mask[idx] = not chosen_mask[idx]
+                            improved = True
+                        else:
+                            r1['atoms'], r2['atoms'] = r2['atoms'], r1['atoms']
+                            r1['shielding'], r2['shielding'] = r2['shielding'], r1['shielding']
+                    if not improved:
+                        break
+            if any(chosen_mask) and best_mae < base_mae - 1e-6:
+                for idx, (c_idx, r1, r2) in enumerate(matched):
+                    if chosen_mask[idx]:
+                        a1, _, a2, _ = orig_state[idx]
+                        swaps.append({
+                            'method': method, 'candidate': cid, 'carbon_atom': c_idx,
+                            'signal_a': r1['signal'], 'signal_b': r2['signal'],
+                            'original_atoms': [a1, a2], 'swapped_atoms': [r1['atoms'], r2['atoms']],
+                            'h_mae_before': base_mae, 'h_mae_after': best_mae,
+                        })
+    return {'enabled': True, 'swaps': swaps}
+
+
+def evaluate_halogen_hala(cfg, assembled, geometries, parameters):
+    """Detect alpha-Br/Cl HALA risks and run DP4+ sensitivity omitting alpha-Br carbons."""
+    alpha_by_cid = {}
+    alpha_br_signals = set()
+    warnings = []
+    seen_warnings = set()
+    for cid, geom in geometries.items():
+        if geom:
+            alpha_by_cid[cid] = detect_halogen_alpha_carbons(geom)
+    first_method = cfg['methods'][0] if cfg.get('methods') else None
+    if first_method and first_method in assembled:
+        for cid, rows in assembled[first_method].items():
+            alpha_map = alpha_by_cid.get(cid, {})
+            if not alpha_map:
+                continue
+            for row in rows:
+                if row['nucleus'] != 'C':
+                    continue
+                atoms = _parse_atoms(row['atoms'])
+                for atom in atoms:
+                    halogens = alpha_map.get(atom)
+                    if not halogens:
+                        continue
+                    if 'Br' in halogens:
+                        alpha_br_signals.add(row['signal'])
+                    heavy = (row.get('heavy_atom') or '').strip()
+                    expected_heavy = {f'C-{h}' for h in halogens} | set(halogens)
+                    if heavy not in expected_heavy:
+                        msg = (f"[HALA 预警] {cid}:{row['signal']} (C{atom}) 与 {','.join(halogens)} 相连："
+                               f"非相对论 GIAO 忽略自旋-轨道耦合(HALA)效应，C-Br α位碳偏差常达 5–30 ppm；"
+                               f"当前 STS heavy_atom='{heavy or 'None'}'，请核实 C-Br/C-Cl 重原子校正及 DP4+ 敏感性")
+                    else:
+                        msg = (f"[HALA 提示] {cid}:{row['signal']} (C{atom}) 为 α-{','.join(halogens)} 碳"
+                               f"（已标注 STS heavy_atom='{heavy}'；DP4+ 无重原子校正项，见敏感性分析）")
+                    if msg not in seen_warnings:
+                        seen_warnings.add(msg)
+                        warnings.append(msg)
+    sensitivity = {}
+    if alpha_br_signals and len(cfg['candidates']) >= 2:
+        for branch in cfg['postprocessing']:
+            if branch['kind'] != 'dp4plus':
+                continue
+            method = branch['method']
+            bid = 'dp4plus_' + method
+            data = assembled.get(method) or {}
+            if len(data) < 2:
+                continue
+            filtered = {cid: [r for r in rows if r['signal'] not in alpha_br_signals] for cid, rows in data.items()}
+            c_counts = [sum(1 for r in rows if r['nucleus'] == 'C') for rows in filtered.values()]
+            h_counts = [sum(1 for r in rows if r['nucleus'] == 'H') for rows in filtered.values()]
+            if (any(0 < n < 3 for n in c_counts)) or any(n == 0 for n in c_counts) and any(0 < n < 3 for n in h_counts):
+                sensitivity[bid] = {'status': 'skipped_insufficient_signals_after_exclusion',
+                                    'excluded_signals': sorted(alpha_br_signals)}
+                continue
+            if all(n == 0 for n in c_counts) and all(n == 0 for n in h_counts):
+                sensitivity[bid] = {'status': 'skipped_no_signals_remaining',
+                                    'excluded_signals': sorted(alpha_br_signals)}
+                continue
+            try:
+                res = dp4plus(filtered, parameters['dp4'][branch['parameter_key']])
+                sensitivity[bid] = {
+                    'status': 'complete',
+                    'excluded_signals': sorted(alpha_br_signals),
+                    'probabilities_percent': res['probabilities_percent'],
+                }
+            except ValueError as exc:
+                sensitivity[bid] = {'status': 'failed_' + str(exc), 'excluded_signals': sorted(alpha_br_signals)}
+    return warnings, sensitivity
+
+
 def export(cfg, output, config_dir, destination=None):
     output.mkdir(parents=True, exist_ok=True)
     destination = Path(destination) if destination is not None else output/'exports'
     destination.parent.mkdir(parents=True, exist_ok=True)
     require(not destination.exists() or destination == output/'exports', 'Comparison destination already exists')
     exports = Path(tempfile.mkdtemp(prefix='.exports_pending_',dir=str(destination.parent)))
-    averaged, raw, provenance = {}, [], []
+    averaged, raw, provenance, geometries = {}, [], [], {}
     for candidate in cfg['candidates']:
         cid = candidate['id']
         manifest = output/cid/'conformers.json'
@@ -258,6 +475,7 @@ def export(cfg, output, config_dir, destination=None):
         chosen = [r for r in state['records'] if r['id'] in state['nmr_ids']]
         require(all(math.isfinite(r['nmr_weight']) and r['nmr_weight'] >= 0 for r in chosen), 'Invalid NMR weights')
         require(chosen and abs(sum(r['nmr_weight'] for r in chosen)-1) < 1e-8, 'Invalid NMR weight sum')
+        geometries[cid] = chosen[0].get('geometry')
         averaged[cid] = {}
         for method in cfg['methods']:
             sums, identity = {}, None
@@ -322,10 +540,15 @@ def export(cfg, output, config_dir, destination=None):
                 data[cid].append(dict(row, nucleus=e['nucleus'],experimental_ppm=ppm,
                                      shielding=sum(averaged[cid][method][a][1] for a in atoms)/len(atoms)))
         assembled[method] = data
+    swap_report = apply_diastereotopic_swaps(cfg, assembled, geometries)
+    if swap_report['enabled']:
+        save(exports/'diastereotopic_swaps.json', swap_report)
+    for method, data in assembled.items():
         rows = [{'signal':e['signal'],'nucleus':e['nucleus'],'experimental_ppm':float(e['ppm']),
                  **{c:next(r['shielding'] for r in d if r['signal']==e['signal']) for c,d in data.items()}} for e in exp]
         write_csv(exports/('method'+method+'_comparison_input.csv'),list(rows[0]),rows)
     parameters = json.loads((ROOT/'calibration.json').read_text())
+    hala_warnings, dp4plus_sensitivity = evaluate_halogen_hala(cfg, assembled, geometries, parameters)
     descriptive = {}
     for method,data in assembled.items():
         descriptive[method] = {}
@@ -379,6 +602,9 @@ def export(cfg, output, config_dir, destination=None):
          'nmr_profile':cfg.get('nmr_profile','historical_smd_g16'),
          'clustering_profile':cfg.get('clustering_profile','historical_fixed'),
          'clustering':cfg['clustering'],
+         'diastereotopic_swaps':swap_report,
+         'hala_warnings':hala_warnings,
+         'dp4plus_sensitivity_excluding_alpha_Br':dp4plus_sensitivity,
          'descriptive_fits':descriptive,
          'provenance':provenance,'calibration_sha256':digest(ROOT/'calibration.json'),
          'assignments_sha256':digest(assignments),'experiment_sha256':digest(experiments),
@@ -414,8 +640,21 @@ def validate_branch_data(branch, data, parameters):
                 require(h == 'None' or k+'|'+h in params['heavy'], 'Unsupported STS heavy-atom correction '+k+'|'+h)
 
 
+def _has_cross_class(data, kind, candidates):
+    first = data[candidates[0]]
+    rows_to_check = [r for r in first if r['nucleus'] == 'C'] if kind == 'sts' else first
+    fields = ('carbon_type', 'heavy_atom') if kind == 'sts' else ('hybridization',)
+    for row in rows_to_check:
+        for c in candidates[1:]:
+            other = next(x for x in data[c] if x['signal'] == row['signal'])
+            if any(other[f] != row[f] for f in fields):
+                return True
+    return False
+
+
 def workbook_exports(cfg, assembled, exports):
     import openpyxl
+    allow_cross = bool(cfg.get('allow_cross_class_candidates', False))
     for branch in cfg['postprocessing']:
         data = assembled[branch['method']]
         candidates = list(data)
@@ -428,6 +667,26 @@ def workbook_exports(cfg, assembled, exports):
             for row in first:
                 sheet.append([row['signal'],row['nucleus'],row['experimental_ppm'],row['shielding']])
             sheet.cell(1,6,'Single candidate: no relative probability calculated')
+        elif branch['kind'] in ('sts', 'dp4plus') and allow_cross and _has_cross_class(data, branch['kind'], candidates):
+            book = openpyxl.Workbook()
+            sheet = book.active
+            sheet.title = 'Cross_class_input'
+            header = ['Signal', 'Nucleus', 'Experimental ppm']
+            for c in candidates:
+                header.extend([c + '_shielding_ppm', c + '_hybridization'])
+                if branch['kind'] == 'sts':
+                    header.extend([c + '_carbon_type', c + '_heavy_atom'])
+            sheet.append(header)
+            rows_iter = [r for r in first if r['nucleus'] == 'C'] if branch['kind'] == 'sts' else first
+            for row in rows_iter:
+                out_row = [row['signal'], row['nucleus'], row['experimental_ppm']]
+                for c in candidates:
+                    other = next(x for x in data[c] if x['signal'] == row['signal'])
+                    out_row.extend([other['shielding'], other['hybridization']])
+                    if branch['kind'] == 'sts':
+                        out_row.extend([other['carbon_type'] or '', other['heavy_atom'] or 'None'])
+                sheet.append(out_row)
+            sheet.cell(1, len(header) + 2, 'Cross-class candidates: upstream shared-class template bypassed; inspect comparison_results.json')
         elif branch['kind'] == 'sts':
             book = openpyxl.load_workbook(ROOT/'upstream/STS.xlsx')
             sheet = book[branch['parameter_key']]

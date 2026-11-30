@@ -246,6 +246,113 @@ def input_rows(cfg, output, config_dir, method, standards=None, level='nmr'):
     return rows, reference
 
 
+def infer_carbon_hybridizations(geometry):
+    """Infer sp3 vs sp2/sp carbon hybridization from 3D covalent coordination numbers."""
+    from postprocess import bonded_neighbors
+    neighbors = bonded_neighbors(geometry)
+    return {idx: ('sp3' if len(neighbors[idx]) >= 4 else 'sp2')
+            for idx, (el, *_) in enumerate(geometry, 1) if el == 'C'}
+
+
+def _candidate_carbon_hybridizations(output, cid):
+    manifest = Path(output)/cid/'conformers.json'
+    if manifest.is_file():
+        records = json.loads(manifest.read_text(encoding='utf-8')).get('records') or []
+        if records and records[0].get('geometry'):
+            return infer_carbon_hybridizations(records[0]['geometry'])
+    return {}
+
+
+def _match_sorted_carbons(exp_carbon, calc_carbon):
+    """Monotonic order-preserving assignment minimizing squared shift residuals when exp < calc."""
+    k_len, n_len = len(exp_carbon), len(calc_carbon)
+    if n_len == k_len:
+        return list(range(n_len))
+    inf = float('inf')
+    prev = [(calc_carbon[i][2] - exp_carbon[0][1]) ** 2 if i <= n_len - k_len else inf for i in range(n_len)]
+    parents = [[-1] * n_len for _ in range(k_len)]
+    for k in range(1, k_len):
+        curr = [inf] * n_len
+        best_val, best_idx = inf, -1
+        for i in range(k, n_len - (k_len - 1 - k)):
+            if prev[i - 1] < best_val:
+                best_val, best_idx = prev[i - 1], i - 1
+            if best_idx >= 0:
+                diff = calc_carbon[i][2] - exp_carbon[k][1]
+                curr[i] = best_val + diff * diff
+                parents[k][i] = best_idx
+        prev = curr
+    end_idx = min(range(k_len - 1, n_len), key=lambda i: prev[i])
+    indices = [0] * k_len
+    idx = end_idx
+    for k in range(k_len - 1, -1, -1):
+        indices[k] = idx
+        idx = parents[k][idx]
+    return indices
+
+
+def assignment_free_input_rows(cfg, output, config_dir, method, standards=None, level='nmr'):
+    """Build ranked 13C ANN-PRA inputs directly from experiment shifts without assignments.csv."""
+    from nmrflow import require
+    import spectrum
+    experiment = Path(config_dir)/cfg['experiment']
+    require(experiment.is_file(), 'ANN-PRA needs the experimental shift table')
+    measured = read_table(experiment)
+    require(bool(measured), 'Empty experimental table')
+    carbon = [row for row in measured if row['nucleus'] == 'C']
+    require(len(carbon) >= 4, 'ANN-PRA needs at least four 13C experimental signals')
+    require(all(row['signal'] for row in measured) and len({row['signal'] for row in measured}) == len(measured),
+            'Duplicate/empty experimental signal')
+    exp_carbon = []
+    for row in carbon:
+        ppm = float(row['ppm'])
+        require(math.isfinite(ppm), 'Nonfinite experimental 13C shift')
+        exp_carbon.append((row['signal'], ppm))
+    exp_carbon.sort(key=lambda item: item[1], reverse=True)
+    if level == 'training':
+        reference = training_reference()
+        shifts = training_shielding(cfg, output)
+    else:
+        reference = spectrum.reference(cfg, method)
+        shifts = spectrum.weighted_shielding(cfg, output, method)
+    rows, warnings = {}, []
+    for candidate in cfg['candidates']:
+        cid = candidate['id']
+        hybrids = _candidate_carbon_hybridizations(output, cid)
+        calc_carbon = []
+        for atom_idx, (el, sigma) in sorted(shifts[cid].items()):
+            if el != 'C':
+                continue
+            delta_tms = reference['TMS']['C'] - sigma
+            hybrid = hybrids.get(atom_idx) or ('sp2' if delta_tms >= 95.0 else 'sp3')
+            calc_carbon.append((atom_idx, sigma, delta_tms, hybrid))
+        require(len(calc_carbon) >= len(exp_carbon),
+                f'实验 13C 信号数 ({len(exp_carbon)}) 多于候选 {cid} 计算碳数 ({len(calc_carbon)})，无法进行无归属匹配')
+        calc_carbon.sort(key=lambda item: item[2], reverse=True)
+        chosen_indices = _match_sorted_carbons(exp_carbon, calc_carbon)
+        if len(calc_carbon) > len(exp_carbon):
+            unmatched = [calc_carbon[i][0] for i in range(len(calc_carbon)) if i not in set(chosen_indices)]
+            warnings.append(
+                f'assignment-free: 实验 13C 信号数 ({len(exp_carbon)}) 少于候选 {cid} 计算碳数 ({len(calc_carbon)})；'
+                f'已按单调最小残差匹配（未匹配碳原子：{",".join(map(str, unmatched))}）'
+            )
+        rows[cid] = []
+        for (sig, exp_ppm), idx in zip(exp_carbon, chosen_indices):
+            atom_idx, sigma, delta_tms, hybrid = calc_carbon[idx]
+            mstd = None
+            if standards is not None:
+                if hybrid == 'sp3':
+                    mstd = standards['sigma_methanol_C'] - sigma + standards['delta_methanol_C']
+                else:
+                    mstd = standards['sigma_benzene_C'] - sigma + standards['delta_benzene_C']
+            rows[cid].append({
+                'signal': sig, 'atoms': [atom_idx], 'hybridization': hybrid,
+                'shielding_ppm': sigma, 'delta_exp_ppm': exp_ppm,
+                'delta_calc_ppm': delta_tms, 'delta_calc_mstd_ppm': mstd,
+            })
+    return rows, reference, warnings
+
+
 def _paired(rows, key):
     """ESI convention: sort measured and calculated shifts descending, pair by position."""
     measured = sorted((row['delta_exp_ppm'] for row in rows), reverse=True)
@@ -537,6 +644,23 @@ def _publish_export(pending, final):
     pending.rename(final)
 
 
+def _fallback_calibration(cfg, method, parameters):
+    from protocol_options import method_map
+    from solvent_options import sts_parameter_key
+    if method == '04':
+        import annpra_nmr
+        return parameters.get('dp4', {}).get(annpra_nmr.parameter_key(), {})
+    entry = method_map(cfg).get(method)
+    if entry is None:
+        return {}
+    func, basis, kind = entry
+    if kind == 'dp4plus':
+        return parameters.get('dp4', {}).get(func + '|PCM|' + basis, {})
+    if kind == 'sts':
+        return parameters.get('sts', {}).get(sts_parameter_key(cfg.get('solvent', 'chloroform')), {})
+    return {}
+
+
 def export_all(cfg, output, config_dir, destination=None):
     """Write the descriptor table, the residual gate and (if present) network outputs."""
     from nmrflow import require, ROOT, save
@@ -552,7 +676,7 @@ def export_all(cfg, output, config_dir, destination=None):
     parent = final.parent
     parent.mkdir(parents=True, exist_ok=True)
     experiment, assignments = config_dir/cfg['experiment'], config_dir/cfg['assignments']
-    if not experiment.is_file() or not assignments.is_file():
+    if not experiment.is_file():
         pending = Path(tempfile.mkdtemp(prefix='.ann_pra_pending_', dir=str(parent)))
         status = {'status':'awaiting_experimental_data','method':method,
                   'needed':[str(experiment),str(assignments)],
@@ -564,12 +688,21 @@ def export_all(cfg, output, config_dir, destination=None):
         print('ANN-PRA: awaiting experiment/assignment tables; calculations do not need to be repeated.')
         return status
     standards = load_standards(standards_path(cfg, config_dir))
-    rows, reference = input_rows(cfg, output, config_dir, method, standards, level)
+    assignment_warnings = []
+    if assignments.is_file():
+        assignment_mode = 'explicit_assignments'
+        rows, reference = input_rows(cfg, output, config_dir, method, standards, level)
+    else:
+        assignment_mode = 'assignment_free_ranked'
+        rows, reference, assignment_warnings = assignment_free_input_rows(cfg, output, config_dir, method, standards, level)
     parameters = json.loads((ROOT/'calibration.json').read_text())
-    branch = next(item for item in cfg['postprocessing'] if item['method'] == method)
-    group = {'dp4': 'dp4_classic', 'dp4plus': 'dp4', 'sts': 'sts'}[branch['kind']]
-    calibration = parameters[group].get(branch['parameter_key'])
-    require(calibration is not None, 'Unknown calibration key '+branch['parameter_key'])
+    branch = next((item for item in cfg['postprocessing'] if item['method'] == method), None)
+    if branch is not None:
+        group = {'dp4': 'dp4_classic', 'dp4plus': 'dp4', 'sts': 'sts'}[branch['kind']]
+        calibration = parameters[group].get(branch['parameter_key'])
+        require(calibration is not None, 'Unknown calibration key '+branch['parameter_key'])
+    else:
+        calibration = _fallback_calibration(cfg, method, parameters)
     gate = residual_gate(rows, calibration)
     gate_note = ('C-only unscaled Gaussian/t model; not ANN-PRA' if 'unscaled' in calibration
                  else 'branch carries no unscaled C parameters; gate reports MAE/RMSE only')
@@ -654,7 +787,10 @@ def export_all(cfg, output, config_dir, destination=None):
                 'shielding_source': ('dedicated training-level single point'
                                      if level == 'training' else 'NMR branch '+method),
                 'residual_gate': gate_note,
-                'inputs_sha256': {'experiment':digest_file(experiment),'assignments':digest_file(assignments)},
+                'assignment_mode': assignment_mode,
+                'assignment_warnings': assignment_warnings,
+                'inputs_sha256': {'experiment':digest_file(experiment),
+                                  'assignments':digest_file(assignments) if assignments.is_file() else None},
                 'scores': scores,
                 'shift_columns': {'delta_calc_ppm':'TMS reference of the actual NMR calibration branch',
                                   'delta_network_tms_ppm':'TMS reference carried by the ANN network',

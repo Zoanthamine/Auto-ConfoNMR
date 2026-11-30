@@ -88,7 +88,9 @@ def digest(path):
 
 
 def calculation_config(cfg):
-    return {k:v for k,v in cfg.items() if k not in ('postprocessing','experiment','assignments','module_analysis')}
+    return {k:v for k,v in cfg.items()
+            if k not in ('postprocessing','experiment','assignments','module_analysis',
+                         'allow_cross_class_candidates','auto_swap_diastereotopic')}
 
 
 def save(path, obj):
@@ -787,6 +789,9 @@ def validate_config(cfg):
         require(isinstance(cfg['merge_md_trajectories'], bool), 'merge_md_trajectories must be boolean')
     if 'gmx_thread_mode' in cfg:
         require(cfg['gmx_thread_mode'] in ('thread_mpi', 'mpi'), 'gmx_thread_mode must be thread_mpi or mpi')
+    for flag in ('allow_cross_class_candidates', 'auto_swap_diastereotopic'):
+        if flag in cfg:
+            require(isinstance(cfg[flag], bool), flag + ' must be boolean')
     if 'openconf' in cfg and cfg['openconf'] is not None:
         oc = cfg['openconf']
         require(isinstance(oc, dict), 'openconf must be a mapping')
@@ -905,9 +910,14 @@ def main():
         module_preflight(cfg, config_path.parent, modules)
         for c in cfg['candidates']:
             require(Path(c['input']).exists(), 'Missing input '+c['input'])
-            for element in input_elements(c['input']):
+            elems = input_elements(c['input'])
+            for element in elems:
                 require(element not in UNSUPPORTED_ELEMENTS,
                         UNSUPPORTED_ELEMENTS.get(element, 'Unsupported element '+element))
+            heavy_halogens = sorted(set(elems) & {'Br', 'Cl'})
+            if heavy_halogens:
+                print('[HALA WARNING] Candidate {}: contains halogen(s) {}; non-relativistic DFT NMR ignores spin-orbit HALA shielding on alpha-C (often +5~+30 ppm for C-Br). Inspect STS C-Br/C-Cl corrections and DP4+ sensitivity.'.format(
+                    c['id'], ','.join(heavy_halogens)), flush=True)
             if c['input'].lower().endswith('.xyz'):
                 blocks=xyz_read(c['input'])
                 if quick:

@@ -70,6 +70,10 @@ pressure = {P}
 # true=沿用当前自定义方案输出探索比较；false=导出输入并提示校准条件待审核。
 # 所选方案的实际几何/分布/溶剂/版本差异会写入报告，不是标准校准的绝对可信度。
 allow_exploratory = {exploratory}
+# 允许不同候选对同一实验信号采用不同杂化/碳类/重原子分类（用于构造异构体/重排对比）。
+allow_cross_class_candidates = {cross_class}
+# 对存在两对氢的非对映异构 CH2 信号，按候选取最小 MAE 自动配对（并完整记录置换日志）。
+auto_swap_diastereotopic = {auto_swap}
 # 每个候选必须为每个实验signal提供原子归属；同一甲基3H放一个信号。
 assignments = assignments.csv
 # 自动处理根目录全部experiment_样品名.csv，不限制样品数量。
@@ -80,6 +84,8 @@ experiment_pattern = experiment_*.csv
 experiment = experiment.csv
 '''.format(**cfg,T=cfg['shermo']['T'],P=cfg['shermo']['P'],
             window_str='none' if cfg.get('gfn2_energy_window_kcal') is None else cfg.get('gfn2_energy_window_kcal'),
+            cross_class='true' if cfg.get('allow_cross_class_candidates', False) else 'false',
+            auto_swap='true' if cfg.get('auto_swap_diastereotopic', False) else 'false',
             exploratory='true')+mo.settings_text(cfg)
 
 def install_entries(project,workflow,python=None):
@@ -143,6 +149,8 @@ def prepare(project,structures,charge=0,multiplicity=1,cap=None,nmr_profile='leg
     cfg['merge_md_trajectories']=True
     cfg['gmx_thread_mode']='thread_mpi'
     cfg['openconf']={'enabled':True,'max_out':50,'random_seed':64281,'preset':'ensemble'}
+    cfg['allow_cross_class_candidates']=True
+    cfg['auto_swap_diastereotopic']=False
     cfg['modules']=modules or dict(mo.DEFAULT_MODULES)
     cfg['module_analysis']=module_analysis or dict(mo.DEFAULT_ANALYSIS)
     cfg['solvent']=canonical_solvent(solvent)
@@ -175,8 +183,9 @@ def sync(project,write=True):
     known_calc={'charge','multiplicity','max_conformers','population_coverage','output','cores','md_threads','memory_gb','orca_maxcore_mb','temperature','pressure'}
     optional_calc={'gfn2_energy_window_kcal'}
     known_post={'allow_exploratory','assignments','experiment','experiment_pattern','upper_experiment','lower_experiment','upper_assignments','lower_assignments'}
+    optional_post={'allow_cross_class_candidates','auto_swap_diastereotopic'}
     required_post={'allow_exploratory','assignments','experiment'}
-    if set(p.sections()) not in ({'方案','计算','对比'},{'方案','计算','对比','模块','模块后处理'}) or not {'clustering_profile','nmr_profile'} <= set(p['方案']) <= {'clustering_profile','nmr_profile','solvent'} or not known_calc <= set(p['计算']) <= (known_calc | optional_calc) or not required_post <= set(p['对比']) or not set(p['对比']) <= known_post:
+    if set(p.sections()) not in ({'方案','计算','对比'},{'方案','计算','对比','模块','模块后处理'}) or not {'clustering_profile','nmr_profile'} <= set(p['方案']) <= {'clustering_profile','nmr_profile','solvent'} or not known_calc <= set(p['计算']) <= (known_calc | optional_calc) or not required_post <= set(p['对比']) or not set(p['对比']) <= (known_post | optional_post):
         raise ValueError('配置的节名或字段有遗漏/拼写错误，请参考原始project.ini')
     if cfg.get('method_layout')!=LAYOUT:raise ValueError('该项目使用历史编号；请用原固定程序，或建立新项目')
     cfg['solvent']=canonical_solvent(p.get('方案','solvent',fallback=cfg.get('solvent','chloroform')))
@@ -194,6 +203,10 @@ def sync(project,write=True):
         raise ValueError('本版原始输出固定为本项目的过程文件目录；更换存储位置请调整新项目根目录')
     cfg['shermo']['T']=p.getfloat('计算','temperature');cfg['shermo']['P']=p.getfloat('计算','pressure')
     cfg['experiment']=p.get('对比','experiment').strip();cfg['assignments']=p.get('对比','assignments').strip()
+    if 'allow_cross_class_candidates' in p['对比']:
+        cfg['allow_cross_class_candidates']=p.getboolean('对比','allow_cross_class_candidates')
+    if 'auto_swap_diastereotopic' in p['对比']:
+        cfg['auto_swap_diastereotopic']=p.getboolean('对比','auto_swap_diastereotopic')
     mo.read_settings(p,cfg)
     for b in cfg['postprocessing']:b['allow_exploratory']=p.getboolean('对比','allow_exploratory')
     from nmrflow import validate_config,calculation_config
