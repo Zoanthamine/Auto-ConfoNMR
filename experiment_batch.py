@@ -97,7 +97,7 @@ def atom_elements(out, candidate):
 
 
 def validate_sample(item, cfg, out):
-    from postprocess import validate_branch_data, detect_halogen_alpha_carbons
+    from postprocess import validate_branch_data, detect_halogen_alpha_carbons, detect_exchangeable_protons
     exp = read_table(item['experiment'], EXPERIMENT_COLUMNS)
     mapping = read_table(item['assignments'], ASSIGNMENT_COLUMNS)
     signals = {row['signal']: row for row in exp}
@@ -155,17 +155,27 @@ def validate_sample(item, cfg, out):
             records = json.loads(manifest_path.read_text(encoding='utf-8')).get('records') or []
             if records and records[0].get('geometry'):
                 alpha_map = detect_halogen_alpha_carbons(records[0]['geometry'])
+                exch_map = detect_exchangeable_protons(records[0]['geometry'])
                 for row in assembled[candidate]:
-                    if row['nucleus'] != 'C':
-                        continue
-                    for atom in [int(a) for a in row['atoms'].split(';')]:
-                        halogens = alpha_map.get(atom)
-                        expected_heavy = {f'C-{h}' for h in halogens} | set(halogens) if halogens else set()
-                        if halogens and (row.get('heavy_atom') or '').strip() not in expected_heavy:
-                            warnings.append(
-                                f"[HALA 预警] {candidate}:{row['signal']} (C{atom}) 与 {','.join(halogens)} 相连："
-                                f"未标注对应的 STS heavy_atom（{','.join('C-' + h for h in halogens)}），非相对论 GIAO 存在强 HALA 误差风险"
-                            )
+                    atoms = [int(a) for a in row['atoms'].split(';')]
+                    if row['nucleus'] == 'C':
+                        for atom in atoms:
+                            halogens = alpha_map.get(atom)
+                            expected_heavy = {f'C-{h}' for h in halogens} | set(halogens) if halogens else set()
+                            if halogens and (row.get('heavy_atom') or '').strip() not in expected_heavy:
+                                warnings.append(
+                                    f"[HALA 预警] {candidate}:{row['signal']} (C{atom}) 与 {','.join(halogens)} 相连："
+                                    f"未标注对应的 STS heavy_atom（{','.join('C-' + h for h in halogens)}），非相对论 GIAO 存在强 HALA 误差风险"
+                                )
+                    elif row['nucleus'] == 'H':
+                        for atom in atoms:
+                            heteros = exch_map.get(atom)
+                            if heteros:
+                                action = '将在导出前自动排除' if cfg.get('exclude_exchangeable_h', False) else '建议从实验表剔除或开启 exclude_exchangeable_h = true'
+                                warnings.append(
+                                    f"[可交换质子预警] {candidate}:{row['signal']} (H{atom} 连于 {','.join(heteros)})："
+                                    f"OH/NH/SH 质子隐式溶剂 GIAO 偏差常达数 ppm（{action}）"
+                                )
     parameters = json.loads((Path(__file__).parent/'calibration.json').read_text())
     for branch in cfg['postprocessing']:
         if len(candidates)<2:
@@ -206,12 +216,18 @@ def review_results(destination, report):
     for hw in result.get('hala_warnings') or []:
         if hw not in warnings:
             warnings.append(hw)
+    for ew in (result.get('exchangeable_protons') or {}).get('warnings') or []:
+        if ew not in warnings:
+            warnings.append(ew)
     for sw in (result.get('diastereotopic_swaps') or {}).get('swaps') or []:
         warnings.append(
             f"[非对映异构 CH2 自动交换] {sw['method']}/{sw['candidate']} (C{sw['carbon_atom']}): "
             f"{sw['signal_a']} <-> {sw['signal_b']}（原子 {sw['original_atoms']} -> {sw['swapped_atoms']}，"
             f"1H MAE {sw['h_mae_before']:.3f} -> {sw['h_mae_after']:.3f} ppm）"
         )
+    for bw in (result.get('diastereotopic_swaps') or {}).get('warnings') or []:
+        if bw not in warnings:
+            warnings.append(bw)
     for method, candidates in result['descriptive_fits'].items():
         inputs = table(destination/('method'+method+'_comparison_input.csv'))
         for candidate, nuclei in candidates.items():

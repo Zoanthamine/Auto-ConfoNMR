@@ -289,7 +289,8 @@ class PipelineTests(unittest.TestCase):
             source = root/'input.xyz'
             source.write_text(nf.xyz_text(geom,'-40.0'))
             cfg.update(candidates=[{'id':'A','input':str(source)}],output=str(root/'runs'),
-                       methods=['01','02','03'],postprocessing=[],output_layout='direct_v1')
+                       methods=['01','02','03'],postprocessing=[],output_layout='direct_v1',
+                       opt_engine='gaussian')
             calls = []
 
             def fake_command(argv,cwd,log,env=None,stdin=None):

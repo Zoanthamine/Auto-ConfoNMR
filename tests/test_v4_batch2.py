@@ -324,3 +324,126 @@ def test_gen02_and_eng03_assignment_free_annpra(tmp_path):
     record = annpra_posthoc.run(proj, cfg_abs, settings, check_only=True, method='04')
     assert record['status'] == 'checked'
     assert record['samples'][0]['sample'] == 'single'
+
+
+def test_self03_hala_skip_precedence_with_two_h_signals(tmp_path):
+    """SELF-03: ensure 1..2 remaining 1H signals skip cleanly even when C signals > 0."""
+    proj, out, cfg_abs = _setup_two_candidate_project(tmp_path)
+    geom = _clean_4c_geometry()
+    geom_no_br = [list(a) for a in geom]
+    # Keep 4C and only 2H (H7, H9) + alpha-Br on C2; drop C2 leaves 3C (>=3) and 2H (<3 -> invalid H regression).
+    # Instead construct assembled directly to test evaluate_halogen_hala skip condition.
+    assembled = {
+        '01': {
+            'cand_A': [
+                {'signal': 'C1', 'nucleus': 'C', 'atoms': '1', 'hybridization': 'sp3', 'carbon_type': 'sp3-CH2/CH/C', 'heavy_atom': '', 'experimental_ppm': 40.0, 'shielding': 150.0},
+                {'signal': 'C2', 'nucleus': 'C', 'atoms': '2', 'hybridization': 'sp3', 'carbon_type': 'sp3-CH2/CH/C', 'heavy_atom': '', 'experimental_ppm': 52.0, 'shielding': 140.0},
+                {'signal': 'C3', 'nucleus': 'C', 'atoms': '3', 'hybridization': 'sp2', 'carbon_type': 'sp2-CH', 'heavy_atom': '', 'experimental_ppm': 128.0, 'shielding': 60.0},
+                {'signal': 'C4', 'nucleus': 'C', 'atoms': '4', 'hybridization': 'sp2', 'carbon_type': 'sp2-CH', 'heavy_atom': '', 'experimental_ppm': 134.0, 'shielding': 55.0},
+                {'signal': 'H5', 'nucleus': 'H', 'atoms': '5', 'hybridization': 'sp3', 'carbon_type': '', 'heavy_atom': '', 'experimental_ppm': 2.6, 'shielding': 29.0},
+                {'signal': 'H6', 'nucleus': 'H', 'atoms': '6', 'hybridization': 'sp3', 'carbon_type': '', 'heavy_atom': '', 'experimental_ppm': 4.1, 'shielding': 27.5},
+            ],
+            'cand_B': [
+                {'signal': 'C1', 'nucleus': 'C', 'atoms': '1', 'hybridization': 'sp3', 'carbon_type': 'sp3-CH2/CH/C', 'heavy_atom': '', 'experimental_ppm': 40.0, 'shielding': 149.0},
+                {'signal': 'C2', 'nucleus': 'C', 'atoms': '2', 'hybridization': 'sp3', 'carbon_type': 'sp3-CH2/CH/C', 'heavy_atom': '', 'experimental_ppm': 52.0, 'shielding': 130.0},
+                {'signal': 'C3', 'nucleus': 'C', 'atoms': '3', 'hybridization': 'sp2', 'carbon_type': 'sp2-CH', 'heavy_atom': '', 'experimental_ppm': 128.0, 'shielding': 61.0},
+                {'signal': 'C4', 'nucleus': 'C', 'atoms': '4', 'hybridization': 'sp2', 'carbon_type': 'sp2-CH', 'heavy_atom': '', 'experimental_ppm': 134.0, 'shielding': 54.0},
+                {'signal': 'H5', 'nucleus': 'H', 'atoms': '5', 'hybridization': 'sp3', 'carbon_type': '', 'heavy_atom': '', 'experimental_ppm': 2.6, 'shielding': 28.9},
+                {'signal': 'H6', 'nucleus': 'H', 'atoms': '6', 'hybridization': 'sp3', 'carbon_type': '', 'heavy_atom': '', 'experimental_ppm': 4.1, 'shielding': 27.4},
+            ],
+        }
+    }
+    params = json.loads((ROOT / 'calibration.json').read_text(encoding='utf-8'))
+    _w, sens = postprocess.evaluate_halogen_hala(cfg_abs, assembled, {'cand_A': geom, 'cand_B': geom_no_br}, params)
+    assert sens['dp4plus_01']['status'] == 'skipped_insufficient_signals_after_exclusion'
+
+
+def test_self04_job_example_aligned_with_v4():
+    example = json.loads((ROOT / 'job.example.json').read_text(encoding='utf-8'))
+    assert example['protocol'] == 'Auto_ConfoNMR_V4'
+    assert example['opt_engine'] == 'orca_r2scan3c'
+    assert example['opt_solvation'] == 'none'
+    for branch in example['postprocessing']:
+        assert any('ORCA r2SCAN-3c' in d for d in branch['differences'])
+        assert not any('B3LYP-D3BJ/6-31G(d)' in d for d in branch['differences'])
+
+
+def test_lit03_exchangeable_protons_warning_and_exclusion(tmp_path):
+    proj, out, cfg_abs = _setup_two_candidate_project(tmp_path)
+    # Append exchangeable -OH proton (atom 12 bonded to O11 at (-0.50, -1.34, 0.00))
+    geom_a = _clean_4c_geometry() + [('H', -1.05, -2.10, 0.00)]
+    geom_b = list(geom_a)
+    geom_b[7] = ('H', 2.00, -0.60, -0.78)
+    shield_a = {
+        '01': {1: 150.0, 2: 140.0, 3: 60.0, 4: 55.0, 5: 29.0, 6: 27.5, 7: 26.8, 8: 0.0, 9: 24.5, 10: 24.0, 11: 0.0, 12: 22.0},
+        '03': {1: 148.0, 2: 138.0, 3: 58.0, 4: 53.0, 5: 29.0, 6: 27.5, 7: 26.8, 8: 0.0, 9: 24.5, 10: 24.0, 11: 0.0, 12: 22.0},
+        '04': {1: 152.0, 2: 142.0, 3: 62.0, 4: 57.0, 5: 29.0, 6: 27.5, 7: 26.8, 8: 0.0, 9: 24.5, 10: 24.0, 11: 0.0, 12: 22.0},
+    }
+    shield_b = {
+        '01': {1: 149.0, 2: 130.0, 3: 61.0, 4: 54.0, 5: 28.9, 6: 27.4, 7: 26.9, 8: 28.2, 9: 24.4, 10: 23.9, 11: 0.0, 12: 22.5},
+        '03': {1: 147.0, 2: 128.0, 3: 59.0, 4: 52.0, 5: 28.9, 6: 27.4, 7: 26.9, 8: 28.2, 9: 24.4, 10: 23.9, 11: 0.0, 12: 22.5},
+        '04': {1: 151.0, 2: 132.0, 3: 63.0, 4: 56.0, 5: 28.9, 6: 27.4, 7: 26.9, 8: 28.2, 9: 24.4, 10: 23.9, 11: 0.0, 12: 22.5},
+    }
+    for cid, geom, smap_m in (('cand_A', geom_a, shield_a), ('cand_B', geom_b, shield_b)):
+        cdir = out / cid
+        (cdir / 'sampling' / 'atom_map.json').write_text(json.dumps([
+            {'calculation_atom': i, 'element': el} for i, (el, *_c) in enumerate(geom, 1)
+        ]), encoding='utf-8')
+        manifest = json.loads((cdir / 'conformers.json').read_text(encoding='utf-8'))
+        manifest['records'][0]['geometry'] = [list(a) for a in geom]
+        for mid in ('01', '03', '04'):
+            sub = 'nmr04' if mid == '04' else f'nmr{mid}'
+            lpath = cdir / 'conformers' / 'c001' / sub / f'nmr_{mid}.log'
+            _write_nmr_log(lpath, geom, smap_m[mid])
+        (cdir / 'conformers.json').write_text(json.dumps(manifest), encoding='utf-8')
+
+    with (proj / 'experiment.csv').open('a', encoding='utf-8') as f:
+        f.write('H12,H,9.5\n')
+    with (proj / 'assignments.csv').open('a', encoding='utf-8') as f:
+        f.write('cand_A,H12,12,sp3,,\ncand_B,H12,12,sp3,,\n')
+
+    item = {'sample': 'single', 'experiment': proj / 'experiment.csv', 'assignments': proj / 'assignments.csv'}
+    report = eb.validate_sample(item, cfg_abs, out)
+    assert any('[可交换质子预警]' in w and 'H12' in w for w in report['warnings'])
+
+    dest_warn = out / 'exports_exch_warn'
+    postprocess.export(cfg_abs, out, proj, destination=dest_warn)
+    res_warn = json.loads((dest_warn / 'comparison_results.json').read_text(encoding='utf-8'))
+    assert res_warn['exchangeable_protons']['exclude_enabled'] is False
+    assert res_warn['exchangeable_protons']['flagged_signals'] == ['H12']
+    assert res_warn['exchangeable_protons']['excluded_signals'] == []
+
+    cfg_excl = dict(cfg_abs, exclude_exchangeable_h=True)
+    dest_excl = out / 'exports_exch_excl'
+    postprocess.export(cfg_excl, out, proj, destination=dest_excl)
+    res_excl = json.loads((dest_excl / 'comparison_results.json').read_text(encoding='utf-8'))
+    assert res_excl['exchangeable_protons']['exclude_enabled'] is True
+    assert res_excl['exchangeable_protons']['excluded_signals'] == ['H12']
+    csv_signals = {row['signal'] for row in postprocess.table(dest_excl / 'method01_comparison_input.csv')}
+    assert 'H12' not in csv_signals
+
+
+def test_self01_diastereotopic_swap_records_pre_swap_and_rank_change_warning(tmp_path):
+    """SELF-01: report pre/post DP4+ probabilities and flag rank inversions after CH2 swap."""
+    proj, out, cfg_abs = _setup_two_candidate_project(tmp_path, cfg_overrides={'auto_swap_diastereotopic': True})
+    geom_a = _clean_4c_geometry()
+    geom_b = list(geom_a)
+    geom_b[7] = ('H', 2.00, -0.60, -0.78)
+    # Match C shieldings closely between candidates so H determines the winner; give cand_A swapped H5/H6
+    # that loses heavily before swap and wins clearly after swap.
+    s_a_01 = {1: 150.0, 2: 140.0, 3: 60.0, 4: 55.0, 5: 27.6, 6: 29.1, 7: 26.9, 8: 0.0, 9: 24.6, 10: 24.1, 11: 0.0}
+    s_b_01 = {1: 150.0, 2: 140.0, 3: 60.0, 4: 55.0, 5: 28.8, 6: 28.0, 7: 26.8, 8: 28.2, 9: 24.5, 10: 24.0, 11: 0.0}
+    _write_nmr_log(out / 'cand_A' / 'conformers' / 'c001' / 'nmr01' / 'nmr_01.log', geom_a, s_a_01)
+    _write_nmr_log(out / 'cand_B' / 'conformers' / 'c001' / 'nmr01' / 'nmr_01.log', geom_b, s_b_01)
+
+    dest = out / 'exports_bias'
+    postprocess.export(cfg_abs, out, proj, destination=dest)
+    res = json.loads((dest / 'comparison_results.json').read_text(encoding='utf-8'))
+    swaps = res['diastereotopic_swaps']
+    assert 'pre_swap_probabilities_percent' in swaps
+    assert 'dp4plus_01' in swaps['pre_swap_probabilities_percent']
+    assert swaps['rank_changed'] is True
+    assert any('[选择偏倚警告]' in w and 'dp4plus_01' in w for w in swaps['warnings'])
+    disk_swaps = json.loads((dest / 'diastereotopic_swaps.json').read_text(encoding='utf-8'))
+    assert disk_swaps == swaps
+

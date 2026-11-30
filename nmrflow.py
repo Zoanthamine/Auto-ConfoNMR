@@ -90,7 +90,7 @@ def digest(path):
 def calculation_config(cfg):
     return {k:v for k,v in cfg.items()
             if k not in ('postprocessing','experiment','assignments','module_analysis',
-                         'allow_cross_class_candidates','auto_swap_diastereotopic')}
+                         'allow_cross_class_candidates','auto_swap_diastereotopic','exclude_exchangeable_h')}
 
 
 def save(path, obj):
@@ -789,7 +789,7 @@ def validate_config(cfg):
         require(isinstance(cfg['merge_md_trajectories'], bool), 'merge_md_trajectories must be boolean')
     if 'gmx_thread_mode' in cfg:
         require(cfg['gmx_thread_mode'] in ('thread_mpi', 'mpi'), 'gmx_thread_mode must be thread_mpi or mpi')
-    for flag in ('allow_cross_class_candidates', 'auto_swap_diastereotopic'):
+    for flag in ('allow_cross_class_candidates', 'auto_swap_diastereotopic', 'exclude_exchangeable_h'):
         if flag in cfg:
             require(isinstance(cfg[flag], bool), flag + ' must be boolean')
     if 'openconf' in cfg and cfg['openconf'] is not None:

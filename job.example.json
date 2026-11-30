@@ -1,8 +1,10 @@
 {
-  "protocol": "Auto_ConfoNMR_V3.1_solvent",
+  "protocol": "Auto_ConfoNMR_V4",
   "charge": 0,
   "multiplicity": 1,
   "solvent": "chloroform",
+  "opt_engine": "orca_r2scan3c",
+  "opt_solvation": "none",
   "cores": 16,
   "md_threads": 4,
   "memory_gb": 60,
@@ -80,7 +82,7 @@
       "parameter_key": "B3LYP|PCM|6-31G(d)",
       "allow_exploratory": false,
       "differences": [
-        "Geometry uses gas B3LYP-D3BJ/6-31G(d); not original DP4+ B3LYP/6-31G(d) or STS solvent B3LYP-D3BJ/TZVP",
+        "Geometry uses ORCA r2SCAN-3c (gas phase); not original DP4+ B3LYP/6-31G(d) or STS B3LYP-D3BJ/TZVP",
         "Weights use ORCA CPCM chloroform single-point energies + gas-phase Shermo thermal corrections; original DP4+/STS weighting protocols differ",
         "Fixed DFT budget and legacy Sobtop guessed torsions limit conformer coverage"
       ]
@@ -91,7 +93,7 @@
       "parameter_key": "mPW1PW91|PCM|6-311+G(d,p)",
       "allow_exploratory": false,
       "differences": [
-        "Geometry uses gas B3LYP-D3BJ/6-31G(d); not original DP4+ B3LYP/6-31G(d) or STS solvent B3LYP-D3BJ/TZVP",
+        "Geometry uses ORCA r2SCAN-3c (gas phase); not original DP4+ B3LYP/6-31G(d) or STS B3LYP-D3BJ/TZVP",
         "Weights use ORCA CPCM chloroform single-point energies + gas-phase Shermo thermal corrections; original DP4+/STS weighting protocols differ",
         "Fixed DFT budget and legacy Sobtop guessed torsions limit conformer coverage"
       ]
@@ -102,7 +104,7 @@
       "parameter_key": "CDCl3",
       "allow_exploratory": false,
       "differences": [
-        "Geometry uses gas B3LYP-D3BJ/6-31G(d); not original DP4+ B3LYP/6-31G(d) or STS solvent B3LYP-D3BJ/TZVP",
+        "Geometry uses ORCA r2SCAN-3c (gas phase); not original DP4+ B3LYP/6-31G(d) or STS B3LYP-D3BJ/TZVP",
         "Weights use ORCA CPCM chloroform single-point energies + gas-phase Shermo thermal corrections; original DP4+/STS weighting protocols differ",
         "Fixed DFT budget and legacy Sobtop guessed torsions limit conformer coverage"
       ]

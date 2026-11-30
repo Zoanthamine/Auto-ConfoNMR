@@ -292,6 +292,81 @@ def detect_halogen_alpha_carbons(geometry):
     return result
 
 
+def detect_exchangeable_protons(geometry):
+    """Return {h_1based_idx: sorted(['O'|'N'|'S', ...])} for OH/NH/SH protons."""
+    neighbors = bonded_neighbors(geometry)
+    result = {}
+    for idx, (el, *_) in enumerate(geometry, 1):
+        if el != 'H':
+            continue
+        heteros = sorted({geometry[n - 1][0] for n in neighbors[idx] if geometry[n - 1][0] in ('O', 'N', 'S')})
+        if heteros:
+            result[idx] = heteros
+    return result
+
+
+def handle_exchangeable_protons(cfg, assembled, geometries):
+    """Warn on OH/NH/SH protons and optionally exclude them before fitting/DP4+."""
+    exch_by_cid = {cid: detect_exchangeable_protons(geom) for cid, geom in geometries.items() if geom}
+    flagged_signals = set()
+    warnings = []
+    seen = set()
+    first_method = cfg['methods'][0] if cfg.get('methods') else None
+    if first_method and first_method in assembled:
+        for cid, rows in assembled[first_method].items():
+            exch_map = exch_by_cid.get(cid, {})
+            if not exch_map:
+                continue
+            for row in rows:
+                if row['nucleus'] != 'H':
+                    continue
+                for atom in _parse_atoms(row['atoms']):
+                    heteros = exch_map.get(atom)
+                    if not heteros:
+                        continue
+                    flagged_signals.add(row['signal'])
+                    msg = (f"[可交换质子预警] {cid}:{row['signal']} (H{atom} 连于 {','.join(heteros)})："
+                           f"OH/NH/SH 质子受氢键与溶剂交换影响大，隐式溶剂 GIAO 偏差常达数 ppm；"
+                           f"建议从实验表剔除或开启 exclude_exchangeable_h = true")
+                    if msg not in seen:
+                        seen.add(msg)
+                        warnings.append(msg)
+    exclude = bool(cfg.get('exclude_exchangeable_h', False))
+    excluded_signals = sorted(flagged_signals) if (exclude and flagged_signals) else []
+    if excluded_signals:
+        ex_set = set(excluded_signals)
+        for data in assembled.values():
+            for cid, rows in data.items():
+                kept = [r for r in rows if r['signal'] not in ex_set]
+                require(bool(kept), cid + ': 排除可交换质子后无剩余比较信号')
+                h_rem = sum(1 for r in kept if r['nucleus'] == 'H')
+                require(h_rem == 0 or h_rem >= 3,
+                        cid + ': 排除可交换质子后剩余 1H 信号不足 3 条，无法进行 1H 回归；请补充非交换质子或改为仅碳比较')
+                data[cid] = kept
+    return {'exclude_enabled': exclude, 'flagged_signals': sorted(flagged_signals),
+            'excluded_signals': excluded_signals, 'warnings': warnings}
+
+
+def _compute_dp4_probabilities(cfg, assembled, parameters):
+    """Compute exploratory DP4 / DP4+ probability tables across active branches."""
+    probs = {}
+    for branch in cfg['postprocessing']:
+        method, kind = branch['method'], branch['kind']
+        if kind not in ('dp4', 'dp4plus') or not branch.get('allow_exploratory', False):
+            continue
+        data = assembled.get(method) or {}
+        if len(data) < 2:
+            continue
+        try:
+            validate_branch_data(branch, data, parameters)
+            params = parameters['dp4_classic' if kind == 'dp4' else 'dp4'][branch['parameter_key']]
+            res = (dp4 if kind == 'dp4' else dp4plus)(data, params)
+            probs[kind + '_' + method] = res['probabilities_percent']
+        except (ValueError, KeyError):
+            continue
+    return probs
+
+
 def _parse_atoms(field):
     return [int(x) for x in str(field).split(';') if x.strip()]
 
@@ -437,7 +512,7 @@ def evaluate_halogen_hala(cfg, assembled, geometries, parameters):
             filtered = {cid: [r for r in rows if r['signal'] not in alpha_br_signals] for cid, rows in data.items()}
             c_counts = [sum(1 for r in rows if r['nucleus'] == 'C') for rows in filtered.values()]
             h_counts = [sum(1 for r in rows if r['nucleus'] == 'H') for rows in filtered.values()]
-            if (any(0 < n < 3 for n in c_counts)) or any(n == 0 for n in c_counts) and any(0 < n < 3 for n in h_counts):
+            if any(0 < n < 3 for n in c_counts) or any(0 < n < 3 for n in h_counts):
                 sensitivity[bid] = {'status': 'skipped_insufficient_signals_after_exclusion',
                                     'excluded_signals': sorted(alpha_br_signals)}
                 continue
@@ -540,14 +615,16 @@ def export(cfg, output, config_dir, destination=None):
                 data[cid].append(dict(row, nucleus=e['nucleus'],experimental_ppm=ppm,
                                      shielding=sum(averaged[cid][method][a][1] for a in atoms)/len(atoms)))
         assembled[method] = data
+    exchangeable_report = handle_exchangeable_protons(cfg, assembled, geometries)
+    excluded_exch = set(exchangeable_report['excluded_signals'])
+    exp_active = [e for e in exp if e['signal'] not in excluded_exch]
+    parameters = json.loads((ROOT/'calibration.json').read_text())
+    pre_swap_probs = _compute_dp4_probabilities(cfg, assembled, parameters) if bool(cfg.get('auto_swap_diastereotopic', False)) else {}
     swap_report = apply_diastereotopic_swaps(cfg, assembled, geometries)
-    if swap_report['enabled']:
-        save(exports/'diastereotopic_swaps.json', swap_report)
     for method, data in assembled.items():
         rows = [{'signal':e['signal'],'nucleus':e['nucleus'],'experimental_ppm':float(e['ppm']),
-                 **{c:next(r['shielding'] for r in d if r['signal']==e['signal']) for c,d in data.items()}} for e in exp]
+                 **{c:next(r['shielding'] for r in d if r['signal']==e['signal']) for c,d in data.items()}} for e in exp_active]
         write_csv(exports/('method'+method+'_comparison_input.csv'),list(rows[0]),rows)
-    parameters = json.loads((ROOT/'calibration.json').read_text())
     hala_warnings, dp4plus_sensitivity = evaluate_halogen_hala(cfg, assembled, geometries, parameters)
     descriptive = {}
     for method,data in assembled.items():
@@ -595,6 +672,23 @@ def export(cfg, output, config_dir, destination=None):
             raise ValueError('Unknown postprocessor '+kind)
         statistics[kind+'_'+method] = {'status':compatibility,'parameter_key':branch['parameter_key'],
              'differences':branch['differences'],'result':result}
+    if swap_report['enabled']:
+        bias_warnings = []
+        for bid, pre_tables in pre_swap_probs.items():
+            post_tables = (statistics.get(bid) or {}).get('result', {}).get('probabilities_percent') or {}
+            for metric in ('all_combined', 'H_combined'):
+                if metric in pre_tables and metric in post_tables and pre_tables[metric] and post_tables[metric]:
+                    before_top = max(pre_tables[metric], key=pre_tables[metric].get)
+                    after_top = max(post_tables[metric], key=post_tables[metric].get)
+                    if before_top != after_top:
+                        bias_warnings.append(
+                            f"[选择偏倚警告] {bid} ({metric}): 非对映异构 CH2 自动交换前后最优候选发生反转"
+                            f"（交换前: {before_top} -> 交换后: {after_top}），可能存在多 CH2 自由度选择偏倚，请人工核对交换前概率与 2D NOESY/ROESY"
+                        )
+        swap_report['pre_swap_probabilities_percent'] = pre_swap_probs
+        swap_report['rank_changed'] = bool(bias_warnings)
+        swap_report['warnings'] = bias_warnings
+        save(exports/'diastereotopic_swaps.json', swap_report)
     save(exports/'comparison_results.json', {'protocol':cfg['protocol'],'statistics':statistics,
          'solvent':cfg.get('solvent','chloroform'),'orca_solvation':cfg.get('orca_solvation',{'model':'gas'}),
          'method_layout':cfg.get('method_layout','historical_v2_v3'),
@@ -603,6 +697,7 @@ def export(cfg, output, config_dir, destination=None):
          'clustering_profile':cfg.get('clustering_profile','historical_fixed'),
          'clustering':cfg['clustering'],
          'diastereotopic_swaps':swap_report,
+         'exchangeable_protons':exchangeable_report,
          'hala_warnings':hala_warnings,
          'dp4plus_sensitivity_excluding_alpha_Br':dp4plus_sensitivity,
          'descriptive_fits':descriptive,
