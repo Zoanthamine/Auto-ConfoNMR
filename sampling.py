@@ -8,6 +8,12 @@ import os
 
 from nmrflow import ROOT, command, require, save, xyz_read, xyz_text, geometry_text, digest, ensemble_energy
 
+# RDKit FreeSASA carries radii only for these elements; any other atom is left
+# unclassified and CalcSASA then dereferences an invalid radius and kills the
+# process (observed with a TBS-protected alcohol: "Atom 63 could not be
+# classified" followed by SIGSEGV inside openconf's descriptor selection).
+FREE_SASA_ELEMENTS = frozenset({'H', 'C', 'N', 'O', 'F', 'P', 'S', 'Cl', 'Se', 'Br', 'I'})
+
 
 def stereo_volume(geom, neighbors):
     a,b,c,d = [geom[i-1][1:] for i in neighbors]
@@ -236,9 +242,17 @@ def openconf_candidates(source, mol2, geom, cfg, work):
     }
     try:
         from rdkit import Chem
-        from openconf import generate_conformers, preset_config
         ref_info = _load_rdkit_ref_mol(source, mol2, geom)
         require(ref_info is not None, 'RDKit could not load reference molecule for OpenConf')
+        unclassified = sorted({str(a[0]).capitalize() for a in geom} - FREE_SASA_ELEMENTS)
+        if unclassified:
+            report['status'] = 'skipped_unclassifiable_elements'
+            report['warning'] = ('RDKit FreeSASA cannot classify ' + ','.join(unclassified) +
+                                 '; OpenConf 3D descriptor selection would crash the process, so the pool falls back to MD frames')
+            save(work / 'openconf_report.json', report)
+            print('OpenConf warning (falling back to pure MD frames): ' + report['warning'], flush=True)
+            return [], report
+        from openconf import generate_conformers, preset_config
         mol = Chem.Mol(ref_info['mol'])
         for atom in mol.GetAtoms():
             atom.SetAtomMapNum(0)

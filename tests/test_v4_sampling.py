@@ -238,3 +238,30 @@ def test_cluster_config_allows_optional_xtb(tmp_path):
     loaded = cc.load_site(path)
     assert loaded['software']['xtb'] == site['software']['xtb']
     assert str(Path(site['software']['xtb']).parent) in cc.runtime_text(loaded)
+
+
+def test_openconf_skips_elements_freesasa_cannot_classify(tmp_path):
+    """A silicon-bearing molecule must degrade to MD frames instead of segfaulting."""
+    pytest.importorskip('rdkit')
+    from rdkit import Chem
+    from rdkit.Chem import AllChem
+    mol = Chem.AddHs(Chem.MolFromSmiles('CC[Si](C)(C)C'))
+    assert AllChem.EmbedMolecule(mol, randomSeed=7) == 0
+    pdb = tmp_path / 'silane.pdb'
+    Chem.MolToPDBFile(mol, str(pdb))
+    conf = mol.GetConformer()
+    geom = [[a.GetSymbol(), float(conf.GetAtomPosition(i).x),
+             float(conf.GetAtomPosition(i).y), float(conf.GetAtomPosition(i).z)]
+            for i, a in enumerate(mol.GetAtoms())]
+    cfg = json.loads((nf.ROOT / 'job.example.json').read_text())
+    cfg['openconf'] = {'enabled': True, 'max_out': 10, 'random_seed': 64281, 'preset': 'ensemble'}
+    work = tmp_path / 'sampling'
+    work.mkdir()
+
+    blocks, report = sp.openconf_candidates(pdb, None, geom, cfg, work)
+
+    assert blocks == []
+    assert report['status'] == 'skipped_unclassifiable_elements'
+    assert 'Si' in report['warning']
+    saved = json.loads((work / 'openconf_report.json').read_text(encoding='utf-8'))
+    assert saved['status'] == 'skipped_unclassifiable_elements'
