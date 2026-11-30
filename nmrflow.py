@@ -603,6 +603,22 @@ def validate_config(cfg):
                     for v in cfg['md_seeds']), 'Three distinct fixed MD seeds required')
     require(isinstance(cfg['grompp_maxwarn'],int) and cfg['grompp_maxwarn'] >= 0, 'Invalid grompp warning limit')
     require(0 <= cfg['resp2']['delta'] <= 1 and cfg['resp2']['solvent'] == 'water', 'RESP2 requires delta in [0,1] and water')
+    sampling_charge = cfg.get('sampling_charge', 'resp2')
+    require(sampling_charge in ('xtb', 'resp2'), 'sampling_charge must be xtb or resp2')
+    if 'merge_md_trajectories' in cfg:
+        require(isinstance(cfg['merge_md_trajectories'], bool), 'merge_md_trajectories must be boolean')
+    if 'gmx_thread_mode' in cfg:
+        require(cfg['gmx_thread_mode'] in ('thread_mpi', 'mpi'), 'gmx_thread_mode must be thread_mpi or mpi')
+    if 'openconf' in cfg and cfg['openconf'] is not None:
+        oc = cfg['openconf']
+        require(isinstance(oc, dict), 'openconf must be a mapping')
+        require(isinstance(oc.get('enabled', False), bool), 'openconf.enabled must be boolean')
+        require(isinstance(oc.get('max_out', 50), int) and not isinstance(oc.get('max_out', 50), bool) and oc.get('max_out', 50) > 0,
+                'openconf.max_out must be a positive integer')
+        require(isinstance(oc.get('random_seed', 64281), int) and not isinstance(oc.get('random_seed', 64281), bool),
+                'openconf.random_seed must be an integer')
+        require(isinstance(oc.get('preset', 'ensemble'), str) and bool(oc.get('preset', 'ensemble').strip()),
+                'openconf.preset must be a non-empty string')
     validate_choices(cfg)
     parameters = json.loads((ROOT/'calibration.json').read_text())
     branches = set()
@@ -684,6 +700,11 @@ def main():
             require(resolved and Path(resolved).exists(), 'Missing {}: {}'.format(name,path))
             if name != 'openmpi':
                 require(os.access(resolved,os.X_OK), 'Software not executable: '+path)
+        if pdb and cfg.get('sampling_charge', 'resp2') == 'xtb':
+            xtb_cfg = cfg['software'].get('xtb')
+            xtb_resolved = (xtb_cfg if Path(xtb_cfg).is_absolute() else shutil.which(xtb_cfg)) if xtb_cfg else shutil.which('xtb')
+            require(xtb_resolved and Path(xtb_resolved).exists() and os.access(xtb_resolved, os.X_OK),
+                    'sampling_charge=xtb requires executable xtb in software.xtb or PATH')
         import numpy
         import openpyxl
         if modules['ecd']:

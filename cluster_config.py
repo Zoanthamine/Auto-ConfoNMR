@@ -36,8 +36,8 @@ def load_site(path=None):
                 'ld_library_path_prepend', 'scheduler'}
     if set(site) != required:
         raise ValueError('集群配置字段有缺失或多余，请对照 cluster.example.json')
-    if set(site['software']) != set(SOFTWARE):
-        raise ValueError('software 字段必须包含：'+', '.join(SOFTWARE))
+    if set(site['software']) != set(SOFTWARE) and set(site['software']) != (set(SOFTWARE) | {'xtb'}):
+        raise ValueError('software 字段必须包含：'+', '.join(SOFTWARE)+'（可选 xtb）')
     for key in ['python', 'projects_root', 'scratch_root', 'resource_bundle']:
         site[key] = str(Path(site[key]).expanduser())
         if not Path(site[key]).is_absolute() or 'CHANGE_ME' in site[key]:
@@ -107,6 +107,8 @@ def runtime_text(site):
         lines += ['module load '+q(name) for name in site['modules']]
     if site['path_prepend']:
         lines += ['export PATH='+q(':'.join(site['path_prepend']))+':"$PATH"']
+    if site['software'].get('xtb') and Path(site['software']['xtb']).is_absolute():
+        lines += ['export PATH='+q(str(Path(site['software']['xtb']).parent))+':"$PATH"']
     if site['ld_library_path_prepend']:
         lines += ['export LD_LIBRARY_PATH='+q(':'.join(site['ld_library_path_prepend']))+':"${LD_LIBRARY_PATH:-}"']
     if site['gaussian_profile']:

@@ -127,6 +127,10 @@ def prepare(project,structures,charge=0,multiplicity=1,cap=6,nmr_profile='legacy
     cfg=json.loads((project/'job.json').read_text(encoding='utf-8'))
     cfg['output']='过程文件';cfg['output_layout']='direct_v1';cfg['max_conformers']=cap
     cfg['software']=dict(site['software'])
+    cfg['sampling_charge']='xtb'
+    cfg['merge_md_trajectories']=True
+    cfg['gmx_thread_mode']='thread_mpi'
+    cfg['openconf']={'enabled':True,'max_out':50,'random_seed':64281,'preset':'ensemble'}
     cfg['modules']=modules or dict(mo.DEFAULT_MODULES)
     cfg['module_analysis']=module_analysis or dict(mo.DEFAULT_ANALYSIS)
     cfg['solvent']=canonical_solvent(solvent)

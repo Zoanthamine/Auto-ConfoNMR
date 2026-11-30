@@ -1,0 +1,13 @@
+name: confonmr_v4
+channels:
+  - conda-forge
+dependencies:
+  - python=3.12
+  - numpy
+  - openpyxl
+  - matplotlib
+  - rdkit
+  - pytest
+  - pip
+  - pip:
+      - openconf>=0.0.21

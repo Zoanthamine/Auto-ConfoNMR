@@ -45,6 +45,108 @@ def pdb_stereocenters(source, geom):
     return reference
 
 
+def _block_source(comment):
+    match = re.search(r'\bsource=(GROMACS|OpenConf)\b', comment or '')
+    return match.group(1) if match else 'unknown'
+
+
+def _count_sources(blocks):
+    counts = {}
+    for comment, _ in blocks:
+        src = _block_source(comment)
+        counts[src] = counts.get(src, 0) + 1
+    return counts
+
+
+def _load_rdkit_ref_mol(source, mol2, geom):
+    """Build an RDKit reference molecule with verified atom order, bonds and 3D stereo."""
+    try:
+        from rdkit import Chem
+    except Exception:
+        return None
+    mol = None
+    source = Path(source)
+    if source.suffix.lower() == '.pdb' and source.is_file():
+        mol = Chem.MolFromPDBFile(str(source), removeHs=False, sanitize=True)
+    if mol is None and mol2 is not None and Path(mol2).is_file():
+        mol = Chem.MolFromMol2File(str(mol2), removeHs=False, sanitize=True)
+    if mol is None or mol.GetNumAtoms() != len(geom):
+        return None
+    if [atom.GetSymbol() for atom in mol.GetAtoms()] != [item[0] for item in geom]:
+        return None
+    if not mol.GetNumConformers():
+        conf = Chem.Conformer(len(geom))
+        for idx, (_, x, y, z) in enumerate(geom):
+            conf.SetAtomPosition(idx, (float(x), float(y), float(z)))
+        mol.AddConformer(conf, assignId=True)
+    ref_edges = {tuple(sorted((b.GetBeginAtomIdx(), b.GetEndAtomIdx()))) for b in mol.GetBonds()}
+    ref_copy = Chem.Mol(mol)
+    Chem.AssignStereochemistryFrom3D(ref_copy, replaceExistingTags=True)
+    Chem.AssignStereochemistry(ref_copy, cleanIt=True, force=True)
+    ref_smiles = Chem.MolToSmiles(Chem.RemoveHs(ref_copy), isomericSmiles=True)
+    return {'mol': mol, 'edges': ref_edges, 'smiles': ref_smiles}
+
+
+def _edges_from_geometry(geom, covalent_radii, bond_scale=1.25):
+    """Infer covalent bond set from 3D coordinates using RDKit covalent radii."""
+    edges = set()
+    n = len(geom)
+    coords = [item[1:] for item in geom]
+    for i in range(n):
+        xi, yi, zi = coords[i]
+        ri = covalent_radii[i]
+        for j in range(i + 1, n):
+            dx = xi - coords[j][0]
+            dy = yi - coords[j][1]
+            dz = zi - coords[j][2]
+            cutoff = (ri + covalent_radii[j]) * bond_scale
+            if dx * dx + dy * dy + dz * dz <= cutoff * cutoff:
+                edges.add((i, j))
+    return edges
+
+
+def filter_rdkit_chemistry(blocks, ref_info, bond_scale=1.25):
+    """Enforce covalent connectivity and full stereochemical conservation via RDKit."""
+    from rdkit import Chem
+    pt = Chem.GetPeriodicTable()
+    ref_mol = ref_info['mol']
+    ref_edges = ref_info['edges']
+    ref_smiles = ref_info['smiles']
+    radii = [pt.GetRcovalent(atom.GetAtomicNum()) for atom in ref_mol.GetAtoms()]
+    kept, rejected = [], []
+    for index, (comment, geom) in enumerate(blocks, 1):
+        actual_edges = _edges_from_geometry(geom, radii, bond_scale=bond_scale)
+        if actual_edges != ref_edges:
+            missing = sorted(ref_edges - actual_edges)
+            extra = sorted(actual_edges - ref_edges)
+            rejected.append({
+                'block': index,
+                'reason': 'connectivity_changed',
+                'missing_bonds': len(missing),
+                'extra_bonds': len(extra),
+            })
+            continue
+        clone = Chem.Mol(ref_mol)
+        clone.RemoveAllConformers()
+        conf = Chem.Conformer(len(geom))
+        for idx, (_, x, y, z) in enumerate(geom):
+            conf.SetAtomPosition(idx, (float(x), float(y), float(z)))
+        clone.AddConformer(conf, assignId=True)
+        Chem.AssignStereochemistryFrom3D(clone, replaceExistingTags=True)
+        Chem.AssignStereochemistry(clone, cleanIt=True, force=True)
+        smiles = Chem.MolToSmiles(Chem.RemoveHs(clone), isomericSmiles=True)
+        if smiles != ref_smiles:
+            rejected.append({
+                'block': index,
+                'reason': 'stereochemistry_changed',
+                'smiles': smiles,
+            })
+            continue
+        kept.append((comment, geom))
+    require(kept, 'No conformers preserve the input connectivity and stereochemistry')
+    return kept, rejected
+
+
 def filter_stereochemistry(blocks, reference):
     kept,rejected = [],[]
     for index,(comment,geom) in enumerate(blocks,1):
@@ -72,6 +174,107 @@ def md_parameters(text, seed):
     require(times[0] == 0 and all(a < b for a,b in zip(times,times[1:])), 'Invalid annealing time order')
     require(steps*dt >= times[-1] and abs(temps[0]-temps[-1]) < 1e-8, 'MD must complete a full cooling cycle')
     return text, steps*dt
+
+
+def xtb_charges(mol2, cfg, work):
+    """Generate fast GFN2-xTB atomic partial charges for Sobtop/GROMACS MD sampling."""
+    software = cfg['software']
+    xyz_path = work / 'input.xyz'
+    if not xyz_path.is_file():
+        command([software['obabel'], mol2, '-O', xyz_path], work, work / 'conversion.log')
+    blocks = xyz_read(xyz_path)
+    require(len(blocks) == 1, 'Sampling input must contain exactly one molecule')
+    geom = blocks[0][1]
+    xtb_dir = work / 'xtb_charge'
+    xtb_dir.mkdir(exist_ok=True)
+    xtb_cmd = software.get('xtb') or shutil.which('xtb') or 'xtb'
+    env = os.environ.copy()
+    threads = min(cfg['cores'], cfg.get('md_threads', 4))
+    env['OMP_NUM_THREADS'] = str(threads)
+    command(
+        [xtb_cmd, str(xyz_path.resolve()), '--chrg', str(cfg['charge']),
+         '--uhf', str(cfg['multiplicity'] - 1), '--gfn', '2'],
+        xtb_dir,
+        xtb_dir / 'xtb.log',
+        env=env,
+    )
+    charges_file = xtb_dir / 'charges'
+    require(charges_file.is_file(), 'xTB did not produce charges file')
+    charges = [float(line.split()[0]) for line in charges_file.read_text(encoding='utf-8').splitlines() if line.strip()]
+    require(len(charges) == len(geom), 'xTB charge count mismatch')
+    require(all(math.isfinite(q) for q in charges), 'Nonfinite xTB charge')
+    require(abs(sum(charges) - cfg['charge']) < 0.02, 'xTB total charge mismatch')
+    (work / 'molecule.chg').write_text(
+        '\n'.join('{} {:.8f} {:.8f} {:.8f} {:.10f}'.format(*(a + [q]))
+                  for a, q in zip(geom, charges)) + '\n',
+        encoding='utf-8',
+    )
+    save(work / 'xtb_charges.json', {
+        'protocol': 'GFN2-xTB atomic partial charges for MD sampling',
+        'charge': cfg['charge'],
+        'multiplicity': cfg['multiplicity'],
+        'charges': charges,
+        'total_charge': sum(charges),
+    })
+    return geom
+
+
+def openconf_candidates(source, mol2, geom, cfg, work):
+    """Generate independent torsional Monte Carlo conformers with graceful fallback."""
+    oc_cfg = cfg.get('openconf') or {}
+    if not oc_cfg.get('enabled', False):
+        return [], {'enabled': False, 'status': 'disabled', 'generated': 0, 'accepted': 0}
+    report = {
+        'enabled': True,
+        'preset': oc_cfg.get('preset', 'ensemble'),
+        'max_out': int(oc_cfg.get('max_out', 50)),
+        'random_seed': int(oc_cfg.get('random_seed', 64281)),
+        'generated': 0,
+        'accepted': 0,
+        'status': 'pending',
+        'warning': None,
+    }
+    try:
+        from rdkit import Chem
+        from openconf import generate_conformers, preset_config
+        ref_info = _load_rdkit_ref_mol(source, mol2, geom)
+        require(ref_info is not None, 'RDKit could not load reference molecule for OpenConf')
+        mol = Chem.Mol(ref_info['mol'])
+        for atom in mol.GetAtoms():
+            atom.SetAtomMapNum(0)
+        config = preset_config(report['preset'])
+        config.num_threads = min(cfg['cores'], cfg.get('md_threads', 4))
+        config.random_seed = report['random_seed']
+        config.max_out = report['max_out']
+        config.do_final_refine = False
+        output = generate_conformers(mol, config=config, add_hs=False)
+        require(
+            [a.GetAtomicNum() for a in output.mol.GetAtoms()] == [a.GetAtomicNum() for a in ref_info['mol'].GetAtoms()],
+            'OpenConf changed atom order or element identity',
+        )
+        blocks = []
+        symbols = [a[0] for a in geom]
+        for rec in output.records:
+            pos = output.mol.GetConformer(rec.conf_id).GetPositions()
+            conf_geom = [[sym, float(x), float(y), float(z)] for sym, (x, y, z) in zip(symbols, pos)]
+            blocks.append(('source=OpenConf conf_id={}'.format(int(rec.conf_id)), conf_geom))
+        report['generated'] = len(blocks)
+        require(bool(blocks), 'OpenConf generated zero conformers')
+        # Keep only connectivity/stereo-valid OpenConf candidates before merging.
+        kept, rejected = filter_rdkit_chemistry(blocks, ref_info)
+        report['accepted'] = len(kept)
+        report['rejected'] = len(rejected)
+        report['status'] = 'ok'
+        out_xyz = work / 'openconf_candidates.xyz'
+        out_xyz.write_text(''.join(xyz_text(g, c) for c, g in kept), encoding='utf-8')
+        save(work / 'openconf_report.json', report)
+        return kept, report
+    except Exception as exc:
+        report['status'] = 'fallback_to_md'
+        report['warning'] = str(exc)
+        save(work / 'openconf_report.json', report)
+        print('OpenConf warning (falling back to pure MD frames): {}'.format(exc), flush=True)
+        return [], report
 
 
 def resp2(mol2, cfg, work):
@@ -170,7 +373,11 @@ def sample(source, cfg, work):
             shutil.copy2(p, work/p.name)
     sw = cfg['software']
     command([sw['obabel'], source, '-O', 'molecule.mol2', '--partialcharge', 'none'], work, work/'obabel.log')
-    geom = resp2(work/'molecule.mol2', cfg, work)
+    charge_mode = cfg.get('sampling_charge', 'resp2')
+    if charge_mode == 'xtb':
+        geom = xtb_charges(work/'molecule.mol2', cfg, work)
+    else:
+        geom = resp2(work/'molecule.mol2', cfg, work)
     stereo = []
     if source.suffix.lower() == '.pdb':
         atoms = [line for line in source.read_text().splitlines() if line.startswith(('ATOM  ','HETATM'))]
@@ -205,8 +412,13 @@ def sample(source, cfg, work):
             env = os.environ.copy()
             threads = min(cfg['cores'],cfg.get('md_threads',4))
             env['OMP_NUM_THREADS'] = str(threads)
-            command([sw.get('gmx','gmx'),'mdrun','-deffnm',prefix,'-ntmpi','1','-ntomp',threads,'-nt',threads],
-                    work,work/(prefix+'_run.log'),env=env)
+            gmx_mode = cfg.get('gmx_thread_mode', 'thread_mpi')
+            mdrun_args = [sw.get('gmx','gmx'),'mdrun','-deffnm',prefix]
+            if gmx_mode == 'mpi':
+                mdrun_args += ['-ntomp', threads]
+            else:
+                mdrun_args += ['-ntmpi', '1', '-ntomp', threads]
+            command(mdrun_args, work, work/(prefix+'_run.log'), env=env)
             log = (work/(prefix+'.log')).read_text(errors='replace')+(work/(prefix+'_run.log')).read_text(errors='replace')
             require('Finished mdrun' in log and not re.search(r'LINCS WARNING|Fatal error|Segmentation fault|\bnan\b',log,re.I), 'MD incomplete/unstable')
             command([sw.get('gmx','gmx'),'check','-f',prefix+'.xtc'],work,work/(prefix+'_check.log'))
@@ -217,21 +429,62 @@ def sample(source, cfg, work):
         except (ValueError, OSError) as exc:
             failures.append({'trajectory':prefix,'reason':str(exc)})
     require(bool(complete), 'No complete stable MD trajectory')
-    preferred = complete[-1]
-    command([sw.get('gmx','gmx'),'trjconv','-s',preferred+'.tpr','-f',preferred+'.xtc','-o','whole.xtc','-pbc','whole'],
-            work,work/'trjconv.log',stdin='0\n')
-    # Three independent replicas; the verified route selects md03 -> md02 -> md01.
-    tcl = ('mol new '+preferred+'.gro type gro waitfor all\n'
-           'mol addfile whole.xtc type xtc waitfor all\n'
-           'set sel [atomselect top all]\n'
-           'animate write xyz trajectory.xyz beg 1 end -1 waitfor all sel $sel\nquit\n')
-    (work/'extract.tcl').write_text(tcl)
+    env_vmd = os.environ.copy()
+    env_vmd['VMDDIR'] = str(Path(sw['vmd']).parent)
     (work/'empty.vmdrc').write_text('')
-    env = os.environ.copy()
-    env['VMDDIR'] = str(Path(sw['vmd']).parent)
-    command([sw['vmd'],'-dispdev','text','-startup','empty.vmdrc','-e','extract.tcl'],work,work/'vmd.log',env=env)
-    normalized=normalize_vmd_xyz(work/'trajectory.xyz',geom,work/(preferred+'.gro'))
-    return refine_trajectory(source,cfg,work,geom,stereo,complete,failures,topology_warnings,normalized)
+    merge_md = bool(cfg.get('merge_md_trajectories', False))
+    md_blocks = []
+    if merge_md:
+        for prefix in complete:
+            whole_xtc = prefix + '_whole.xtc'
+            raw_xyz = work / (prefix + '_trajectory.xyz')
+            command([sw.get('gmx','gmx'),'trjconv','-s',prefix+'.tpr','-f',prefix+'.xtc','-o',whole_xtc,'-pbc','whole'],
+                    work,work/(prefix+'_trjconv.log'),stdin='0\n')
+            tcl = ('mol new '+prefix+'.gro type gro waitfor all\n'
+                   'mol addfile '+whole_xtc+' type xtc waitfor all\n'
+                   'set sel [atomselect top all]\n'
+                   'animate write xyz '+raw_xyz.name+' beg 1 end -1 waitfor all sel $sel\nquit\n')
+            (work/(prefix+'_extract.tcl')).write_text(tcl)
+            command([sw['vmd'],'-dispdev','text','-startup','empty.vmdrc','-e',prefix+'_extract.tcl'],
+                    work,work/(prefix+'_vmd.log'),env=env_vmd)
+            normalized_one = normalize_vmd_xyz(raw_xyz, geom, work/(prefix+'.gro'))
+            for fidx, (comment, g) in enumerate(xyz_read(normalized_one), 1):
+                tagged = ('source=GROMACS replica={} frame={} {}'.format(prefix, fidx, comment)).strip()
+                md_blocks.append((tagged, g))
+        merged_path = work / 'trajectory_merged.xyz'
+        merged_path.write_text(''.join(xyz_text(g, c) for c, g in md_blocks), encoding='utf-8')
+        normalized = merged_path
+    else:
+        preferred = complete[-1]
+        command([sw.get('gmx','gmx'),'trjconv','-s',preferred+'.tpr','-f',preferred+'.xtc','-o','whole.xtc','-pbc','whole'],
+                work,work/'trjconv.log',stdin='0\n')
+        # Three independent replicas; legacy route selects md03 -> md02 -> md01.
+        tcl = ('mol new '+preferred+'.gro type gro waitfor all\n'
+               'mol addfile whole.xtc type xtc waitfor all\n'
+               'set sel [atomselect top all]\n'
+               'animate write xyz trajectory.xyz beg 1 end -1 waitfor all sel $sel\nquit\n')
+        (work/'extract.tcl').write_text(tcl)
+        command([sw['vmd'],'-dispdev','text','-startup','empty.vmdrc','-e','extract.tcl'],work,work/'vmd.log',env=env_vmd)
+        normalized = normalize_vmd_xyz(work/'trajectory.xyz',geom,work/(preferred+'.gro'))
+        md_blocks = [('source=GROMACS replica={} frame={} {}'.format(preferred, fidx, comment).strip(), g)
+                     for fidx, (comment, g) in enumerate(xyz_read(normalized), 1)]
+    oc_blocks, oc_report = openconf_candidates(source, work/'molecule.mol2', geom, cfg, work)
+    if oc_blocks:
+        pool_path = work / 'combined_sampling_pool.xyz'
+        pool_path.write_text(''.join(xyz_text(g, c) for c, g in (md_blocks + oc_blocks)), encoding='utf-8')
+        trajectory_input = pool_path
+    elif merge_md:
+        trajectory_input = normalized
+    else:
+        trajectory_input = normalized
+    source_summary = {
+        'sampling_charge': charge_mode,
+        'merge_md_trajectories': merge_md,
+        'merged_trajectories': list(complete) if merge_md else [complete[-1]],
+        'md_frames': len(md_blocks),
+        'openconf': oc_report,
+    }
+    return refine_trajectory(source,cfg,work,geom,stereo,complete,failures,topology_warnings,trajectory_input,source_summary=source_summary)
 
 
 def read_crest_ensemble(stage, geom):
@@ -270,7 +523,19 @@ def read_crest_ensemble(stage, geom):
     return kept
 
 
-def refine_trajectory(source,cfg,work,geom,stereo,complete,failures,topology_warnings,trajectory_path):
+def _nearest_source_counts(final_blocks, tagged_pool):
+    """Map each final GFN2 conformer to its nearest initial MD/OpenConf pool source by RMSD."""
+    if not tagged_pool:
+        return {}
+    from nmrflow import rms
+    counts = {}
+    for _, g in final_blocks:
+        best_src = min(tagged_pool, key=lambda item: rms(g, item[1]))[0]
+        counts[best_src] = counts.get(best_src, 0) + 1
+    return counts
+
+
+def refine_trajectory(source,cfg,work,geom,stereo,complete,failures,topology_warnings,trajectory_path,source_summary=None):
     """Shared post-MD entry, also used for verified recovery without repeating MD."""
     require(bool(os.environ.get('PBS_JOBID')) or cfg.get('allow_local_compute') is True,'GFN refinement requires a compute allocation')
     require(complete,'No verified completed MD trajectory')
@@ -278,6 +543,9 @@ def refine_trajectory(source,cfg,work,geom,stereo,complete,failures,topology_war
     trajectory = xyz_read(trajectory_path)
     require([a[0] for a in trajectory[0][1]] == [a[0] for a in geom], 'VMD changed atom order')
     from protocol_options import cluster_options
+    tagged_pool = [(_block_source(c), g) for c, g in trajectory if _block_source(c) in ('GROMACS', 'OpenConf')]
+    mol2_path = work / 'molecule.mol2'
+    ref_info = _load_rdkit_ref_mol(source, mol2_path if mol2_path.is_file() else None, geom)
     previous = trajectory_path
     stereo_rejected = {}
     if stereo:
@@ -299,7 +567,10 @@ def refine_trajectory(source,cfg,work,geom,stereo,complete,failures,topology_war
         require(re.search(r'CREST terminated normally|normal termination of CREST',log,re.I) is not None,
                 'CREST normal termination marker missing')
         conformers = read_crest_ensemble(stage, geom)
-        if stereo:
+        if ref_info is not None:
+            conformers, rejected = filter_rdkit_chemistry(conformers, ref_info)
+            stereo_rejected['GFN'+str(gfn)] = rejected
+        elif stereo:
             conformers,rejected = filter_stereochemistry(conformers,stereo)
             stereo_rejected['GFN'+str(gfn)] = rejected
         (stage/'stereo_checked.xyz').write_text(''.join(xyz_text(g,c) for c,g in conformers))
@@ -308,9 +579,17 @@ def refine_trajectory(source,cfg,work,geom,stereo,complete,failures,topology_war
         xyz_read(stage/'cluster.xyz')
         previous = stage/'cluster.xyz'
     shutil.copy2(previous,final)
-    save(work/'sampling.json', {'selected_trajectory':preferred,'complete':complete,'failures':failures,
+    final_blocks = xyz_read(final)
+    selected_label = ('merged:' + ','.join(complete)) if cfg.get('merge_md_trajectories') else preferred
+    summary = dict(source_summary or {})
+    summary['initial_pool_sources'] = _count_sources(trajectory)
+    summary['gfn2_final_count'] = len(final_blocks)
+    summary['gfn2_nearest_sources'] = _nearest_source_counts(final_blocks, tagged_pool)
+    save(work/'sampling.json', {'selected_trajectory':selected_label,'complete':complete,'failures':failures,
          'topology_warnings':topology_warnings,
          'stereochemistry_rejections':stereo_rejected,
+         'source_summary': summary,
+         'rdkit_topology_filter': ref_info is not None,
          'md_seeds':cfg['md_seeds'],'frames':len(trajectory),'atom_reference':'input.xyz',
          'note':'Input atom map refers to converted MOL2/XYZ order; verify it before experimental comparison.'})
     save(receipt, {'source_sha256':digest(source),'output_sha256':digest(final)})

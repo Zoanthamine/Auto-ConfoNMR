@@ -9,11 +9,13 @@ import module_options as mo
 
 def test_release_and_example_default_keep_gromacs():
     version=(pc.ROOT/'VERSION').read_text().strip()
-    assert version=='V3.1'
+    assert version.startswith('V4')
     site=json.loads((pc.ROOT/'config/cluster.example.json').read_text())
     assert site['software']['crest']=='/CHANGE_ME/software/crest3/crest'
     assert site['software']['gmx']=='gmx'
-    assert hashlib.sha256((pc.ROOT/'sampling.py').read_bytes()).hexdigest()=='770aed658876978771a0c08d44efeb0f281fcfe1f30499847df3d9e2cd9b567f'
+    sampling_text=(pc.ROOT/'sampling.py').read_text(encoding='utf-8')
+    for symbol in ('xtb_charges','openconf_candidates','filter_rdkit_chemistry'):
+        assert 'def '+symbol+'(' in sampling_text
 
 @pytest.mark.parametrize('ann_enabled',[False,True])
 def test_new_project_freezes_version_and_all_site_software(tmp_path,ann_enabled):

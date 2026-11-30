@@ -169,6 +169,10 @@ def overview(cfg):
     for stage,v in cfg['clustering'].items():
         if isinstance(v,dict):lines.append('|{}|{}|{}|{}|{}|{}|'.format(stage,v['Edis'],v['Gdis'],v['T'],v['Nout'],v['Eout']))
     lines+=['','isostat的T只影响该工具布居显示；最终混合比例使用Shermo温度{} K。'.format(cfg['shermo']['T']),
+            '采样电荷：{}；三轨MD合并：{}；OpenConf补采样：{}。'.format(
+                cfg.get('sampling_charge', 'resp2'),
+                bool(cfg.get('merge_md_trajectories', False)),
+                (cfg.get('openconf') or {}).get('enabled', False)),
             '最大DFT构象预算{}；累计布居{}仅针对完成的DFT集合。'.format(cfg['max_conformers'],cfg['population_coverage']),
             '共同几何与频率仍为气相B3LYP-D3BJ/6-31G(d)，布居由ORCA单点能与Shermo热校正组合；与原文条件的差异见下方。',
             'DP4+/STS输出保留自定义方案标记。详细差异：']
