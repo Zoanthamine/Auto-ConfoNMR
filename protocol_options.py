@@ -69,8 +69,9 @@ def apply_choices(cfg,nmr_profile='legacy_pcm_g09',clustering_profile='coarse'):
     cfg['clustering_profile']=clustering_profile
     cfg['clustering']=copy.deepcopy(CLUSTERS[clustering_profile])
     opt_engine=cfg.get('opt_engine','gaussian')
-    if opt_engine=='orca_r2scan3c':
-        opt_note='Geometry uses ORCA r2SCAN-3c ({})'.format('CPCM '+cfg['solvent'] if cfg.get('opt_solvation','none')=='cpcm' else 'gas phase')+'; not original DP4+ B3LYP/6-31G(d) or STS B3LYP-D3BJ/TZVP'
+    orca_names={'orca_b97_3c':'ORCA B97-3c','orca_r2scan_svp':'ORCA r2SCAN/def2-SVP-D4','orca_r2scan3c':'ORCA r2SCAN-3c'}
+    if opt_engine in orca_names:
+        opt_note='Geometry uses {} ({})'.format(orca_names[opt_engine],'CPCM '+cfg['solvent'] if cfg.get('opt_solvation','none')=='cpcm' else 'gas phase')+'; not original DP4+ B3LYP/6-31G(d) or STS B3LYP-D3BJ/TZVP'
     else:
         opt_note='Geometry uses gas B3LYP-D3BJ/6-31G(d); not original DP4+ B3LYP/6-31G(d) or STS solvent B3LYP-D3BJ/TZVP'
     common=[opt_note,
@@ -193,10 +194,14 @@ def overview(cfg):
                 cfg.get('sampling_charge', 'resp2'),
                 bool(cfg.get('merge_md_trajectories', False)),
                 (cfg.get('openconf') or {}).get('enabled', False)),
-            '优化/频率引擎：{}（优化溶剂：{}）；构象预算档位：{}，最大构象数 {}，GFN2 窗口 {} kcal/mol；累计布居{}仅针对完成集合。'.format(
+            '优化/频率引擎：{}（优化溶剂：{}）；构象预算档位：{}，最大构象数 {}，GFN2 窗口 {} kcal/mol；MD抽帧上限 {}；SP先于Freq：{}（窗口 {} kcal/mol）；NMR最低占比/ΔG窗：{}/{}；累计布居{}仅针对完成集合。'.format(
                 cfg.get('opt_engine', 'gaussian'), cfg.get('opt_solvation', 'none'),
                 cfg.get('budget_profile', 'custom'), cfg['max_conformers'],
-                cfg.get('gfn2_energy_window_kcal', '不限'), cfg['population_coverage']),
+                cfg.get('gfn2_energy_window_kcal', '不限'),
+                cfg.get('md_max_frames', '不限'),
+                bool(cfg.get('sp_before_freq', False)), cfg.get('sp_freq_window_kcal', '不限'),
+                cfg.get('nmr_min_weight', '不限'), cfg.get('nmr_energy_window_kcal', '不限'),
+                cfg['population_coverage']),
             '耦合模式：{}。'.format(cfg.get('coupling_mode', 'legacy_dj')),
             'DP4+/STS输出保留自定义方案标记。详细差异：']
     lines+=['- '+s for s in cfg['postprocessing'][0]['differences']]

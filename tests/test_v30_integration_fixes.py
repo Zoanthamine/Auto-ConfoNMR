@@ -107,7 +107,7 @@ class IntegratedModuleChecks(unittest.TestCase):
         cfg,out=self.completed()
         values=annpra_nmr.shielding(cfg,out)
         self.assertEqual(len(values['A']),len(self.geom))
-        manifest=json.loads((out/'A/conformers.json').read_text())
+        manifest=json.loads((out/'A/conformers.json').read_text(encoding='utf-8'))
         log=Path(manifest['records'][0]['nmr']['04'])
         with self.assertRaisesRegex(ValueError,'hash mismatch'):
             pp.verify_nmr_source(log,'01')
@@ -126,18 +126,18 @@ class IntegratedModuleChecks(unittest.TestCase):
 
     def test_spectrum_does_not_silently_skip_a_corrupt_method04(self):
         cfg,out=self.completed()
-        manifest=json.loads((out/'A/conformers.json').read_text())
+        manifest=json.loads((out/'A/conformers.json').read_text(encoding='utf-8'))
         log=Path(manifest['records'][0]['nmr']['04'])
         log.with_suffix('.gjf').write_text('corrupted input',encoding='utf-8')
         final=out/'module_exports/spectra';final.mkdir(parents=True)
-        (final/'previous.txt').write_text('retained')
+        (final/'previous.txt').write_text('retained',encoding='utf-8')
         with self.assertRaisesRegex(ValueError,'hash mismatch'):
             spectrum.export_all(cfg,out,self.root)
-        self.assertEqual((final/'previous.txt').read_text(),'retained')
+        self.assertEqual((final/'previous.txt').read_text(encoding='utf-8'),'retained')
 
     def test_simulated_coupling_rechecks_hashes_before_using_J(self):
         cfg,out=self.completed();cfg['modules']['coupling']=True
-        manifest_path=out/'A/conformers.json';manifest=json.loads(manifest_path.read_text())
+        manifest_path=out/'A/conformers.json';manifest=json.loads(manifest_path.read_text(encoding='utf-8'))
         manifest['config']=cfg
         folder=out/'A/conformers/c0001/coupling';folder.mkdir()
         log=folder/'job.log';log.write_text('synthetic coupling output')
@@ -153,7 +153,7 @@ class IntegratedModuleChecks(unittest.TestCase):
     def test_raw_single_without_experiment_keeps_calculation_successful(self):
         cfg,out=self.completed()
         nf.execute('post',cfg,out,self.root)
-        status=json.loads((out/'module_exports/ann_pra/annpra_status.json').read_text())
+        status=json.loads((out/'module_exports/ann_pra/annpra_status.json').read_text(encoding='utf-8'))
         self.assertEqual(status['status'],'awaiting_experimental_data')
         self.assertTrue((out/'exports/weighted_shielding.csv').exists())
         self.assertTrue((out/'module_exports/spectra/A_04_13C_simulated.svg').exists())
@@ -161,7 +161,7 @@ class IntegratedModuleChecks(unittest.TestCase):
     def test_single_candidate_with_experiment_outputs_ann_without_probabilities(self):
         cfg,out=self.completed();self.experiment()
         nf.execute('post',cfg,out,self.root)
-        results=json.loads((out/'exports/comparison_results.json').read_text())
+        results=json.loads((out/'exports/comparison_results.json').read_text(encoding='utf-8'))
         self.assertEqual(len(results['statistics']),4)
         self.assertTrue(all(s['status']=='single_candidate_relative_comparison_not_applicable'
                             and 'result' not in s for s in results['statistics'].values()))
@@ -169,7 +169,7 @@ class IntegratedModuleChecks(unittest.TestCase):
         self.assertIn(summary['annpra_classification'],('correct','incorrect'))
         self.assertGreaterEqual(float(summary['annpra_correct_class_score']),0.)
         self.assertLessEqual(float(summary['annpra_correct_class_score']),1.)
-        protocol=json.loads((out/'module_exports/ann_pra/annpra_protocol.json').read_text())
+        protocol=json.loads((out/'module_exports/ann_pra/annpra_protocol.json').read_text(encoding='utf-8'))
         self.assertEqual(protocol['method'],'04')
         self.assertEqual(len(protocol['network']['sha256']),64)
         import openpyxl
@@ -207,7 +207,7 @@ class IntegratedModuleChecks(unittest.TestCase):
         hashes=[]
         for sample in result['samples']:
             folder=self.root/sample['result']
-            protocol=json.loads((folder/'module_exports/ann_pra/annpra_protocol.json').read_text())
+            protocol=json.loads((folder/'module_exports/ann_pra/annpra_protocol.json').read_text(encoding='utf-8'))
             hashes.append(protocol['inputs_sha256']['experiment'])
             self.assertTrue((folder/'module_exports/spectra/13C_experimental.svg').exists())
             self.assertTrue((folder/'module_exports/spectra/A_04_13C_simulated.svg').exists())

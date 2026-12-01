@@ -5,6 +5,8 @@ import re
 import shutil
 import math
 import os
+import subprocess
+import sys
 
 from nmrflow import ROOT, command, require, save, xyz_read, xyz_text, geometry_text, digest, ensemble_energy
 
@@ -225,8 +227,42 @@ def xtb_charges(mol2, cfg, work):
     return geom
 
 
+_OPENCONF_SUBPROCESS_SCRIPT = (
+    "import sys\n"
+    "from pathlib import Path\n"
+    "from rdkit import Chem\n"
+    "from openconf import generate_conformers, preset_config\n"
+    "src, mol2_s, out_xyz, preset, threads, seed, max_out = sys.argv[1:8]\n"
+    "mol = Chem.MolFromPDBFile(src, removeHs=False, sanitize=True) if src.lower().endswith('.pdb') and Path(src).is_file() else None\n"
+    "if mol is None and mol2_s and Path(mol2_s).is_file():\n"
+    "    mol = Chem.MolFromMol2File(mol2_s, removeHs=False, sanitize=True)\n"
+    "if mol is None and src.lower().endswith('.mol2') and Path(src).is_file():\n"
+    "    mol = Chem.MolFromMol2File(src, removeHs=False, sanitize=True)\n"
+    "if mol is None:\n"
+    "    raise RuntimeError('RDKit could not load reference molecule for OpenConf')\n"
+    "for atom in mol.GetAtoms():\n"
+    "    atom.SetAtomMapNum(0)\n"
+    "config = preset_config(preset)\n"
+    "config.num_threads = int(threads)\n"
+    "config.random_seed = int(seed)\n"
+    "config.max_out = int(max_out)\n"
+    "config.do_final_refine = False\n"
+    "output = generate_conformers(mol, config=config, add_hs=False)\n"
+    "syms = [a.GetSymbol() for a in mol.GetAtoms()]\n"
+    "if [a.GetSymbol() for a in output.mol.GetAtoms()] != syms:\n"
+    "    raise RuntimeError('OpenConf changed atom order or element identity')\n"
+    "chunks = []\n"
+    "for rec in output.records:\n"
+    "    pos = output.mol.GetConformer(rec.conf_id).GetPositions()\n"
+    "    lines = [str(len(syms)), f'source=OpenConf conf_id={int(rec.conf_id)}']\n"
+    "    lines += [f'{s} {float(x):.10f} {float(y):.10f} {float(z):.10f}' for s, (x, y, z) in zip(syms, pos)]\n"
+    "    chunks.append('\\n'.join(lines) + '\\n')\n"
+    "Path(out_xyz).write_text(''.join(chunks), encoding='utf-8')\n"
+)
+
+
 def openconf_candidates(source, mol2, geom, cfg, work):
-    """Generate independent torsional Monte Carlo conformers with graceful fallback."""
+    """Generate independent torsional Monte Carlo conformers in an isolated subprocess."""
     oc_cfg = cfg.get('openconf') or {}
     if not oc_cfg.get('enabled', False):
         return [], {'enabled': False, 'status': 'disabled', 'generated': 0, 'accepted': 0}
@@ -240,8 +276,8 @@ def openconf_candidates(source, mol2, geom, cfg, work):
         'status': 'pending',
         'warning': None,
     }
+    raw_xyz = Path(work) / 'openconf_raw.xyz'
     try:
-        from rdkit import Chem
         ref_info = _load_rdkit_ref_mol(source, mol2, geom)
         require(ref_info is not None, 'RDKit could not load reference molecule for OpenConf')
         unclassified = sorted({str(a[0]).capitalize() for a in geom} - FREE_SASA_ELEMENTS)
@@ -252,28 +288,23 @@ def openconf_candidates(source, mol2, geom, cfg, work):
             save(work / 'openconf_report.json', report)
             print('OpenConf warning (falling back to pure MD frames): ' + report['warning'], flush=True)
             return [], report
-        from openconf import generate_conformers, preset_config
-        mol = Chem.Mol(ref_info['mol'])
-        for atom in mol.GetAtoms():
-            atom.SetAtomMapNum(0)
-        config = preset_config(report['preset'])
-        config.num_threads = min(cfg['cores'], cfg.get('md_threads', 4))
-        config.random_seed = report['random_seed']
-        config.max_out = report['max_out']
-        config.do_final_refine = False
-        output = generate_conformers(mol, config=config, add_hs=False)
-        require(
-            [a.GetAtomicNum() for a in output.mol.GetAtoms()] == [a.GetAtomicNum() for a in ref_info['mol'].GetAtoms()],
-            'OpenConf changed atom order or element identity',
+        from openconf import generate_conformers, preset_config  # noqa: F401
+        num_threads = min(cfg['cores'], cfg.get('md_threads', 4))
+        proc = subprocess.run(
+            [sys.executable, '-c', _OPENCONF_SUBPROCESS_SCRIPT,
+             str(source), str(mol2 or ''), str(raw_xyz),
+             str(report['preset']), str(num_threads), str(report['random_seed']), str(report['max_out'])],
+            capture_output=True, text=True, timeout=300,
         )
-        blocks = []
-        symbols = [a[0] for a in geom]
-        for rec in output.records:
-            pos = output.mol.GetConformer(rec.conf_id).GetPositions()
-            conf_geom = [[sym, float(x), float(y), float(z)] for sym, (x, y, z) in zip(symbols, pos)]
-            blocks.append(('source=OpenConf conf_id={}'.format(int(rec.conf_id)), conf_geom))
-        report['generated'] = len(blocks)
+        if proc.returncode != 0:
+            err = (proc.stderr or proc.stdout or '').strip()
+            detail = err.splitlines()[-1] if err else 'process terminated abnormally'
+            raise RuntimeError(f'OpenConf subprocess failed (rc={proc.returncode}): {detail}')
+        blocks = xyz_read(raw_xyz)
         require(bool(blocks), 'OpenConf generated zero conformers')
+        symbols = [a[0] for a in geom]
+        require([a[0] for a in blocks[0][1]] == symbols, 'OpenConf changed atom order or element identity')
+        report['generated'] = len(blocks)
         # Keep only connectivity/stereo-valid OpenConf candidates before merging.
         kept, rejected = filter_rdkit_chemistry(blocks, ref_info)
         report['accepted'] = len(kept)
@@ -289,6 +320,33 @@ def openconf_candidates(source, mol2, geom, cfg, work):
         save(work / 'openconf_report.json', report)
         print('OpenConf warning (falling back to pure MD frames): {}'.format(exc), flush=True)
         return [], report
+    finally:
+        if raw_xyz.is_file():
+            try:
+                raw_xyz.unlink()
+            except OSError:
+                pass
+
+
+def _subsample_replica_blocks(per_replica_blocks, max_frames):
+    """Uniformly stride each MD replica so merged frames stay within max_frames."""
+    raw_total = sum(len(rep) for rep in per_replica_blocks)
+    if not max_frames or max_frames <= 0 or raw_total <= max_frames:
+        return [item for rep in per_replica_blocks for item in rep]
+    quota = max(1, max_frames // len(per_replica_blocks))
+    selected = []
+    for rep in per_replica_blocks:
+        if len(rep) <= quota:
+            selected.extend(rep)
+        elif quota == 1:
+            selected.append(rep[0])
+        else:
+            step_den = quota - 1
+            last_idx = len(rep) - 1
+            indices = [round(i * last_idx / step_den) for i in range(quota)]
+            for idx in indices:
+                selected.append(rep[idx])
+    return selected
 
 
 def resp2(mol2, cfg, work):
@@ -447,8 +505,11 @@ def sample(source, cfg, work):
     env_vmd['VMDDIR'] = str(Path(sw['vmd']).parent)
     (work/'empty.vmdrc').write_text('')
     merge_md = bool(cfg.get('merge_md_trajectories', False))
+    md_max_frames = int(cfg.get('md_max_frames') or 0)
     md_blocks = []
+    raw_md_frames = 0
     if merge_md:
+        per_replica = []
         for prefix in complete:
             whole_xtc = prefix + '_whole.xtc'
             raw_xyz = work / (prefix + '_trajectory.xyz')
@@ -462,9 +523,13 @@ def sample(source, cfg, work):
             command([sw['vmd'],'-dispdev','text','-startup','empty.vmdrc','-e',prefix+'_extract.tcl'],
                     work,work/(prefix+'_vmd.log'),env=env_vmd)
             normalized_one = normalize_vmd_xyz(raw_xyz, geom, work/(prefix+'.gro'))
+            rep_blocks = []
             for fidx, (comment, g) in enumerate(xyz_read(normalized_one), 1):
                 tagged = ('source=GROMACS replica={} frame={} {}'.format(prefix, fidx, comment)).strip()
-                md_blocks.append((tagged, g))
+                rep_blocks.append((tagged, g))
+            per_replica.append(rep_blocks)
+        raw_md_frames = sum(len(rep) for rep in per_replica)
+        md_blocks = _subsample_replica_blocks(per_replica, md_max_frames)
         merged_path = work / 'trajectory_merged.xyz'
         merged_path.write_text(''.join(xyz_text(g, c) for c, g in md_blocks), encoding='utf-8')
         normalized = merged_path
@@ -480,22 +545,29 @@ def sample(source, cfg, work):
         (work/'extract.tcl').write_text(tcl)
         command([sw['vmd'],'-dispdev','text','-startup','empty.vmdrc','-e','extract.tcl'],work,work/'vmd.log',env=env_vmd)
         normalized = normalize_vmd_xyz(work/'trajectory.xyz',geom,work/(preferred+'.gro'))
-        md_blocks = [('source=GROMACS replica={} frame={} {}'.format(preferred, fidx, comment).strip(), g)
-                     for fidx, (comment, g) in enumerate(xyz_read(normalized), 1)]
+        rep_blocks = [('source=GROMACS replica={} frame={} {}'.format(preferred, fidx, comment).strip(), g)
+                      for fidx, (comment, g) in enumerate(xyz_read(normalized), 1)]
+        raw_md_frames = len(rep_blocks)
+        md_blocks = _subsample_replica_blocks([rep_blocks], md_max_frames)
     oc_blocks, oc_report = openconf_candidates(source, work/'molecule.mol2', geom, cfg, work)
     if oc_blocks:
         pool_path = work / 'combined_sampling_pool.xyz'
         pool_path.write_text(''.join(xyz_text(g, c) for c, g in (md_blocks + oc_blocks)), encoding='utf-8')
         trajectory_input = pool_path
-    elif merge_md:
-        trajectory_input = normalized
     else:
-        trajectory_input = normalized
+        if len(md_blocks) != raw_md_frames and not merge_md:
+            strided_path = work / 'trajectory_strided.xyz'
+            strided_path.write_text(''.join(xyz_text(g, c) for c, g in md_blocks), encoding='utf-8')
+            trajectory_input = strided_path
+        else:
+            trajectory_input = normalized
     source_summary = {
         'sampling_charge': charge_mode,
         'merge_md_trajectories': merge_md,
         'merged_trajectories': list(complete) if merge_md else [complete[-1]],
+        'raw_md_frames': raw_md_frames,
         'md_frames': len(md_blocks),
+        'md_max_frames': md_max_frames,
         'openconf': oc_report,
     }
     return refine_trajectory(source,cfg,work,geom,stereo,complete,failures,topology_warnings,trajectory_input,source_summary=source_summary)
@@ -602,6 +674,7 @@ def refine_trajectory(source,cfg,work,geom,stereo,complete,failures,topology_war
     save(work/'sampling.json', {'selected_trajectory':selected_label,'complete':complete,'failures':failures,
          'topology_warnings':topology_warnings,
          'stereochemistry_rejections':stereo_rejected,
+         'gfn2_final_count': len(final_blocks),
          'source_summary': summary,
          'rdkit_topology_filter': ref_info is not None,
          'md_seeds':cfg['md_seeds'],'frames':len(trajectory),'atom_reference':'input.xyz',

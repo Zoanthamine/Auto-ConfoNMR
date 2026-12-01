@@ -73,18 +73,30 @@ def _pbs_job_state(pbs_job_id):
     """
     if not pbs_job_id:
         return None
-    qstat=shutil.which('qstat')
+    qstat = shutil.which('qstat')
+    if not qstat:
+        fallback = Path('/opt/gridview/pbs/dispatcher/bin/qstat')
+        if fallback.is_file() and os.access(fallback, os.X_OK):
+            qstat = str(fallback)
     if not qstat:
         return None
+    job_str = str(pbs_job_id)
+    env = os.environ.copy()
+    if '.' in job_str and 'PBS_SERVER' not in env:
+        env['PBS_SERVER'] = job_str.split('.', 1)[1].split('.', 1)[0]
     try:
-        done=subprocess.run([qstat,str(pbs_job_id).split('.')[0]],capture_output=True,text=True,timeout=15)
-    except (OSError,subprocess.SubprocessError):
+        done = subprocess.run([qstat, '-f', job_str], capture_output=True, text=True, timeout=15, env=env)
+    except (OSError, subprocess.SubprocessError):
         return None
-    text=(done.stdout or '')+(done.stderr or '')
-    if re.search(r'Unknown Job|cannot connect|Connection refused|Unauthorized|Cannot connect',
-                 text,re.I):
-        return 'finished' if re.search(r'Unknown Job',text,re.I) else None
-    return 'running' if done.returncode==0 else None
+    text = (done.stdout or '') + (done.stderr or '')
+    state_match = re.search(r'job_state\s*=\s*(\w+)', text)
+    if state_match:
+        return 'finished' if state_match.group(1).upper() in ('C', 'F') else 'running'
+    if re.search(r'Unknown Job|Invalid Job', text, re.I):
+        return 'finished'
+    if re.search(r'cannot connect|Connection refused|Unauthorized', text, re.I):
+        return None
+    return 'running' if done.returncode == 0 else None
 
 
 def _guard_owner(path):
@@ -109,19 +121,24 @@ def guard_is_stale(owner):
 
 
 def reclaim_stale_guard(guard):
-    """Remove a provably abandoned gate. Returns the stale owner record or None."""
+    """Remove a provably abandoned gate atomically. Returns the stale owner record or None."""
     owner=_guard_owner(guard/'owner.json')
     if not guard_is_stale(owner):
         return None
-    shutil.rmtree(guard)
+    stale_tmp = guard.parent / (guard.name + '.stale_' + uuid.uuid4().hex)
+    try:
+        guard.rename(stale_tmp)
+    except (FileNotFoundError, OSError):
+        return None
+    shutil.rmtree(stale_tmp, ignore_errors=True)
     return owner
 
 
 @contextmanager
-def output_lock(output):
+def output_lock(output, guard_name='.workflow.guard'):
     """One atomic shared gate on every node; kernel locks provide an extra check."""
     output.mkdir(parents=True, exist_ok=True)
-    guard=output/'.workflow.guard'
+    guard=output/guard_name
     try:
         guard.mkdir()
     except FileExistsError as exc:
@@ -142,7 +159,7 @@ def output_lock(output):
            'mechanism':'atomic_directory_and_kernel','kernel_lock_errno':None}
     try:
         save(owner_path,owner)
-        with (output/'.workflow.lock').open('a+b') as handle:
+        with (output/(guard_name+'.lock' if guard_name != '.workflow.guard' else '.workflow.lock')).open('a+b') as handle:
             handle.seek(0)
             if os.name == 'nt':
                 import msvcrt
@@ -172,14 +189,14 @@ def output_lock(output):
                 if acquired:unlock()
     finally:
         if owner_path.is_file():
-            require(json.loads(owner_path.read_text())['token']==owner['token'],'Workflow gate ownership changed; retained '+str(guard))
+            require(json.loads(owner_path.read_text(encoding='utf-8'))['token']==owner['token'],'Workflow gate ownership changed; retained '+str(guard))
             owner_path.unlink()
         guard.rmdir()
 
 
-def unlock_project(output, force=False):
+def unlock_project(output, force=False, guard_name='.workflow.guard'):
     """Release a workflow gate by hand when the scheduler cannot prove it stale."""
-    guard=Path(output)/'.workflow.guard'
+    guard=Path(output)/guard_name
     if not guard.exists():
         print('No workflow gate to release: '+str(guard))
         return
@@ -534,17 +551,46 @@ def orca_input(cfg, geom=None, template=None):
     return text
 
 
+ORCA_OPT_ENGINES = {
+    'orca_b97_3c': 'B97-3c',
+    'orca_r2scan_svp': 'r2SCAN def2-SVP def2/J D4',
+    'orca_r2scan3c': 'r2SCAN-3c',
+}
+_ORCA_KEEP_EXTS = {'.inp', '.log', '.xyz', '.hess', '.gbw'}
+
+
+def _cleanup_orca_scratch(directory):
+    """Remove transient ORCA scratch files after receipt verification."""
+    for item in Path(directory).iterdir():
+        if not item.is_file() or item.name == 'receipt.json':
+            continue
+        name = item.name.lower()
+        if item.suffix.lower() in _ORCA_KEEP_EXTS and '.tmp' not in name and '.tqf' not in name:
+            continue
+        if any(tok in name for tok in ('.tmp', '.tqf', '.densities', '.scfp', '.scfr')) or item.suffix.lower() in ('.opt', '.engrad', '.ges', '.cis'):
+            try:
+                item.unlink()
+            except OSError:
+                pass
+
+
 def orca_opt_freq_input(template, cfg, geom=None):
     from solvent_options import canonical_solvent, SOLVENTS
     text = Path(template).read_text(encoding='utf-8').replace('\r\n', '\n')
+    engine = cfg.get('opt_engine', 'orca_r2scan3c')
+    routes = re.findall(r'(?m)^![^\n]*', text)
+    require(len(routes) == 1, 'ORCA template should contain one simple input line')
+    method_line = routes[0]
+    if engine in ORCA_OPT_ENGINES and ORCA_OPT_ENGINES[engine] != 'r2SCAN-3c':
+        method_line = method_line.replace('r2SCAN-3c', ORCA_OPT_ENGINES[engine], 1)
     opt_solv = cfg.get('opt_solvation', 'none')
     if opt_solv == 'cpcm':
         sname = canonical_solvent(cfg.get('solvent', 'chloroform'))
         keyword = ' CPCM(' + SOLVENTS[sname][2] + ')'
-        routes = re.findall(r'(?m)^![^\n]*', text)
-        require(len(routes) == 1, 'ORCA template should contain one simple input line')
-        if not re.search(r'(?i)\bCPCM\(', routes[0]):
-            text = text.replace(routes[0], routes[0].rstrip() + keyword, 1)
+        if not re.search(r'(?i)\bCPCM\(', method_line):
+            method_line = method_line.rstrip() + keyword
+    if method_line != routes[0]:
+        text = text.replace(routes[0], method_line, 1)
     text = re.sub(r'%maxcore\s+\d+', '%maxcore {}'.format(cfg['orca_maxcore_mb']), text, flags=re.I)
     text = re.sub(r'nprocs\s+\d+', 'nprocs {}'.format(cfg['cores']), text, flags=re.I)
     text = re.sub(r'\* xyz\s+0\s+1', '* xyz {} {}'.format(cfg['charge'], cfg['multiplicity']), text)
@@ -592,6 +638,7 @@ def orca_opt_freq(template, geom, cfg, directory, stage):
     save(receipt, {'input_sha256': signature, 'output_sha256': digest(log), 'stage': stage,
                    'opt_solvation': cfg.get('opt_solvation', 'none'),
                    'solvent': cfg.get('solvent', 'chloroform') if cfg.get('opt_solvation', 'none') == 'cpcm' else None})
+    _cleanup_orca_scratch(directory)
     return result
 
 
@@ -617,6 +664,7 @@ def orca_sp(geom, cfg, directory):
     require(math.isfinite(energy), 'Invalid ORCA energy')
     from solvent_options import metadata
     save(receipt, {'input_sha256': signature, 'output_sha256': digest(log),'solvation':metadata(cfg)})
+    _cleanup_orca_scratch(directory)
     return energy
 
 
@@ -694,7 +742,7 @@ def run_candidate(candidate, cfg, run, config_dir=None):
     ref_info = _load_rdkit_ref_mol(source, mol2_path if mol2_path.is_file() else None, selected[0][2])
     opt_engine = cfg.get('opt_engine', 'gaussian')
     opt_templates = (('03_orca_opt_tem1.inp', '03_orca_opt_tem2.inp')
-                     if opt_engine == 'orca_r2scan3c'
+                     if opt_engine in ORCA_OPT_ENGINES
                      else ('03_tem1.gjf', '03_tem2.gjf', '03_tem3.gjf'))
     opt_rows, exclusions = [], []
     for index, comment, geom in selected:
@@ -708,16 +756,16 @@ def run_candidate(candidate, cfg, run, config_dir=None):
         for attempt, template_name in enumerate(opt_templates, 1):
             attempt_dir = work/('opt'+str(attempt))
             try:
-                if opt_engine == 'orca_r2scan3c':
+                if opt_engine in ORCA_OPT_ENGINES:
                     candidate_opt = orca_opt_freq(ROOT/'resources'/template_name, current_geom, cfg, attempt_dir, 'opt')
                 else:
                     candidate_opt = quantum(ROOT/'resources'/template_name, current_geom, cfg, attempt_dir, 'opt')
             except ValueError as exc:
-                if (attempt_dir/'receipt.json').exists():
+                if (attempt_dir/'receipt.json').exists() or 'Unfinished ORCA stage' in str(exc) or 'Unfinished stage' in str(exc):
                     raise
                 exclusions.append({'id': cid, 'attempt': attempt, 'reason': str(exc)})
                 # Carry forward last available coordinates on restart when compatible.
-                if opt_engine == 'orca_r2scan3c':
+                if opt_engine in ORCA_OPT_ENGINES:
                     xyz_fallback = attempt_dir/(artifact_stem(attempt_dir, cfg, 'Orca', 'opt')+'.xyz')
                     if xyz_fallback.is_file():
                         try:
@@ -760,11 +808,28 @@ def run_candidate(candidate, cfg, run, config_dir=None):
         matched.add(cid)
         kept.append(row)
     exclusions += [{'id': r['id'], 'reason': 'DFT isostat duplicate/threshold exclusion'} for r in opt_rows if r['id'] not in matched]
+    sp_before_freq = bool(cfg.get('sp_before_freq', False))
+    if sp_before_freq:
+        for row in kept:
+            work = run/'conformers'/row['id']
+            row['sp_energy'] = orca_sp(row['geometry'], cfg, work/'sp')
+        sp_win = cfg.get('sp_freq_window_kcal')
+        if sp_win is not None and len(kept) > 1:
+            min_sp = min(r['sp_energy'] for r in kept)
+            win_val = float(sp_win)
+            sp_kept = []
+            for row in kept:
+                rel_sp = (row['sp_energy'] - min_sp) * 627.509474
+                if rel_sp <= win_val + 1e-12:
+                    sp_kept.append(row)
+                else:
+                    exclusions.append({'id': row['id'], 'reason': 'SP energy window exclusion (ΔE_SP = {:.2f} kcal/mol > {:.2f})'.format(rel_sp, win_val)})
+            kept = sp_kept
     records = []
     for row in kept:
         work = run/'conformers'/row['id']
         try:
-            if opt_engine == 'orca_r2scan3c':
+            if opt_engine in ORCA_OPT_ENGINES:
                 freq = orca_opt_freq(ROOT/'resources/04_orca_freq_tem.inp', row['geometry'], cfg, work/'freq', 'freq')
             else:
                 freq = quantum(ROOT/'resources/04_tem.gjf', row['geometry'], cfg, work/'freq', 'freq')
@@ -774,18 +839,31 @@ def run_candidate(candidate, cfg, run, config_dir=None):
             exclusions.append({'id': row['id'], 'reason': str(exc)})
             continue
         freq_dir = work/'freq'
-        freq_sw = 'Orca' if opt_engine == 'orca_r2scan3c' else 'Gau'
+        freq_sw = 'Orca' if opt_engine in ORCA_OPT_ENGINES else 'Gau'
         row.update(frequency=str(freq_dir/(artifact_stem(freq_dir,cfg,freq_sw,'freq')+'.log')), geometry=freq['geometry'])
-        row['sp_energy'] = orca_sp(row['geometry'], cfg, work/'sp')
+        if not sp_before_freq:
+            row['sp_energy'] = orca_sp(row['geometry'], cfg, work/'sp')
         records.append(row)
     require(bool(records), 'No frequency-qualified conformers')
     records = populations(records, cfg, run/'shermo')
-    chosen, covered = [], 0.0
-    for row in records:
+    low_g = records[0]['gibbs_hartree']
+    min_w = cfg.get('nmr_min_weight')
+    g_win = cfg.get('nmr_energy_window_kcal')
+    chosen = [records[0]]
+    covered = records[0]['weight']
+    for row in records[1:]:
+        rel_g = (row['gibbs_hartree'] - low_g) * 627.509474
+        if covered >= cfg['population_coverage']:
+            exclusions.append({'id': row['id'], 'reason': 'Excluded from NMR by cumulative coverage ({:.4f} >= {})'.format(covered, cfg['population_coverage'])})
+            continue
+        if g_win is not None and rel_g > float(g_win) + 1e-12:
+            exclusions.append({'id': row['id'], 'reason': 'Excluded from NMR by ΔG window ({:.2f} > {:.2f} kcal/mol)'.format(rel_g, float(g_win))})
+            continue
+        if min_w is not None and row['weight'] < float(min_w):
+            exclusions.append({'id': row['id'], 'reason': 'Excluded from NMR by min weight ({:.2f}% < {:.2f}%)'.format(row['weight']*100, float(min_w)*100)})
+            continue
         chosen.append(row)
         covered += row['weight']
-        if covered >= cfg['population_coverage']:
-            break
     for row in chosen:
         row['nmr_weight'] = row['weight']/covered
         row['nmr'] = {}
@@ -884,7 +962,8 @@ def validate_config(cfg):
     require(isinstance(cfg['grompp_maxwarn'],int) and cfg['grompp_maxwarn'] >= 0, 'Invalid grompp warning limit')
     require(0 <= cfg['resp2']['delta'] <= 1 and cfg['resp2']['solvent'] == 'water', 'RESP2 requires delta in [0,1] and water')
     opt_engine = cfg.get('opt_engine', 'gaussian')
-    require(opt_engine in ('gaussian', 'orca_r2scan3c'), 'opt_engine must be gaussian or orca_r2scan3c')
+    require(opt_engine in (('gaussian',) + tuple(ORCA_OPT_ENGINES)),
+            'opt_engine must be one of gaussian, ' + ', '.join(ORCA_OPT_ENGINES))
     opt_solvation = cfg.get('opt_solvation', 'none')
     require(opt_solvation in ('none', 'cpcm'), 'opt_solvation must be none or cpcm')
     budget_profile = cfg.get('budget_profile', 'custom')
@@ -893,6 +972,20 @@ def validate_config(cfg):
     if window is not None:
         require(isinstance(window, (int, float)) and not isinstance(window, bool) and math.isfinite(window) and window > 0,
                 'gfn2_energy_window_kcal must be a finite positive number or null')
+    if 'md_max_frames' in cfg and cfg['md_max_frames'] is not None:
+        require(isinstance(cfg['md_max_frames'], int) and not isinstance(cfg['md_max_frames'], bool) and cfg['md_max_frames'] >= 0,
+                'md_max_frames must be a non-negative integer')
+    if 'sp_before_freq' in cfg:
+        require(isinstance(cfg['sp_before_freq'], bool), 'sp_before_freq must be boolean')
+    for pos_win in ('sp_freq_window_kcal', 'nmr_energy_window_kcal'):
+        val = cfg.get(pos_win)
+        if val is not None:
+            require(isinstance(val, (int, float)) and not isinstance(val, bool) and math.isfinite(val) and val > 0,
+                    pos_win + ' must be a finite positive number or null')
+    if cfg.get('nmr_min_weight') is not None:
+        mw = cfg['nmr_min_weight']
+        require(isinstance(mw, (int, float)) and not isinstance(mw, bool) and math.isfinite(mw) and 0 <= mw < 1,
+                'nmr_min_weight must be in [0, 1)')
     coupling_mode = cfg.get('coupling_mode', 'legacy_dj')
     require(coupling_mode in ('legacy_dj', 'bally_du4'), 'coupling_mode must be legacy_dj or bally_du4')
     sampling_charge = cfg.get('sampling_charge', 'resp2')
@@ -977,6 +1070,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('action', choices=['check','run','post','unlock'])
     parser.add_argument('config')
+    parser.add_argument('--candidate', help='run: execute only one candidate ID (per-candidate lock, skips postprocessing)')
     parser.add_argument('--force', action='store_true',
                         help='unlock: release the gate even when its owner still looks alive')
     args = parser.parse_args()
@@ -989,9 +1083,13 @@ def main():
         require(cfg['output']==str(config_path.parent/'过程文件') and not (config_path.parent/'过程文件').is_symlink(),
                 'Direct layout requires a real project/过程文件 directory')
     if args.action=='unlock':
-        unlock_project(cfg['output'],force=args.force)
+        guard_name = '.workflow.guard_' + args.candidate if args.candidate else '.workflow.guard'
+        unlock_project(cfg['output'], force=args.force, guard_name=guard_name)
         return
     validate_config(cfg)
+    if args.candidate is not None:
+        require(args.action == 'run', '--candidate is only valid with run')
+        require(any(c['id'] == args.candidate for c in cfg['candidates']), 'Unknown candidate ID: ' + str(args.candidate))
     if args.action == 'check':
         from module_options import options
         modules=options(cfg)
@@ -1015,7 +1113,7 @@ def main():
         opt_engine = cfg.get('opt_engine', 'gaussian')
         req_templates = ['05_tem.inp','06_tem01_nmr.gjf','06_tem02_nmr.gjf','06_tem03_nmr.gjf',
                          'isostat','sobtop','atomtype','shermo_settings.ini']
-        if opt_engine == 'orca_r2scan3c':
+        if opt_engine in ORCA_OPT_ENGINES:
             req_templates += ['03_orca_opt_tem1.inp','03_orca_opt_tem2.inp','04_orca_freq_tem.inp']
         else:
             req_templates += ['03_tem1.gjf','03_tem2.gjf','03_tem3.gjf','04_tem.gjf']
@@ -1051,11 +1149,12 @@ def main():
         print('Configuration and input checks passed; no computation submitted')
         return
     output = Path(cfg['output'])
-    with output_lock(output):
-        execute(args.action,cfg,output,config_path.parent)
+    guard_name = '.workflow.guard_' + args.candidate if (args.action == 'run' and args.candidate) else '.workflow.guard'
+    with output_lock(output, guard_name=guard_name):
+        execute(args.action,cfg,output,config_path.parent,candidate_id=args.candidate)
 
 
-def execute(action,cfg,output,config_dir):
+def execute(action,cfg,output,config_dir,candidate_id=None):
     if action == 'run':
         require(bool(os.environ.get('PBS_JOBID')) or cfg.get('allow_local_compute') is True,
                 'Computations require a PBS allocation')
@@ -1069,8 +1168,12 @@ def execute(action,cfg,output,config_dir):
                 available = re.search(r'^MemAvailable:\s+(\d+)',Path('/proc/meminfo').read_text(),re.M)
                 require(available and int(available[1]) > (cfg['memory_gb']+4)*1024*1024,
                         'Node available memory is below application memory plus safety margin')
-        for candidate in cfg['candidates']:
+        targets = [c for c in cfg['candidates'] if c['id'] == candidate_id] if candidate_id else cfg['candidates']
+        for candidate in targets:
             run_candidate(candidate, cfg, output/candidate['id'], config_dir)
+        if candidate_id is not None:
+            print('Candidate {} complete; postprocessing deferred until all candidates finish.'.format(candidate_id), flush=True)
+            return
     from module_options import options
     modules=options(cfg)
     for c in cfg['candidates']:
