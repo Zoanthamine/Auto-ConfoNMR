@@ -144,7 +144,7 @@ def test_fast_orca_engines_render_and_two_stage_sp_nmr_screening(tmp_path):
         opt_solvation='cpcm',
         solvent='pyridine',
         sp_before_freq=True,
-        sp_freq_window_kcal=5.0,
+        sp_freq_window_kcal=3.5,
         nmr_min_weight=0.10,
         nmr_energy_window_kcal=3.0,
         population_coverage=0.99,

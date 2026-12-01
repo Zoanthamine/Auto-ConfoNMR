@@ -163,7 +163,7 @@ def prepare(project,structures,charge=0,multiplicity=1,cap=None,nmr_profile='leg
     cfg['merge_md_trajectories']=True
     cfg['md_max_frames']=1500
     cfg['sp_before_freq']=True
-    cfg['sp_freq_window_kcal']=5.0
+    cfg['sp_freq_window_kcal']=3.5
     cfg['nmr_min_weight']=0.02
     cfg['nmr_energy_window_kcal']=3.0
     cfg['gmx_thread_mode']='thread_mpi'
