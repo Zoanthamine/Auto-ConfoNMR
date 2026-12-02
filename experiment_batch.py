@@ -292,6 +292,11 @@ def review_results(destination, report):
     for row in sorted(residuals, key=lambda r: abs(r['residual_ppm']), reverse=True)[:20]:
         lines.append('|{method}|{candidate}|{signal}|{nucleus}|{residual_ppm:.5f}|'.format(**row))
     atomic_text(destination/'数据与结果复核.md', '\n'.join(lines)+'\n')
+    try:
+        from diagnostic_report import build as build_report
+        build_report(destination, report, residuals=residuals, warnings=warnings)
+    except Exception as exc:  # 诊断报告失败不得阻断 03_compare
+        print('诊断报告生成失败（不影响比较结果）：'+str(exc), flush=True)
 
 
 def run_batch(project, cfg, settings, check_only=False):

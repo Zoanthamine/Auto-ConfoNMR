@@ -730,6 +730,19 @@ def export(cfg, output, config_dir, destination=None):
         rows = [{'signal':e['signal'],'nucleus':e['nucleus'],'experimental_ppm':float(e['ppm']),
                  **{c:next(r['shielding'] for r in d if r['signal']==e['signal']) for c,d in data.items()}} for e in exp_active]
         write_csv(exports/('method'+method+'_comparison_input.csv'),list(rows[0]),rows)
+    snapshot = [{'candidate': cid, 'signal': row['signal'], 'atoms': row['atoms'],
+                 'nucleus': row['nucleus']}
+                for cid, rows in assembled[cfg['methods'][0]].items() for row in rows]
+    write_csv(exports/'assignment_snapshot.csv', list(snapshot[0]), snapshot)
+    geometry_dir = exports/'geometries'
+    geometry_dir.mkdir(exist_ok=True)
+    for cid, geometry in geometries.items():
+        if not geometry:
+            continue
+        geometry_lines = [str(len(geometry)), cid]
+        geometry_lines += ['{} {:.6f} {:.6f} {:.6f}'.format(element, x, y, z)
+                           for element, x, y, z in geometry]
+        (geometry_dir/(cid+'.xyz')).write_text('\n'.join(geometry_lines)+'\n')
     hala_warnings, dp4plus_sensitivity = evaluate_halogen_hala(cfg, assembled, geometries, parameters)
     descriptive = {}
     for method,data in assembled.items():
