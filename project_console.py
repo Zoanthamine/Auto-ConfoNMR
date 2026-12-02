@@ -83,6 +83,8 @@ allow_cross_class_candidates = {cross_class}
 auto_swap_diastereotopic = {auto_swap}
 # 自动剔除连于 O/N/S 的可交换质子（OH/NH/SH）；false=仅在检查和报告中标红预警。
 exclude_exchangeable_h = {exclude_exch}
+# 缺 assignments.csv 时按 SELF-02 单调排序自动归属（DP4+/STS 免归属）；true 才启用。
+auto_assign_unassigned = {auto_assign}
 # 每个候选必须为每个实验signal提供原子归属；同一甲基3H放一个信号。
 assignments = assignments.csv
 # 自动处理根目录全部experiment_样品名.csv，不限制样品数量。
@@ -100,6 +102,7 @@ experiment = experiment.csv
             cross_class='true' if cfg.get('allow_cross_class_candidates', False) else 'false',
             auto_swap='true' if cfg.get('auto_swap_diastereotopic', False) else 'false',
             exclude_exch='true' if cfg.get('exclude_exchangeable_h', False) else 'false',
+            auto_assign='true' if cfg.get('auto_assign_unassigned', False) else 'false',
             exploratory='true')+mo.settings_text(cfg)
 
 def install_entries(project,workflow,python=None):
@@ -171,6 +174,7 @@ def prepare(project,structures,charge=0,multiplicity=1,cap=None,nmr_profile='leg
     cfg['allow_cross_class_candidates']=True
     cfg['auto_swap_diastereotopic']=False
     cfg['exclude_exchangeable_h']=False
+    cfg['auto_assign_unassigned']=False
     cfg['modules']=modules or dict(mo.DEFAULT_MODULES)
     cfg['module_analysis']=module_analysis or dict(mo.DEFAULT_ANALYSIS)
     cfg['solvent']=canonical_solvent(solvent)
@@ -203,7 +207,7 @@ def sync(project,write=True):
     known_calc={'charge','multiplicity','max_conformers','population_coverage','output','cores','md_threads','memory_gb','orca_maxcore_mb','temperature','pressure'}
     optional_calc={'gfn2_energy_window_kcal','md_max_frames','sp_freq_window_kcal','nmr_min_weight','nmr_energy_window_kcal'}
     known_post={'allow_exploratory','assignments','experiment','experiment_pattern','upper_experiment','lower_experiment','upper_assignments','lower_assignments'}
-    optional_post={'allow_cross_class_candidates','auto_swap_diastereotopic','exclude_exchangeable_h'}
+    optional_post={'allow_cross_class_candidates','auto_swap_diastereotopic','exclude_exchangeable_h','auto_assign_unassigned'}
     required_post={'allow_exploratory','assignments','experiment'}
     if set(p.sections()) not in ({'方案','计算','对比'},{'方案','计算','对比','模块','模块后处理'}) or not {'clustering_profile','nmr_profile'} <= set(p['方案']) <= {'clustering_profile','nmr_profile','solvent'} or not known_calc <= set(p['计算']) <= (known_calc | optional_calc) or not required_post <= set(p['对比']) or not set(p['对比']) <= (known_post | optional_post):
         raise ValueError('配置的节名或字段有遗漏/拼写错误，请参考原始project.ini')
@@ -243,6 +247,8 @@ def sync(project,write=True):
         cfg['auto_swap_diastereotopic']=p.getboolean('对比','auto_swap_diastereotopic')
     if 'exclude_exchangeable_h' in p['对比']:
         cfg['exclude_exchangeable_h']=p.getboolean('对比','exclude_exchangeable_h')
+    if 'auto_assign_unassigned' in p['对比']:
+        cfg['auto_assign_unassigned']=p.getboolean('对比','auto_assign_unassigned')
     mo.read_settings(p,cfg)
     for b in cfg['postprocessing']:b['allow_exploratory']=p.getboolean('对比','allow_exploratory')
     from nmrflow import validate_config,calculation_config
@@ -333,31 +339,52 @@ def queue_guard(project):
             raise ValueError('无法确认旧作业状态，暂不提交：'+job)
 
 
-def submit(project):
+def submit(project, batch_size=4):
     from nmrflow import output_lock
     with output_lock(Path(project)/'运行日志/提交互斥'):
-        return submit_once(project)
+        return submit_once(project, batch_size)
 
 
-def submit_once(project):
+def _pending_candidates(project, cfg, out):
+    pending=[]
+    for candidate in cfg['candidates']:
+        state=out/candidate['id']/'state.json'
+        done=state.is_file() and json.loads(state.read_text(encoding='utf-8'))['status']=='complete'
+        if not done:
+            pending.append(candidate['id'])
+    return pending
+
+
+def submit_once(project, batch_size=4):
     # A queued job reads job.json later: check the queue BEFORE rewriting it.
+    project=Path(project)
     queue_guard(project)
     path,cfg,_=sync(project)
     _,_,out=load_config(project)
-    complete=all((out/c['id']/'state.json').is_file() and json.loads((out/c['id']/'state.json').read_text(encoding='utf-8'))['status']=='complete' for c in cfg['candidates'])
-    if complete:raise ValueError('本项目已经计算完成。复看用02，改实验数据用03，不重新提交。')
-    print('检查配置、软件和输入，通过后提交一次……',flush=True)
-    r=subprocess.run(['bash',str(ROOT/'submit.sh'),str(path)],cwd=str(project),capture_output=True,text=True)
-    stamp=datetime.now().strftime('%Y%m%d_%H%M%S_%f')
-    atomic_text(Path(project)/'运行日志'/('submit_'+stamp+'.log'),r.stdout+r.stderr)
-    print(r.stdout,end='');print(r.stderr,end='',file=sys.stderr)
-    if r.returncode:raise ValueError('检查或提交未成功；先查看运行日志/submit文件，不盲目再次提交')
-    m=re.search(r'Submitted\s+(\S+)\.',r.stdout)
-    if not m:raise ValueError('提交返回值无法识别；请检查submissions.tsv和队列，禁止直接重提')
+    size=max(1,int(batch_size or 1))
+    pending=_pending_candidates(project,cfg,out)
+    if not pending:raise ValueError('本项目已经计算完成。复看用02，改实验数据用03，不重新提交。')
+    batches=[pending[i:i+size] for i in range(0,len(pending),size)]
+    print('检查配置、软件和输入，通过后提交{}批……'.format(len(batches)),flush=True)
     record=Path(project)/'提交记录.json';rows=json.loads(record.read_text(encoding='utf-8')) if record.exists() else []
-    rows.append({'job_id':m[1],'submitted':stamp,'config_sha256':hashlib.sha256(path.read_bytes()).hexdigest()})
+    submitted=[]
+    for group in batches:
+        subset=None if len(batches)==1 else ','.join(group)
+        command=['bash',str(ROOT/'submit.sh'),str(path)]
+        if subset:command.append(subset)
+        r=subprocess.run(command,cwd=str(project),capture_output=True,text=True)
+        stamp=datetime.now().strftime('%Y%m%d_%H%M%S_%f')
+        atomic_text(Path(project)/'运行日志'/('submit_'+stamp+'.log'),r.stdout+r.stderr)
+        print(r.stdout,end='');print(r.stderr,end='',file=sys.stderr)
+        if r.returncode:raise ValueError('检查或提交未成功；先查看运行日志/submit文件，不盲目再次提交')
+        m=re.search(r'Submitted\s+(\S+)\.',r.stdout)
+        if not m:raise ValueError('提交返回值无法识别；请检查submissions.tsv和队列，禁止直接重提')
+        rows.append({'job_id':m[1],'submitted':stamp,'candidates':group,
+                     'config_sha256':hashlib.sha256(path.read_bytes()).hexdigest()})
+        submitted.append({'job_id':m[1],'candidates':group})
     atomic_text(record,json.dumps(rows,ensure_ascii=False,indent=2)+'\n')
     print('以后运行02_status.sh查看；总日志在运行日志/run_*.log，量化正文在过程文件内独立软件日志。')
+    return submitted
 
 
 def status(project):
@@ -367,7 +394,7 @@ def status(project):
     print('打开计算总览.html，或进入过程文件查看；这不会提交计算。')
 
 
-def compare(project,check_only=False,annpra_only=False,experiment=None,assignments=None,annpra_method='04'):
+def compare(project,check_only=False,annpra_only=False,experiment=None,assignments=None,annpra_method='04',auto_assign=False):
     if not check_only:queue_guard(project)
     if annpra_only:
         path,cfg,_=load_config(project)
@@ -380,8 +407,10 @@ def compare(project,check_only=False,annpra_only=False,experiment=None,assignmen
     if experiment or assignments or annpra_method!='04':
         raise ValueError('单独指定实验表/ANN-PRA方法时，请同时使用--annpra-only')
     path,cfg,p=sync(project,write=False) if check_only else sync(project)
+    if auto_assign:cfg['auto_assign_unassigned']=True
     from experiment_batch import discover,run_batch
-    if mo.options(cfg)['base']=='nmr' and discover(project,p,allow_empty=True):
+    auto_mode=bool(cfg.get('auto_assign_unassigned',False))
+    if mo.options(cfg)['base']=='nmr' and discover(project,p,allow_empty=True,require_assignments=not auto_mode):
         result=run_batch(project,cfg,p,check_only=check_only)
         if not check_only:
             refresh_modules(project,cfg)
@@ -430,6 +459,8 @@ def main():
     p.add_argument('--experiment',help='ANN-PRA后期比较的实验CSV；不填则扫描现有实验表')
     p.add_argument('--assignments',help='与--experiment配套的原子归属CSV')
     p.add_argument('--annpra-method',choices=['01','02','04'],default='04',help='ANN-PRA已有屏蔽分支，默认04；01/02为显式外推')
+    p.add_argument('--auto-assign',action='store_true',dest='auto_assign',help='缺assignments.csv时按SELF-02单调排序自动归属后比较')
+    p.add_argument('--batch-size',type=int,default=4,dest='batch_size',help='提交时每批候选数，默认4；候选更多时拆成多作业并发')
     a=p.parse_args()
     if a.action=='prepare':
         if a.project and a.inputs:
@@ -494,9 +525,9 @@ def main():
     else:
         if not a.project:p.error('需要项目目录')
         project=Path(a.project).resolve()
-        if a.action=='submit':submit(project)
+        if a.action=='submit':submit(project,a.batch_size)
         elif a.action=='status':status(project)
-        elif a.action=='compare':compare(project,a.check_only,a.annpra_only,a.experiment,a.assignments,a.annpra_method)
+        elif a.action=='compare':compare(project,a.check_only,a.annpra_only,a.experiment,a.assignments,a.annpra_method,a.auto_assign)
         else:print(json.dumps(collect(project,True),ensure_ascii=False))
 
 

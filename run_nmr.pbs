@@ -30,7 +30,14 @@ finish() {
   exit "$result"
 }
 trap finish EXIT
-exec 9>"${JOB_CONFIG}.run.lock"
+BATCH_TAG="${BATCH_TAG:-}"
+CANDIDATE_SUBSET="${CANDIDATE_SUBSET:-}"
+if [[ -n "$BATCH_TAG" ]]; then
+  readonly LOCK_FILE="${JOB_CONFIG}.${BATCH_TAG}.run.lock"
+else
+  readonly LOCK_FILE="${JOB_CONFIG}.run.lock"
+fi
+exec 9>"$LOCK_FILE"
 flock -n 9 || { printf 'This configuration already has an active calculation.\n' >&2; exit 1; }
 OMP_NUM_THREADS="$("$PYTHON" -c 'import json,sys;print(json.load(open(sys.argv[1]))["cores"])' "$JOB_CONFIG")"
 export OMP_NUM_THREADS
@@ -38,4 +45,9 @@ printf '\nLoaded modules:\n'
 if type module >/dev/null 2>&1; then module list 2>&1; fi
 cd "${PBS_O_WORKDIR:?}"
 "$PYTHON" "$WORKFLOW_HOME/nmrflow.py" check "$JOB_CONFIG"
-"$PYTHON" "$WORKFLOW_HOME/nmrflow.py" run "$JOB_CONFIG"
+if [[ -n "$CANDIDATE_SUBSET" ]]; then
+  printf 'Candidate subset: %s (batch tag: %s)\n' "$CANDIDATE_SUBSET" "${BATCH_TAG:-none}"
+  "$PYTHON" "$WORKFLOW_HOME/nmrflow.py" run "$JOB_CONFIG" --candidates "$CANDIDATE_SUBSET"
+else
+  "$PYTHON" "$WORKFLOW_HOME/nmrflow.py" run "$JOB_CONFIG"
+fi

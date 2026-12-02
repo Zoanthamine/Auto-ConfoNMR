@@ -219,7 +219,8 @@ def digest(path):
 def calculation_config(cfg):
     return {k:v for k,v in cfg.items()
             if k not in ('postprocessing','experiment','assignments','module_analysis',
-                         'allow_cross_class_candidates','auto_swap_diastereotopic','exclude_exchangeable_h')}
+                         'allow_cross_class_candidates','auto_swap_diastereotopic','exclude_exchangeable_h',
+                         'auto_assign_unassigned')}
 
 
 def save(path, obj):
@@ -994,7 +995,8 @@ def validate_config(cfg):
         require(isinstance(cfg['merge_md_trajectories'], bool), 'merge_md_trajectories must be boolean')
     if 'gmx_thread_mode' in cfg:
         require(cfg['gmx_thread_mode'] in ('thread_mpi', 'mpi'), 'gmx_thread_mode must be thread_mpi or mpi')
-    for flag in ('allow_cross_class_candidates', 'auto_swap_diastereotopic', 'exclude_exchangeable_h'):
+    for flag in ('allow_cross_class_candidates', 'auto_swap_diastereotopic', 'exclude_exchangeable_h',
+                 'auto_assign_unassigned'):
         if flag in cfg:
             require(isinstance(cfg[flag], bool), flag + ' must be boolean')
     if 'openconf' in cfg and cfg['openconf'] is not None:
@@ -1071,6 +1073,7 @@ def main():
     parser.add_argument('action', choices=['check','run','post','unlock'])
     parser.add_argument('config')
     parser.add_argument('--candidate', help='run: execute only one candidate ID (per-candidate lock, skips postprocessing)')
+    parser.add_argument('--candidates', help='run: comma-separated candidate subset (batch lock, skips postprocessing)')
     parser.add_argument('--force', action='store_true',
                         help='unlock: release the gate even when its owner still looks alive')
     args = parser.parse_args()
@@ -1087,9 +1090,18 @@ def main():
         unlock_project(cfg['output'], force=args.force, guard_name=guard_name)
         return
     validate_config(cfg)
+    require(not (args.candidate and args.candidates), '--candidate and --candidates are mutually exclusive')
+    batch = [item.strip() for item in (args.candidates or '').split(',') if item.strip()]
+    if len(set(batch)) != len(batch):
+        raise ValueError('Duplicate candidate ID in --candidates: ' + str(args.candidates))
+    known = [c['id'] for c in cfg['candidates']]
     if args.candidate is not None:
         require(args.action == 'run', '--candidate is only valid with run')
         require(any(c['id'] == args.candidate for c in cfg['candidates']), 'Unknown candidate ID: ' + str(args.candidate))
+    if batch:
+        require(args.action == 'run', '--candidates is only valid with run')
+        unknown = [cid for cid in batch if cid not in known]
+        require(not unknown, 'Unknown candidate ID(s): ' + ','.join(unknown))
     if args.action == 'check':
         from module_options import options
         modules=options(cfg)
@@ -1149,12 +1161,19 @@ def main():
         print('Configuration and input checks passed; no computation submitted')
         return
     output = Path(cfg['output'])
-    guard_name = '.workflow.guard_' + args.candidate if (args.action == 'run' and args.candidate) else '.workflow.guard'
+    if args.action == 'run' and args.candidate:
+        guard_name = '.workflow.guard_' + args.candidate
+    elif args.action == 'run' and batch:
+        digest8 = hashlib.sha256(','.join(sorted(batch)).encode('utf-8')).hexdigest()[:8]
+        guard_name = '.workflow.guard_batch_' + digest8
+    else:
+        guard_name = '.workflow.guard'
     with output_lock(output, guard_name=guard_name):
-        execute(args.action,cfg,output,config_path.parent,candidate_id=args.candidate)
+        execute(args.action,cfg,output,config_path.parent,candidate_id=args.candidate,
+                candidate_ids=batch or None)
 
 
-def execute(action,cfg,output,config_dir,candidate_id=None):
+def execute(action,cfg,output,config_dir,candidate_id=None,candidate_ids=None):
     if action == 'run':
         require(bool(os.environ.get('PBS_JOBID')) or cfg.get('allow_local_compute') is True,
                 'Computations require a PBS allocation')
@@ -1168,11 +1187,13 @@ def execute(action,cfg,output,config_dir,candidate_id=None):
                 available = re.search(r'^MemAvailable:\s+(\d+)',Path('/proc/meminfo').read_text(),re.M)
                 require(available and int(available[1]) > (cfg['memory_gb']+4)*1024*1024,
                         'Node available memory is below application memory plus safety margin')
-        targets = [c for c in cfg['candidates'] if c['id'] == candidate_id] if candidate_id else cfg['candidates']
+        selected = [candidate_id] if candidate_id else list(candidate_ids or [])
+        targets = [c for c in cfg['candidates'] if c['id'] in selected] if selected else cfg['candidates']
         for candidate in targets:
             run_candidate(candidate, cfg, output/candidate['id'], config_dir)
-        if candidate_id is not None:
-            print('Candidate {} complete; postprocessing deferred until all candidates finish.'.format(candidate_id), flush=True)
+        if selected:
+            print('Candidate {} complete; postprocessing deferred until all candidates finish.'.format(
+                ','.join(c['id'] for c in targets)), flush=True)
             return
     from module_options import options
     modules=options(cfg)

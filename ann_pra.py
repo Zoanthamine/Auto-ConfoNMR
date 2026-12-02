@@ -263,8 +263,34 @@ def _candidate_carbon_hybridizations(output, cid):
     return {}
 
 
+def _candidate_geometry(output, cid):
+    manifest = Path(output)/cid/'conformers.json'
+    if not manifest.is_file():
+        return None
+    try:
+        records = json.loads(manifest.read_text(encoding='utf-8')).get('records') or []
+    except (ValueError, OSError):
+        return None
+    if records and records[0].get('geometry'):
+        return records[0]['geometry']
+    return None
+
+
+def _candidate_carbon_equivalents(output, cid):
+    """Symmetry-equivalent carbon groups (1-based atoms) for assignment-free matching."""
+    geometry = _candidate_geometry(output, cid)
+    if not geometry:
+        return []
+    from nmr_assignment import detect_symmetry_groups
+    return [list(group['atoms']) for group in detect_symmetry_groups(geometry)
+            if group.get('element') == 'C' and len(group.get('atoms') or []) > 1]
+
+
 def _match_sorted_carbons(exp_carbon, calc_carbon):
     """Monotonic order-preserving assignment minimizing squared shift residuals when exp < calc."""
+    from nmr_assignment import match_sorted_groups
+    if len(exp_carbon) < len(calc_carbon):
+        return match_sorted_groups(exp_carbon, calc_carbon)
     k_len, n_len = len(exp_carbon), len(calc_carbon)
     if n_len == k_len:
         return list(range(n_len))
@@ -315,30 +341,47 @@ def assignment_free_input_rows(cfg, output, config_dir, method, standards=None, 
     else:
         reference = spectrum.reference(cfg, method)
         shifts = spectrum.weighted_shielding(cfg, output, method)
-    rows, warnings = {}, []
+    rows, warnings, merged = {}, [], []
     for candidate in cfg['candidates']:
         cid = candidate['id']
         hybrids = _candidate_carbon_hybridizations(output, cid)
+        equivalents = _candidate_carbon_equivalents(output, cid)
+        group_of = {atom: index for index, atoms in enumerate(equivalents) for atom in atoms}
+        seen = set()
+        if equivalents:
+            merged.append(f'assignment-free: 候选 {cid} 已合并等价碳组 '
+                          + '; '.join('{' + ','.join(map(str, atoms)) + '}'
+                                      for atoms in equivalents))
         calc_carbon = []
         for atom_idx, (el, sigma) in sorted(shifts[cid].items()):
             if el != 'C':
                 continue
+            group = group_of.get(atom_idx)
+            if group is None:
+                members = [atom_idx]
+            else:
+                if group in seen:
+                    continue
+                seen.add(group)
+                members = [atom for atom in equivalents[group] if atom in shifts[cid]]
+            sigma = sum(shifts[cid][atom][1] for atom in members)/len(members)
             delta_tms = reference['TMS']['C'] - sigma
             hybrid = hybrids.get(atom_idx) or ('sp2' if delta_tms >= 95.0 else 'sp3')
-            calc_carbon.append((atom_idx, sigma, delta_tms, hybrid))
+            calc_carbon.append((atom_idx, sigma, delta_tms, hybrid, members))
         require(len(calc_carbon) >= len(exp_carbon),
                 f'实验 13C 信号数 ({len(exp_carbon)}) 多于候选 {cid} 计算碳数 ({len(calc_carbon)})，无法进行无归属匹配')
         calc_carbon.sort(key=lambda item: item[2], reverse=True)
         chosen_indices = _match_sorted_carbons(exp_carbon, calc_carbon)
         if len(calc_carbon) > len(exp_carbon):
-            unmatched = [calc_carbon[i][0] for i in range(len(calc_carbon)) if i not in set(chosen_indices)]
+            taken = set(chosen_indices)
+            unmatched = [f'{calc_carbon[i][4]}' for i in range(len(calc_carbon)) if i not in taken]
             warnings.append(
                 f'assignment-free: 实验 13C 信号数 ({len(exp_carbon)}) 少于候选 {cid} 计算碳数 ({len(calc_carbon)})；'
-                f'已按单调最小残差匹配（未匹配碳原子：{",".join(map(str, unmatched))}）'
+                f'已按单调最小残差匹配（SELF-02 余下未匹配的碳分组：{", ".join(unmatched)}）'
             )
         rows[cid] = []
         for (sig, exp_ppm), idx in zip(exp_carbon, chosen_indices):
-            atom_idx, sigma, delta_tms, hybrid = calc_carbon[idx]
+            atom_idx, sigma, delta_tms, hybrid, members = calc_carbon[idx]
             mstd = None
             if standards is not None:
                 if hybrid == 'sp3':
@@ -346,10 +389,11 @@ def assignment_free_input_rows(cfg, output, config_dir, method, standards=None, 
                 else:
                     mstd = standards['sigma_benzene_C'] - sigma + standards['delta_benzene_C']
             rows[cid].append({
-                'signal': sig, 'atoms': [atom_idx], 'hybridization': hybrid,
+                'signal': sig, 'atoms': list(members), 'hybridization': hybrid,
                 'shielding_ppm': sigma, 'delta_exp_ppm': exp_ppm,
                 'delta_calc_ppm': delta_tms, 'delta_calc_mstd_ppm': mstd,
             })
+    warnings = merged + warnings
     return rows, reference, warnings
 
 

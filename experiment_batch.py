@@ -207,12 +207,47 @@ def csv_text(columns, rows):
     return '\ufeff'+stream.getvalue()
 
 
+def validate_experiment_only(item, cfg, out):
+    """Experiment-table checks used when SELF-02 auto assignment replaces assignments.csv."""
+    exp = read_table(item['experiment'], EXPERIMENT_COLUMNS)
+    signals = {row['signal']: row for row in exp}
+    if len(signals) != len(exp) or '' in signals:
+        raise ValueError('signal 不能为空或重复')
+    warnings = ['[免归属模式] 未提供 assignments.csv，已启用 auto_assign_unassigned：'
+                'DP4+/STS 使用 SELF-02 单调排序匹配自动归属，结果需人工复核']
+    for row in exp:
+        if row['nucleus'] not in ('C', 'H'):
+            raise ValueError(row['signal']+': nucleus 只填写 C 或 H')
+        try:
+            ppm = float(row['ppm'])
+        except ValueError as exc:
+            raise ValueError(row['signal']+': ppm 必须为数字，不填写单位或区间') from exc
+        if not math.isfinite(ppm):
+            raise ValueError(row['signal']+': ppm 不能为 NaN/Inf')
+        lo, hi = (-20, 250) if row['nucleus'] == 'C' else (-5, 20)
+        if not lo <= ppm <= hi:
+            warnings.append(row['signal']+': 位移超出常见范围，请核对核种、单位、小数点和实验来源')
+    for nucleus in ('C', 'H'):
+        values = [float(row['ppm']) for row in exp if row['nucleus'] == nucleus]
+        if len(cfg['candidates']) >= 2 and values and (len(values) < 3 or max(values) == min(values)):
+            raise ValueError(nucleus+': 每种参与拟合的核至少三条信号，且位移不能全部相同')
+    return {'sample': item['sample'], 'experiment': str(item['experiment']),
+            'assignments': 'auto_assignments.csv (SELF-02)',
+            'experiment_sha256': digest(item['experiment']), 'assignments_sha256': None,
+            'atom_map_sha256': {}, 'signals': len(exp),
+            'candidates': [c['id'] for c in cfg['candidates']],
+            'warnings': warnings, 'checked_assignments': [], 'assignment_mode': 'auto_sorted_unassigned'}
+
+
 def review_results(destination, report):
     """Expose fitted signal residuals, while keeping all statistical formulas unchanged."""
     from postprocess import table
     result = json.loads((destination/'comparison_results.json').read_text())
     residuals = []
     warnings = list(report['warnings'])
+    red_lines = [aw for aw in (result.get('absolute_quality') or {}).get('warnings') or []
+                 if aw not in warnings]
+    warnings = red_lines + warnings
     for hw in result.get('hala_warnings') or []:
         if hw not in warnings:
             warnings.append(hw)
@@ -267,11 +302,15 @@ def run_batch(project, cfg, settings, check_only=False):
     resolved['output'] = str(out)
     for candidate in resolved['candidates']:
         candidate['input'] = str((project/candidate['input']).resolve())
-    items = discover(project, settings)
+    items = discover(project, settings,
+                     require_assignments=not bool(cfg.get('auto_assign_unassigned', False)))
     reports, errors = [], []
     for item in items:
         try:
-            reports.append(validate_sample(item, resolved, out))
+            if item['assignments'] is None:
+                reports.append(validate_experiment_only(item, resolved, out))
+            else:
+                reports.append(validate_sample(item, resolved, out))
         except (ValueError, KeyError, OSError) as exc:
             errors.append(item['sample']+': '+str(exc))
     stamp = datetime.now().strftime('%Y%m%d_%H%M%S_%f')
@@ -281,8 +320,9 @@ def run_batch(project, cfg, settings, check_only=False):
     if errors:
         raise ValueError('实验表检查未通过，未进行本批比较：\n'+'\n'.join(errors))
     for item, report in zip(items, reports):
+        mapping_name = item['assignments'].name if item['assignments'] else 'auto_assignments.csv (SELF-02)'
         print('样品 {}：{}；归属 {}；{} 条信号；{} 项人工复核提示'.format(
-            item['sample'], item['experiment'].name, item['assignments'].name, report['signals'], len(report['warnings'])), flush=True)
+            item['sample'], item['experiment'].name, mapping_name, report['signals'], len(report['warnings'])), flush=True)
     if check_only:
         print('检查完成，未执行统计比较。详见运行日志/data_check_'+stamp+'.json')
         return check
@@ -302,7 +342,8 @@ def run_batch(project, cfg, settings, check_only=False):
             for item, report in zip(items, reports):
                 name = item['sample']; folder = run/name; inputs = run/('_inputs_'+name)
                 inputs.mkdir()
-                for key in ('experiment', 'assignments'):
+                keys = ('experiment',) if item['assignments'] is None else ('experiment', 'assignments')
+                for key in keys:
                     shutil.copy2(item[key], inputs/(key+'.csv'))
                     if digest(inputs/(key+'.csv')) != report[key+'_sha256']:
                         raise ValueError(name+': 检查后输入发生变化，请重新运行03')

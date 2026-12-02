@@ -4,8 +4,8 @@ set -Eeuo pipefail
 IFS=$'\n\t'
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 readonly SCRIPT_DIR
-if [[ $# -ne 1 ]]; then
-  printf 'Usage: %s /absolute/path/job.json\n' "$0" >&2
+if [[ $# -lt 1 || $# -gt 2 ]]; then
+  printf 'Usage: %s /absolute/path/job.json [candidate_subset]\n' "$0" >&2
   exit 2
 fi
 config="$(readlink -f -- "$1")"
@@ -23,6 +23,17 @@ readonly PYTHON="${CONFONMR_PYTHON:?Missing Python in project environment}"
 "$PYTHON" "$SCRIPT_DIR/nmrflow.py" check "$config"
 args_text="$("$PYTHON" "$SCRIPT_DIR/cluster_config.py" scheduler-args "$config")"
 mapfile -t scheduler_args <<< "$args_text"
-job_id="$(qsub "${scheduler_args[@]}" -v "JOB_CONFIG=$config" "$SCRIPT_DIR/run_nmr.pbs")"
+subset=""
+variable_string="JOB_CONFIG=$config"
+if [[ $# -eq 2 ]]; then
+  subset="$2"
+  if [[ -z "$subset" || "$subset" == *,*\ * || "$subset" == *$'\n'* ]]; then
+    printf 'Candidate subset must be comma-separated IDs without spaces.\n' >&2
+    exit 2
+  fi
+  tag="b_$(printf '%s' "$subset" | sha256sum | cut -c1-8)"
+  variable_string="$variable_string,CANDIDATE_SUBSET=$subset,BATCH_TAG=$tag"
+fi
+job_id="$(qsub "${scheduler_args[@]}" -v "$variable_string" "$SCRIPT_DIR/run_nmr.pbs")"
 printf '%s\t%s\t%s\n' "$(date -Is)" "$job_id" "$config" >> "$SCRIPT_DIR/submissions.tsv"
 printf 'Submitted %s. Monitor with qstat -f %s\n' "$job_id" "$job_id"

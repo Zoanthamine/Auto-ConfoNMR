@@ -532,6 +532,97 @@ def evaluate_halogen_hala(cfg, assembled, geometries, parameters):
     return warnings, sensitivity
 
 
+def _auto_assignment(cfg, averaged, geometries, exp):
+    """SELF-02 sorted assignment used when a project carries no assignments.csv."""
+    from nmr_assignment import build_auto_assignments
+    parameters = json.loads((ROOT/'calibration.json').read_text())
+    method = (cfg.get('methods') or ['01'])[0]
+    selected = {}
+    for cid, per_method in averaged.items():
+        if method in per_method:
+            selected[cid] = per_method[method]
+        elif per_method:
+            selected[cid] = next(iter(per_method.values()))
+    result = build_auto_assignments(cfg, exp, selected, geometries, {}, parameters, method)
+    require(bool(result['rows']), 'Auto assignment produced no rows')
+    return result
+
+
+def _nucleus_errors(rows, nucleus):
+    subset = [r for r in rows if r['nucleus'] == nucleus]
+    if len(subset) < 3:
+        return None
+    a, b = linear_fit([float(r['shielding']) for r in subset],
+                      [float(r['experimental_ppm']) for r in subset])
+    return {r['signal']: a*float(r['shielding'])+b-float(r['experimental_ppm']) for r in subset}
+
+
+def evaluate_absolute_quality(cfg, assembled, statistics, parameters):
+    """LIT-02: absolute-error red line on the leading candidate of every branch.
+
+    Relative probabilities can be confident while every candidate is wrong; this
+    checks the calibrated residuals of the branch winner against fixed limits.
+    """
+    branches, warnings = {}, []
+    suspect = False
+    limits = {'C': (2.5, 7.5, 6.0), 'H': (0.25, 0.80, 0.60)}
+    for branch in cfg.get('postprocessing') or []:
+        kind, method = branch.get('kind'), branch.get('method')
+        key = '{}_{}'.format(kind, method)
+        entry = statistics.get(key) or {}
+        result = entry.get('result') or {}
+        data = assembled.get(method) or {}
+        if not result or not data:
+            branches[key] = {'status': 'not_evaluated'}
+            continue
+        probabilities = result.get('probabilities_percent') or {}
+        metric = 'all_combined' if kind == 'dp4plus' else (
+            'combined' if kind == 'dp4' else 'Prel_percent')
+        if kind == 'sts':
+            ranking = {cid: (value or {}).get('Prel_percent')
+                       for cid, value in result.items() if isinstance(value, dict)}
+            ranking = {cid: pct for cid, pct in ranking.items() if pct is not None}
+        else:
+            ranking = probabilities.get(metric)
+        if not isinstance(ranking, dict) or not ranking:
+            branches[key] = {'status': 'no_ranking_available'}
+            continue
+        winner = max(ranking, key=lambda cid: float(ranking[cid] or 0.0))
+        rows = data.get(winner) or []
+        record = {'status': 'evaluated', 'winner': winner, 'metric': metric}
+        suspicious = []
+        for nucleus in ('C', 'H'):
+            errors = _nucleus_errors(rows, nucleus)
+            if not errors:
+                continue
+            values = [abs(v) for v in errors.values()]
+            record[nucleus+'_CMAE'] = sum(values)/len(values)
+            record[nucleus+'_CMaxErr'] = max(values)
+            for signal, error in sorted(errors.items()):
+                if abs(error) > limits[nucleus][2]:
+                    suspicious.append({'candidate': winner, 'signal': signal, 'nucleus': nucleus,
+                                       'error_ppm': error,
+                                       'threshold_ppm': limits[nucleus][2]})
+        record['suspicious_signals'] = suspicious
+        triggered = []
+        for nucleus in ('C', 'H'):
+            cmae = record.get(nucleus+'_CMAE')
+            cmax = record.get(nucleus+'_CMaxErr')
+            if cmae is not None and cmae > limits[nucleus][0]:
+                triggered.append('{}_CMAE {:.2f} > {:.2f}'.format(nucleus, cmae, limits[nucleus][0]))
+            if cmax is not None and cmax > limits[nucleus][1]:
+                triggered.append('{}_CMaxErr {:.2f} > {:.2f}'.format(nucleus, cmax, limits[nucleus][1]))
+        record['red_line_triggered'] = bool(triggered)
+        if triggered:
+            suspect = True
+            warnings.append('[绝对红线预警] {} 的排序第一候选 {} 绝对偏差过大（{}）；'
+                            '真实结构很可能不在当前候选集中，请勿把该分支概率当作结构确认依据'.format(
+                                key, winner, '；'.join(triggered)))
+        branches[key] = record
+    return {'status': 'evaluated', 'candidate_set_suspect': suspect,
+            'warnings': warnings, 'branches': branches}
+
+
 def export(cfg, output, config_dir, destination=None):
     output.mkdir(parents=True, exist_ok=True)
     destination = Path(destination) if destination is not None else output/'exports'
@@ -584,7 +675,14 @@ def export(cfg, output, config_dir, destination=None):
     write_csv(exports/'weighted_shielding.csv',list(average_rows[0]),average_rows)
     assignments = config_dir/cfg['assignments']
     experiments = config_dir/cfg['experiment']
-    if not assignments.exists() or not experiments.exists():
+    auto = None
+    if not assignments.exists() and bool(cfg.get('auto_assign_unassigned', False)):
+        require(experiments.exists(), 'Auto assignment needs the experimental shift table')
+        experiments_table = table(experiments)
+        require(bool(experiments_table), 'Empty experimental table')
+        auto = _auto_assignment(cfg, averaged, geometries, experiments_table)
+        write_csv(exports/'auto_assignments.csv', list(auto['rows'][0]), auto['rows'])
+    if auto is None and (not assignments.exists() or not experiments.exists()):
         save(exports/'comparison_status.json', {'status':'raw_exports_complete_assignment_required',
              'needed':[str(assignments),str(experiments)],'provenance':provenance})
         print('Raw exports complete. Experimental assignments required for DP4+/STS.')
@@ -593,7 +691,14 @@ def export(cfg, output, config_dir, destination=None):
     exp = table(experiments)
     require(exp and len(set(r['signal'] for r in exp)) == len(exp), 'Empty/duplicate experimental signal ID')
     require(all(r['nucleus'] in ('C','H') for r in exp), 'Only C/H experimental signals supported')
-    mapping = table(assignments)
+    assignment_mode = 'explicit_assignments'
+    if auto is None:
+        mapping = table(assignments)
+        assignments_source = assignments
+    else:
+        mapping = auto['rows']
+        assignments_source = exports/'auto_assignments.csv'
+        assignment_mode = auto['assignment_mode']
     require(len(set((r['candidate'],r['signal']) for r in mapping)) == len(mapping), 'Duplicate atom assignment')
     lookup = {(r['candidate'],r['signal']):r for r in mapping}
     assembled = {}
@@ -689,7 +794,10 @@ def export(cfg, output, config_dir, destination=None):
         swap_report['rank_changed'] = bool(bias_warnings)
         swap_report['warnings'] = bias_warnings
         save(exports/'diastereotopic_swaps.json', swap_report)
+    absolute = evaluate_absolute_quality(cfg, assembled, statistics, parameters)
     save(exports/'comparison_results.json', {'protocol':cfg['protocol'],'statistics':statistics,
+         'assignment_mode':assignment_mode,
+         'absolute_quality':absolute,
          'solvent':cfg.get('solvent','chloroform'),'orca_solvation':cfg.get('orca_solvation',{'model':'gas'}),
          'method_layout':cfg.get('method_layout','historical_v2_v3'),
          'nmr_settings':cfg.get('nmr_settings',{'solvent_model':'SMD','gaussian_defaults':'G16'}),
@@ -702,7 +810,7 @@ def export(cfg, output, config_dir, destination=None):
          'dp4plus_sensitivity_excluding_alpha_Br':dp4plus_sensitivity,
          'descriptive_fits':descriptive,
          'provenance':provenance,'calibration_sha256':digest(ROOT/'calibration.json'),
-         'assignments_sha256':digest(assignments),'experiment_sha256':digest(experiments),
+         'assignments_sha256':digest(assignments_source),'experiment_sha256':digest(experiments),
          'interpretation':'Relative comparisons within the supplied candidates; custom protocol is not a validated standard probability.'})
     workbook_exports(cfg,assembled,exports)
     publish(exports,output,destination)
