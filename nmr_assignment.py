@@ -17,6 +17,7 @@ Three cooperating pieces live here:
 RDKit is optional: without it the module still merges methyl/tBu/TMS groups from
 distance-based connectivity and every atom falls back to its own group.
 """
+import io
 import json
 import math
 from pathlib import Path
@@ -38,6 +39,28 @@ def _elements(geometry):
     return [atom[0] for atom in geometry]
 
 
+def read_rdkit_mol(path, *, sanitize=True):
+    """Read a single molecule from .mol2/.sdf/.mol/.pdb via Python I/O so non-ASCII paths work on Windows."""
+    from rdkit import Chem
+
+    path = Path(path)
+    if not path.is_file():
+        return None
+    suffix = path.suffix.lower()
+    if suffix == '.sdf':
+        supplier = Chem.ForwardSDMolSupplier(io.BytesIO(path.read_bytes()), removeHs=False, sanitize=sanitize)
+        items = list(supplier)
+        return items[0] if len(items) == 1 else None
+    text = path.read_text(encoding='utf-8', errors='replace')
+    if suffix == '.mol2':
+        return Chem.MolFromMol2Block(text, removeHs=False, sanitize=sanitize)
+    if suffix == '.mol':
+        return Chem.MolFromMolBlock(text, removeHs=False, sanitize=sanitize)
+    if suffix == '.pdb':
+        return Chem.MolFromPDBBlock(text, removeHs=False, sanitize=sanitize)
+    return None
+
+
 def rdkit_mol(geometry, mol2_path=None, charge=0):
     """Explicit-H RDKit molecule from a mol2 file or from Cartesian coordinates.
 
@@ -53,7 +76,7 @@ def rdkit_mol(geometry, mol2_path=None, charge=0):
         path = Path(mol2_path)
         if path.is_file():
             try:
-                mol = Chem.MolFromMol2File(str(path), removeHs=False, sanitize=True)
+                mol = read_rdkit_mol(path, sanitize=True)
                 if (mol is not None and [atom.GetSymbol() for atom in mol.GetAtoms()] == _elements(geometry)
                         and Chem.GetFormalCharge(mol) == charge):
                     return mol

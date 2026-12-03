@@ -109,18 +109,11 @@ def _load_rdkit_ref_mol(source, mol2, geom, charge=None):
         if not path.is_file():
             continue
         suffix = path.suffix.lower()
+        if suffix not in ('.mol2', '.sdf', '.mol', '.pdb'):
+            continue
         try:
-            if suffix == '.mol2':
-                mol = Chem.MolFromMol2File(str(path), removeHs=False, sanitize=True)
-            elif suffix == '.sdf':
-                supplier = Chem.SDMolSupplier(str(path), removeHs=False)
-                mol = supplier[0] if len(supplier) == 1 else None
-            elif suffix == '.mol':
-                mol = Chem.MolFromMolFile(str(path), removeHs=False, sanitize=True)
-            elif suffix == '.pdb':
-                mol = Chem.MolFromPDBFile(str(path), removeHs=False, sanitize=True)
-            else:
-                continue
+            from nmr_assignment import read_rdkit_mol
+            mol = read_rdkit_mol(path, sanitize=True)
         except (ValueError, RuntimeError, OSError):
             continue
         if mol is not None and [atom.GetSymbol() for atom in mol.GetAtoms()] == symbols:

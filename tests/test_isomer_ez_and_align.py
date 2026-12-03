@@ -314,3 +314,24 @@ def test_explicit_assignments_override_mcs_and_keep_pair_endpoints(tmp_path):
          'by_candidate': {'a': pairs[('a', 'J3')], 'b': pairs[('b', 'J3')]}}]
     assert all([g['kind'] for g in gs] == ['methyl_3H'] for gs in aligned['unaligned_by_candidate'].values())
     assert isomer_align.align_candidates({'a': mols['a'], 'b': mols['a']}, assignments)['isomorphic']
+
+
+def test_load_candidate_mol_handles_non_ascii_directories(tmp_path):
+    from rdkit.Chem import rdDetermineBonds
+    sampling = tmp_path / '过程文件' / 'a' / 'sampling'
+    sampling.mkdir(parents=True)
+    (sampling / 'molecule.mol2').write_text(
+        '@<TRIPOS>MOLECULE\nethyne\n4 3 0 0 0\nSMALL\nNO_CHARGES\n\n'
+        '@<TRIPOS>ATOM\n'
+        '1 C1 0 0 0 C.1\n2 C2 1.20 0 0 C.1\n3 H1 -1.08 0 0 H\n4 H2 2.28 0 0 H\n'
+        '@<TRIPOS>BOND\n1 1 2 3\n2 1 3 1\n3 2 4 1\n', encoding='utf8')
+    geometry = [('C', 0, 0, 0), ('C', 1.20, 0, 0), ('H', -1.08, 0, 0), ('H', 2.28, 0, 0)]
+    mol = isomer_align.load_candidate_mol(tmp_path / '过程文件', 'a', geometry)
+    assert mol.GetBondBetweenAtoms(0, 1).GetBondType() == Chem.BondType.TRIPLE
+    # Also ensure SDF loading works inside non-ASCII directory
+    sdf_dir = tmp_path / '计算化学' / 'inputs'
+    sdf_dir.mkdir(parents=True)
+    sdf = sdf_dir / 'a.sdf'
+    sdf.write_text(Chem.MolToMolBlock(mol) + '\n$$$$\n', encoding='utf-8')
+    loaded_sdf = isomer_align.read_rdkit_mol(sdf)
+    assert loaded_sdf is not None and loaded_sdf.GetBondBetweenAtoms(0, 1).GetBondType() == Chem.BondType.TRIPLE

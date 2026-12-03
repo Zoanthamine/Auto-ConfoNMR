@@ -11,7 +11,7 @@ from pathlib import Path
 from rdkit import Chem
 from rdkit.Chem import rdFMCS
 
-from nmr_assignment import _is_methyl, rdkit_mol
+from nmr_assignment import _is_methyl, rdkit_mol, read_rdkit_mol
 
 
 _MAX_MATCHES = 4096
@@ -39,13 +39,7 @@ def load_candidate_mol(output, cid, geometry, input_path=None, charge=0):
         if not path.is_file():
             continue
         try:
-            if path.suffix.lower() == '.sdf':
-                supplier = Chem.SDMolSupplier(str(path), removeHs=False)
-                mol = supplier[0] if len(supplier) == 1 else None
-            elif path.suffix.lower() == '.pdb':
-                mol = Chem.MolFromPDBFile(str(path), removeHs=False)
-            else:
-                mol = Chem.MolFromMol2File(str(path), removeHs=False)
+            mol = read_rdkit_mol(path, sanitize=True)
         except (OSError, RuntimeError, ValueError):
             mol = None
         if mol is None:
