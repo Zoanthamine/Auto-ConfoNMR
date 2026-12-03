@@ -21,14 +21,30 @@ def main():
     if target.exists():
         p.error('Project directory already exists; choose a new directory')
     structures = [Path(x).resolve() for x in args.structures]
+    target.mkdir(parents=True)
+    try:
+        initialize(target, structures, args.charge, args.multiplicity)
+    except ValueError as exc:
+        target.rmdir()
+        p.error(str(exc))
+    print('Project prepared: '+str(target/'job.json'))
+    print('Use submit.sh with that configuration. Fill/rename experimental templates when assignments are available.')
+
+
+def candidate_id(stem):
+    return re.sub(r'[^A-Za-z0-9_-]', '_', stem)
+
+
+def initialize(target, structures, charge, multiplicity):
+    """Populate a newly reserved project directory."""
     if not all(x.is_file() for x in structures):
-        p.error('One or more structure files do not exist')
-    ids = [re.sub(r'[^A-Za-z0-9_-]','_',x.stem) for x in structures]
+        raise ValueError('One or more structure files do not exist')
+    ids = [candidate_id(x.stem) for x in structures]
     if len(set(ids)) != len(ids):
-        p.error('Candidate names are not unique after normalization')
-    (target/'inputs').mkdir(parents=True)
-    cfg = json.loads((ROOT/'job.example.json').read_text())
-    cfg.update(charge=args.charge,multiplicity=args.multiplicity,output='runs/run_001',candidates=[])
+        raise ValueError('Candidate names are not unique after normalization')
+    cfg = json.loads((ROOT/'job.example.json').read_text(encoding='utf-8'))
+    (target/'inputs').mkdir()
+    cfg.update(charge=charge,multiplicity=multiplicity,output='runs/run_001',candidates=[])
     for cid,source in zip(ids,structures):
         name = cid+source.suffix.lower()
         shutil.copy2(source,target/'inputs'/name)
@@ -40,8 +56,6 @@ def main():
         # must not be mistaken for a completed experimental comparison.
         with (target/(name+'.template.csv')).open('w',encoding='utf-8-sig',newline='') as f:
             csv.writer(f).writerow(columns)
-    print('Project prepared: '+str(target/'job.json'))
-    print('Use submit.sh with that configuration. Fill/rename experimental templates when assignments are available.')
 
 
 if __name__ == '__main__':

@@ -94,11 +94,11 @@ def build(project,cfg=None,out=None,live=None):
             inventory.append((path,group))
             return
         if suffix not in TEXT_SUFFIXES:return
-        if static and (resources/path.name).is_file() and path.suffix!='.mdp':return
+        if static and (resources/path.name).is_file():return
         files[str(path)]=(path,group)
     for candidate in candidates:
         cid=candidate['id'];run=out/cid
-        for folder,label in [('sampling','前处理、动力学、GFN搜索与聚类'),('dft_dedup','DFT后聚类'),('shermo','热校正与自由能分布')]:
+        for folder,label in [('sampling','CREST iMTD-GC采样、OpenConf补采与GFN2聚类'),('dft_dedup','DFT后聚类'),('shermo','热校正与自由能分布')]:
             root=run/folder
             if root.is_dir():
                 for p in sorted(root.rglob('*')):add(p,cid+' / '+label,static=folder=='sampling')
@@ -111,7 +111,7 @@ def build(project,cfg=None,out=None,live=None):
         for name in ('state.json','conformers.json'):
             p=run/name
             if p.is_file():inventory.append((p,cid+' / 计算记录'))
-        for stage in ('gfn1','gfn2'):
+        for stage in ('crest_gff','crest_gfn2','gfn2'):
             p=run/'sampling'/stage/'cluster.xyz'
             if p.is_file():
                 try:tables.append((cid+' / '+stage.upper(),p,ensemble_table(p,cfg['max_conformers'])))
@@ -130,10 +130,10 @@ def build(project,cfg=None,out=None,live=None):
     lines=['Auto ConfoNMR 总流程日志',
            '更新时间：'+datetime.now().isoformat(timespec='seconds'),
            '项目：'+str(project),
-           '范围：动力学、CREST、聚类、能量表、Shermo与布居等辅助过程的原始文本。',
+           '范围：CREST iMTD-GC 采样、OpenConf 补采、聚类、能量表、Shermo 与布居等辅助过程的原始文本。',
            'Gaussian/ORCA正文保留在独立文件；本日志仅列出其位置。轨迹与结构数据保留原文件。',
            '这是当前可用输出的汇总快照，正在写入的阶段可能尚未完成。',
-           '\n[计算条件]',json.dumps({k:cfg.get(k) for k in ('protocol','charge','multiplicity','max_conformers','clustering_profile','clustering','md_seeds','shermo','modules')},ensure_ascii=False,indent=2)]
+           '\n[计算条件]',json.dumps({k:cfg.get(k) for k in ('protocol','charge','multiplicity','max_conformers','clustering_profile','clustering','sampling_engine','sampling_solvation','sampling_tier','openconf','shermo','modules')},ensure_ascii=False,indent=2)]
     if live:
         lines+=['\n[当前阶段]']
         for row in live.get('candidates',[]):

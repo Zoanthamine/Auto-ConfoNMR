@@ -50,6 +50,7 @@ class ScientificTests(unittest.TestCase):
         self.assertEqual([c for c,_ in kept],['good'])
         self.assertEqual(rejected[0]['block'],2)
         cfg=json.loads((nf.ROOT/'job.example.json').read_text())
+        cfg['openconf']['enabled']=False
         calls=[]
         with tempfile.TemporaryDirectory() as d:
             work=Path(d)/'sampling'
@@ -57,50 +58,40 @@ class ScientificTests(unittest.TestCase):
             def fake(argv,cwd,log,env=None,stdin=None):
                 argv=[str(x) for x in argv];cwd=Path(cwd);calls.append(argv)
                 Path(log).write_text('ok')
-                if argv[0]==cfg['software']['obabel']: (cwd/'molecule.mol2').write_text('mock')
-                elif argv[0].endswith('sobtop'):
-                    self.assertTrue(stdin.endswith('4\n\n\n0\n'))
-                    for name in ['molecule.top','molecule.itp','molecule.gro']:
-                        (cwd/name).write_text('mock')
-                elif argv[0]=='gmx' and argv[1]=='mdrun':
-                    prefix=argv[argv.index('-deffnm')+1]
-                    self.assertEqual(env['OMP_NUM_THREADS'],'4')
-                    (cwd/(prefix+'.log')).write_text('Finished mdrun\n')
-                elif argv[0]=='gmx' and argv[1]=='check': Path(log).write_text('Last frame 2000 time 200.0\n')
-                elif argv[0]=='gmx' and argv[1]=='trjconv': self.assertEqual(stdin,'0\n')
-                elif argv[0]==cfg['software']['vmd']:
-                    self.assertEqual(env['VMDDIR'],str(Path(cfg['software']['vmd']).parent))
-                    self.assertIn('whole.xtc',(cwd/'extract.tcl').read_text())
-                    (cwd/'trajectory.xyz').write_text(nf.xyz_text(geom,'-40.0'))
+                if argv[0]==cfg['software']['obabel']:
+                    if str(argv[-1]).endswith('input.xyz'):
+                        (cwd/'input.xyz').write_text(nf.xyz_text(geom,'start'))
+                    else:
+                        (cwd/'molecule.mol2').write_text('mock')
                 elif argv[0]==cfg['software']['crest']:
+                    self.assertEqual(env['OMP_NUM_THREADS'],'16,1')
+                    self.assertEqual(env['OMP_STACKSIZE'],'4G')
                     Path(log).write_text('CREST terminated normally.')
-                    (cwd/'crest_ensemble.xyz').write_bytes((cwd/argv[2]).read_bytes())
-                elif argv[0].endswith('isostat'): (cwd/'cluster.xyz').write_bytes((cwd/argv[1]).read_bytes())
-            with patch.object(sp,'ROOT',nf.ROOT),patch.object(sp,'command',side_effect=fake),patch.object(sp,'resp2',return_value=geom),patch.dict(os.environ,{'PBS_JOBID':'unit-test'}):
+                    if '-mdopt' in argv:
+                        (cwd/'crest_ensemble.xyz').write_text(nf.xyz_text(geom,'-40.0'))
+                    else:
+                        (cwd/'crest_conformers.xyz').write_text(nf.xyz_text(geom,'-39.9'))
+                elif argv[0].endswith('isostat'):
+                    (cwd/'cluster.xyz').write_bytes((cwd/argv[1]).read_bytes())
+            with patch.object(sp,'ROOT',nf.ROOT),patch.object(sp,'command',side_effect=fake),patch.dict(os.environ,{'PBS_JOBID':'unit-test'}):
                 final=sp.sample(source,cfg,work)
                 count=len(calls)
                 self.assertEqual(sp.sample(source,cfg,work),final)
                 self.assertEqual(len(calls),count)
-            self.assertEqual(json.loads((work/'sampling.json').read_text())['selected_trajectory'],'md03')
+            saved=json.loads((work/'sampling.json').read_text())
+            self.assertEqual(saved['protocol'],'Auto_ConfoNMR_V4.2_crest_imtd')
+            self.assertEqual(saved['effective_engine'],'crest_gff_gfn2')
 
-    def test_configuration_and_annealing_guards(self):
-        from sampling import md_parameters
+    def test_configuration_and_sampling_guards(self):
         cfg = json.loads((nf.ROOT/'job.example.json').read_text())
         nf.validate_config(cfg)
-        for field,value in [('max_conformers',-1),('md_seeds',[1,1,2]),('methods',['01','01'])]:
+        for field,value in [('max_conformers',-1),('sampling_engine','md_legacy'),('sampling_solvation','smd'),('sampling_tier','turbo'),('methods',['01','01'])]:
             bad = copy.deepcopy(cfg)
             bad[field] = value
             with self.assertRaises(ValueError): nf.validate_config(bad)
         bad = copy.deepcopy(cfg)
         bad['postprocessing'][0]['parameter_key']='mPW1PW91|PCM|6-311+G(d,p)'
         with self.assertRaisesRegex(ValueError,'match'): nf.validate_config(bad)
-        for i,seed in enumerate(cfg['md_seeds'],1):
-            original = (nf.ROOT/'resources'/('md%02d.mdp'%i)).read_text()
-            text,duration = md_parameters(original,seed)
-            self.assertEqual(duration,200)
-            self.assertIn('ld_seed = '+str(seed%2147483647),text)
-            with self.assertRaisesRegex(ValueError,'cooling'):
-                md_parameters(original.replace('200000','100000'),seed)
 
     def test_output_lock_and_classification_guards(self):
         with tempfile.TemporaryDirectory() as d:

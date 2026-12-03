@@ -1,6 +1,7 @@
 """V3.1 solvent input/identity regressions; no real electronic calculation."""
 import configparser
 import json
+import re
 from pathlib import Path
 import tempfile
 import unittest
@@ -11,6 +12,7 @@ import protocol_options as po
 import solvent_options as so
 import module_options as mo
 import annpra_nmr
+import web_studio
 from test_nmrflow import gaussian
 
 
@@ -46,6 +48,18 @@ class SolventSelectionChecks(unittest.TestCase):
             self.assertEqual(so.canonical_solvent(alias),name)
         for value in ['dmso) opt','water\n! HF',None,'not-a-solvent']:
             with self.assertRaises(ValueError):so.canonical_solvent(value)
+
+    def test_studio_and_crest_share_the_nine_supported_solvents(self):
+        expected = {'chloroform': 'chcl3', 'dmso': 'dmso', 'methanol': 'methanol',
+                    'acetone': 'acetone', 'water': 'water', 'acetonitrile': 'acetonitrile',
+                    'benzene': 'benzene', 'thf': 'thf', 'dichloromethane': 'ch2cl2'}
+        self.assertEqual(set(so.SOLVENTS), set(expected))
+        self.assertEqual(so.CREST_ALPB_SOLVENTS, expected)
+        dropdown = web_studio.PAGE.split('<select id="solvent">', 1)[1].split('</select>', 1)[0]
+        self.assertEqual(set(re.findall(r'<option value="([^"]+)"', dropdown)), set(expected))
+        for value in ('pyridine', 'C5D5N', '吡啶'):
+            with self.subTest(solvent=value), self.assertRaisesRegex(ValueError, '不支持的溶剂'):
+                so.canonical_solvent(value)
 
     def test_legacy_config_without_marker_still_renders_gas_orca(self):
         cfg=self.cfg();cfg.pop('orca_solvation')

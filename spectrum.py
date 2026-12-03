@@ -8,8 +8,8 @@ Model and its limits
 * delta = TMS(element) - sigma, i.e. the DP4+ "unscaled" convention of the
   calibration entry that this NMR branch already uses.  No fit to the supplied
   experimental shifts is applied, so the trace is a prediction, not a fit.
-* 1H multiplets are first order: every proton is split by the Bally-scaled
-  computed coupling to each other H whose |J| reaches spectrum_j_cutoff_hz,
+* 1H multiplets use first-order Bally–Rablen (u+1s) couplings above the J cutoff;
+  CH2 geminal pairs are reserved for the separate DU4 analysis in V4.2,
   with binomial (Pascal) intensities.  Second-order AA'BB' patterns, chemical
   exchange and relaxation are not modelled.
 * 13C peaks are singlets of equal intensity: NOE differences and 13C-1H
@@ -46,6 +46,7 @@ LIMITATIONS = [
     'intensity axis is arbitrary and every trace is normalised to its own maximum',
     'an ANMR/autohnmr trace is plotted exactly as supplied; its level of theory is not verified here',
 ]
+J_MODEL = 'Bally–Rablen (u+1s) for H–H; CH₂ geminal pairs are reserved for DU4 comparison.'
 
 
 def branches(cfg):
@@ -73,14 +74,18 @@ def weighted_shielding(cfg, output, method):
     shifts = {}
     for candidate in cfg['candidates']:
         cid = candidate['id']
-        state = json.loads((output/cid/'conformers.json').read_text())
+        manifest = output/cid/'conformers.json'
+        require(manifest.is_file(), 'Missing conformer manifest for '+cid+'; finish pending calculations')
+        state = json.loads(manifest.read_text(encoding='utf-8'))
         chosen = [row for row in state['records'] if row['id'] in state['nmr_ids']]
         require(bool(chosen), 'No NMR conformer for '+cid)
         require(abs(sum(row['nmr_weight'] for row in chosen)-1) < 1e-8, 'Invalid NMR weights for '+cid)
         totals, identity = {}, None
         for row in chosen:
-            verify_nmr_source(row['nmr'][method], method)
-            parsed = gaussian_read(Path(row['nmr'][method]), 'nmr')
+            log = (row.get('nmr') or {}).get(method)
+            require(log, 'Missing NMR method '+method+' for '+cid+'/'+row['id']+'; finish pending calculations')
+            verify_nmr_source(log, method)
+            parsed = gaussian_read(Path(log), 'nmr')
             require(rms(parsed['geometry'], row['geometry']) < 1e-4, 'NMR geometry mismatch for '+cid)
             current = {atom: element for atom, (element, _) in parsed['shielding'].items()}
             if identity is None:
@@ -97,17 +102,30 @@ def weighted_coupling(cfg, output):
     from module_options import options
     if not options(cfg)['coupling']:
         return {}
-    from coupling import BALLY_REFERENCE
-    from nmrflow import digest, calculation_config
+    from coupling import BALLY_REFERENCE, graph_from_mol2, pair_key
+    from nmrflow import digest, manifest_matches_config
+    from postprocess import bonded_neighbors
+    from protocol_options import coupling_mode
     factor = BALLY_REFERENCE['factor']
     matrices = {}
     for candidate in cfg['candidates']:
         cid = candidate['id']
         state = json.loads((output/cid/'conformers.json').read_text())
-        require(calculation_config(state['config'])==calculation_config(cfg),'J manifest/config mismatch')
+        require(manifest_matches_config(state, cfg),
+                'J manifest/config mismatch for '+cid+'; finish pending calculations')
         chosen = [row for row in state['records'] if row['id'] in state['nmr_ids']]
         require(chosen and all(math.isfinite(row['nmr_weight']) and row['nmr_weight']>=0 for row in chosen)
                 and abs(sum(row['nmr_weight'] for row in chosen)-1.)<1e-8,'Invalid J ensemble weights')
+        geminal = set()
+        if coupling_mode(cfg) == 'bally_du4':
+            geometry = chosen[0]['geometry']
+            mol2 = output/cid/'sampling/molecule.mol2'
+            graph = graph_from_mol2(mol2) if mol2.is_file() else bonded_neighbors(geometry)
+            for i, atom in enumerate(geometry, 1):
+                if atom[0] == 'C':
+                    hydrogens = [j for j in graph.get(i, ()) if geometry[j-1][0] == 'H']
+                    if len(hydrogens) == 2:
+                        geminal.add(pair_key(*hydrogens))
         matrix = {}
         for row in chosen:
             log = (row.get('coupling') or {}).get('coupling')
@@ -120,7 +138,8 @@ def weighted_coupling(cfg, output):
             parsed = gaussian_read(Path(log), 'coupling')
             require(rms(parsed['geometry'], row['geometry']) < 1e-4, 'J geometry mismatch for '+cid)
             for pair, value in parsed['fc_hz'].items():
-                matrix[pair] = matrix.get(pair, 0.0)+row['nmr_weight']*factor*value
+                if pair not in geminal:
+                    matrix[pair] = matrix.get(pair, 0.0)+row['nmr_weight']*factor*value
         matrices[cid] = matrix
     return matrices
 
@@ -301,7 +320,7 @@ def _number(value):
     return text.rstrip('0').rstrip('.') if '.' in text else text
 
 
-def experimental_lines(cfg, config_dir, candidate_id, nucleus):
+def experimental_lines(cfg, config_dir, candidate_id, nucleus, *, evidence=None):
     """First-order experimental multiplet positions when the tables are present."""
     def read_table(path):
         with Path(path).open(encoding='utf-8-sig', newline='') as handle:
@@ -313,22 +332,27 @@ def experimental_lines(cfg, config_dir, candidate_id, nucleus):
     signals = [row for row in read_table(experiment) if row['nucleus'] in (nucleus,element)]
     if not signals:
         return []
-    j_experiment = Path(config_dir)/cfg.get('module_analysis', {}).get('j_experiment', 'experiment_j.csv')
-    j_assignment = Path(config_dir)/cfg.get('module_analysis', {}).get('j_assignments', 'assignments_j.csv')
+    from module_options import experimental_evidence
+    from protocol_options import coupling_mode
+    j_files = experimental_evidence(cfg, config_dir, 'j', evidence)['files']
     measured, partners = {}, {}
     atom_signals = {}
     for row in read_table(assignment):
         if row['candidate']==candidate_id:
             for atom in row['atoms'].split(';'):
                 atom_signals[int(atom)] = row['signal']
-    if j_experiment.is_file() and j_assignment.is_file():
-        measured = {row['signal']: row for row in read_table(j_experiment)}
-        for row in read_table(j_assignment):
+    if j_files and nucleus == '1H':
+        measured = {row['signal']: row for row in read_table(j_files['j_experiment'])}
+        for row in read_table(j_files['j_assignments']):
             if row['candidate'] != candidate_id:
                 continue
             if row['signal'] not in measured:
                 continue
-            value = float(measured[row['signal']]['j_hz'])
+            observed = measured[row['signal']]
+            if coupling_mode(cfg) == 'bally_du4' and (observed.get('bond_count') == '2'
+                                                       or row.get('du4_class', '').strip()):
+                continue
+            value = float(observed['j_hz'])
             left = {int(a) for a in row['atoms_a'].split(';')}
             right = {int(a) for a in row['atoms_b'].split(';')}
             for source, other in ((left,right),(right,left)):
@@ -430,15 +454,8 @@ def _external_traces(cfg, config_dir, pending, peaks, simulated, field_mhz):
 
 def selected_methods(cfg, value):
     """Branches to plot: 'all', one method id, or a comma separated subset."""
-    enabled = list(cfg['methods'])
-    text = str(value if value is not None else 'all').strip()
-    if text.lower() == 'all':
-        return enabled
-    wanted = [item.strip() for item in text.split(',') if item.strip()]
-    require(bool(wanted), 'Spectrum method list is empty')
-    for item in wanted:
-        require(item in enabled, 'Spectrum method is not an enabled NMR method: '+item)
-    return wanted
+    from module_options import spectrum_methods
+    return spectrum_methods(value, cfg['methods'])
 
 
 def _carbon_types(cfg, config_dir):
@@ -559,7 +576,7 @@ def assigned_proton_groups(cfg, config_dir, cid):
             for row in table(path) if row['candidate']==cid]
 
 
-def export_all(cfg, output, config_dir, destination=None):
+def export_all(cfg, output, config_dir, destination=None, *, evidence=None):
     """Write one simulated 1H/13C set per NMR branch under module_exports/spectra.
 
     Every enabled branch that can be drawn gets its own figure, so the same
@@ -567,9 +584,19 @@ def export_all(cfg, output, config_dir, destination=None):
     calibration cannot define the shift (the STS branch needs carbon classes for
     13C and defines no 1H at all); skips are named in the protocol and on stdout.
     """
-    from module_options import analysis
-    from postprocess import write_csv
+    from module_options import analysis, experimental_evidence, options
+    from postprocess import table, write_csv
+    from protocol_options import coupling_mode
+    if not options(cfg)['spectra']:
+        return
     output, config_dir = Path(output), Path(config_dir)
+    evidence = experimental_evidence(cfg, config_dir, 'j', evidence)
+    j_path = evidence['files'].get('j_experiment')
+    if j_path is not None and not table(j_path):
+        evidence = {'status': 'theory_only', 'files': {}}
+    unpaired = evidence['status'] == 'unpaired_for_sample'
+    theory_trace_only = unpaired and options(cfg)['coupling']
+    j_model = J_MODEL if coupling_mode(cfg) == 'bally_du4' else 'Bally-scaled legacy H–H couplings.'
     settings = analysis(cfg)
     wanted = selected_methods(cfg, settings['spectrum_method'])
     explicit = str(settings['spectrum_method']).strip().lower() != 'all'
@@ -631,7 +658,7 @@ def export_all(cfg, output, config_dir, destination=None):
                        [(cid, grid, values, colours[index % len(colours)], 0.0)],
                        low, high, field_mhz,
                        '{} simulated {} NMR (branch {} / {}){}'.format(cid, nucleus, method, label,
-                           ' [shift-only; J disabled]' if nucleus=='1H' and not matrices else ''))
+                           (' ['+(j_model if matrices else 'shift-only; J disabled')+']') if nucleus=='1H' else ''))
                 stacked.append((cid, grid, values, colours[index % len(colours)], index*1.15))
                 traces_meta.append({'candidate': cid, 'nucleus': nucleus, 'method': method,
                                     'reference': label, 'image': image})
@@ -646,10 +673,10 @@ def export_all(cfg, output, config_dir, destination=None):
                           'drawn_width_ppm': widths[nucleus], 'comparison': comparison})
     require(bool(drawn), 'No spectrum could be drawn for the selected branches')
     experimental = []
-    for nucleus in ('1H', '13C'):
+    for nucleus in (() if theory_trace_only else ('1H', '13C')):
         measured = []
         for candidate in cfg['candidates'][:1]:
-            for center, couplings in experimental_lines(cfg, config_dir, candidate['id'], nucleus):
+            for center, couplings in experimental_lines(cfg, config_dir, candidate['id'], nucleus, evidence=evidence):
                 measured.append((center, couplings))
         if not measured:
             continue
@@ -662,9 +689,11 @@ def export_all(cfg, output, config_dir, destination=None):
             peaks.append({'candidate': '', 'method': '', 'nucleus': nucleus, 'atom': '',
                           'delta_ppm': round(position, 4), 'source': 'experimental_line', 'note': ''})
         experimental.append({'nucleus': nucleus, 'image': image})
-    external = _external_traces(cfg, config_dir, pending, peaks, simulated, field_mhz)
+    external = [] if theory_trace_only else _external_traces(cfg, config_dir, pending, peaks, simulated, field_mhz)
     write_csv(pending/'spectrum_peaks.csv', list(peaks[0]), peaks)
     metadata = {'protocol': 'simulated_spectra', 'field_mhz': field_mhz,
+                'status': 'unpaired_for_sample' if unpaired else 'spectra_exports_complete',
+                'j_experiment_status': evidence['status'], 'j_model': j_model,
                 'nmr_solvent_01_03':cfg.get('solvent','chloroform'),'method04_solvent':'gas phase',
                 'linewidth_fwhm_hz': fwhm, 'j_cutoff_hz': cutoff,
                 'drawn': drawn, 'skipped': skipped, 'experimental': experimental,

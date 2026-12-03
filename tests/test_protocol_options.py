@@ -99,5 +99,35 @@ class ProtocolChecks(unittest.TestCase):
                 pc.prepare(project,[])
             self.assertFalse(project.exists())
 
+    def test_ini_round_trip_keeps_comparison_files_flags_and_custom_budget(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            cfg = self.cfg()
+            cfg.update(experiment='实验_产品.csv', assignments='归属_产品.csv', budget_profile='rigid')
+            cfg['postprocessing'][0]['allow_exploratory'] = False
+            cfg['postprocessing'][1]['allow_exploratory'] = True
+            cfg.setdefault('modules', {})['coupling'] = True
+            nf.save(root/'job.json', cfg)
+            text = pc.settings_text(cfg)
+            self.assertIn('allow_exploratory = mixed', text)
+            (root/'project.ini').write_text(text.replace('max_conformers = 10', 'max_conformers = 7'), encoding='utf-8')
+            _, synced, _ = pc.sync(root)
+            for name in ('experiment', 'assignments'):
+                self.assertEqual(synced[name], cfg[name])
+            self.assertEqual([branch['allow_exploratory'] for branch in synced['postprocessing']],
+                             [branch['allow_exploratory'] for branch in cfg['postprocessing']])
+            self.assertEqual(synced['budget_profile'], 'custom')
+            self.assertEqual(synced['max_conformers'], 7)
+            notes = (root/'参数预览/J_模板说明.txt').read_text(encoding='utf-8')
+            self.assertIn('[GEOMETRY]', notes)
+            self.assertIn('[BASIS]', notes)
+            for name in ('08_coupling_fc.gjf', '08_coupling_du4.gjf'):
+                self.assertIn('[BASIS]', (root/'参数预览'/name).read_text(encoding='utf-8'))
+
+    def test_gaussian_cpcm_optimization_is_rejected(self):
+        cfg = dict(self.cfg(), opt_engine='gaussian', opt_solvation='cpcm')
+        with self.assertRaisesRegex(ValueError, 'Gaussian.*opt_solvation=cpcm'):
+            nf.validate_config(cfg)
+
 
 if __name__=='__main__':unittest.main()

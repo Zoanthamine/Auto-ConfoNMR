@@ -1,4 +1,4 @@
-"""Shared solvent selection for ORCA single points and NMR methods 01–03."""
+"""Shared solvent selection for ORCA single points, CREST ALPB sampling and NMR methods 01–03."""
 import re
 
 # name: (Chinese label, Gaussian SCRF spelling, ORCA CPCM spelling, aliases)
@@ -12,13 +12,27 @@ SOLVENTS = {
     'benzene': ('苯','Benzene','benzene',('c6d6','苯')),
     'thf': ('THF / 四氢呋喃','TetraHydroFuran','thf',('tetrahydrofuran','thf-d8','四氢呋喃')),
     'dichloromethane': ('二氯甲烷','DiChloroMethane','dichloromethane',('dcm','ch2cl2','cd2cl2','二氯甲烷')),
-    'pyridine': ('吡啶','Pyridine','pyridine',('c5d5n','pyridine-d5','吡啶')),
 }
 STS_SOLVENTS = {'chloroform': 'CDCl3', 'dmso': 'DMSO', 'methanol': 'CD3OD'}
+CREST_ALPB_SOLVENTS = {
+    'chloroform': 'chcl3',
+    'dmso': 'dmso',
+    'methanol': 'methanol',
+    'acetone': 'acetone',
+    'water': 'water',
+    'acetonitrile': 'acetonitrile',
+    'benzene': 'benzene',
+    'thf': 'thf',
+    'dichloromethane': 'ch2cl2',
+}
 
 
 def sts_parameter_key(solvent='chloroform'):
     return STS_SOLVENTS.get(canonical_solvent(solvent), 'CDCl3')
+
+
+def crest_alpb_solvent(cfg):
+    return CREST_ALPB_SOLVENTS[canonical_solvent(cfg.get('solvent', 'chloroform'))]
 
 
 def canonical_solvent(value='chloroform'):

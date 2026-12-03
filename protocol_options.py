@@ -4,9 +4,86 @@ import math
 import re
 
 LAYOUT='dp4_dp4_sts_v4'
+DEFAULT_NMR_METHODS = ('01', '02', '03')
+
+
+def _nmr_preset(methods, *, ann_pra=False, coupling=False, ecd=False):
+    preset = dict(base='nmr', conformer_weight='free_energy', methods=methods,
+                  ann_pra=ann_pra, coupling=coupling, ecd=ecd, spectra=True)
+    if ann_pra:
+        preset.update(annpra_level='training', annpra_method='04')
+    return preset
+
+
+TASK_PRESETS = {
+    'ann_check': _nmr_preset(['04'], ann_pra=True),
+    'economy_nmr': _nmr_preset(['01', '03']),
+    'standard_nmr': _nmr_preset(['02', '03', '04'], ann_pra=True),
+    'full_nmr': _nmr_preset(['01', '02', '03', '04'], ann_pra=True, coupling=True),
+    'full_evidence': _nmr_preset(['01', '02', '03', '04'], ann_pra=True, coupling=True, ecd=True),
+    'conformers_only': dict(base='conformers', conformer_weight='free_energy', methods=[],
+                            ann_pra=False, coupling=False, ecd=False, spectra=False),
+}
+
+
+def resolve_task_preset(cfg_or_preset):
+    """Return task defaults overlaid by explicit calculation choices, if supplied."""
+    from module_options import DEFAULT_MODULES, DEFAULT_ANALYSIS
+    cfg = cfg_or_preset if isinstance(cfg_or_preset, dict) else {'task_preset': cfg_or_preset}
+    name = cfg.get('task_preset')
+    if name is not None and (not isinstance(name, str) or name != 'custom' and name not in TASK_PRESETS):
+        raise ValueError('未知任务预设：'+str(name))
+    preset = copy.deepcopy(TASK_PRESETS.get(name, {}))
+    task = {key: preset.get(key, default) for key, default in DEFAULT_MODULES.items()
+            if key not in ('ecd_methods', 'ecd_states', 'ecd_solvent')}
+    task.update({key: cfg.get('modules', {}).get(key, val) for key, val in task.items()})
+    task['methods'] = copy.deepcopy(cfg.get('methods', preset.get('methods', list(DEFAULT_NMR_METHODS))))
+    if task['base'] == 'conformers':
+        task.update(methods=[], spectra=False)
+    for key in ('annpra_level', 'annpra_method'):
+        task[key] = cfg.get('module_analysis', {}).get(key, preset.get(key, DEFAULT_ANALYSIS[key]))
+    if task['ann_pra'] and task['annpra_level'] == 'training':
+        task['annpra_method'] = '04'
+    return task
+
+
+def infer_task_preset(cfg):
+    task = resolve_task_preset(cfg)
+    for name, preset in TASK_PRESETS.items():
+        if (set(task['methods']) == set(preset['methods']) and
+                all(task[key] == value for key, value in preset.items() if key != 'methods')):
+            return name
+    return 'custom'
+
+
+def task_selection(task_preset=None, nmr_methods=None, modules=None, module_analysis=None):
+    """Build project settings from a preset and explicitly supplied overrides."""
+    from module_options import DEFAULT_MODULES, DEFAULT_ANALYSIS
+    preset = resolve_task_preset('custom' if task_preset is None else task_preset)
+    module_choices = copy.deepcopy(DEFAULT_MODULES)
+    module_choices.update({key: preset[key] for key in DEFAULT_MODULES if key in preset})
+    module_choices.update(modules or {})
+    analysis = dict(DEFAULT_ANALYSIS, annpra_level=preset['annpra_level'], annpra_method=preset['annpra_method'])
+    analysis.update(module_analysis or {})
+    if nmr_methods is not None and not isinstance(nmr_methods, list):
+        raise ValueError('nmr_methods must be a list of NMR method IDs')
+    methods = preset['methods'] if nmr_methods is None else list(nmr_methods)
+    if module_choices['base'] == 'conformers':
+        if nmr_methods:
+            raise ValueError('Conformers base needs an empty NMR method list')
+        methods = []
+        module_choices['spectra'] = False
+    result = dict(modules=module_choices, module_analysis=analysis, methods=methods)
+    if task_preset is not None or nmr_methods is not None:
+        result['task_preset'] = task_preset or 'custom'
+    return result
+
+PRE_GFN2_CLUSTER = {'Edis': 0.5, 'Gdis': 0.5, 'T': 300, 'Eout': 100}
 BUDGET_PROFILES = {
+    'ultra_rigid': {'max_conformers': 6, 'gfn2_energy_window_kcal': 4.0},
     'rigid': {'max_conformers': 10, 'gfn2_energy_window_kcal': 5.0},
     'flexible': {'max_conformers': 15, 'gfn2_energy_window_kcal': 5.0},
+    'very_flexible': {'max_conformers': 25, 'gfn2_energy_window_kcal': 6.0},
 }
 NMR_PROFILES={
     'legacy_pcm_g09':('IEFPCM','G09Defaults','IEFPCM + G09Defaults'),
@@ -34,34 +111,36 @@ CLUSTERS['gfn_coarse']['GFN1'].update(Edis=.5,Gdis=.5)
 CLUSTERS['gfn_coarse']['GFN2'].update(Edis=.3,Gdis=.2)
 
 
+def coupling_mode(cfg):
+    return cfg.get('coupling_mode', 'legacy_dj' if cfg.get('method_layout') is None else 'bally_du4')
+
+
 def method_map(cfg):
     if cfg.get('method_layout')==LAYOUT:
         methods = {'01':('B3LYP','6-31G(d)','dp4plus'),
                 '02':('mPW1PW91','6-311+G(d,p)','dp4plus'),
                 '03':('wB97XD','6-31G(d)','sts')}
-        if (cfg.get('modules') or {}).get('ann_pra') and '04' in cfg.get('methods', []):
-            methods['04'] = ('mPW1PW91','6-31G(d)','dp4plus')
+        methods['04'] = ('mPW1PW91','6-31G(d)','dp4plus')
         return methods
     if cfg.get('method_layout') is not None:raise ValueError('未知方法编号版本')
     return {'01':('B3LYP','6-31G(d)','dp4plus'),
             '02':('wB97XD','6-31G(d)','sts'),
-            '03':('mPW1PW91','6-311+G(d,p)','dp4plus')}
+            '03':('mPW1PW91','6-311+G(d,p)','dp4plus'),
+            '04':('mPW1PW91','6-31G(d)','dp4plus')}
 
 
 def template_method(method,cfg):
     # Resources in this release use v4 order. Missing layout means historic v2/v3.
     method_map(cfg)
-    return method if cfg.get('method_layout')==LAYOUT else {'01':'01','02':'03','03':'02'}[method]
+    return method if cfg.get('method_layout')==LAYOUT else {'01':'01','02':'03','03':'02','04':'04'}[method]
 
 
 def apply_choices(cfg,nmr_profile='legacy_pcm_g09',clustering_profile='coarse'):
     if nmr_profile not in NMR_PROFILES:raise ValueError('未知NMR方案：'+nmr_profile)
     if clustering_profile not in CLUSTERS:raise ValueError('未知聚类档位：'+clustering_profile)
-    cfg['protocol']='Auto_ConfoNMR_V2.1_custom'
+    cfg['protocol']='Auto_ConfoNMR_V4.2'
     from solvent_options import canonical_solvent, orca_model, sts_parameter_key, STS_SOLVENTS
     cfg['solvent']=canonical_solvent(cfg.get('solvent','chloroform'))
-    if orca_model(cfg)=='CPCM':
-        cfg['protocol']='Auto_ConfoNMR_V3.1_solvent'
     cfg['method_layout']=LAYOUT
     cfg['nmr_profile']=nmr_profile
     model,defaults,_=NMR_PROFILES[nmr_profile]
@@ -94,14 +173,21 @@ def apply_choices(cfg,nmr_profile='legacy_pcm_g09',clustering_profile='coarse'):
     if defaults=='G16':
         dp4_diff.append('Gaussian 16 defaults differ from Gaussian 09 reference calculations')
         sts_diff.append('Gaussian 16 defaults differ from Gaussian 09 reference calculations')
+    from module_options import options
+    modules = options(cfg)
+    if modules['base'] == 'conformers':
+        cfg['methods'] = []
+    elif 'methods' not in cfg:
+        cfg['methods'] = list(DEFAULT_NMR_METHODS)
+    if (not modules['ann_pra'] and 'task_preset' not in cfg and
+            any(branch['method'] == '04' for branch in cfg.get('postprocessing', []))):
+        cfg['methods'] = [mid for mid in cfg['methods'] if mid != '04']
     cfg['postprocessing']=[
         {'kind':kind,'method':mid,'parameter_key':functional+'|PCM|'+basis if kind=='dp4plus' else sts_key,
          'allow_exploratory':True,'differences':list(sts_diff if kind=='sts' else dp4_diff)}
-        for mid,(functional,basis,kind) in method_map(cfg).items() if mid != '04']
-    if (cfg.get('modules') or {}).get('ann_pra'):
+        for mid,(functional,basis,kind) in method_map(cfg).items() if mid != '04' and mid in cfg['methods']]
+    if modules['ann_pra'] and modules['base'] == 'nmr':
         add_ann_pra_branch(cfg)
-    else:
-        cfg['methods'] = [mid for mid in cfg.get('methods', []) if mid != '04']
     return cfg
 
 
@@ -181,46 +267,65 @@ def validate_choices(cfg):
 
 
 def overview(cfg):
-    lines=['# 本项目计算方案','', '编号版本：'+cfg.get('method_layout','历史v2/v3编号'),
+    modern = cfg.get('method_layout') == LAYOUT
+    lines=['# 本项目计算方案','', '编号版本：'+('V4.2 / '+LAYOUT if modern else '历史 v2/v3 编号'),
            'NMR方案：'+NMR_PROFILES.get(cfg.get('nmr_profile'),('','','历史SMD方案'))[2],
            '聚类档位：'+cfg.get('clustering_profile','历史固定阈值'),'',
            '|编号|NMR泛函/基组|后处理|','|---|---|---|']
-    for mid,(f,b,k) in method_map(cfg).items():lines.append('|{}|{}/{}|{}|'.format(mid,f,b,'DP4+' if k=='dp4plus' else 'STS（仅13C）'))
+    task = resolve_task_preset(cfg)
+    for mid in task['methods']:
+        f,b,k = method_map(cfg)[mid]
+        lines.append('|{}|{}/{}|{}|'.format(mid,f,b,'DP4+' if k=='dp4plus' else 'STS（仅13C）'))
     lines+=['','## 聚类参数','', '|阶段|Edis/kcal mol-1|Gdis/Å|isostat T/K|Nout|Eout/kcal mol-1|','|---|---:|---:|---:|---:|---:|']
+    if modern:
+        pre = PRE_GFN2_CLUSTER
+        limit = cfg.get('sampling_gfn2_max_frames')
+        limit = 200 if limit is None else limit
+        lines.append('|GFN-FF 超帧粗聚类|{}|{}|{}|{}|{}|'.format(
+            pre['Edis'], pre['Gdis'], pre['T'], limit if limit else '关闭', pre['Eout']))
     for stage,v in cfg['clustering'].items():
+        if modern and stage == 'GFN1':
+            continue  # Kept in the saved format for older fixed workflows.
         if isinstance(v,dict):lines.append('|{}|{}|{}|{}|{}|{}|'.format(stage,v['Edis'],v['Gdis'],v['T'],v['Nout'],v['Eout']))
     lines+=['','isostat的T只影响该工具布居显示；最终混合比例使用Shermo温度{} K。'.format(cfg['shermo']['T']),
-            '采样电荷：{}；三轨MD合并：{}；OpenConf补采样：{}。'.format(
-                cfg.get('sampling_charge', 'resp2'),
-                bool(cfg.get('merge_md_trajectories', False)),
-                (cfg.get('openconf') or {}).get('enabled', False)),
-            '优化/频率引擎：{}（优化溶剂：{}）；构象预算档位：{}，最大构象数 {}，GFN2 窗口 {} kcal/mol；MD抽帧上限 {}；SP先于Freq：{}（窗口 {} kcal/mol）；NMR最低占比/ΔG窗：{}/{}；累计布居{}仅针对完成集合。'.format(
+            '采样引擎：{}；采样溶剂化：{}；自动分档：{}；GFN2精修上限：{}；自动回退：{}；OpenConf轻量并池：{}（max_out={}）。'.format(
+                cfg.get('sampling_engine', 'crest_gff_gfn2'),
+                cfg.get('sampling_solvation', 'alpb'),
+                cfg.get('sampling_tier', 'auto'),
+                cfg.get('sampling_gfn2_max_frames', 200),
+                bool(cfg.get('sampling_auto_fallback', True)),
+                bool((cfg.get('openconf') or {}).get('enabled', True)),
+                (cfg.get('openconf') or {}).get('max_out', 50)),
+            '优化/频率引擎：{}（优化溶剂：{}）；构象预算档位：{}，最大构象数 {}，GFN2 窗口 {} kcal/mol；SP先于Freq：{}（窗口 {} kcal/mol）；NMR最低占比/ΔG窗：{}/{}；累计布居{}仅针对完成集合。'.format(
                 cfg.get('opt_engine', 'gaussian'), cfg.get('opt_solvation', 'none'),
                 cfg.get('budget_profile', 'custom'), cfg['max_conformers'],
                 cfg.get('gfn2_energy_window_kcal', '不限'),
-                cfg.get('md_max_frames', '不限'),
                 bool(cfg.get('sp_before_freq', False)), cfg.get('sp_freq_window_kcal', '不限'),
                 cfg.get('nmr_min_weight', '不限'), cfg.get('nmr_energy_window_kcal', '不限'),
                 cfg['population_coverage']),
-            '耦合模式：{}。'.format(cfg.get('coupling_mode', 'legacy_dj')),
-            'DP4+/STS输出保留自定义方案标记。详细差异：']
-    lines+=['- '+s for s in cfg['postprocessing'][0]['differences']]
+            '耦合模式为 {}。'.format(coupling_mode(cfg)),
+            'DP4+/STS 输出注明自定义方案及校准差异。']
+    if cfg['postprocessing']:
+        lines += ['- '+difference for difference in cfg['postprocessing'][0]['differences']]
     from solvent_options import metadata, canonical_solvent
     solvation=metadata(cfg)
     lines+=['','共用溶剂：'+canonical_solvent(cfg.get('solvent','chloroform'))+'（用于NMR 01–03）；方法04始终气相。',
             'ORCA单点：'+solvation['model']+(' / '+solvation['solvent'] if solvation['solvent'] else '')+'；泛函和基组保持wB97M-V/def2-TZVP。']
     from module_options import options,analysis
     m,a=options(cfg),analysis(cfg)
-    lines+=['','## V2 模块选择','',
+    j_note = ('J 模块用独立的 Bally–Rablen 与 DU4 FC 输入。一般 H–H 使用 Bally–Rablen，'
+              '同碳 CH₂ 使用 DU4 类别标度。' if coupling_mode(cfg) == 'bally_du4' else
+              '历史 J 模块另算气相 B3LYP/6-31G(d,p) FC 与 GIAO 屏蔽，按原快照处理。')
+    lines+=['','## 模块选择','',
+            '任务预设：'+cfg.get('task_preset',infer_task_preset(cfg))+'；NMR 方法：'+(', '.join(task['methods']) or '无')+'。',
             '基础模式：'+m['base']+'；构象布居：'+m['conformer_weight']+'；导出前 '+str(a['top_n'])+' 个构象。',
             '耦合模块：'+str(m['coupling'])+'；ECD模块：'+str(m['ecd'])+'。',
-            '单独构象模式不运行上表三套NMR；快速GFN2档也不运行DFT/频率/ORCA/Shermo。',
-            'J模块另算气相B3LYP/6-31G(d,p)、G09Defaults、FC-only和GIAO屏蔽，不复用01。',
-            'J原文默认统计参数对应MMFF几何；本版DFT几何/Shermo权重属于自定义探索条件。',
+            '快速GFN2档使用GFN2电子能估算构象布居。',
+            j_note,
             'ECD：SMD '+m['ecd_solvent']+'，'+str(m['ecd_states'])+'态；方法 '+','.join(m['ecd_methods'])+'。',
             'ECD方法编号与NMR编号属于不同表：01 PBE0/TZVP；02 CAM-B3LYP/6-311G*；03 B3LYP/6-311G*。',
             'ECD不注入NMR溶剂或G09Defaults；仍使用共用气相几何和Shermo布居。']
-    lines+=['ANN-PRA：'+str(m['ann_pra'])+'；方法编号 '+a['annpra_method']+'，级别 '+a['annpra_level']
+    lines+=['ANN-PRA：'+str(m['ann_pra'])+'；方法编号 '+task['annpra_method']+'，级别 '+a['annpra_level']
             +'（training=用第4套核磁的屏蔽、与网络训练级别一致；nmr=沿用该分支、属外推），权重文件 '
             +a['annpra_network']+'，严格模式 '+str(a['annpra_requires_network'])+'。',
             '第4套核磁：随 ann_pra 一起开关，不单独配置；气相 GIAO mPW1PW91/6-31G(d) 单点（模板 resources/09_annpra_nmr.gjf），'
@@ -228,5 +333,5 @@ def overview(cfg):
             '模拟谱：'+str(m['spectra'])+'（默认开，每个计算级别各一套图）；分支 '+a['spectrum_method']+'，'+str(a['spectrum_field_mhz'])+' MHz，线宽 '+str(a['spectrum_linewidth_hz'])+' Hz，忽略 <'+str(a['spectrum_j_cutoff_hz'])+' Hz 的耦合。STS 分支只有¹³C、且需归属表分类。',
             '外部谱迹线：'+('、'.join(x for x in a['anmr_files'].split(',') if x) or '未设置')
             +'（读 anmr -plain 写出的两列采样谱，抽峰后与本流程迹线同轴叠加；外部级别不校验）。',
-            '三个新模块都只在 base=nmr 下可用；ANN-PRA 的2013版权重已随包内置（resources/annpra_13_{mm,am1,hf}_18.json），可换自备网络；缺权重时只导出描述符与残差门控。']
+            'ANN-PRA 和模拟谱用于 base=nmr。ANN-PRA 的2013版权重已随包内置（resources/annpra_13_{mm,am1,hf}_18.json），可换自备网络；缺权重时只导出描述符与残差门控。']
     return '\n'.join(lines)+'\n'

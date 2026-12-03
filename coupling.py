@@ -1,6 +1,7 @@
-"""FC-only H-H exports and explicitly exploratory dJ-DP4 comparisons."""
+"""Bally–Rablen and DU4 FC-only H–H comparisons, plus historical dJ-DP4."""
 import csv
 import hashlib
+from itertools import product
 import json
 import math
 from pathlib import Path
@@ -8,6 +9,7 @@ import re
 import tempfile
 import time
 from module_options import analysis
+from protocol_options import coupling_mode
 
 # Audited default cells from the authors' calculator bundled by EasyCalcNMR.
 # Excel TDIST truncates its degrees-of-freedom argument to an integer.
@@ -68,7 +70,7 @@ def group_average(matrix,atoms_a,atoms_b):
 
 def graph_from_mol2(path):
     from nmrflow import require
-    text=Path(path).read_text()
+    text=Path(path).read_text(encoding='utf-8')
     require('@<TRIPOS>BOND' in text,'Missing MOL2 bond connectivity')
     graph={}
     for line in text.split('@<TRIPOS>BOND',1)[1].split('@<TRIPOS>',1)[0].splitlines():
@@ -200,39 +202,52 @@ def probabilities(data):
     return {g:normalize({c:v[g] for c,v in likelihoods.items()}) for g in sorted(groups)},details
 
 
-def export_ch2_du4(cfg, output, pending):
-    """Raw DU4-basis FC for every CH2, plus a scaling worksheet.
+def _candidate_typed_graph(output, cid, geometry, cfg=None, *, strict=False):
+    from coupling_methods import typed_graph
+    mol2 = output / cid / 'sampling' / 'molecule.mol2'
+    if mol2.is_file():
+        return typed_graph(mol2)
+    source = next((c.get('input') for c in (cfg or {}).get('candidates', ()) if c.get('id') == cid), None)
+    charge = (cfg or {}).get('charge', 0)
+    try:
+        from isomer_align import load_candidate_mol
+        mol = load_candidate_mol(output, cid, geometry, input_path=source, charge=charge)
+    except (ImportError, ValueError):
+        if strict:
+            raise
+        return None, None
+    graph, order = {}, {}
+    for bond in mol.GetBonds():
+        a, b = bond.GetBeginAtomIdx() + 1, bond.GetEndAtomIdx() + 1
+        graph.setdefault(a, set()).add(b)
+        graph.setdefault(b, set()).add(a)
+        if bond.GetIsAromatic():
+            kind = 'ar'
+        else:
+            btype = bond.GetBondTypeAsDouble()
+            kind = '3' if btype >= 2.5 else '2' if btype >= 1.5 else '1'
+        order[frozenset((a, b))] = kind
+    return graph, order
 
-    No environment class is applied automatically: the worksheet lists all four DU4
-    formulas with the J they would give, so the choice is made -- and recorded -- during
-    post-processing (analyst or assistant) instead of being silently decided here.
-    """
-    import csv as _csv
-    from coupling_methods import describe_ch2, typed_graph, DU4_CLASSES, describe
-    from nmrflow import gaussian_read
+
+def _du4_inventory(output, pending, geometries, frames, cfg=None):
+    """Build the worksheet from the same verified DU4 receipts as the raw export."""
+    from coupling_methods import describe_ch2, DU4_CLASSES, describe, j_from
+    from nmrflow import save
+    from postprocess import write_csv
+
     raw, sheet, summary = [], [], {}
-    for candidate in cfg['candidates']:
-        cid = candidate['id']
-        manifest = json.loads((output / cid / 'conformers.json').read_text())
-        chosen = [r for r in manifest['records'] if r['id'] in manifest['nmr_ids']]
-        mol2 = output / cid / 'sampling' / 'molecule.mol2'
-        if not mol2.is_file():
-            print('DU4 branch: no molecule.mol2 for ' + cid + '; skipped', flush=True)
+    for cid, geometry in geometries.items():
+        graph, order = _candidate_typed_graph(output, cid, geometry, cfg)
+        if graph is None:
+            print('DU4 branch: no topology graph for ' + cid + '; skipped', flush=True)
             continue
-        graph, order = typed_graph(mol2)
-        pairs = describe_ch2(graph, order, chosen[0]['geometry'])
+        pairs = describe_ch2(graph, order, geometry)
         summary[cid] = pairs
-        fcmat = {}
-        for row in chosen:
-            stage_log = row.get('coupling', {}).get('coupling_du4')
-            if not stage_log:
-                continue
-            fcmat[row['id']] = (gaussian_read(Path(stage_log), 'coupling_du4')['fc_hz'],
-                                row['nmr_weight'])
         for entry in pairs:
             key = pair_key(entry['H_a'], entry['H_b'])
             wsum = fcsum = 0.0
-            for cfid, (mat, weight) in sorted(fcmat.items()):
+            for cfid, mat, weight in sorted(frames[cid]):
                 fc = mat.get(key)
                 if fc is None:
                     continue
@@ -242,7 +257,7 @@ def export_ch2_du4(cfg, output, pending):
                                 carbon_atom=entry['carbon_atom'],
                                 H_a=entry['H_a'], H_b=entry['H_b'],
                                 FC_hz=fc, weight=weight))
-            if wsum <= 0:
+            if abs(wsum-1.0) >= 1e-8:
                 continue
             fc_w = fcsum / wsum
             row = dict(candidate=cid, carbon_atom=entry['carbon_atom'],
@@ -253,49 +268,240 @@ def export_ch2_du4(cfg, output, pending):
                        suggested_class=entry['suggested_class'],
                        suggestion_note=entry['suggestion_note'])
             for cls in DU4_CLASSES:
-                fit = DU4_CLASSES[cls]
-                row['J_' + cls + '_hz'] = fit['slope'] * fc_w + fit['intercept_hz']
+                row['J_' + cls + '_hz'] = j_from(fc_w, cls)
             row['chosen_class'] = ''
             row['chosen_J_hz'] = ''
             row['decision_note'] = ''
             sheet.append(row)
     if raw:
-        with (pending / 'CH2_geminal_FC_raw.csv').open('w', encoding='utf-8-sig', newline='') as f:
-            w = _csv.DictWriter(f, fieldnames=list(raw[0]))
-            w.writeheader()
-            w.writerows(raw)
-    if sheet:
-        with (pending / 'CH2_scaling_worksheet.csv').open('w', encoding='utf-8-sig', newline='') as f:
-            w = _csv.DictWriter(f, fieldnames=list(sheet[0]))
-            w.writeheader()
-            w.writerows(sheet)
-    with (pending / 'coupling_protocol.json').open('w', encoding='utf-8') as f:
-        json.dump(dict(protocol=describe(), CH2_inventory=summary), f, indent=2, ensure_ascii=False)
+        write_csv(pending/'CH2_geminal_FC_raw.csv', list(raw[0]), raw)
+    save(pending/'coupling_protocol.json', {'protocol': describe(), 'CH2_inventory': summary})
     return sheet
 
 
-def export_all(cfg,output,config_dir):
-    from nmrflow import require,save,digest,gaussian_read,rms,calculation_config
+def _du4_comparison(pairs, inventory, assignment, experiment, label):
+    from coupling_methods import DU4_CLASSES, j_from
+    from nmrflow import require
+
+    entries = [inventory.get(pair) for pair in sorted(pairs)]
+    require(all(entries), 'Missing complete DU4 FC data for an assigned geminal CH2 pair: '+label)
+    specified = next((row[key].strip() for row in (assignment, experiment)
+                      for key in ('du4_class', 'class') if (row.get(key) or '').strip()), '')
+    require(not specified or specified in DU4_CLASSES, 'Unknown DU4 class '+specified+' for '+label)
+    suggested = sorted({row['suggested_class'] for row in entries})
+    fc, values, chosen = [], [], set()
+    for row in entries:
+        cls = specified or row['suggested_class']
+        value = j_from(row['FC_weighted_hz'], cls)
+        row.update(chosen_class=cls, chosen_J_hz=value,
+                   decision_note='explicit class' if specified else 'structural suggestion')
+        fc.append(row['FC_weighted_hz'])
+        values.append(value)
+        chosen.add(cls)
+    return {
+        'fc_raw_hz': sum(fc)/len(fc), 'du4_j_hz': sum(values)/len(values),
+        'suggested_class': ';'.join(suggested), 'du4_class': ';'.join(sorted(chosen)),
+        'class_source': 'explicit' if specified else 'suggested',
+        'needs_class_review': 'sp3_general' in suggested or len(suggested) > 1,
+    }
+
+
+def _error_metrics(errors):
+    count = len(errors)
+    return {'n_signals': count, 'MAE_hz': sum(abs(e) for e in errors)/count if count else None,
+            'RMSE_hz': math.sqrt(sum(e*e for e in errors)/count) if count else None,
+            'MaxErr_hz': max(map(abs, errors), default=None),
+            'mean_signed_error_hz': sum(errors)/count if count else None}
+
+
+def _compare_bally_du4(cfg, output, pending, book, ej, mj, matrices, geometries, worksheet):
+    from nmrflow import require, save
+    from postprocess import write_csv
+
+    require(ej, 'Empty J experimental table')
+    require(len({row['signal'] for row in ej}) == len(ej), 'Duplicate experimental J signal')
+    lookup = {(row['candidate'], row['signal']): row for row in mj}
+    require(len(lookup) == len(mj), 'Duplicate J atom mapping')
+    inventory = {}
+    for row in worksheet:
+        inventory.setdefault(row['candidate'], {})[pair_key(row['H_a'], row['H_b'])] = row
+    details = {'bally': [], 'du4': []}
+    metrics = {}
+    for cid, matrix in matrices.items():
+        graph, _ = _candidate_typed_graph(output, cid, geometries[cid], cfg)
+        ch2 = inventory.get(cid, {})
+        used_pairs = set()
+        errors = {'bally': [], 'du4': []}
+        for e in ej:
+            signal, mode = e['signal'], e['mode']
+            label = cid+':'+signal
+            require((cid, signal) in lookup, 'Missing J assignment '+label)
+            row = lookup[cid, signal]
+            a, b = ([int(v) for v in row[key].split(';')] for key in ('atoms_a', 'atoms_b'))
+            require(a and b and len(set(a)) == len(a) and len(set(b)) == len(b) and not set(a) & set(b),
+                    'Invalid/overlapping J equivalence groups: '+label)
+            geometry = geometries[cid]
+            require(all(0 < idx <= len(geometry) and geometry[idx-1][0] == 'H' for idx in a+b),
+                    'J assignments must identify H calculation atoms')
+            bond_count = int(e.get('bond_count') or 3)
+            if graph is not None and bond_count in (2, 3):
+                require(all(distance(graph, x, y) == bond_count for x in a for y in b),
+                        'Assigned J pair does not match bond_count={} path: {}'.format(bond_count, label))
+            pairs = {pair_key(x, y) for x in a for y in b}
+            require(not used_pairs & pairs, 'One J pair used by multiple experimental signals')
+            used_pairs.update(pairs)
+            require(mode in ('signed', 'magnitude'), 'J mode must be signed or magnitude')
+            experimental = float(e['j_hz'])
+            require(math.isfinite(experimental) and (mode != 'magnitude' or experimental >= 0),
+                    'Experimental J must be finite and magnitude J must be nonnegative')
+            if bond_count == 2:
+                track = 'du4'
+                calculated = _du4_comparison(pairs, ch2, row, e, label)
+            else:
+                track = 'bally'
+                fc = group_average(matrix, a, b)
+                calculated = {'fc_raw_hz': fc, 'bally_j_hz': BALLY_REFERENCE['factor']*fc}
+            key = track+'_j_hz'
+            if mode == 'magnitude':
+                calculated[key] = abs(calculated[key])
+            error = calculated[key]-experimental
+            errors[track].append(error)
+            details[track].append({'candidate': cid, 'signal': signal, 'mode': mode, 'bond_count': bond_count,
+                                   'experimental_hz': experimental, **calculated, 'error_hz': error})
+        bally, du4 = (_error_metrics(errors[track]) for track in ('bally', 'du4'))
+        metrics[cid] = {**bally, 'bally': bally, 'du4': du4}
+    msheet = book.create_sheet('J_Metrics')
+    msheet.append(['Candidate', 'Method', 'N_signals', 'MAE_Hz', 'RMSE_Hz', 'MaxErr_Hz', 'MeanSignedErr_Hz'])
+    for track, filename in [('bally', 'J_comparison_bally.csv'), ('du4', 'DU4_comparison.csv')]:
+        rows = details[track]
+        if not rows:
+            continue
+        write_csv(pending/filename, list(rows[0]), rows)
+        for cid, counts in metrics.items():
+            msheet.append([cid, track, *counts[track].values()])
+    if details['bally']:
+        bally_by_signal = {}
+        for row in details['bally']:
+            bally_by_signal.setdefault(row['signal'], {})[row['candidate']] = row
+        for signal, candidates in bally_by_signal.items():
+            first = next(iter(candidates.values()))
+            book['Main'].append([signal, first['mode'], first['experimental_hz'],
+                                 *[candidates[c['id']]['bally_j_hz'] for c in cfg['candidates']]])
+    if details['du4']:
+        sheet = book.create_sheet('DU4')
+        sheet.append(list(details['du4'][0]))
+        for row in details['du4']:
+            sheet.append(list(row.values()))
+    save(pending/'J_summary_metrics.json', metrics)
+    return metrics, bool(details['du4'])
+
+
+def _diagnostic_rows(mols, alignment, explicit, matrices, du4_rows, basis_matched):
+    from isomer_align import aligned_pairs, bond_distance
+
+    inventory = {(row['candidate'], pair_key(row['H_a'], row['H_b'])): row for row in du4_rows}
+    rows, seen = {2: [], 3: []}, set()
+    for source, mapping in [('explicit_signal', explicit), ('automatic', alignment)]:
+        if mapping is None:
+            continue
+        for signal, endpoints in aligned_pairs(mapping):
+            key = tuple(tuple(sorted(tuple(sorted(group[field])) for field in ('atoms_a', 'atoms_b')))
+                        for group in (endpoints[cid] for cid in mols))
+            if key in seen:
+                continue
+            count = None
+            values, classes, flat = [], set(), {}
+            for cid, mol in mols.items():
+                a, b = (endpoints[cid][field] for field in ('atoms_a', 'atoms_b'))
+                paths = {bond_distance(mol, [x], [y]) for x, y in product(a, b)}
+                if paths not in ({2}, {3}) or (count is not None and paths != {count}):
+                    break
+                count = next(iter(paths))
+                cls = ''
+                if count == 2:
+                    entry = inventory.get((cid, pair_key(a[0], b[0])))
+                    if len(a) != 1 or len(b) != 1 or entry is None:
+                        break
+                    cls = entry['suggested_class']
+                    classes.add(cls)
+                    value = entry['chosen_J_hz'] if entry.get('chosen_class') else entry['J_'+cls+'_hz']
+                else:
+                    if not all(pair_key(x, y) in matrices[cid] for x, y in product(a, b)):
+                        break
+                    value = BALLY_REFERENCE['factor']*group_average(matrices[cid], a, b)
+                values.append(value)
+                flat.update({cid+'_atoms_a': ';'.join(map(str, a)), cid+'_atoms_b': ';'.join(map(str, b)),
+                             cid+'_J_hz': value, cid+'_suggested_class': cls})
+            if len(values) != len(mols):
+                continue
+            seen.add(key)
+            model = 'DU4' if count == 2 else 'Bally–Rablen' if basis_matched else 'Bally–Rablen cross-basis'
+            rows[count].append({'signal': signal, 'track': '²J_HH' if count == 2 else '³J_HH',
+                                'model': model, 'alignment_source': source, 'bond_distance': count,
+                                'delta_j_max_hz': max(values)-min(values),
+                                'needs_class_review': len(classes) > 1, **flat})
+    return [row for track in (3, 2)
+            for row in sorted(rows[track], key=lambda row: -row['delta_j_max_hz'])[:15]]
+
+
+def _export_diagnostics(cfg, output, config_dir, pending, matrices, geometries, du4_rows, assignments, basis_matched):
+    from isomer_align import align_candidates, load_candidate_mol
+    from postprocess import write_csv
+
+    mols, unavailable = {}, {}
+    for candidate in cfg['candidates']:
+        cid = candidate['id']
+        source = config_dir/candidate['input'] if candidate.get('input') else None
+        try:
+            mols[cid] = load_candidate_mol(output, cid, geometries[cid], source, cfg.get('charge', 0))
+        except ValueError as exc:
+            unavailable[cid] = str(exc)
+    alignment = align_candidates(mols) if not unavailable else None
+    explicit = align_candidates(mols, assignments) if alignment and assignments else None
+    rows = _diagnostic_rows(mols, alignment, explicit, matrices, du4_rows, basis_matched) if alignment else []
+    columns = ['signal', 'track', 'model', 'alignment_source', 'bond_distance',
+               'delta_j_max_hz', 'needs_class_review']
+    columns.extend(f'{cid}_{field}' for cid in matrices
+                   for field in ('atoms_a', 'atoms_b', 'J_hz', 'suggested_class'))
+    write_csv(pending/'J_diagnostic_pairs.csv', columns, rows)
+    return {'isomer_relation': alignment['relation'] if alignment else None,
+            'note': alignment['note'] if alignment else '候选缺少可用的分子连接图，无法比较 J 诊断对。',
+            'explicit_signal_alignment': bool(explicit), 'unavailable_candidates': unavailable,
+            'candidates': list(matrices), 'pairs': rows}
+
+
+def export_all(cfg,output,config_dir,destination=None,*,evidence=None):
+    from nmrflow import require,save,digest,gaussian_read,rms,manifest_matches_config
     from postprocess import write_csv,table
     import openpyxl
     output,config_dir=Path(output),Path(config_dir);settings=analysis(cfg)
-    parent=output/'module_exports';parent.mkdir(exist_ok=True)
+    from module_options import experimental_evidence
+    standalone = evidence is None
+    evidence = experimental_evidence(cfg, config_dir, 'j', evidence)
+    final = Path(destination) if destination is not None else output/'module_exports/coupling'
+    parent = final.parent
+    parent.mkdir(parents=True, exist_ok=True)
     pending=Path(tempfile.mkdtemp(prefix='.coupling_pending_',dir=str(parent)))
     matrices,shifts,geometries,provenance={},{},{},[];raw=[];weights=[]
+    du4_frames = {}
     for candidate in cfg['candidates']:
-        cid=candidate['id'];manifest=output/cid/'conformers.json';state=json.loads(manifest.read_text())
-        require(calculation_config(state['config'])==calculation_config(cfg),'J manifest/config mismatch')
+        cid=candidate['id'];manifest=output/cid/'conformers.json';state=json.loads(manifest.read_text(encoding='utf-8'))
+        require(manifest_matches_config(state, cfg),
+                'J manifest/config mismatch for '+cid+'; finish pending calculations')
         chosen=[r for r in state['records'] if r['id'] in state['nmr_ids']]
         require(chosen and abs(sum(r['nmr_weight'] for r in chosen)-1)<1e-8,'Invalid J ensemble weights')
         matrices[cid]={};shifts[cid]={};geometries[cid]=chosen[0]['geometry']
+        du4_frames[cid] = []
         for row in chosen:
             parsed={}
             for stage in tuple(s for s in ('coupling','coupling_du4','coupling_shielding') if s in row['coupling']):
-                log=Path(row['coupling'][stage]);receipt=json.loads((log.parent/'receipt.json').read_text())
+                log=Path(row['coupling'][stage]);receipt=json.loads((log.parent/'receipt.json').read_text(encoding='utf-8'))
                 require(receipt['output_sha256']==digest(log) and receipt['input_sha256']==digest(log.with_suffix('.gjf')) and receipt['stage']==stage,'J receipt/input/output hash mismatch')
                 parsed[stage]=gaussian_read(log,stage)
                 require(rms(parsed[stage]['geometry'],row['geometry'])<1e-4,'J/manifest geometry mismatch')
                 provenance.append({'candidate':cid,'conformer':row['id'],'stage':stage,'sha256':digest(log),'path':str(log)})
+            if 'coupling_du4' in parsed:
+                du4_frames[cid].append((row['id'], parsed['coupling_du4']['fc_hz'], row['nmr_weight']))
             for pair,value in parsed['coupling']['fc_hz'].items():
                 a,b=map(int,pair.split(','))
                 if a==b or row['geometry'][a-1][0]!='H' or row['geometry'][b-1][0]!='H':continue
@@ -308,73 +514,40 @@ def export_all(cfg,output,config_dir):
         with (pending/(cid+'_J_result.csv')).open('w',encoding='utf-8-sig',newline='') as f:
             w=csv.writer(f);w.writerow(['H atom']+h)
             for a in h:w.writerow([a]+['X' if a==b else matrices[cid][pair_key(a,b)] for b in h])
-    du4_rows = export_ch2_du4(cfg, output, pending)
+    du4_rows = _du4_inventory(output, pending, geometries, du4_frames, cfg)
     require(raw,'No H-H pairs available for coupling export')
     write_csv(pending/'per_conformer_J.csv',list(raw[0]),raw)
     write_csv(pending/'weights.csv',list(weights[0]),weights)
     averaged=[{'candidate':c,'atom':a,'element':el,'shielding_ppm':v} for c,atoms in shifts.items() for a,(el,v) in atoms.items() if el in ('C','H')]
     if averaged:
         write_csv(pending/'weighted_dJ_shielding.csv',list(averaged[0]),averaged)
-    bally_du4_mode = (cfg.get('coupling_mode', 'legacy_dj') == 'bally_du4')
+    mode = coupling_mode(cfg)
+    bally_du4_mode = mode == 'bally_du4'
     status={'status':'raw_complete_experiment_or_assignment_required',
-            'coupling_mode':cfg.get('coupling_mode','legacy_dj'),
+            'experiment_status':evidence['status'],
+            'coupling_mode':mode,
             'scientific_status':'bally_u1s_and_du4_orthogonal_validation' if bally_du4_mode else 'custom_geometry_population_exploratory',
             'protocol_differences':['Custom geometry and ORCA/Shermo free-energy populations; Bally-Rablen H-only u+1s and DU4 CH2 geminal bases used directly'],
             'parameters':BALLY_REFERENCE if bally_du4_mode else PARAMETERS,'provenance':provenance}
     book=openpyxl.Workbook();main=book.active;main.title='Main'
-    expj=config_dir/settings['j_experiment'];mapj=config_dir/settings['j_assignments']
+    expj=evidence['files'].get('j_experiment');mapj=evidence['files'].get('j_assignments')
+    if evidence['status'] == 'unpaired_for_sample':
+        status['status'] = 'unpaired_for_sample'
+        if bally_du4_mode:
+            write_csv(pending/'DU4_comparison.csv', ['status'], [{'status': 'unpaired_for_sample'}])
+    if expj is not None and mapj is not None:
+        status.update(experiment_sha256=digest(expj), assignments_sha256=digest(mapj))
     exps=config_dir/cfg['experiment'];maps=config_dir/cfg['assignments']
     if bally_du4_mode:
-        main.append(['Signal','Mode','Experimental_Hz']+[c['id']+'_Bally_Hz' for c in cfg['candidates']])
-        if expj.is_file() and mapj.is_file():
-            ej,mj=table(expj),table(mapj)
-            require(ej,'Empty J experimental table')
-            require(len({r['signal'] for r in ej})==len(ej),'Duplicate experimental J signal')
-            lj={(r['candidate'],r['signal']):r for r in mj}
-            require(len(lj)==len(mj),'Duplicate J atom mapping')
-            detail_rows=[];metrics={}
-            for cid in matrices:
-                mol2=output/cid/'sampling/molecule.mol2'
-                graph=graph_from_mol2(mol2) if mol2.is_file() else None
-                used_pairs=set();errs=[]
-                for e in ej:
-                    require((cid,e['signal']) in lj,'Missing J assignment '+cid+':'+e['signal'])
-                    r=lj[(cid,e['signal'])];a=[int(v) for v in r['atoms_a'].split(';')];b=[int(v) for v in r['atoms_b'].split(';')]
-                    require(all(0<v<=len(geometries[cid]) and geometries[cid][v-1][0]=='H' for v in a+b),'J assignments must identify H calculation atoms')
-                    bond_count=int(e.get('bond_count') or 3)
-                    if graph is not None and bond_count in (2,3):
-                        require(all(distance(graph,x,y)==bond_count for x in a for y in b),
-                                'Assigned J pair does not match bond_count={} path'.format(bond_count))
-                    pairs={pair_key(x,y) for x in a for y in b}
-                    require(not used_pairs&pairs,'One J pair used by multiple experimental signals');used_pairs.update(pairs)
-                    fc_raw=group_average(matrices[cid],a,b)
-                    j_bally=BALLY_REFERENCE['factor']*fc_raw
-                    require(e['mode'] in ('signed','magnitude'),'J mode must be signed or magnitude')
-                    if e['mode']=='magnitude':
-                        j_bally=abs(j_bally)
-                    experimental=float(e['j_hz'])
-                    require(e['mode']!='magnitude' or experimental>=0,'Magnitude J experiment must be nonnegative')
-                    err=j_bally-experimental
-                    errs.append(err)
-                    detail_rows.append({'candidate':cid,'signal':e['signal'],'mode':e['mode'],'bond_count':bond_count,
-                                        'experimental_hz':experimental,'fc_raw_hz':fc_raw,'bally_j_hz':j_bally,'error_hz':err})
-                metrics[cid]={'n_signals':len(errs),'MAE_hz':sum(abs(v) for v in errs)/len(errs),
-                              'RMSE_hz':math.sqrt(sum(v*v for v in errs)/len(errs)),
-                              'MaxErr_hz':max(abs(v) for v in errs),
-                              'mean_signed_error_hz':sum(errs)/len(errs)}
-            for e in ej:
-                vals=[next(d['bally_j_hz'] for d in detail_rows if d['candidate']==c['id'] and d['signal']==e['signal']) for c in cfg['candidates']]
-                main.append([e['signal'],e['mode'],float(e['j_hz'])]+vals)
-            write_csv(pending/'J_comparison_bally.csv',list(detail_rows[0]),detail_rows)
-            save(pending/'J_summary_metrics.json',metrics)
-            msheet=book.create_sheet('J_Metrics')
-            msheet.append(['Candidate','N_signals','MAE_Hz','RMSE_Hz','MaxErr_Hz','MeanSignedErr_Hz'])
-            for cid,m in metrics.items():
-                msheet.append([cid,m['n_signals'],m['MAE_hz'],m['RMSE_hz'],m['MaxErr_hz'],m['mean_signed_error_hz']])
-            status.update(status='bally_error_comparison_complete',j_metrics=metrics)
+        main.append(['Signal', 'Mode', 'Experimental_Hz']+[c['id']+'_Bally_Hz' for c in cfg['candidates']])
+        if expj is not None and mapj is not None:
+            metrics, has_du4 = _compare_bally_du4(cfg, output, pending, book, table(expj), table(mapj),
+                                                matrices, geometries, du4_rows)
+            status.update(status='bally_du4_error_comparison_complete' if has_du4 else 'bally_error_comparison_complete',
+                          j_metrics=metrics)
     else:
         main.append(['Type','Signal','Experimental']+[c['id'] for c in cfg['candidates']])
-        if all(p.is_file() for p in (expj,mapj,exps,maps)):
+        if expj is not None and mapj is not None and exps.is_file() and maps.is_file():
             ej,es=table(expj),table(exps);mj,ms=table(mapj),table(maps)
             require(ej and es,'Empty J/shift experimental tables')
             require(len({r['signal'] for r in ej})==len(ej) and len({r['signal'] for r in es})==len(es),'Duplicate experimental signal')
@@ -419,6 +592,17 @@ def export_all(cfg,output,config_dir):
                 write_csv(pending/'dJ_DP4_errors.csv',list(details[0]),details)
                 sheet=book.create_sheet('Probabilities');sheet.append(['Data']+list(data))
                 for g,v in result.items():sheet.append([g]+[v[c] for c in data])
+    if len(matrices) >= 2:
+        diagnostic_map = mapj
+        if standalone and diagnostic_map is None and settings['j_assignments']:
+            candidate_map = config_dir/settings['j_assignments']
+            if candidate_map.is_file():
+                diagnostic_map = candidate_map
+        status['j_diagnostic_pairs'] = _export_diagnostics(
+            cfg, output, config_dir, pending, matrices, geometries, du4_rows,
+            table(diagnostic_map) if diagnostic_map is not None else [], bally_du4_mode)
+    if du4_rows:
+        write_csv(pending/'CH2_scaling_worksheet.csv', list(du4_rows[0]), du4_rows)
     scaled_sheets=[]
     for cid,matrix in matrices.items():
         sheet=book.create_sheet(worksheet_title('J_',cid));h=[i+1 for i,a in enumerate(geometries[cid]) if a[0]=='H']
@@ -430,12 +614,14 @@ def export_all(cfg,output,config_dir):
     status['scaled_j_worksheets']=scaled_sheets
     sheet=book.create_sheet('Protocol_metadata')
     for k,v in status.items():
-        if k!='provenance':sheet.append([k,json.dumps(v,ensure_ascii=False) if isinstance(v,(dict,list)) else str(v)])
+        if k not in ('provenance', 'j_diagnostic_pairs'):
+            sheet.append([k,json.dumps(v,ensure_ascii=False) if isinstance(v,(dict,list)) else str(v)])
     sheet=book.create_sheet('Source_provenance');sheet.append(['candidate','conformer','stage','sha256','path'])
     for r in provenance:sheet.append(list(r.values()))
     if bally_du4_mode:
         book.save(pending/'coupling_bally_du4.xlsx')
-    book.save(pending/'dJ_DP4_tables.xlsx');save(pending/'comparison_status.json',status)
-    final=parent/'coupling'
+    else:
+        book.save(pending/'dJ_DP4_tables.xlsx')
+    save(pending/'comparison_status.json',status)
     if final.exists():final.rename(parent/('coupling_previous_'+time.strftime('%Y%m%d_%H%M%S')+'_'+pending.name[-6:]))
     pending.rename(final)

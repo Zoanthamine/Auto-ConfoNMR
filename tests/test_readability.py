@@ -43,7 +43,9 @@ class ReadabilityChecks(unittest.TestCase):
 
     def test_chinese_settings_roundtrip(self):
         _,cfg,_=pc.sync(self.root)
-        self.assertEqual(cfg['max_conformers'],6);self.assertTrue(all(x['allow_exploratory'] for x in cfg['postprocessing']))
+        self.assertEqual(cfg['max_conformers'],10)
+        self.assertEqual([branch['allow_exploratory'] for branch in cfg['postprocessing']],
+                         [branch.get('allow_exploratory', False) for branch in self.cfg['postprocessing']])
         self.assertEqual(cfg['shermo']['T'],298.15)
 
     def test_existing_computation_rejects_parameter_change_without_overwrite(self):
@@ -53,7 +55,7 @@ class ReadabilityChecks(unittest.TestCase):
         state.write_text(json.dumps({'identity':{'config':nf.calculation_config(resolved)},'status':'complete'}))
         pc.sync(self.root)  # An unchanged calculation may change only analysis settings.
         previous=(self.root/'job.json').read_bytes()
-        ini=self.root/'项目配置.ini';ini.write_text(ini.read_text(encoding='utf-8').replace('max_conformers = 6','max_conformers = 7'),encoding='utf-8')
+        ini=self.root/'项目配置.ini';ini.write_text(ini.read_text(encoding='utf-8').replace('max_conformers = 10','max_conformers = 11'),encoding='utf-8')
         with self.assertRaisesRegex(ValueError,'计算配置发生变化'):pc.sync(self.root)
         self.assertEqual(previous,(self.root/'job.json').read_bytes())
 

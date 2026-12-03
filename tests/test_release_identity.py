@@ -7,15 +7,19 @@ import cluster_config as cc
 import project_console as pc
 import module_options as mo
 
-def test_release_and_example_default_keep_gromacs():
+def test_release_and_example_default_use_crest_imtd():
     version=(pc.ROOT/'VERSION').read_text().strip()
-    assert version.startswith('V4')
+    assert version == 'V4.2'
     site=json.loads((pc.ROOT/'config/cluster.example.json').read_text())
     assert site['software']['crest']=='/CHANGE_ME/software/crest3/crest'
-    assert site['software']['gmx']=='gmx'
+    assert set(site['software']) == set(cc.SOFTWARE)
+    for removed in ('gmx', 'vmd', 'multiwfn'):
+        assert removed not in site['software']
     sampling_text=(pc.ROOT/'sampling.py').read_text(encoding='utf-8')
-    for symbol in ('xtb_charges','openconf_candidates','filter_rdkit_chemistry'):
+    for symbol in ('classify_molecule','openconf_candidates','filter_rdkit_chemistry','sample'):
         assert 'def '+symbol+'(' in sampling_text
+    for obsolete in ('resp2','md_parameters','normalize_vmd_xyz','refine_trajectory'):
+        assert 'def '+obsolete+'(' not in sampling_text
 
 @pytest.mark.parametrize('ann_enabled',[False,True])
 def test_new_project_freezes_version_and_all_site_software(tmp_path,ann_enabled):
@@ -41,6 +45,8 @@ def test_new_project_freezes_version_and_all_site_software(tmp_path,ann_enabled)
     with patch.object(pc,'ROOT',template),patch.object(pc,'load_site',return_value=site):
         pc.prepare(project,[structure],modules=modules)
     assert (project/'workflow/VERSION').read_text().strip()==(pc.ROOT/'VERSION').read_text().strip()
+    guide = (project/'使用说明.md').read_text(encoding='utf-8')
+    assert 'V4.2' in guide.splitlines()[0] and 'iMTD-GC' in guide and 'ORCA B97-3c' in guide
     if ann_enabled:
         job=json.loads((project/'job.json').read_text())
         assert job['methods']==['01','02','03','04']

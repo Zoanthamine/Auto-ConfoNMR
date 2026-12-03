@@ -6,7 +6,7 @@ from pathlib import Path
 import tempfile
 import time
 
-from nmrflow import ROOT, require, save, digest, gaussian_read, rms, calculation_config
+from nmrflow import ROOT, require, save, digest, gaussian_read, rms, manifest_matches_config
 
 
 def table(path):
@@ -26,7 +26,7 @@ def verify_nmr_source(log, method=None):
     log=Path(log)
     receipt=log.parent/'receipt.json'
     require(receipt.is_file(), 'NMR stage receipt/hash mismatch')
-    record=json.loads(receipt.read_text())
+    record=json.loads(receipt.read_text(encoding='utf-8'))
     expected_stage = 'annpra_nmr' if method == '04' else 'nmr'
     require(record.get('stage')==expected_stage and record.get('output_sha256')==digest(log)
             and log.with_suffix('.gjf').is_file()
@@ -108,13 +108,23 @@ def log_normal_two_tailed(z):
     return min(0.0, log_p), True
 
 
+class FitUnavailable(ValueError):
+    def __init__(self, status, message):
+        super().__init__(message)
+        self.status = status
+
+
 def linear_fit(x, y):
-    require(len(x) == len(y) and len(x) >= 3, 'At least three assigned signals per fitted nucleus required')
+    require(len(x) == len(y) and all(math.isfinite(v) for v in (*x, *y)), 'Invalid regression input')
+    if len(x) < 3:
+        raise FitUnavailable('insufficient_signals', 'At least three assigned signals per fitted nucleus required')
     mx, my = sum(x)/len(x), sum(y)/len(y)
     denominator = sum((v-mx)**2 for v in x)
-    require(denominator > 1e-15, 'Degenerate regression')
+    if denominator <= 1e-15 or all(v == y[0] for v in y):
+        raise FitUnavailable('degenerate_zero_variance', 'Degenerate regression: zero variance')
     slope = sum((a-mx)*(b-my) for a,b in zip(x,y))/denominator
-    require(abs(slope) > 1e-12, 'Zero regression slope')
+    if abs(slope) <= 1e-12:
+        raise FitUnavailable('degenerate_zero_slope', 'Zero regression slope')
     return slope, my-slope*mx
 
 
@@ -126,22 +136,72 @@ def normalize(log_values):
     return {k:100*v/total for k,v in factors.items()}
 
 
-def dp4plus(data, params):
+def _sts_predictions(rows, params):
+    predictions = []
+    for row in rows:
+        kind, heavy = row['carbon_type'], row['heavy_atom'] or 'None'
+        require(kind in params['scale'], 'Unknown STS carbon type '+kind)
+        value = row['shielding']
+        if heavy != 'None':
+            key = kind+'|'+heavy
+            require(key in params['heavy'], 'Unsupported STS heavy-atom correction '+key)
+            a,b = params['heavy'][key]
+            value = a*value+b
+        a,b = params['scale'][kind]
+        predictions.append(a*value+b)
+    return predictions
+
+
+def _branch_fits(kind, data, params):
+    """Keep a nucleus comparable only when it is scoreable for every candidate."""
+    fits, status = {}, {}
+    for nucleus in (('C',) if kind == 'sts' else ('C', 'H')):
+        per_candidate = {}
+        for cid, rows in data.items():
+            subset = [row for row in rows if row['nucleus'] == nucleus]
+            record = {'signal_count': len(subset)}
+            per_candidate[cid] = record
+            if len(subset) < 3:
+                record['status'] = 'insufficient_signals'
+                continue
+            exp = [row['experimental_ppm'] for row in subset]
+            shifts = [row['shielding'] for row in subset]
+            if kind == 'dp4plus':
+                require(all(row['hybridization'] in ('sp2', 'sp3') for row in subset),
+                        'DP4+ requires sp2/sp3 classification for every C/H signal')
+                shifts = [params['TMS'][nucleus] - value for value in shifts]
+            try:
+                if kind == 'sts':
+                    shifts = _sts_predictions(subset, params)
+                    slope, intercept = linear_fit(shifts, exp)
+                else:
+                    slope, intercept = linear_fit(exp, shifts)
+            except FitUnavailable as exc:
+                record.update(status=exc.status, reason=str(exc))
+            else:
+                record['status'] = 'scoreable'
+                fits[cid, nucleus] = (subset, shifts, slope, intercept)
+        failed = {record['status'] for record in per_candidate.values() if record['status'] != 'scoreable'}
+        objective = 'scoreable' if per_candidate and not failed else (
+            next(iter(failed)) if len(failed) == 1 else 'unscoreable')
+        status[nucleus] = {'status': objective, 'candidates': per_candidate}
+    return {key: value for key, value in fits.items() if status[key[1]]['status'] == 'scoreable'}, status
+
+
+def dp4plus(data, params, *, assessment=None):
     """Workbook convention: regress calculated shifts on experimental, then invert."""
+    eligible, status = assessment if assessment is not None else _branch_fits('dp4plus', data, params)
     log_scores, detail = {}, {}
     underflow_count = 0
-    for cid, rows in data.items():
+    for cid in data:
         scores = {'H_scaled':0.0,'H_unscaled':0.0,'C_scaled':0.0,'C_unscaled':0.0}
         used = set()
         fit_info = {}
         for element in ('H','C'):
-            subset = [r for r in rows if r['nucleus'] == element]
-            if not subset:
+            if (cid, element) not in eligible:
                 continue
             used.add(element)
-            exp = [r['experimental_ppm'] for r in subset]
-            unscaled = [params['TMS'][element]-r['shielding'] for r in subset]
-            slope, intercept = linear_fit(exp, unscaled)
+            subset, unscaled, slope, intercept = eligible[cid, element]
             fit_info[element] = {'slope':slope,'intercept':intercept}
             for row, u in zip(subset, unscaled):
                 hybrid = row['hybridization']
@@ -156,34 +216,33 @@ def dp4plus(data, params):
                 underflow_count += int(u_clamped) + int(s_clamped)
                 scores[element+'_unscaled'] += lpu
                 scores[element+'_scaled'] += lps
-        require(bool(used), 'No DP4+ signals')
         scores = {k:v for k,v in scores.items() if k[0] in used}
         for element in used:
             scores[element+'_combined'] = scores[element+'_scaled']+scores[element+'_unscaled']
-        scores['all_combined'] = sum(scores[e+'_combined'] for e in used)
+        if used:
+            scores['all_combined'] = sum(scores[e+'_combined'] for e in used)
         log_scores[cid] = scores
         detail[cid] = {'fits':fit_info,'log_likelihoods':scores}
-    keys = set.intersection(*(set(v) for v in log_scores.values()))
+    keys = next(iter(log_scores.values()), {})
     return {'probabilities_percent':{k:normalize({c:v[k] for c,v in log_scores.items()}) for k in sorted(keys)},
-            'details':detail,'underflow_asymptotic_count':underflow_count}
+            'details':detail,'underflow_asymptotic_count':underflow_count,'nuclei':status}
 
 
-def dp4(data, params):
+def dp4(data, params, *, assessment=None):
     """Classic Goodman DP4: internally scaled errors and Gaussian two-tailed probabilities.
 
     Fitting raw shieldings and inverting is algebraically equivalent to fitting
     TMS-referenced shifts and inverting; the reference cancels from this model.
     """
+    eligible, status = assessment if assessment is not None else _branch_fits('dp4', data, params)
     scores, fits = {}, {}
     underflow_count = 0
-    for cid,rows in data.items():
+    for cid in data:
         scores[cid],fits[cid] = {},{}
         for nucleus in ['C','H']:
-            subset = [r for r in rows if r['nucleus']==nucleus]
-            if not subset:
+            if (cid, nucleus) not in eligible:
                 continue
-            slope,intercept = linear_fit([r['experimental_ppm'] for r in subset],
-                                          [r['shielding'] for r in subset])
+            subset, _, slope, intercept = eligible[cid, nucleus]
             logs = []
             for row in subset:
                 error = (row['shielding']-intercept)/slope-row['experimental_ppm']
@@ -193,36 +252,26 @@ def dp4(data, params):
                 logs.append(log_p)
             scores[cid][nucleus] = sum(logs)
             fits[cid][nucleus] = {'slope':slope,'intercept':intercept}
-        require(bool(scores[cid]),'No classic DP4 signals')
-        scores[cid]['combined'] = sum(scores[cid].values())
-    keys = set.intersection(*(set(x) for x in scores.values()))
+        if scores[cid]:
+            scores[cid]['combined'] = sum(scores[cid].values())
+    keys = next(iter(scores.values()), {})
     return {'probabilities_percent':{k:normalize({c:v[k] for c,v in scores.items()}) for k in sorted(keys)},
             'fits':fits,'model':'Classic DP4, Goodman normal-error model',
-            'underflow_asymptotic_count':underflow_count}
+            'underflow_asymptotic_count':underflow_count,'nuclei':status}
 
 
-def sts(data, params):
+def sts(data, params, *, assessment=None):
+    eligible, status = assessment if assessment is not None else _branch_fits('sts', data, params)
+    if not eligible:
+        return {cid: {'status': status['C']['status'], 'fit': detail}
+                for cid, detail in status['C']['candidates'].items()}
     result, logp = {}, {}
     underflow_count = 0
-    for cid, rows in data.items():
-        subset = [r for r in rows if r['nucleus'] == 'C']
-        require(len(subset) >= 3, 'STS requires at least three carbon signals')
-        predictions = []
-        for row in subset:
-            kind, heavy = row['carbon_type'], row['heavy_atom'] or 'None'
-            require(kind in params['scale'], 'Unknown STS carbon type '+kind)
-            value = row['shielding']
-            if heavy != 'None':
-                key = kind+'|'+heavy
-                require(key in params['heavy'], 'Unsupported STS heavy-atom correction '+key)
-                a,b = params['heavy'][key]
-                value = a*value+b
-            a,b = params['scale'][kind]
-            predictions.append(a*value+b)
+    for cid in data:
+        subset, predictions, slope, intercept = eligible[cid, 'C']
         exp = [r['experimental_ppm'] for r in subset]
-        # STS workbook fits experimental shifts on the segment-corrected predictions.
-        slope, intercept = linear_fit(predictions,exp)
-        errors = [slope*p+intercept-e for p,e in zip(predictions,exp)]
+        fitted = [slope*p+intercept for p in predictions]
+        errors = [f-e for f,e in zip(fitted,exp)]
         logs = []
         for row,error in zip(subset,errors):
             sigma,df = params['error'][row['carbon_type']]
@@ -233,7 +282,12 @@ def sts(data, params):
         result[cid] = {'MAE':sum(abs(e) for e in errors)/len(errors),
                        'RMSE':math.sqrt(sum(e*e for e in errors)/len(errors)),
                        'Pmean':math.exp(sum(logs)/len(logs)), 'slope':slope,'intercept':intercept,
-                       'underflow_asymptotic_count':underflow_count}
+                       'underflow_asymptotic_count':underflow_count,
+                       'calibrated_residuals': [
+                           {'signal': row.get('signal', 'C{}'.format(index)), 'nucleus': 'C', 'experimental_ppm': observed,
+                            'fitted_ppm': predicted, 'residual_ppm': error}
+                           for index, (row, observed, predicted, error) in enumerate(zip(subset, exp, fitted, errors), 1)
+                       ]}
     relative = normalize(logp)
     for cid in result:
         result[cid]['Prel_percent'] = relative[cid]
@@ -354,7 +408,7 @@ def _compute_dp4_probabilities(cfg, assembled, parameters):
         method, kind = branch['method'], branch['kind']
         if kind not in ('dp4', 'dp4plus') or not branch.get('allow_exploratory', False):
             continue
-        data = assembled.get(method) or {}
+        data = comparison_rows(kind, assembled.get(method) or {})
         if len(data) < 2:
             continue
         try:
@@ -510,32 +564,27 @@ def evaluate_halogen_hala(cfg, assembled, geometries, parameters):
             if len(data) < 2:
                 continue
             filtered = {cid: [r for r in rows if r['signal'] not in alpha_br_signals] for cid, rows in data.items()}
-            c_counts = [sum(1 for r in rows if r['nucleus'] == 'C') for rows in filtered.values()]
-            h_counts = [sum(1 for r in rows if r['nucleus'] == 'H') for rows in filtered.values()]
-            if any(0 < n < 3 for n in c_counts) or any(0 < n < 3 for n in h_counts):
-                sensitivity[bid] = {'status': 'skipped_insufficient_signals_after_exclusion',
-                                    'excluded_signals': sorted(alpha_br_signals)}
-                continue
-            if all(n == 0 for n in c_counts) and all(n == 0 for n in h_counts):
+            if not any(filtered.values()):
                 sensitivity[bid] = {'status': 'skipped_no_signals_remaining',
                                     'excluded_signals': sorted(alpha_br_signals)}
                 continue
             try:
                 res = dp4plus(filtered, parameters['dp4'][branch['parameter_key']])
                 sensitivity[bid] = {
-                    'status': 'complete',
+                    'status': 'complete' if res['probabilities_percent'] else 'skipped_insufficient_signals_after_exclusion',
                     'excluded_signals': sorted(alpha_br_signals),
                     'probabilities_percent': res['probabilities_percent'],
+                    'nuclei': res['nuclei'],
                 }
             except ValueError as exc:
                 sensitivity[bid] = {'status': 'failed_' + str(exc), 'excluded_signals': sorted(alpha_br_signals)}
     return warnings, sensitivity
 
 
-def _auto_assignment(cfg, averaged, geometries, exp):
+def _auto_assignment(cfg, averaged, geometries, exp, output):
     """SELF-02 sorted assignment used when a project carries no assignments.csv."""
     from nmr_assignment import build_auto_assignments
-    parameters = json.loads((ROOT/'calibration.json').read_text())
+    parameters = json.loads((ROOT/'calibration.json').read_text(encoding='utf-8'))
     method = (cfg.get('methods') or ['01'])[0]
     selected = {}
     for cid, per_method in averaged.items():
@@ -543,17 +592,19 @@ def _auto_assignment(cfg, averaged, geometries, exp):
             selected[cid] = per_method[method]
         elif per_method:
             selected[cid] = next(iter(per_method.values()))
-    result = build_auto_assignments(cfg, exp, selected, geometries, {}, parameters, method)
+    mol2 = {cid: output/cid/'sampling/molecule.mol2' for cid in selected}
+    result = build_auto_assignments(cfg, exp, selected, geometries, mol2, parameters, method)
     require(bool(result['rows']), 'Auto assignment produced no rows')
     return result
 
 
 def _nucleus_errors(rows, nucleus):
     subset = [r for r in rows if r['nucleus'] == nucleus]
-    if len(subset) < 3:
+    try:
+        a, b = linear_fit([float(r['shielding']) for r in subset],
+                          [float(r['experimental_ppm']) for r in subset])
+    except FitUnavailable:
         return None
-    a, b = linear_fit([float(r['shielding']) for r in subset],
-                      [float(r['experimental_ppm']) for r in subset])
     return {r['signal']: a*float(r['shielding'])+b-float(r['experimental_ppm']) for r in subset}
 
 
@@ -591,15 +642,24 @@ def evaluate_absolute_quality(cfg, assembled, statistics, parameters):
         rows = data.get(winner) or []
         record = {'status': 'evaluated', 'winner': winner, 'metric': metric}
         suspicious = []
-        for nucleus in ('C', 'H'):
-            errors = _nucleus_errors(rows, nucleus)
+        if kind == 'sts':
+            errors_by_nucleus = {'C': {row['signal']: row['residual_ppm']
+                                       for row in result[winner].get('calibrated_residuals', [])}}
+        else:
+            assessed = entry.get('nuclei')
+            errors_by_nucleus = {nucleus: _nucleus_errors(rows, nucleus) for nucleus in ('C', 'H')
+                                 if assessed is None or assessed.get(nucleus, {}).get('status') == 'scoreable'}
+        if not any(errors_by_nucleus.values()):
+            branches[key] = {'status': 'not_evaluated', 'winner': winner, 'metric': metric}
+            continue
+        for nucleus, errors in errors_by_nucleus.items():
             if not errors:
                 continue
             values = [abs(v) for v in errors.values()]
             record[nucleus+'_CMAE'] = sum(values)/len(values)
             record[nucleus+'_CMaxErr'] = max(values)
             for signal, error in sorted(errors.items()):
-                if abs(error) > limits[nucleus][2]:
+                if abs(error) >= limits[nucleus][2]:
                     suspicious.append({'candidate': winner, 'signal': signal, 'nucleus': nucleus,
                                        'error_ppm': error,
                                        'threshold_ppm': limits[nucleus][2]})
@@ -619,22 +679,28 @@ def evaluate_absolute_quality(cfg, assembled, statistics, parameters):
                             '真实结构很可能不在当前候选集中，请勿把该分支概率当作结构确认依据'.format(
                                 key, winner, '；'.join(triggered)))
         branches[key] = record
-    return {'status': 'evaluated', 'candidate_set_suspect': suspect,
+    evaluated = any(record['status'] == 'evaluated' for record in branches.values())
+    return {'status': 'evaluated' if evaluated else 'not_evaluated', 'candidate_set_suspect': suspect,
             'warnings': warnings, 'branches': branches}
 
 
 def export(cfg, output, config_dir, destination=None):
+    from module_options import options
+    if options(cfg)['base'] != 'nmr':
+        return
     output.mkdir(parents=True, exist_ok=True)
     destination = Path(destination) if destination is not None else output/'exports'
     destination.parent.mkdir(parents=True, exist_ok=True)
     require(not destination.exists() or destination == output/'exports', 'Comparison destination already exists')
     exports = Path(tempfile.mkdtemp(prefix='.exports_pending_',dir=str(destination.parent)))
     averaged, raw, provenance, geometries = {}, [], [], {}
+    coverage_warnings = []
     for candidate in cfg['candidates']:
         cid = candidate['id']
         manifest = output/cid/'conformers.json'
-        state = json.loads(manifest.read_text())
-        require(calculation_config(state['config']) == calculation_config(cfg), 'Manifest/config mismatch for '+cid)
+        state = json.loads(manifest.read_text(encoding='utf-8'))
+        require(manifest_matches_config(state, cfg),
+                'Manifest/config mismatch for '+cid+'; finish pending calculations before exporting')
         ids = [r['id'] for r in state['records']]
         require(len(ids) == len(set(ids)) and len(state['nmr_ids']) == len(set(state['nmr_ids']))
                 and set(state['nmr_ids']) <= set(ids), 'Missing/duplicate conformer ID')
@@ -646,6 +712,8 @@ def export(cfg, output, config_dir, destination=None):
         for method in cfg['methods']:
             sums, identity = {}, None
             for row in chosen:
+                require((row.get('nmr') or {}).get(method),
+                        'Missing NMR method '+method+' for '+cid+'/'+row['id']+'; finish pending calculations')
                 parsed = gaussian_read(row['nmr'][method], 'nmr')
                 verify_nmr_source(row['nmr'][method], method)
                 require(rms(parsed['geometry'],row['geometry']) < 1e-4, 'NMR geometry/manifest mismatch')
@@ -663,12 +731,18 @@ def export(cfg, output, config_dir, destination=None):
             contributions = '\n'.join('contribution of conformer {}: {:.10f}'.format(i,r['nmr_weight'])
                                       for i,r in enumerate(chosen,1))+'\n'
             (exports/(cid+'_nmr'+method+'_result.txt')).write_text(contributions+'\n'.join(
-                '{}\t{}\t{:.10f}'.format(a,identity[a],sums[a]) for a in sorted(sums) if identity[a] in ('C','H'))+'\n')
+                '{}\t{}\t{:.10f}'.format(a,identity[a],sums[a]) for a in sorted(sums) if identity[a] in ('C','H'))+'\n',
+                encoding='utf-8')
             (exports/(cid+'_nmr'+method+'_carbon_result.txt')).write_text(contributions+'\n'.join(
-                '{}\tC\t{:.10f}'.format(a,sums[a]) for a in sorted(sums) if identity[a]=='C')+'\n')
+                '{}\tC\t{:.10f}'.format(a,sums[a]) for a in sorted(sums) if identity[a]=='C')+'\n', encoding='utf-8')
         provenance.append({'candidate':cid,'manifest_sha256':digest(manifest),
                            'coverage_within_computed_ensemble':state['coverage_within_computed_ensemble'],
                            'ensemble_total':state['ensemble_total'],'dft_selected':state['dft_selected']})
+        if state.get('coverage_shortfall'):
+            warning = '[NMR 覆盖率不足] {} 实际布居覆盖率 {:.2%}，目标 {:.2%}。'.format(
+                cid, state['actual_nmr_coverage'], state['target_population_coverage'])
+            coverage_warnings.append(warning)
+            print(warning)
     write_csv(exports/'per_conformer_shielding.csv',list(raw[0]),raw)
     average_rows = [{'candidate':c,'method':m,'atom':a,'element':el,'shielding_ppm':s}
                     for c,methods in averaged.items() for m,atoms in methods.items() for a,(el,s) in atoms.items()]
@@ -680,11 +754,12 @@ def export(cfg, output, config_dir, destination=None):
         require(experiments.exists(), 'Auto assignment needs the experimental shift table')
         experiments_table = table(experiments)
         require(bool(experiments_table), 'Empty experimental table')
-        auto = _auto_assignment(cfg, averaged, geometries, experiments_table)
+        auto = _auto_assignment(cfg, averaged, geometries, experiments_table, output)
         write_csv(exports/'auto_assignments.csv', list(auto['rows'][0]), auto['rows'])
     if auto is None and (not assignments.exists() or not experiments.exists()):
         save(exports/'comparison_status.json', {'status':'raw_exports_complete_assignment_required',
-             'needed':[str(assignments),str(experiments)],'provenance':provenance})
+             'needed':[str(assignments),str(experiments)],'provenance':provenance,
+             'coverage_warnings':coverage_warnings})
         print('Raw exports complete. Experimental assignments required for DP4+/STS.')
         publish(exports,output,destination)
         return
@@ -723,7 +798,7 @@ def export(cfg, output, config_dir, destination=None):
     exchangeable_report = handle_exchangeable_protons(cfg, assembled, geometries)
     excluded_exch = set(exchangeable_report['excluded_signals'])
     exp_active = [e for e in exp if e['signal'] not in excluded_exch]
-    parameters = json.loads((ROOT/'calibration.json').read_text())
+    parameters = json.loads((ROOT/'calibration.json').read_text(encoding='utf-8'))
     pre_swap_probs = _compute_dp4_probabilities(cfg, assembled, parameters) if bool(cfg.get('auto_swap_diastereotopic', False)) else {}
     swap_report = apply_diastereotopic_swaps(cfg, assembled, geometries)
     for method, data in assembled.items():
@@ -731,8 +806,8 @@ def export(cfg, output, config_dir, destination=None):
                  **{c:next(r['shielding'] for r in d if r['signal']==e['signal']) for c,d in data.items()}} for e in exp_active]
         write_csv(exports/('method'+method+'_comparison_input.csv'),list(rows[0]),rows)
     snapshot = [{'candidate': cid, 'signal': row['signal'], 'atoms': row['atoms'],
-                 'nucleus': row['nucleus']}
-                for cid, rows in assembled[cfg['methods'][0]].items() for row in rows]
+                 'nucleus': row['nucleus'], 'method': method}
+                for method, data in assembled.items() for cid, rows in data.items() for row in rows]
     write_csv(exports/'assignment_snapshot.csv', list(snapshot[0]), snapshot)
     geometry_dir = exports/'geometries'
     geometry_dir.mkdir(exist_ok=True)
@@ -742,7 +817,7 @@ def export(cfg, output, config_dir, destination=None):
         geometry_lines = [str(len(geometry)), cid]
         geometry_lines += ['{} {:.6f} {:.6f} {:.6f}'.format(element, x, y, z)
                            for element, x, y, z in geometry]
-        (geometry_dir/(cid+'.xyz')).write_text('\n'.join(geometry_lines)+'\n')
+        (geometry_dir/(cid+'.xyz')).write_text('\n'.join(geometry_lines)+'\n', encoding='utf-8')
     hala_warnings, dp4plus_sensitivity = evaluate_halogen_hala(cfg, assembled, geometries, parameters)
     descriptive = {}
     for method,data in assembled.items():
@@ -751,9 +826,14 @@ def export(cfg, output, config_dir, destination=None):
             descriptive[method][cid] = {}
             for nucleus in ['C','H']:
                 subset = [r for r in rows if r['nucleus']==nucleus]
-                if len(subset) < 3:
+                if not subset:
                     continue
-                a,b = linear_fit([r['shielding'] for r in subset],[r['experimental_ppm'] for r in subset])
+                try:
+                    a,b = linear_fit([r['shielding'] for r in subset],[r['experimental_ppm'] for r in subset])
+                except FitUnavailable as exc:
+                    descriptive[method][cid][nucleus] = {'status': exc.status, 'reason': str(exc),
+                                                         'signal_count': len(subset)}
+                    continue
                 errors = [a*r['shielding']+b-r['experimental_ppm'] for r in subset]
                 descriptive[method][cid][nucleus] = {'slope':a,'intercept':b,
                     'fitted_MAE':sum(abs(e) for e in errors)/len(errors),
@@ -763,33 +843,26 @@ def export(cfg, output, config_dir, destination=None):
     for branch in cfg['postprocessing']:
         method, kind = branch['method'], branch['kind']
         require(method in assembled, 'Postprocessing branch needs disabled method '+method)
-        if len(assembled[method]) < 2:
-            statistics[kind+'_'+method] = {'status':'single_candidate_relative_comparison_not_applicable',
-                'parameter_key':branch['parameter_key'], 'differences':branch['differences'],
-                'note':'Raw shieldings and descriptive errors exported; relative probabilities need at least two candidates.'}
-            continue
-        validate_branch_data(branch,assembled[method],parameters)
-        # Selected geometry/weighting and optional solvent/defaults differ from calibration.
-        compatibility = 'exploratory_custom_protocol'
-        if not branch.get('allow_exploratory',False):
-            statistics[kind+'_'+method] = {'status':'input_exported_calibration_review_required',
-                'parameter_key':branch['parameter_key'],'differences':branch['differences']}
-            continue
-        if kind in ('dp4','dp4plus'):
-            require(len(assembled[method]) >= 2, 'DP4+ relative comparison requires at least two candidates')
-            if kind == 'dp4':
-                params = parameters['dp4_classic'][branch['parameter_key']]
-                result = dp4(assembled[method],params)
-            else:
-                params = parameters['dp4'][branch['parameter_key']]
-                result = dp4plus(assembled[method],params)
-        elif kind == 'sts':
-            params = parameters['sts'][branch['parameter_key']]
-            result = sts(assembled[method],params)
+        data = assembled[method]
+        sized = comparison_rows(kind, data)
+        if sized and len(data) > 1:
+            validate_branch_data(branch, sized, parameters)
+        parameter_key = branch['parameter_key']
+        family, score = {'dp4': ('dp4_classic', dp4), 'dp4plus': ('dp4', dp4plus), 'sts': ('sts', sts)}[kind]
+        params = parameters[family][parameter_key]
+        eligible, states = _branch_fits(kind, data, params)
+        record = {'parameter_key': parameter_key, 'differences': branch['differences'], 'nuclei': states}
+        statistics[kind+'_'+method] = record
+        if not eligible and (len(data) > 1 or kind == 'sts'):
+            record.update(status='insufficient_signals', note=insufficient_signals_note(kind))
+        elif len(data) < 2:
+            record.update(status='single_candidate_relative_comparison_not_applicable',
+                          note='Raw shieldings and descriptive errors exported; relative probabilities need at least two candidates.')
+        elif not branch.get('allow_exploratory', False):
+            record['status'] = 'input_exported_calibration_review_required'
         else:
-            raise ValueError('Unknown postprocessor '+kind)
-        statistics[kind+'_'+method] = {'status':compatibility,'parameter_key':branch['parameter_key'],
-             'differences':branch['differences'],'result':result}
+            record.update(status='exploratory_custom_protocol',
+                          result=score(data, params, assessment=(eligible, states)))
     if swap_report['enabled']:
         bias_warnings = []
         for bid, pre_tables in pre_swap_probs.items():
@@ -809,8 +882,11 @@ def export(cfg, output, config_dir, destination=None):
         save(exports/'diastereotopic_swaps.json', swap_report)
     absolute = evaluate_absolute_quality(cfg, assembled, statistics, parameters)
     save(exports/'comparison_results.json', {'protocol':cfg['protocol'],'statistics':statistics,
+         'charge': cfg.get('charge', 0),
+         'methods': cfg['methods'],
          'assignment_mode':assignment_mode,
          'absolute_quality':absolute,
+         'coverage_warnings':coverage_warnings,
          'solvent':cfg.get('solvent','chloroform'),'orca_solvation':cfg.get('orca_solvation',{'model':'gas'}),
          'method_layout':cfg.get('method_layout','historical_v2_v3'),
          'nmr_settings':cfg.get('nmr_settings',{'solvent_model':'SMD','gaussian_defaults':'G16'}),
@@ -825,7 +901,7 @@ def export(cfg, output, config_dir, destination=None):
          'provenance':provenance,'calibration_sha256':digest(ROOT/'calibration.json'),
          'assignments_sha256':digest(assignments_source),'experiment_sha256':digest(experiments),
          'interpretation':'Relative comparisons within the supplied candidates; custom protocol is not a validated standard probability.'})
-    workbook_exports(cfg,assembled,exports)
+    workbook_exports(cfg,assembled,exports,statistics)
     publish(exports,output,destination)
     print('NMR exports and comparisons complete: '+str(destination))
 
@@ -835,6 +911,20 @@ def publish(staging, output, destination=None):
     if final.exists():
         final.rename(output/('exports_previous_'+time.strftime('%Y%m%d_%H%M%S')+'_'+staging.name[-6:]))
     staging.rename(final)
+
+
+def comparison_rows(kind, data):
+    """Return only nuclei with enough signals for this branch's regression."""
+    supported = ('C',) if kind == 'sts' else ('C', 'H')
+    nuclei = {nucleus for nucleus in supported if data and all(
+        sum(row['nucleus'] == nucleus for row in rows) >= 3 for rows in data.values())}
+    return ({candidate: [row for row in rows if row['nucleus'] in nuclei]
+             for candidate, rows in data.items()} if nuclei else {})
+
+
+def insufficient_signals_note(kind):
+    return ('STS 至少需要 3 条可拟合的 ¹³C 信号，本分支已跳过。' if kind == 'sts' else
+            'DP4/DP4+ 至少需要一种核在所有候选中均有 3 条可拟合信号，本分支已跳过。')
 
 
 def validate_branch_data(branch, data, parameters):
@@ -868,11 +958,21 @@ def _has_cross_class(data, kind, candidates):
     return False
 
 
-def workbook_exports(cfg, assembled, exports):
+def workbook_exports(cfg, assembled, exports, statistics=None):
     import openpyxl
     allow_cross = bool(cfg.get('allow_cross_class_candidates', False))
     for branch in cfg['postprocessing']:
         data = assembled[branch['method']]
+        if branch['kind'] == 'sts' or len(data) > 1:
+            data = comparison_rows(branch['kind'], data)
+            if not data:
+                continue
+            if statistics is not None:
+                states = statistics[branch['kind']+'_'+branch['method']]['nuclei']
+                scored = {nucleus for nucleus, state in states.items() if state['status'] == 'scoreable'}
+                if not scored:
+                    continue
+                data = {cid: [row for row in rows if row['nucleus'] in scored] for cid, rows in data.items()}
         candidates = list(data)
         first = data[candidates[0]]
         if len(candidates) == 1:
@@ -921,7 +1021,7 @@ def workbook_exports(cfg, assembled, exports):
         elif branch['kind'] == 'dp4plus':
             book = openpyxl.load_workbook(ROOT/'upstream/DP4plus.xlsx')
             sheet = book['Main']
-            params = json.loads((ROOT/'calibration.json').read_text())['dp4'][branch['parameter_key']]
+            params = json.loads((ROOT/'calibration.json').read_text(encoding='utf-8'))['dp4'][branch['parameter_key']]
             sheet['A6'],sheet['C6'],sheet['E6'] = params['functional'],params['solvation'],params['basis']
             sheet['A2'],sheet['D2'] = 'Default','Shielding tensors'
             # The source workbook contains one hardcoded J6; restore table-based value.

@@ -38,7 +38,7 @@ def _elements(geometry):
     return [atom[0] for atom in geometry]
 
 
-def rdkit_mol(geometry, mol2_path=None):
+def rdkit_mol(geometry, mol2_path=None, charge=0):
     """Explicit-H RDKit molecule from a mol2 file or from Cartesian coordinates.
 
     Returns ``None`` when RDKit is unavailable or bond perception fails, so the
@@ -54,7 +54,8 @@ def rdkit_mol(geometry, mol2_path=None):
         if path.is_file():
             try:
                 mol = Chem.MolFromMol2File(str(path), removeHs=False, sanitize=True)
-                if mol is not None and mol.GetNumAtoms() == len(geometry):
+                if (mol is not None and [atom.GetSymbol() for atom in mol.GetAtoms()] == _elements(geometry)
+                        and Chem.GetFormalCharge(mol) == charge):
                     return mol
             except Exception:
                 pass
@@ -67,7 +68,9 @@ def rdkit_mol(geometry, mol2_path=None):
     if mol is None:
         return None
     try:
-        rdDetermineBonds.DetermineBonds(mol, charge=0)
+        perceived = Chem.Mol(mol)
+        rdDetermineBonds.DetermineBonds(perceived, charge=charge)
+        mol = perceived
     except Exception:
         try:
             rdDetermineBonds.DetermineConnectivity(mol)
@@ -164,7 +167,7 @@ def _aromatic_carbocycle(ring, mol, elements):
     return sum(1 for bond in bonds if _bond_orders_up_to_aromatic(bond) > 1.9) == 3
 
 
-def detect_symmetry_groups(geometry, mol2_path=None):
+def detect_symmetry_groups(geometry, mol2_path=None, charge=0):
     """Return equivalence groups as ``[{'atoms', 'element', 'multiplicity', 'reason'}]``.
 
     ``atoms`` are 1-based indices into ``geometry``; only groups with more than
@@ -182,7 +185,7 @@ def detect_symmetry_groups(geometry, mol2_path=None):
       only when the molecule has no stereocentre.
     """
     elements = _elements(geometry)
-    mol = rdkit_mol(geometry, mol2_path)
+    mol = rdkit_mol(geometry, mol2_path, charge)
     neighbors = _neighbors(geometry, mol)
     ranks, has_chiral = (_canonical_ranks(mol) if mol is not None else (None, True))
     groups, used = [], set()
@@ -242,10 +245,25 @@ def detect_symmetry_groups(geometry, mol2_path=None):
 
     # 5. Remaining rank-equivalent atoms, achiral molecules only.
     if mol is not None and ranks is not None and not has_chiral:
+        olefinic_exclusions = set()
+        for carbon in mol.GetAtoms():
+            if carbon.GetSymbol() != 'C' or len(carbon.GetNeighbors()) != 3:
+                continue
+            hydrogens = [a.GetIdx() + 1 for a in carbon.GetNeighbors() if a.GetSymbol() == 'H']
+            if len(hydrogens) != 2:
+                continue
+            for bond in carbon.GetBonds():
+                partner = bond.GetOtherAtom(carbon)
+                if partner.GetSymbol() != 'C' or bond.GetIsAromatic() or bond.GetBondTypeAsDouble() != 2:
+                    continue
+                substituents = [ranks[a.GetIdx()] for a in partner.GetNeighbors()
+                                if a.GetIdx() != carbon.GetIdx()]
+                if len(substituents) != 2 or substituents[0] != substituents[1]:
+                    olefinic_exclusions.update(hydrogens)
         by_rank = {}
         for idx, rank in enumerate(ranks):
             atom = idx + 1
-            if atom in used:
+            if elements[idx] not in ('C', 'H') or atom in used or atom in olefinic_exclusions:
                 continue
             by_rank.setdefault(rank, []).append(atom)
         for members in by_rank.values():
@@ -277,7 +295,7 @@ def _heavy_supported(carbon_type, heavy):
     return any(key in (params.get('heavy') or {}) for params in _sts_params().values())
 
 
-def classify_atoms(geometry, mol2_path=None):
+def classify_atoms(geometry, mol2_path=None, charge=0):
     """Classify every C/H atom with the calibration carbon-type and heavy-atom keys.
 
     ``hybridization`` is restricted to ``sp3``/``sp2`` (the DP4+ switch);
@@ -286,7 +304,7 @@ def classify_atoms(geometry, mol2_path=None):
     there, otherwise ``'None'``.
     """
     elements = _elements(geometry)
-    mol = rdkit_mol(geometry, mol2_path)
+    mol = rdkit_mol(geometry, mol2_path, charge)
     neighbors = _neighbors(geometry, mol)
     doubles, triples = _bond_orders(geometry, mol, neighbors)
     result = {}
@@ -470,8 +488,9 @@ def build_auto_assignments(cfg, exp_rows, averaged_by_cid, geometries, mol2_by_c
         if not shielding:
             raise ValueError(cid + ': 缺少加权屏蔽数据，无法自动归属')
         mol2 = mol2_by_cid.get(cid)
-        groups = detect_symmetry_groups(geometry, mol2)
-        classes = classify_atoms(geometry, mol2)
+        charge = candidate.get('charge', cfg.get('charge', 0))
+        groups = detect_symmetry_groups(geometry, mol2, charge)
+        classes = classify_atoms(geometry, mol2, charge)
         used, calc = set(), {'C': [], 'H': []}
         merged_start = len(merged)
         for group in groups:

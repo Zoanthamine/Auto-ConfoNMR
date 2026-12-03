@@ -1,26 +1,29 @@
-# 计算原理与适用边界
+# V4.2 计算原理与适用边界
 
-本文件把**当前实现**与**原文协议**分开说明。程序可自动执行多个软件，并不意味着采样完整、归属自动正确或概率具有绝对置信度。参考方法与版本来源见 [参考资料](REFERENCES.md)。
+构象布居描述同一个候选内部的相对权重。DP4+ 和 STS 比较的是不同候选与同一份实验数据的吻合程度。参考方法与版本来源见 [REFERENCES.md](REFERENCES.md)。
 
-## 1. 从候选结构到构象集合
+## 1. 从输入到 GFN2 样本
 
-同一个候选结构存在不同构象，溶液实验通常反映快速交换构象的平均核磁响应。不同候选结构则是被比较的结构假说。构象权重属于一个候选内部；DP4+/STS概率在候选集合之间归一，含义不同。
+Open Babel 将输入结构转为 MOL2 和 XYZ。程序核对原子顺序并保留 `atom_map.json`。RDKit 优先使用输入 SDF 或同名 SDF 的原子顺序、键级和形式电荷，再兼容 MOL2 与 PDB。候选构象按参考图复核键连、手性和 E/Z。`sampling.json` 记录实际参考来源。
 
-PDB经Open Babel转为MOL2/XYZ。当前电荷步骤在原始几何上分别进行气相和水连续介质 B3LYP/6-31G MK静电势计算，再用Multiwfn进行两次RESP拟合。按 q=(1-delta)q_gas+delta*q_solvent 混合，delta=0.5。代码标记为 legacy-level two-phase RESP mixing，**并非声称完整复现发表的RESP2电子结构协议**。这里的water用于采样电荷，不是NMR屏蔽的chloroform，不能把两种溶剂混为一谈。
+默认 `crest_gff_gfn2` 做 CREST GFN-FF `iMTD-GC` 搜索。可旋转键不超过 4 且重原子不超过 45 时按刚性档，能窗 6.0 kcal/mol。其余用柔性档，先传 `--quick` 再设 8.0 kcal/mol 能窗。超过默认 200 个合格样本时，在 GFN2 精修前做固定 isostat 粗聚类，`Edis=0.5 kcal/mol`、`Gdis=0.5 Å`、`T=300 K`、`Eout=100 kcal/mol`。CREST 与最多 50 帧 OpenConf 候选分别进行同条件 GFN2 `-mdopt` 精修，再合并聚类并保留各簇的来源。
 
-Sobtop根据这些电荷和力场参数生成GROMACS拓扑。旧体系曾出现10类缺失扭转势垒置零、2类improper替代项；因此MD高温采样存在势能面近似局限。没有LINCS/NaN只能说明数值运行稳定，不能证明力场准确或没有错过构象。topology_quality.json保留警告，研究者需检查键连和可区分四面体构型变化。
+GFN-FF 失败或合格率低于阈值时可回退到纯 GFN2 `iMTD-GC`。OpenConf 生成或独立精修失败时，使用通过结构校验的 CREST 池。采样默认为跟随项目溶剂的 ALPB，气相可选。GFN2 采样窗与下表的 DFT 预算窗是独立参数。
 
-三套MD种子固定，步长0.001ps、200000步，各200ps。退火时间点0/30/80/200ps，温度分别为0→1000→1000→0、0→1500→1500→0、0→2000→2000→0K。这是高温构象搜索模板，不能当作室温平衡动力学或实验温度。
+| 预算档 | DFT 前 GFN2 能窗（kcal/mol） | DFT 构象上限 |
+|---|---:|---:|
+| 极刚性 `ultra_rigid` | 4.0 | 6 |
+| 刚性 `rigid`，默认 | 5.0 | 10 |
+| 柔性 `flexible` | 5.0 | 15 |
+| 高柔性 `very_flexible` | 6.0 | 25 |
 
-目前执行三条轨迹，但只从**最后一条成功完整轨迹**提取构象，优先md03→md02→md01，没有合并三条轨迹。VMD提取后用CREST的-mdopt分别做GFN1、GFN2优化，再用isostat去重；不是额外执行一次完整CREST iMTD-GC独立搜索。过滤包括原子顺序和可识别立体中心的有向体积符号，属于有限保护，不是完整CIP或图同构判定。
+后续 GFN2 和 DFT 的默认 `coarse` 聚类用 0.3 kcal/mol 和 0.2 Å，`fine` 用 0.2 kcal/mol 和 0.1 Å。XYZ 注释中的能量使用 Hartree。isostat 的布居显示温度为 300 K 或 350 K，Shermo 的热力学温度另设。
 
-Edis是isostat能量去重阈值（kcal/mol），Gdis是几何阈值（Å）。输入XYZ注释中的能量使用Hartree，二者单位不同。coarse/fine阈值表见详细手册。聚类温度用于工具显示，不能代替Shermo最终混合温度。
+## 2. DFT 精修、频率和自由能
 
-## 2. DFT精修与热力学
+默认用 ORCA B97-3c 气相优化及频率计算。可选 ORCA r2SCAN/def2-SVP-D4、r2SCAN-3c 或 Gaussian B3LYP-D3(BJ)/6-31G(d)。ORCA 优化可单独开启 CPCM。DFT 优化后按原参考图复核，并把聚类结果映射回稳定构象 ID。
 
-GFN2集合按能量选最多max_conformers个构象，保留稳定ID。Gaussian气相B3LYP-D3(BJ)/6-31G(d)优化，失败时按三个固定模板逐级重试；成功后DFT聚类、频率计算。最低点要求模式数完整且所有频率严格大于零；有虚频的构象被记录并排除。
-
-V3.1的ORCA在该气相几何上计算wB97M-V/def2-TZVP单点（RIJCOSX、def2/J），加入所选溶剂的CPCM，默认氯仿。几何与频率保持气相，因此布居结合溶剂单点能和气相热校正。历史无orca_solvation标记的项目仍按气相处理。Shermo从Gaussian频率得到热力学校正，以该ORCA电子能替代原低级别电子能：
+默认先算 ORCA wB97M-V/def2-TZVP 单点（RIJCOSX、def2/J，CPCM 跟随共用溶剂）。按 SP 能量从低到高验频，首个合格极小值作 3.5 kcal/mol 预筛窗的零点。虚频构象被排除。Shermo 以验收的频率热校正和该 ORCA 单点能得到自由能。
 
 ```text
 G_i = E_ORCA,i + G_thermal_correction,i
@@ -28,38 +31,24 @@ f_i = exp[-(G_i-G_min)/(R*T)]
 w_i = f_i / sum_j(f_j)
 ```
 
-R与能量单位要一致；实现中Hartree差乘627.509474转换kcal/mol，R=0.00198720425864083 kcal mol-1 K-1。默认T=298.15K、P=1atm、ilowfreq=2、intpvib=100cm-1，各缩放因子1。准RRHO用于低频熵处理，但仍存在柔性模式/自由转子近似。
+Hartree 差乘 627.509474 转为 kcal/mol，R = 0.00198720425864083 kcal mol⁻¹ K⁻¹。默认 298.15 K、1 atm，低频插值阈值为 100 cm⁻¹，缩放因子为 1。NMR 按自由能从低到高选取，默认目标累计布居 0.99，同时采用 2% 最低占比与 3.0 kcal/mol 的自由能窗。应用筛选后可能出现实际覆盖不足，程序记录覆盖及告警。入选权重重新归一，覆盖率只相对于已验收的计算集合。
 
-按G由低到高累计选取至population_coverage=0.99；入选NMR的权重重新归一为 w_i/sum_selected(w)。这是**实际完成并验收的DFT集合内的99%**，不保证真实构象空间99%。预算6、聚类和采样方法都可能改变结果。
+## 3. GIAO 屏蔽与溶剂
 
-## 3. GIAO屏蔽与平均
+每个入选构象在同一几何上计算 GIAO 屏蔽。NMR 01–03 默认 IEFPCM 与 G09Defaults，启用 ANN-PRA 时额外产生气相方法 04。共用溶剂包括氯仿、DMSO、甲醇、丙酮、水、乙腈、苯、THF 和二氯甲烷。共用选择用于 CREST ALPB、ORCA CPCM 单点和方法 01–03 的 SCRF 设置。
 
-每个入选构象在同一已优化几何做三种NMR单点。默认三者均NMR=GIAO、IEFPCM氯仿、G09Defaults；V3.1可替换共用溶剂，第四套独立保持气相，泛函/基组见README。原子a的加权屏蔽为 sigma_bar(a)=sum_i(w_i_NMR*sigma_i(a))。等价组内先平均原子，再构象加权；不把相同甲基实验信号当三条独立证据。
+原子 a 的平均屏蔽为各构象屏蔽乘归一权重之和。等价原子作为同一实验信号，保留其归属关系。DP4+ 使用对应的 TMS 参考转为未标度位移；STS 使用按碳环境划分的标度和支持的重原子修正。
 
-屏蔽常数sigma不是实验化学位移delta。DP4+使用对应参数中的TMS参考做未标度转换 delta_u=sigma_TMS-sigma_bar；内部拟合再给出标度位移。STS则按碳化学环境分段由屏蔽换算，带支持范围内重原子修正。两种统计模型的拟合方向不一样，不能互换。
+## 4. DP4+ 与 STS
 
-## 4. DP4+ 当前算法
+DP4+ 分开处理 C 与 H。先将计算的未标度位移对实验位移拟合，再反变换得到标度位移。未标度 C/H 按杂化使用各自的校准参数。程序在对数空间累加 t 分布尾概率并在候选间归一。保留 Excel TDIST 对自由度取整的约定。参与拟合的核种需要至少三条实验信号。
 
-C和H分开处理。将计算未标度位移对实验位移拟合：delta_u=m*delta_exp+b，再反变换 delta_s=(delta_u-b)/m。未标度误差为delta_u-delta_exp，标度误差为delta_s-delta_exp。
+STS 对 ¹³C 按碳化学环境修正屏蔽并得到预测位移，再将实验位移对预测值拟合。逐信号残差为 `拟合位移 − 实验位移`，用于统计、绝对误差红线和 STS 热图。输出 `Pmean`、相对 `Prel_percent`、MAE 和 RMSE。¹³C 少于 3 条时跳过 STS。STS 对氯仿、DMSO、甲醇选用配套的 CDCl3、DMSO、CD3OD 表，其余溶剂使用 CDCl3 表并记录外推。
 
-按相应泛函/PCM/基组参数，对未标度C/H再分sp2/sp3，使用各自mu、sigma和自由度；标度误差使用对应核种参数。以t分布尾概率形成逐信号似然，在log空间相加避免数值下溢，分别组合H、C及all，最后在候选集合间归一。实现保留原表Excel TDIST对自由度取整的约定。参数是固定训练模型，不随本次实验结论调整。
+DP4+ 和 STS 原文采用各自的几何及布居协议。当前共用 ORCA 几何和 ORCA/Shermo 权重属于自定义方案。PCM、SMD 与 G09Defaults 的选项也影响校准可比性。详见 [DP4+ 原文](https://doi.org/10.1021/acs.joc.5b02396)和 [STS 原文](https://doi.org/10.1021/acs.joc.0c01451)。
 
-DP4+原文使用Gaussian09、气相B3LYP/6-31G(d)几何，并考察气相/PCM和多套屏蔽级别；布居来自对应NMR级别电子能，在298K加权。当前使用带D3BJ气相几何和ORCA+Shermo Gibbs权重，因此即使屏蔽级别与参数键匹配，仍有协议差异。
+## 5. J 耦合与证据边界
 
-## 5. STS 当前算法
+一般 H–H 使用 Bally–Rablen 的专用 FC 基组及 `0.9155 × FC`。同碳 CH₂ 使用 DU4 基组和所属环境的斜率、截距。DU4 类别可显式填写，留空时采用结构建议。通用类别会提示复核。对等价组先保留符号并取平均，再按实验表的 `signed` 或 `magnitude` 约定计算残差。两种方法分别统计。来源见 [Bally–Rablen](https://doi.org/10.1021/jo200513q)和 [DU4](https://doi.org/10.1021/jo501781b)。
 
-STS意为Sorted Training Sets，是按**碳化学环境划分训练参数**，不是将实验位移大小排序后匹配。当前仅13C、CDCl3参数，每个C按carbon_type选择分段系数；有支持的重原子组合时先修正屏蔽。得到预测位移后，将实验位移对预测位移做线性拟合，误差为 m*delta_pred+b-delta_exp。
-
-每个信号用该类sigma/自由度求双侧t尾概率；Pmean为逐信号概率几何平均，Prel为候选总似然归一后的百分比。同时输出MAE、RMSE、回归斜率截距。高Prel与小绝对误差应一起解释。
-
-STS原文的几何和自由能权重来自B3LYP-D3(BJ)/TZVP(IEFPCM)，屏蔽为wB97X-D/6-31G(d)(IEFPCM)。Experimental Methods明确Gaussian09 D01或Gaussian16加g09defaults。当前共同气相小基组几何和ORCA/Shermo权重不同，保留自定义标记。[STS原文](https://doi.org/10.1021/acs.joc.0c01451)
-
-## 6. 为什么区分PCM、SMD与Gaussian默认值
-
-DP4+溶液参数与本版STS CDCl3表对应PCM/IEFPCM条件；SMD不是同一模型。Gaussian16改变了包括积分/响应网格、IEFPCM实现默认项和物理常数在内的默认值。G09Defaults用于恢复相关旧默认值，不保证所有版本计算逐位相同。[Gaussian官方说明](https://gaussian.com/relnotes/)
-
-DP4+论文没有直接规定G16关键词，因为其使用Gaussian09；本项目选择G09Defaults保持旧方案兼容。STS明确提出G16加该关键词。三个项目选项是可追溯对照，不能混用同一批已计算数据后重新贴标签。
-
-## 7. 如何解释候选评估
-
-概率依赖候选集合、实验归属、训练参数和计算近似；不等于异构体含量，不是独立于模型的绝对可信度。普通非手性环境NMR通常不能区分严格对映体。存在错误键连、构型翻转、缺失低能构象或归属不确定时，高概率也可能误导。最终应结合单晶、二维NMR、耦合、NOE及其他独立证据。
+结构判断依赖候选集合、实验归属和协议适用性。应结合绝对误差、独立耦合、二维 NMR 或单晶证据。非手性环境中的常规 NMR 对一对严格对映体通常给出相同响应。

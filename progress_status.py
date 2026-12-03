@@ -9,6 +9,7 @@ from pathlib import Path
 import re
 import subprocess
 import tempfile
+from protocol_options import coupling_mode
 
 
 def read_json(path,warnings):
@@ -58,8 +59,8 @@ def recent_events(project):
 def stage_label(cwd,run):
     parts=cwd.relative_to(run).parts
     stage=parts[-1] if parts else ''
-    labels={'freq':'频率','sp':'ORCA单点','resp_gas':'气相RESP','resp_solvent':'溶剂RESP',
-            'xtb_charge':'xTB采样电荷','gfn1':'GFN1优化/聚类','gfn2':'GFN2优化/聚类',
+    labels={'freq':'频率','sp':'ORCA单点','crest_gff':'CREST GFN-FF搜索','crest_gfn2':'CREST GFN2搜索',
+            'gfn2_crest':'CREST 池 GFN2 精修','gfn2_openconf':'OpenConf 池 GFN2 精修','gfn2':'GFN2聚类',
             'coupling':'J耦合','coupling_du4':'CH2 DU4耦合','coupling_shielding':'J分支屏蔽'}
     if re.fullmatch(r'nmr\d+',stage):label=stage.upper()
     elif re.fullmatch(r'opt\d*',stage):label='DFT优化'+stage[3:]
@@ -102,7 +103,7 @@ def candidate_snapshot(candidate,cfg,output,events):
     property_stages=['nmr'+m for m in methods]
     if modules.get('coupling'):
         property_stages += (['coupling','coupling_du4']
-                            if cfg.get('coupling_mode','legacy_dj')=='bally_du4'
+                            if coupling_mode(cfg) == 'bally_du4'
                             else ['coupling','coupling_shielding'])
     if modules.get('ecd'):property_stages+=['ecd'+m for m in modules.get('ecd_methods',['01','02','03'])]
     properties={m:len(stages.get(m,set())) for m in property_stages}

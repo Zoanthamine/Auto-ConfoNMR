@@ -26,9 +26,9 @@ mapfile -t scheduler_args <<< "$args_text"
 subset=""
 variable_string="JOB_CONFIG=$config"
 if [[ $# -eq 2 ]]; then
-  subset="$2"
-  if [[ -z "$subset" || "$subset" == *,*\ * || "$subset" == *$'\n'* ]]; then
-    printf 'Candidate subset must be comma-separated IDs without spaces.\n' >&2
+  subset="${2//,/:}"
+  if [[ ! "$subset" =~ ^[A-Za-z0-9_-]+(:[A-Za-z0-9_-]+)*$ ]]; then
+    printf 'Candidate subset must contain comma- or colon-separated IDs (letters, digits, _ or -).\n' >&2
     exit 2
   fi
   tag="b_$(printf '%s' "$subset" | sha256sum | cut -c1-8)"

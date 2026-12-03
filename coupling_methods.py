@@ -19,12 +19,8 @@ H = optimised 8s1p; geminal CH2 fits per environment (SI S4, geminal panel).
 
 Design note
 -----------
-Environment-specific scaling of geminal CH2 couplings is a *judgement call* (ring size,
-pi-adjacency, extrapolation), so this module does NOT pick a class automatically at run
-time.  It computes the two FC matrices, exports the raw per-conformer FC values and a
-scaling worksheet listing every candidate formula; the class is chosen and recorded
-during post-processing (by the analyst or the assistant), with the rationale written
-into the same worksheet.
+Geminal CH2 scaling uses a user-supplied class or a structural suggestion during
+postprocessing. The worksheet records the suggestion, all formulas and the class used.
 """
 ROUTE = "#p B3LYP/Gen 6D NMR=(FCOnly) Int=NoBasisTransform G09Defaults"
 
@@ -99,7 +95,7 @@ def basis_block(kind, elements):
 def typed_graph(mol2_path):
     """adjacency plus bond orders from the MOL2 bond block"""
     from pathlib import Path
-    text = Path(mol2_path).read_text()
+    text = Path(mol2_path).read_text(encoding='utf-8')
     if "@<TRIPOS>BOND" not in text:
         raise ValueError("Missing MOL2 bond connectivity: " + str(mol2_path))
     graph, order = {}, {}
@@ -191,4 +187,4 @@ def describe():
             "du4": {"classes": DU4_CLASSES, "basis": DU4_BASIS,
                     "hydrogen_basis": "optimised 8s1p (SI S3)",
                     "source": DU4_SOURCE, "scope": "geminal_2JHH_of_CH2_only"},
-            "note": "geminal class is chosen at post-processing, not automatically"}
+            "note": "Geminal comparisons use an explicit class or the structural suggestion; review general suggestions."}

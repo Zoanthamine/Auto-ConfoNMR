@@ -8,8 +8,10 @@ from unittest.mock import patch
 
 import pytest
 
+import diagnostic_report
 import module_options as mo
 import nmrflow as nf
+import postprocess
 import protocol_options as po
 import sampling as sp
 
@@ -90,20 +92,8 @@ def test_openconf_subprocess_crash_falls_back_cleanly(tmp_path, monkeypatch):
     with patch.object(sp.subprocess, 'run', return_value=crash_proc):
         blocks, report = sp.openconf_candidates(pdb, None, geom, cfg, work)
     assert blocks == []
-    assert report['status'] == 'fallback_to_md'
+    assert report['status'] == 'fallback_to_crest'
     assert '-11' in report['warning']
-
-
-def test_md_frame_subsampling_across_replicas():
-    rep1 = [(f'r1_{i}', [['H', 0, 0, 0]]) for i in range(2001)]
-    rep2 = [(f'r2_{i}', [['H', 0, 0, 0]]) for i in range(2001)]
-    rep3 = [(f'r3_{i}', [['H', 0, 0, 0]]) for i in range(2001)]
-    chosen = sp._subsample_replica_blocks([rep1, rep2, rep3], max_frames=1500)
-    assert len(chosen) == 1500
-    assert chosen[0][0] == 'r1_0'
-    assert chosen[499][0] == 'r1_2000'
-    assert chosen[500][0] == 'r2_0'
-    assert chosen[-1][0] == 'r3_2000'
 
 
 def test_orca_scratch_cleanup_keeps_essential_artifacts(tmp_path):
@@ -137,12 +127,13 @@ def test_unfinished_opt1_raises_instead_of_silently_jumping_to_opt2(tmp_path):
             nf.run_candidate({'id': 'A', 'input': str(source)}, cfg, run)
 
 
-def test_fast_orca_engines_render_and_two_stage_sp_nmr_screening(tmp_path):
+@pytest.mark.parametrize('lowest_sp_is_saddle', [False, True])
+def test_fast_orca_engines_render_and_two_stage_sp_nmr_screening(tmp_path, lowest_sp_is_saddle):
     cfg = json.loads((nf.ROOT / 'job.example.json').read_text(encoding='utf-8'))
     cfg.update(
         opt_engine='orca_b97_3c',
         opt_solvation='cpcm',
-        solvent='pyridine',
+        solvent='dichloromethane',
         sp_before_freq=True,
         sp_freq_window_kcal=3.5,
         nmr_min_weight=0.10,
@@ -154,24 +145,30 @@ def test_fast_orca_engines_render_and_two_stage_sp_nmr_screening(tmp_path):
     nf.validate_config(cfg)
 
     rendered_b97 = nf.orca_opt_freq_input(nf.ROOT / 'resources/03_orca_opt_tem1.inp', cfg)
-    assert '! B97-3c Opt miniprint nopop CPCM(pyridine)' in rendered_b97
+    assert '! B97-3c Opt miniprint nopop CPCM(dichloromethane)' in rendered_b97
 
     cfg_r2 = dict(cfg, opt_engine='orca_r2scan_svp')
     nf.validate_config(cfg_r2)
     rendered_r2 = nf.orca_opt_freq_input(nf.ROOT / 'resources/04_orca_freq_tem.inp', cfg_r2)
-    assert '! r2SCAN def2-SVP def2/J D4 Freq miniprint nopop CPCM(pyridine)' in rendered_r2
+    assert '! r2SCAN def2-SVP def2/J D4 Freq miniprint nopop CPCM(dichloromethane)' in rendered_r2
 
     geom = [['C', 0.0, 0.0, 0.0], ['H', 1.09, 0.0, 0.0], ['H', 0.0, 1.09, 0.0]]
     source = tmp_path / 'cand.xyz'
-    # 3 input conformers with nearly equal GFN2 energies
     source.write_text(
-        nf.xyz_text(geom, '-50.000') + nf.xyz_text(geom, '-49.999') + nf.xyz_text(geom, '-49.998'),
+        ''.join(nf.xyz_text(geom, str(-50.0+i*0.001)) for i in range(4)),
         encoding='utf-8',
     )
+    candidate = {'id': 'A', 'input': str(source)}
+    cfg['candidates'] = [candidate]
 
     stage_log = []
-    sp_energies = {'c0001': -100.000, 'c0002': -99.997, 'c0003': -99.980}  # c0003 is +12.5 kcal/mol -> SP pruned!
-    shermo_g = {'c0001': -99.950, 'c0002': -99.946}  # c0002 is +2.51 kcal/mol -> weight ~1.4% (< 10% min_weight -> NMR pruned!)
+    anchor = 'c0001'
+    retained = 'c0003' if lowest_sp_is_saddle else 'c0002'
+    sp_energies = {'c0001': -100.000, 'c0002': -99.997, 'c0003': -99.980, 'c0004': -99.975}
+    if lowest_sp_is_saddle:
+        # The first actual minimum lies outside the saddle's 3.5 kcal/mol window.
+        sp_energies.update(c0002=-100.000, c0001=-99.992, c0003=-99.988)
+    shermo_g = {anchor: -99.950, retained: -99.946}
 
     def fake_cmd(argv, cwd, log, env=None, stdin=None):
         argv = [str(x) for x in argv]
@@ -188,7 +185,8 @@ def test_fast_orca_engines_render_and_two_stage_sp_nmr_screening(tmp_path):
             elif cwd.name == 'sp':
                 Path(log).write_text(f'FINAL SINGLE POINT ENERGY {sp_energies[cid]:.6f}\nORCA TERMINATED NORMALLY\n', encoding='utf-8')
             elif cwd.name == 'freq':
-                Path(log).write_text(_orca_freq_log(distinct_g, [1100.0, 2900.0, 3000.0], -99.9), encoding='utf-8')
+                first = -1100.0 if lowest_sp_is_saddle and cid == 'c0002' else 1100.0
+                Path(log).write_text(_orca_freq_log(distinct_g, [first, 2900.0, 3000.0], -99.9), encoding='utf-8')
         elif argv[0].endswith('isostat'):
             (cwd / 'cluster.xyz').write_bytes(Path(argv[1]).read_bytes())
             Path(log).write_text('ok\n', encoding='utf-8')
@@ -204,21 +202,34 @@ def test_fast_orca_engines_render_and_two_stage_sp_nmr_screening(tmp_path):
             Path(log).write_text(gaussian(parsed_g, 'nmr'), encoding='utf-8')
 
     with patch.object(nf, 'command', side_effect=fake_cmd), patch.dict(os.environ, {'PBS_JOBID': 'unit-test'}):
-        nf.run_candidate({'id': 'A', 'input': str(source)}, cfg, tmp_path / 'out/A')
+        nf.run_candidate(candidate, cfg, tmp_path / 'out/A')
 
     manifest = json.loads((tmp_path / 'out/A/conformers.json').read_text(encoding='utf-8'))
-    # SP ran before Freq; c0003 skipped freq entirely!
-    assert ('c0003', 'sp') in stage_log
-    assert ('c0003', 'freq') not in stage_log
-    assert stage_log.index(('c0001', 'sp')) < stage_log.index(('c0001', 'freq'))
-    # c0002 ran freq & Shermo, then was pruned before NMR by nmr_min_weight=0.10!
-    assert ('c0002', 'freq') in stage_log
-    assert manifest['nmr_ids'] == ['c0001']
+    assert ('c0004', 'sp') in stage_log
+    assert stage_log.index(('c0004', 'sp')) < stage_log.index((anchor, 'freq'))
+    freq_order = [cid for cid, stage in stage_log if stage == 'freq']
+    assert freq_order == (['c0002', anchor, retained] if lowest_sp_is_saddle else [anchor, retained])
+    assert [row['id'] for row in manifest['records']] == [anchor, retained]
+    assert manifest['nmr_ids'] == [anchor]
     chosen = [r for r in manifest['records'] if r['id'] in manifest['nmr_ids']]
     assert sum(r['nmr_weight'] for r in chosen) == pytest.approx(1.0)
     reasons = [ex['reason'] for ex in manifest['exclusions']]
-    assert any('SP energy window exclusion' in r for r in reasons)
+    excluded = next(ex for ex in manifest['exclusions'] if ex['id'] == 'c0004')
+    assert excluded['delta_sp_kcal'] == pytest.approx((sp_energies['c0004']-sp_energies[anchor])*627.509474)
+    if lowest_sp_is_saddle:
+        assert any('imaginary/zero frequencies' in r for r in reasons)
     assert any('Excluded from NMR by min weight' in r for r in reasons)
+    assert manifest['target_population_coverage'] == 0.99
+    assert manifest['actual_nmr_coverage'] == pytest.approx(chosen[0]['weight'])
+    assert manifest['coverage_within_computed_ensemble'] == manifest['actual_nmr_coverage'] < 0.99
+    assert manifest['coverage_shortfall'] is True
+    state = json.loads((tmp_path/'out/A/state.json').read_text(encoding='utf-8'))
+    assert state['conformers_sha256'] == nf.digest(tmp_path/'out/A/conformers.json')
+    out = tmp_path/'out'
+    postprocess.export(cfg, out, tmp_path)
+    report = diagnostic_report.build(out/'exports').read_text(encoding='utf-8')
+    assert '[NMR 覆盖率不足] A 实际布居覆盖率 {:.2%}，目标 99.00%'.format(
+        manifest['actual_nmr_coverage']) in report
 
 
 def test_single_candidate_cli_isolation(tmp_path):
@@ -237,10 +248,9 @@ def test_single_candidate_cli_isolation(tmp_path):
     def fake_run(candidate, _cfg, _run, _cdir=None):
         ran.append(candidate['id'])
         # Confirm per-candidate guard exists during execution
-        assert (out / ('.workflow.guard_' + candidate['id'])).is_dir()
+        assert (out / ('.workflow.guard_cand_' + candidate['id'])).is_dir()
 
     with patch.object(nf, 'run_candidate', side_effect=fake_run):
-        with nf.output_lock(out, guard_name='.workflow.guard_A'):
-            nf.execute('run', cfg, out, tmp_path, candidate_id='A')
+        nf.execute('run', cfg, out, tmp_path, candidate_id='A')
     assert ran == ['A']
     assert not (out / 'exports').exists()

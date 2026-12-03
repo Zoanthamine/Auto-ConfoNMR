@@ -1,23 +1,46 @@
 """Explicit V2 module choices. Old configurations retain the V1 calculation path."""
 import copy
 import math
+from pathlib import Path
+import re
 
 DEFAULT_MODULES = {'base':'nmr', 'conformer_weight':'free_energy', 'coupling':False, 'ecd':False,
-                   'ann_pra':False, 'spectra':True,
+                   'ann_pra':False, 'spectra':True, 'noe':True,
                    'ecd_methods':['01','02','03'], 'ecd_states':30, 'ecd_solvent':'methanol'}
 DEFAULT_ANALYSIS = {'top_n':6, 'coupling_allow_exploratory':False,
                     'annpra_method':'02', 'annpra_level':'training',
                     'annpra_network':'annpra_13_hf_18.json',
                     'annpra_standards':'annpra_standards.json', 'annpra_requires_network':False,
+                    'annpra_reference_source':'auto',
                     'spectrum_method':'all', 'spectrum_field_mhz':600.0,
                     'spectrum_linewidth_hz':1.0, 'spectrum_j_cutoff_hz':0.3,
                     'anmr_files':'', 'anmr_peak_threshold':0.05,
                     'anmr_peak_separation_ppm':0.0,
                     'j_experiment':'experiment_j.csv', 'j_assignments':'assignments_j.csv',
+                    'noe_experiment':'experiment_noe.csv', 'noe_assignments':'assignments_noe.csv',
+                    'noe_top_pairs':20,
                     'ecd_experiment':'experiment_ecd.csv', 'ecd_fwhm_ev':0.5,
                     'ecd_gauge':'velocity', 'ecd_energy_scale':1.0, 'ecd_shift_nm':0.0,
                     'ecd_min_nm':150.0, 'ecd_max_nm':800.0, 'ecd_step_nm':1.0,
                     'ecd_normalize':False}
+
+EVIDENCE_FILES = {'j': ('j_experiment', 'j_assignments'), 'ecd': ('ecd_experiment',),
+                  'noe': ('noe_experiment', 'noe_assignments')}
+
+
+def sample_evidence_option(key):
+    return key in ('shared_j_experiment', 'shared_ecd_experiment', 'shared_noe_experiment') or bool(re.fullmatch(
+        r'(?:j_experiment|j_assignments|ecd_experiment|noe_experiment|noe_assignments)_[a-z0-9][a-z0-9_-]*', key))
+
+
+def experimental_evidence(cfg, config_dir, kind, override=None):
+    """Resolved experiment paths and status. An explicit empty pairing never falls back."""
+    if override is not None:
+        return override
+    settings = analysis(cfg)
+    files = {key: Path(config_dir)/settings[key] for key in EVIDENCE_FILES[kind] if settings[key]}
+    paired = len(files) == len(EVIDENCE_FILES[kind]) and all(path.is_file() for path in files.values())
+    return {'status': 'paired_experiment' if paired else 'theory_only', 'files': files if paired else {}}
 
 
 def options(cfg):
@@ -46,25 +69,35 @@ def spectrum_methods(value, enabled):
     chosen = [item.strip() for item in text.split(',') if item.strip()]
     require(bool(chosen), 'Spectrum method list is empty')
     for item in chosen:
-        require(item in enabled, 'Spectrum method must be one of the enabled NMR methods: '+item)
+        require(item in enabled, 'Spectrum method is not an enabled NMR method: '+item)
     return chosen
 
 
 def validate(cfg):
     from nmrflow import require
+    from protocol_options import DEFAULT_NMR_METHODS, resolve_task_preset
     m,a=options(cfg),analysis(cfg)
+    resolve_task_preset(cfg)
     require(set(m)==set(DEFAULT_MODULES) and set(a)==set(DEFAULT_ANALYSIS),'Unknown V2 module setting')
     require(m['base'] in ('nmr','conformers'),'Base must be nmr or conformers')
     require(m['conformer_weight'] in ('gfn2_energy','free_energy'),'Unknown conformer population model')
-    require(all(isinstance(m[k],bool) for k in ('coupling','ecd','ann_pra','spectra')),
+    require(all(isinstance(m[k],bool) for k in ('coupling','ecd','ann_pra','spectra','noe')),
             'Module switches must be boolean')
     require(not (m['ann_pra'] or m['spectra']) or m['base']=='nmr',
             'ANN-PRA and simulated spectra need the nmr base')
+    enabled = cfg.get('methods', list(DEFAULT_NMR_METHODS) if m['base'] == 'nmr' else [])
+    allowed = set(DEFAULT_NMR_METHODS) | ({'04'} if m['ann_pra'] else set())
+    require(isinstance(enabled, list) and all(isinstance(mid, str) and mid in allowed for mid in enabled)
+            and (enabled or m['base'] == 'conformers'),
+            'Unknown method or empty NMR method list (04 requires ann_pra)')
+    require(len(set(enabled)) == len(enabled), 'Duplicate NMR method')
+    require('task_preset' not in cfg or m['base'] == 'nmr' or not enabled,
+            'Conformers base needs an empty NMR method list')
     # ANN-PRA is one switch: the gas-phase fourth NMR set travels with it and that
     # set is also a DP4+ branch, so a configuration with ann_pra but no method 04
     # branch is inconsistent rather than quietly missing data.
     if m['ann_pra']:
-        require('04' in cfg['methods'],
+        require('04' in enabled,
                 'ann_pra computes the fourth NMR set (method 04); cfg[methods] does not list it')
         require(any(branch['method']=='04' and branch['kind']=='dp4plus'
                     for branch in cfg['postprocessing']),
@@ -78,14 +111,24 @@ def validate(cfg):
         ecd_solv = canonical_solvent(m['ecd_solvent'])
     except ValueError:
         ecd_solv = None
-    require(ecd_solv in ('methanol','chloroform','acetonitrile','water','dmso','pyridine'), 'Unsupported explicit ECD solvent')
+    require(ecd_solv in ('methanol','chloroform','acetonitrile','water','dmso'), 'Unsupported explicit ECD solvent')
     require(m['ecd_methods'] and set(m['ecd_methods']) <= {'01','02','03'} and len(set(m['ecd_methods']))==len(m['ecd_methods']), 'Invalid ECD methods')
     require(isinstance(m['ecd_states'],int) and not isinstance(m['ecd_states'],bool) and m['ecd_states']>0,'Invalid ECD state count')
     require(not m['ecd'] or cfg['multiplicity']==1,'This ECD module currently supports closed-shell singlet TDDFT only')
     require(isinstance(a['top_n'],int) and not isinstance(a['top_n'],bool) and a['top_n']>0,'Export count must be a positive integer')
+    for name in EVIDENCE_FILES['noe']:
+        value = a[name]
+        require(isinstance(value, str) and value.strip() and not any(c in value for c in '\r\n\0'),
+                'Invalid NOE filename: '+name)
+    require(type(a['noe_top_pairs']) is int and a['noe_top_pairs'] > 0,
+            'noe_top_pairs must be a positive integer')
     require(isinstance(a['coupling_allow_exploratory'],bool) and isinstance(a['ecd_normalize'],bool),'Invalid analysis switch')
     require(a['ecd_gauge'] in ('length','velocity'),'Invalid ECD rotatory-strength gauge')
-    require(a['annpra_method'] in cfg['methods'],'ANN-PRA method must be one of the enabled NMR methods')
+    require(a['annpra_method'] in ('01', '02', '03', '04'), 'Unknown ANN-PRA method')
+    if m['ann_pra'] and a['annpra_level'] == 'nmr':
+        require(a['annpra_method'] in enabled,'ANN-PRA method must be one of the enabled NMR methods')
+    require(a['annpra_reference_source'] in ('auto', 'network', 'standards'),
+            'ANN-PRA reference source must be auto, network or standards')
     require(isinstance(a['annpra_network'],str) and a['annpra_network'].strip()==a['annpra_network']
             and a['annpra_network'] and '\n' not in a['annpra_network'],'Invalid ANN-PRA network filename')
     for name in ('annpra_network', 'annpra_standards'):
@@ -93,7 +136,8 @@ def validate(cfg):
                 and '\n' not in a[name],'Invalid ANN-PRA file name')
     require(isinstance(a['annpra_requires_network'],bool),'Invalid ANN-PRA strictness switch')
     require(a['annpra_level'] in ('nmr','training'),'ANN-PRA level must be nmr or training')
-    chosen_spectrum = spectrum_methods(a['spectrum_method'], cfg['methods'])
+    if m['base'] == 'nmr' and m['spectra']:
+        spectrum_methods(a['spectrum_method'], enabled)
     require(all(math.isfinite(a[k]) and a[k]>0 for k in ('spectrum_field_mhz','spectrum_linewidth_hz'))
             and math.isfinite(a['spectrum_j_cutoff_hz']) and a['spectrum_j_cutoff_hz']>=0,
             'Invalid spectrum field/linewidth/J cutoff')
@@ -120,9 +164,14 @@ def ecd_text(text,cfg):
 
 def settings_text(cfg):
     m,a=options(cfg),analysis(cfg)
+    from protocol_options import infer_task_preset, resolve_task_preset
+    task = resolve_task_preset(cfg)
     return '''
 [模块]
-# nmr=现有三分支核磁；conformers=只算构象。J/ECD可附加到精修模式。
+# 有具体明细时按下列开关和方法执行，任务预设按实际组合识别。
+task_preset = {task_preset}
+nmr_methods = {nmr_methods}
+# nmr=选定核磁分支；conformers=构象底座。J/ECD可附加到精修模式。
 base = {base}
 # free_energy=DFT优化/频率+ORCA+Shermo；gfn2_energy=快速GFN2电子能估算。
 # 快速档只用于单独构象，不能与J或ECD混用。
@@ -134,6 +183,8 @@ ecd = {ecd}
 ann_pra = {ann_pra}
 # 模拟核磁谱图：纯Python输出SVG与峰表，不需要matplotlib。
 spectra = {spectra}
+# NOE 距离使用已有构象和权重，无需新增量化计算。
+noe = {noe}
 # ECD独立于核磁溶剂设置。默认保留旧三套模板，SMD甲醇，30个激发态。
 ecd_methods = {ecd_methods}
 ecd_states = {ecd_states}
@@ -151,6 +202,7 @@ annpra_level = {annpra_level}
 annpra_network = {annpra_network}
 # 可选：MSTD 需要的甲醇/苯参考屏蔽值文件名；缺失时只产 TMS 描述符，绝不编数。
 annpra_standards = {annpra_standards}
+annpra_reference_source = {annpra_reference_source}
 annpra_requires_network = {annpra_requires_network}
 # 模拟谱：分支（all=每个计算级别各出一套，或 01 或 01,02）、谱仪氢频率MHz、
 # 洛伦兹半高全宽Hz、可省略的最小J耦合Hz。
@@ -171,6 +223,15 @@ coupling_allow_exploratory = {coupling_allow_exploratory}
 j_experiment = {j_experiment}
 j_assignments = {j_assignments}
 ecd_experiment = {ecd_experiment}
+noe_experiment = {noe_experiment}
+noe_assignments = {noe_assignments}
+noe_top_pairs = {noe_top_pairs}
+# 多样品默认按样品名配对。显式共享才使用上述项目级表。
+# shared_j_experiment = false
+# shared_ecd_experiment = false
+# shared_noe_experiment = false
+# 可指定 j_experiment_样品名、j_assignments_样品名、ecd_experiment_样品名、
+# noe_experiment_样品名、noe_assignments_样品名。
 # 高斯展宽半高全宽FWHM，单位eV，不是sigma标准差。
 ecd_fwhm_ev = {ecd_fwhm_ev}
 ecd_gauge = {ecd_gauge}
@@ -182,7 +243,8 @@ ecd_max_nm = {ecd_max_nm}
 ecd_step_nm = {ecd_step_nm}
 # false保留Δε物理单位；true额外生成归一化图，纵轴为任意单位。
 ecd_normalize = {ecd_normalize}
-'''.format(**dict(m,ecd_methods=','.join(m['ecd_methods'])),**a)
+'''.format(**dict(m,ecd_methods=','.join(m['ecd_methods'])),**a,
+           task_preset=cfg.get('task_preset',infer_task_preset(cfg)), nmr_methods=','.join(task['methods']))
 
 
 def read_settings(parser,cfg):
@@ -191,25 +253,60 @@ def read_settings(parser,cfg):
     if 'annpra_nmr' in parser['模块']:
         raise ValueError('annpra_nmr 已并入 ann_pra：只开 ann_pra 就会算第4套核磁并让 DP4+ 多出一组，'
                          '请删掉 annpra_nmr 这一行')
-    if set(parser['模块'])!=set(DEFAULT_MODULES) or set(parser['模块后处理'])!=set(DEFAULT_ANALYSIS):
+    module_fields = set(DEFAULT_MODULES)
+    analysis_fields = set(DEFAULT_ANALYSIS) - {'annpra_reference_source', 'noe_top_pairs', *EVIDENCE_FILES['noe']}
+    configured_analysis = {key for key in parser['模块后处理'] if not sample_evidence_option(key)}
+    if (not module_fields - {'noe'} <= set(parser['模块']) <= module_fields | {'task_preset', 'nmr_methods'} or
+            not analysis_fields <= configured_analysis <= set(DEFAULT_ANALYSIS)):
         raise ValueError('模块配置字段有遗漏/拼写错误')
-    m={k:parser.get('模块',k).strip() for k in DEFAULT_MODULES}
+    m={k:parser.get('模块',k).strip() for k in DEFAULT_MODULES if k != 'noe'}
     for k in ('coupling','ecd','ann_pra','spectra'):m[k]=parser.getboolean('模块',k)
+    m['noe'] = parser.getboolean('模块', 'noe', fallback=options(cfg)['noe'])
     m['ecd_methods']=[v.strip() for v in m['ecd_methods'].split(',')]
     m['ecd_states']=parser.getint('模块','ecd_states')
-    a={k:parser.get('模块后处理',k).strip() for k in DEFAULT_ANALYSIS}
+    a={k:parser.get('模块后处理',k).strip() if k in parser['模块后处理'] else default
+       for k,default in analysis(cfg).items()}
     for k in ('coupling_allow_exploratory','ecd_normalize','annpra_requires_network'):
         a[k]=parser.getboolean('模块后处理',k)
     a['top_n']=parser.getint('模块后处理','top_n')
+    a['noe_top_pairs'] = parser.getint('模块后处理', 'noe_top_pairs', fallback=a['noe_top_pairs'])
     for k in ('ecd_fwhm_ev','ecd_energy_scale','ecd_shift_nm','ecd_min_nm','ecd_max_nm','ecd_step_nm',
               'spectrum_field_mhz','spectrum_linewidth_hz','spectrum_j_cutoff_hz',
               'anmr_peak_threshold','anmr_peak_separation_ppm'):a[k]=parser.getfloat('模块后处理',k)
     a['anmr_files']=','.join(item.strip() for item in a['anmr_files'].split(',') if item.strip())
-    cfg['modules'],cfg['module_analysis']=m,a
-    from protocol_options import add_ann_pra_branch
-    if m['ann_pra']:
-        add_ann_pra_branch(cfg)
+    from protocol_options import (DEFAULT_NMR_METHODS, LAYOUT, add_ann_pra_branch,
+                                  apply_choices, infer_task_preset, resolve_task_preset)
+    prior = options(cfg)
+    prior_task = resolve_task_preset(cfg)
+    if 'task_preset' in parser['模块']:
+        cfg['task_preset'] = parser.get('模块','task_preset').strip()
+        preset = resolve_task_preset(cfg['task_preset'])
     else:
-        cfg['methods'] = [mid for mid in cfg['methods'] if mid != '04']
-        cfg['postprocessing'] = [b for b in cfg['postprocessing'] if b['method'] != '04']
+        preset = None
+    methods = cfg.get('methods', list(DEFAULT_NMR_METHODS))
+    if 'nmr_methods' in parser['模块']:
+        text = parser.get('模块','nmr_methods').strip()
+        methods = [mid.strip() for mid in text.split(',')] if text else []
+    elif preset is not None:
+        methods = preset['methods']
+    if m['base'] == 'conformers':
+        methods = []
+    elif not methods and prior['base'] == 'conformers':
+        methods = list(DEFAULT_NMR_METHODS)
+    if not m['ann_pra'] and (prior['ann_pra'] or 'nmr_methods' not in parser['模块']):
+        methods = [mid for mid in methods if mid != '04']
+    cfg.update(modules=m, module_analysis=a, methods=methods)
+    if cfg.get('method_layout') == LAYOUT:
+        flags = {b['method']: b['allow_exploratory'] for b in cfg['postprocessing']}
+        apply_choices(cfg,cfg['nmr_profile'],cfg['clustering_profile'])
+        for branch in cfg['postprocessing']:
+            if branch['method'] in flags:
+                branch['allow_exploratory'] = flags[branch['method']]
+    else:
+        cfg['postprocessing'] = [b for b in cfg['postprocessing'] if b['method'] in methods]
+        if m['ann_pra']:
+            add_ann_pra_branch(cfg)
     validate(cfg)
+    keep_custom = cfg.get('task_preset') == 'custom' and prior_task == resolve_task_preset(cfg)
+    if ('task_preset' in parser['模块'] or 'nmr_methods' in parser['模块']) and not keep_custom:
+        cfg['task_preset'] = infer_task_preset(cfg)

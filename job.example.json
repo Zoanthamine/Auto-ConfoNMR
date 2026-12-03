@@ -1,16 +1,33 @@
 {
-  "protocol": "Auto_ConfoNMR_V4",
+  "protocol": "Auto_ConfoNMR_V4.2",
   "charge": 0,
   "multiplicity": 1,
   "solvent": "chloroform",
-  "opt_engine": "orca_r2scan3c",
+  "opt_engine": "orca_b97_3c",
   "opt_solvation": "none",
+  "budget_profile": "rigid",
   "cores": 16,
-  "md_threads": 4,
   "memory_gb": 60,
   "orca_maxcore_mb": 3000,
-  "max_conformers": 6,
+  "max_conformers": 10,
+  "gfn2_energy_window_kcal": 5.0,
+  "sp_before_freq": true,
+  "sp_freq_window_kcal": 3.5,
+  "nmr_min_weight": 0.02,
+  "nmr_energy_window_kcal": 3.0,
   "population_coverage": 0.99,
+  "coupling_mode": "bally_du4",
+  "sampling_engine": "crest_gff_gfn2",
+  "sampling_solvation": "alpb",
+  "sampling_tier": "auto",
+  "sampling_gfn2_max_frames": 200,
+  "sampling_auto_fallback": true,
+  "openconf": {
+    "enabled": true,
+    "max_out": 50,
+    "random_seed": 64281,
+    "preset": "ensemble"
+  },
   "clustering": {
     "GFN1": {
       "Edis": 0.5,
@@ -33,16 +50,6 @@
       "Nout": 100,
       "Eout": 100
     }
-  },
-  "md_seeds": [
-    1235761163,
-    -700411449,
-    963984578
-  ],
-  "grompp_maxwarn": 0,
-  "resp2": {
-    "delta": 0.5,
-    "solvent": "water"
   },
   "shermo": {
     "T": 298.15,
@@ -82,9 +89,9 @@
       "parameter_key": "B3LYP|PCM|6-31G(d)",
       "allow_exploratory": false,
       "differences": [
-        "Geometry uses ORCA r2SCAN-3c (gas phase); not original DP4+ B3LYP/6-31G(d) or STS B3LYP-D3BJ/TZVP",
+        "Geometry uses ORCA B97-3c (gas phase); not original DP4+ B3LYP/6-31G(d) or STS B3LYP-D3BJ/TZVP",
         "Weights use ORCA CPCM chloroform single-point energies + gas-phase Shermo thermal corrections; original DP4+/STS weighting protocols differ",
-        "Fixed DFT budget and legacy Sobtop guessed torsions limit conformer coverage"
+        "Conformational sampling uses CREST iMTD-GC (GFN-FF/ALPB + GFN2 refinement) with OpenConf torsional pool augmentation"
       ]
     },
     {
@@ -93,9 +100,9 @@
       "parameter_key": "mPW1PW91|PCM|6-311+G(d,p)",
       "allow_exploratory": false,
       "differences": [
-        "Geometry uses ORCA r2SCAN-3c (gas phase); not original DP4+ B3LYP/6-31G(d) or STS B3LYP-D3BJ/TZVP",
+        "Geometry uses ORCA B97-3c (gas phase); not original DP4+ B3LYP/6-31G(d) or STS B3LYP-D3BJ/TZVP",
         "Weights use ORCA CPCM chloroform single-point energies + gas-phase Shermo thermal corrections; original DP4+/STS weighting protocols differ",
-        "Fixed DFT budget and legacy Sobtop guessed torsions limit conformer coverage"
+        "Conformational sampling uses CREST iMTD-GC (GFN-FF/ALPB + GFN2 refinement) with OpenConf torsional pool augmentation"
       ]
     },
     {
@@ -104,9 +111,9 @@
       "parameter_key": "CDCl3",
       "allow_exploratory": false,
       "differences": [
-        "Geometry uses ORCA r2SCAN-3c (gas phase); not original DP4+ B3LYP/6-31G(d) or STS B3LYP-D3BJ/TZVP",
+        "Geometry uses ORCA B97-3c (gas phase); not original DP4+ B3LYP/6-31G(d) or STS B3LYP-D3BJ/TZVP",
         "Weights use ORCA CPCM chloroform single-point energies + gas-phase Shermo thermal corrections; original DP4+/STS weighting protocols differ",
-        "Fixed DFT budget and legacy Sobtop guessed torsions limit conformer coverage"
+        "Conformational sampling uses CREST iMTD-GC (GFN-FF/ALPB + GFN2 refinement) with OpenConf torsional pool augmentation"
       ]
     }
   ],
@@ -117,10 +124,7 @@
     "openmpi": "/CHANGE_ME/openmpi",
     "crest": "/CHANGE_ME/crest/bin/crest",
     "shermo": "/CHANGE_ME/Shermo/Shermo",
-    "multiwfn": "/CHANGE_ME/Multiwfn/Multiwfn_noGUI",
-    "obabel": "/CHANGE_ME/conda/envs/confonmr/bin/obabel",
-    "vmd": "/CHANGE_ME/vmd/lib/vmd/vmd_LINUXAMD64",
-    "gmx": "gmx"
+    "obabel": "/CHANGE_ME/conda/envs/confonmr/bin/obabel"
   },
   "method_layout": "dp4_dp4_sts_v4",
   "nmr_profile": "legacy_pcm_g09",

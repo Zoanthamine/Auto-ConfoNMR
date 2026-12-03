@@ -80,7 +80,7 @@ def test_orca_opt_freq_and_bug02_partial_failure_does_not_abort_batch(tmp_path, 
     cfg.update(
         opt_engine='orca_r2scan3c',
         opt_solvation='cpcm',
-        solvent='pyridine',
+        solvent='methanol',
         budget_profile='rigid',
         max_conformers=10,
         gfn2_energy_window_kcal=5.0,
@@ -124,8 +124,8 @@ def test_orca_opt_freq_and_bug02_partial_failure_does_not_abort_batch(tmp_path, 
     assert len(manifest['records']) == 1
     assert manifest['records'][0]['id'] == 'c0001'
     assert any(ex['id'] == 'c0002' for ex in manifest['exclusions'])
-    assert any('r2SCAN-3c Opt' in txt and 'CPCM(pyridine)' in txt for stage, txt in seen_inps if stage == 'opt1')
-    assert any('r2SCAN-3c Freq' in txt and 'CPCM(pyridine)' in txt for stage, txt in seen_inps if stage == 'freq')
+    assert any('r2SCAN-3c Opt' in txt and 'CPCM(methanol)' in txt for stage, txt in seen_inps if stage == 'opt1')
+    assert any('r2SCAN-3c Freq' in txt and 'CPCM(methanol)' in txt for stage, txt in seen_inps if stage == 'freq')
 
 
 def test_bug02_post_opt_stereo_inversion_skips_conformer_gracefully(tmp_path):
@@ -192,8 +192,9 @@ def test_bug03_du4_terminal_sp2_ch2_detection():
     assert rows[0]['suggested_class'] == 'sp2'
 
 
-def test_bally_du4_coupling_skips_shielding_and_computes_mae(tmp_path):
-    cfg = json.loads((nf.ROOT / 'job.example.json').read_text())
+@pytest.mark.parametrize('with_geminal', [False, True])
+def test_bally_du4_coupling_skips_shielding_and_computes_mae(tmp_path, with_geminal):
+    cfg = json.loads((nf.ROOT / 'job.example.json').read_text(encoding='utf-8'))
     cfg.update(
         output='out',
         coupling_mode='bally_du4',
@@ -201,11 +202,14 @@ def test_bally_du4_coupling_skips_shielding_and_computes_mae(tmp_path):
         modules=dict(mo.DEFAULT_MODULES, coupling=True),
     )
     po.apply_choices(cfg)
-    geom = [['C', 0, 0, 0], ['H', 1, 0, 0], ['H', 0, 1, 0]]
+    geom = [['C', 0, 0, 0], ['C', 1.5, 0, 0], ['H', 0, 1, 0], ['H', 0, -1, 0], ['H', 2, 1, 0]]
     out = tmp_path / 'out'
     for cid, fc_val in (('A', 10.0), ('B', 4.0)):
         cdir = out / cid / 'conformers/c0001'
-        for stage, suffix in (('coupling', '08_coupling_fc.gjf'), ('coupling_du4', '08_coupling_du4.gjf')):
+        mol2 = out/cid/'sampling/molecule.mol2'
+        mol2.parent.mkdir(parents=True)
+        mol2.write_text('@<TRIPOS>BOND\n1 1 2 1\n2 1 3 1\n3 1 4 1\n4 2 5 1\n', encoding='utf-8')
+        for stage in ('coupling', 'coupling_du4'):
             sdir = cdir / stage
             sdir.mkdir(parents=True)
             gjf = sdir / 'job.gjf'
@@ -216,15 +220,20 @@ def test_bally_du4_coupling_skips_shielding_and_computes_mae(tmp_path):
                 '---------------------------------------------------------------------\n'
                 'Center     Atomic      Atomic             Coordinates (Angstroms)\n'
                 '---------------------------------------------------------------------\n'
-                '1 6 0 0.0 0.0 0.0\n2 1 0 1.0 0.0 0.0\n3 1 0 0.0 1.0 0.0\n'
+                '1 6 0 0.0 0.0 0.0\n2 6 0 1.5 0.0 0.0\n3 1 0 0.0 1.0 0.0\n'
+                '4 1 0 0.0 -1.0 0.0\n5 1 0 2.0 1.0 0.0\n'
                 '---------------------------------------------------------------------\n'
                 'SCF Done:  E(RB3LYP) = -40.0\n'
                 'Fermi Contact (FC) contribution to J (Hz):\n'
-                '1 2 3\n'
+                '1 2 3 4 5\n'
                 '1 0.0\n'
                 '2 0.0 0.0\n'
-                '3 0.0 {:.6f} 0.0\n'
-                'Normal termination of Gaussian\n'.format(fc_val),
+                '3 0.0 0.0 0.0\n'
+                '4 0.0 0.0 {:.6f} 0.0\n'
+                '5 0.0 0.0 {:.6f} 0.0 0.0\n'
+                'Normal termination of Gaussian\n'.format(
+                    (-10.0 if cid == 'A' else -8.0) if stage == 'coupling_du4' else -3.0,
+                    fc_val if stage == 'coupling' else 99.0),
                 encoding='utf-8',
             )
             nf.save(sdir / 'receipt.json', {
@@ -247,25 +256,65 @@ def test_bally_du4_coupling_skips_shielding_and_computes_mae(tmp_path):
             }],
             'nmr_ids': ['c0001'],
         })
-    (tmp_path / 'experiment_j.csv').write_text('signal,j_hz,mode,bond_count\nJ1,9.155,magnitude,3\n', encoding='utf-8')
-    (tmp_path / 'assignments_j.csv').write_text('candidate,signal,atoms_a,atoms_b\nA,J1,2,3\nB,J1,2,3\n', encoding='utf-8')
+    exp = 'signal,j_hz,mode,bond_count,du4_class\nJ1,9.155,magnitude,3,\n'
+    mapping = 'candidate,signal,atoms_a,atoms_b,class\nA,J1,3,5,\nB,J1,3,5,\n'
+    if with_geminal:
+        exp += 'J2,12,magnitude,2,\n'
+        mapping += 'A,J2,3,4,\nB,J2,4,3,small_ring\n'
+    (tmp_path/'experiment_j.csv').write_text(exp, encoding='utf-8')
+    (tmp_path/'assignments_j.csv').write_text(mapping, encoding='utf-8')
 
     jc.export_all(cfg, out, tmp_path)
-    metrics = json.loads((out / 'module_exports/coupling/J_summary_metrics.json').read_text(encoding='utf-8'))
+    exported = out/'module_exports/coupling'
+    assert not (exported/'dJ_DP4_tables.xlsx').exists()
+    metrics = json.loads((exported/'J_summary_metrics.json').read_text(encoding='utf-8'))
     assert metrics['A']['MAE_hz'] == pytest.approx(0.0, abs=1e-6)
     assert metrics['B']['MAE_hz'] == pytest.approx(abs(4.0 * 0.9155 - 9.155), abs=1e-6)
     book = openpyxl.load_workbook(out / 'module_exports/coupling/coupling_bally_du4.xlsx')
     assert '经验标度_A' not in book.sheetnames
     assert 'Bally参考_A' in book.sheetnames
     assert 'J_Metrics' in book.sheetnames
+    assert {row['signal'] for row in pp.table(exported/'J_comparison_bally.csv')} == {'J1'}
+    if with_geminal:
+        rows = {row['candidate']: row for row in pp.table(exported/'DU4_comparison.csv')}
+        for cid, fc, cls in [('A', -10.0, 'sp3_general'), ('B', -8.0, 'small_ring')]:
+            row = rows[cid]
+            predicted = abs(cm.j_from(fc, cls))
+            assert row['signal'] == 'J2' and row['du4_class'] == cls
+            assert row['suggested_class'] == 'sp3_general' and row['needs_class_review'] == 'True'
+            assert row['class_source'] == ('suggested' if cid == 'A' else 'explicit')
+            assert float(row['fc_raw_hz']) == pytest.approx(fc)
+            assert float(row['du4_j_hz']) == pytest.approx(predicted)
+            assert float(row['error_hz']) == pytest.approx(predicted-12)
+            assert metrics[cid]['bally']['n_signals'] == metrics[cid]['du4']['n_signals'] == 1
+            assert metrics[cid]['du4']['MAE_hz'] == metrics[cid]['du4']['RMSE_hz'] == pytest.approx(abs(predicted-12))
+        assert 'DU4' in book.sheetnames
+        worksheet = {r['candidate']: r for r in pp.table(exported/'CH2_scaling_worksheet.csv')}
+        assert worksheet['B']['chosen_class'] == 'small_ring'
+        assert float(worksheet['B']['chosen_J_hz']) == pytest.approx(cm.j_from(-8, 'small_ring'))
+    else:
+        assert metrics['A']['du4']['n_signals'] == 0
+        assert not (exported/'DU4_comparison.csv').exists()
 
 
-def test_pyridine_and_sts_multisolvents_and_ecd_case():
-    assert so.canonical_solvent('C5D5N') == 'pyridine'
-    assert so.canonical_solvent('吡啶') == 'pyridine'
+def test_legacy_dj_only_allowed_with_historical_method_numbering():
+    cfg = json.loads((nf.ROOT/'job.example.json').read_text(encoding='utf-8'))
+    cfg.pop('coupling_mode')
+    nf.validate_config(cfg)
+    assert po.coupling_mode(cfg) == 'bally_du4'
+    cfg['coupling_mode'] = 'legacy_dj'
+    with pytest.raises(ValueError, match='legacy_dj is only supported for historical'):
+        nf.validate_config(cfg)
+    cfg.pop('method_layout')
+    cfg['postprocessing'] = []
+    nf.validate_config(cfg)
+    assert po.coupling_mode(cfg) == 'legacy_dj'
+
+
+def test_sts_multisolvents_and_ecd_case():
     assert so.sts_parameter_key('dmso') == 'DMSO'
     assert so.sts_parameter_key('CD3OD') == 'CD3OD'
-    assert so.sts_parameter_key('pyridine') == 'CDCl3'
+    assert so.sts_parameter_key('dichloromethane') == 'CDCl3'
 
     cfg = json.loads((nf.ROOT / 'job.example.json').read_text())
     cfg['solvent'] = 'CD3OD'
@@ -274,10 +323,10 @@ def test_pyridine_and_sts_multisolvents_and_ecd_case():
     sts_branch = next(b for b in cfg['postprocessing'] if b['kind'] == 'sts')
     assert sts_branch['parameter_key'] == 'CD3OD'
 
-    cfg['modules'] = dict(mo.DEFAULT_MODULES, ecd=True, ecd_solvent='pyridine')
+    cfg['modules'] = dict(mo.DEFAULT_MODULES, ecd=True, ecd_solvent='methanol')
     mo.validate(cfg)
     rendered = mo.ecd_text('#p PBE1PBE/TZVP TD(nstates=30) scrf(SMD,solvent=methanol)', cfg)
-    assert 'solvent=pyridine' in rendered
+    assert 'solvent=methanol' in rendered
 
 
 def test_bug04_underflow_asymptotic_prevents_crash():

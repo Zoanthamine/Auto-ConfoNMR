@@ -2,6 +2,7 @@
 """Chinese project settings and short manual entry points; science stays in nmrflow."""
 import argparse
 import configparser
+from contextlib import ExitStack
 from datetime import datetime
 import getpass
 import hashlib
@@ -12,10 +13,12 @@ import shutil
 import subprocess
 import sys
 import shlex
-from cluster_config import load_site, install_resources, runtime_text, missing_resources
+from cluster_config import EXTERNAL_WORKBOOKS, load_site, install_resources, runtime_text, missing_resources
+from init_project import candidate_id, initialize
 
-from project_views import atomic_text, collect, load_config
-from protocol_options import apply_choices, overview, LAYOUT, NMR_PROFILES, CLUSTERS, BUDGET_PROFILES
+from project_views import atomic_text, collect, link_file, load_config
+from protocol_options import (apply_choices, overview, coupling_mode, LAYOUT, NMR_PROFILES,
+                              CLUSTERS, BUDGET_PROFILES, TASK_PRESETS, infer_task_preset, task_selection)
 from solvent_options import canonical_solvent, SOLVENTS
 import module_options as mo
 
@@ -23,16 +26,24 @@ ROOT=Path(__file__).resolve().parent
 PY=sys.executable
 HOME=Path.home()
 ENTRIES={'01_submit.sh':'submit','02_status.sh':'status','03_compare.sh':'compare','04_collect.sh':'collect'}
+STUDIO_EXPORT_FORMAT = 'confonmr_studio_export'
+OPTIONAL_STUDIO_EXPORT_OPTIONS = ('task_preset', 'nmr_methods')
+STUDIO_EXPORT_OPTIONS = (
+    'solvent', 'charge', 'multiplicity', 'budget_profile', 'cap', 'gfn2_energy_window_kcal',
+    'sampling_engine', 'sampling_solvation', 'openconf_enabled', 'opt_engine', 'opt_solvation',
+    'modules', 'module_analysis', 'nmr_profile', 'clustering_profile',
+) + OPTIONAL_STUDIO_EXPORT_OPTIONS
 
 
 def settings_text(cfg):
+    flags = {branch.get('allow_exploratory', False) for branch in cfg.get('postprocessing', [])}
+    exploratory = 'mixed' if len(flags) > 1 else 'true' if True in flags else 'false'
     return '''# NMR中文配置；用文本编辑器修改并保存为UTF-8。
 # 候选列表固定在job.json；新增/删除候选请建立新项目。
 # 开始计算后，电荷、预算、输出目录等计算条件不能直接修改后续跑。
 [方案]
-# 粗分类coarse：GFN1 0.5/0.5；GFN2及DFT 0.3/0.2；T300。
-# 细分类fine=GFN1 0.2/0.2；GFN2及DFT 0.2/0.1；T350。单位与全表见计算方案.md。
-# 两档都不自动增加DFT预算；预算小可能让细分类的覆盖收益受限。
+# coarse 的 GFN2/DFT 为 0.3 kcal/mol / 0.2 Å、300 K；fine 为 0.2 kcal/mol / 0.1 Å、350 K。
+# GFN-FF 超帧粗聚类使用独立阈值。聚类档位与 DFT 构象预算分别设置。
 clustering_profile = {clustering_profile}
 # legacy_pcm_g09=IEFPCM+G09Defaults（默认）；
 # pcm_g16=PCM+G16默认值；smd_g16=SMD+G16默认值。
@@ -41,17 +52,32 @@ nmr_profile = {nmr_profile}
 # ORCA单点(CPCM)与NMR 01–03共用；04保持气相。
 # 可填 chloroform / dmso / methanol / acetone / water / acetonitrile / benzene / thf / dichloromethane。
 solvent = {solvent}
+# 构象采样引擎：crest_gff_gfn2（默认：GFN-FF iMTD-GC + RDKit校验 + GFN2精修）或 crest_gfn2_quick（纯GFN2快筛）。
+sampling_engine = {sampling_engine_str}
+# CREST 采样隐式溶剂：alpb（默认，跟随 solvent）或 none（气相采样）。
+sampling_solvation = {sampling_solvation_str}
 
 [计算]
 # 分子总电荷，中性为0；自旋多重度，闭壳层通常为1。
 charge = {charge}
 multiplicity = {multiplicity}
+# 预设名与上限、窗口不一致时，按 custom 记录。
+budget_profile = {budget_profile_str}
 # 最多送去优化的低GFN2能量构象数；0=全部，成本可能明显上升。
 max_conformers = {max_conformers}
 # GFN2 相对能量窗口 (kcal/mol)；与 max_conformers 联用防漏低能构象。留空或 none 表示不限窗口。
 gfn2_energy_window_kcal = {window_str}
-# MD抽帧总上限（0或none表示不限制，1500可显著加速CREST GFN1预优化）。
-md_max_frames = {md_frames_str}
+# CREST 自动分档：auto（默认，可旋转键<=4且重原子<=45判刚性，否则柔性）/ rigid / flexible。
+sampling_tier = {sampling_tier_str}
+# GFN-FF 搜索通过 RDKit 过滤后，送入 GFN2 -mdopt 精修的最大构象数上限（超限自动粗聚类压顶）。
+sampling_gfn2_max_frames = {sampling_gfn2_max_str}
+# CREST GFF 能量窗覆盖值与 --quick 覆盖开关；auto 表示按 rigid/flexible 自动分档决定。
+sampling_ewin = {sampling_ewin_str}
+sampling_crest_quick = {sampling_quick_str}
+# 是否开启 OpenConf <=50 帧轻量并池补漏（含 Si 等未分类元素自动平滑跳过）；true/false。
+openconf_enabled = {openconf_enabled_str}
+# 当 GFN-FF 搜索失败或 RDKit 通过率过低时是否自动回退到 crest_gfn2_quick；true/false。
+sampling_auto_fallback = {sampling_fallback_str}
 # SP先于Freq时的高能构象剔除窗口 (kcal/mol)；留空或 none 表示不剔除。
 sp_freq_window_kcal = {sp_win_str}
 # Shermo 自由能占比低于此值或相对 ΔG 超窗的构象不进入耗时的 NMR/J 计算（none 不筛选）。
@@ -65,7 +91,6 @@ output = {output}
 # 核数同步用于PBS单节点申请；Gaussian为总内存，ORCA为每进程内存。
 # 下面的数值要符合节点和队列限制，ORCA maxcore×cores也需留有系统余量。
 cores = {cores}
-md_threads = {md_threads}
 memory_gb = {memory_gb}
 orca_maxcore_mb = {orca_maxcore_mb}
 # Shermo分布温度/K和压力/atm。低频熵插值阈值100cm-1及因子1保留job.json默认。
@@ -75,6 +100,7 @@ pressure = {P}
 [对比]
 # 01=B3LYP/6-31G(d)→DP4+；02=mPW1PW91/6-311+G(d,p)→DP4+；03=wB97XD/6-31G(d)→STS。
 # true=沿用当前自定义方案输出探索比较；false=导出输入并提示校准条件待审核。
+# mixed=保留 job.json 中每个分支的独立开关。
 # 所选方案的实际几何/分布/溶剂/版本差异会写入报告，不是标准校准的绝对可信度。
 allow_exploratory = {exploratory}
 # 允许不同候选对同一实验信号采用不同杂化/碳类/重原子分类（用于构造异构体/重排对比）。
@@ -86,16 +112,24 @@ exclude_exchangeable_h = {exclude_exch}
 # 缺 assignments.csv 时按 SELF-02 单调排序自动归属（DP4+/STS 免归属）；true 才启用。
 auto_assign_unassigned = {auto_assign}
 # 每个候选必须为每个实验signal提供原子归属；同一甲基3H放一个信号。
-assignments = assignments.csv
+assignments = {assignments_path}
 # 自动处理根目录全部experiment_样品名.csv，不限制样品数量。
 # 优先使用assignments_样品名.csv，找不到时才使用共用assignments.csv。
 # 删除/移走不参与比较的实验表；不要把同一数据重复保存为不同文件。
 experiment_pattern = experiment_*.csv
 # 兼容单表experiment.csv；不存在时不读取。一般多样品使用上面的命名即可。
-experiment = experiment.csv
+experiment = {experiment_path}
 '''.format(**cfg,T=cfg['shermo']['T'],P=cfg['shermo']['P'],
+            budget_profile_str=cfg.get('budget_profile', 'custom'),
+            sampling_engine_str=cfg.get('sampling_engine', 'crest_gff_gfn2'),
+            sampling_solvation_str=cfg.get('sampling_solvation', 'alpb'),
+            sampling_tier_str=cfg.get('sampling_tier', 'auto'),
+            sampling_gfn2_max_str='none' if cfg.get('sampling_gfn2_max_frames') is None else cfg.get('sampling_gfn2_max_frames'),
+            sampling_ewin_str='auto' if cfg.get('sampling_ewin') is None else cfg.get('sampling_ewin'),
+            sampling_quick_str='auto' if cfg.get('sampling_crest_quick') is None else ('true' if cfg.get('sampling_crest_quick') else 'false'),
+            openconf_enabled_str='true' if (cfg.get('openconf') or {}).get('enabled', True) else 'false',
+            sampling_fallback_str='true' if cfg.get('sampling_auto_fallback', True) else 'false',
             window_str='none' if cfg.get('gfn2_energy_window_kcal') is None else cfg.get('gfn2_energy_window_kcal'),
-            md_frames_str='none' if cfg.get('md_max_frames') is None else cfg.get('md_max_frames'),
             sp_win_str='none' if cfg.get('sp_freq_window_kcal') is None else cfg.get('sp_freq_window_kcal'),
             nmr_min_w_str='none' if cfg.get('nmr_min_weight') is None else cfg.get('nmr_min_weight'),
             nmr_win_str='none' if cfg.get('nmr_energy_window_kcal') is None else cfg.get('nmr_energy_window_kcal'),
@@ -103,7 +137,9 @@ experiment = experiment.csv
             auto_swap='true' if cfg.get('auto_swap_diastereotopic', False) else 'false',
             exclude_exch='true' if cfg.get('exclude_exchangeable_h', False) else 'false',
             auto_assign='true' if cfg.get('auto_assign_unassigned', False) else 'false',
-            exploratory='true')+mo.settings_text(cfg)
+            experiment_path=cfg.get('experiment', 'experiment.csv'),
+            assignments_path=cfg.get('assignments', 'assignments.csv'),
+            exploratory=exploratory)+mo.settings_text(cfg)
 
 def install_entries(project,workflow,python=None):
     for name,action in ENTRIES.items():
@@ -124,7 +160,7 @@ def manifest(project,workflow):
     atomic_text(project/'程序版本SHA256.json',json.dumps({str(p.relative_to(workflow)):hashlib.sha256(p.read_bytes()).hexdigest() for p in sorted(files)},ensure_ascii=False,indent=2)+'\n')
 
 
-def prepare(project,structures,charge=0,multiplicity=1,cap=None,nmr_profile='legacy_pcm_g09',clustering_profile='coarse',modules=None,module_analysis=None,solvent='chloroform',budget_profile='rigid',opt_engine='orca_b97_3c',opt_solvation='none'):
+def prepare(project,structures,charge=0,multiplicity=1,cap=None,nmr_profile='legacy_pcm_g09',clustering_profile='coarse',modules=None,module_analysis=None,solvent='chloroform',budget_profile='rigid',opt_engine='orca_b97_3c',opt_solvation='none',sampling_engine='crest_gff_gfn2',sampling_solvation='alpb',openconf_enabled=True,gfn2_energy_window_kcal=None,experiment=None,task_preset=None,nmr_methods=None,*,pdb_companions=()):
     if nmr_profile not in NMR_PROFILES or clustering_profile not in CLUSTERS:raise ValueError('无效方案，尚未建立项目')
     project=Path(project).resolve()
     if project==ROOT.resolve() or ROOT.resolve() in project.parents:
@@ -132,102 +168,268 @@ def prepare(project,structures,charge=0,multiplicity=1,cap=None,nmr_profile='leg
     if project.exists():raise ValueError('项目目录已经存在，请换一个新名字：'+str(project))
     structures=[Path(p).resolve() for p in structures]
     if not structures or not all(p.is_file() for p in structures):raise ValueError('未找到明确指定的输入结构')
-    if len(structures)==1 and (modules or mo.DEFAULT_MODULES)['base']=='nmr':
+    task = task_selection(task_preset, nmr_methods, modules, module_analysis)
+    needs_workbooks = task['modules']['base'] == 'nmr'
+    if len(structures)==1 and needs_workbooks:
         print('单候选提示：建议同时开启ANN-PRA和J耦合常数。DP4+/STS仍可出对比表和误差，'
               '但不能用单候选相对概率判断结构；这些附加计算不会自动开启。')
     site=load_site()
-    needs_workbooks=(modules or mo.DEFAULT_MODULES)['base']=='nmr'
     missing=missing_resources(site,needs_workbooks)
     if missing:raise ValueError('外部资源缺少：'+', '.join(missing))
-    subprocess.run([sys.executable,str(ROOT/'init_project.py'),str(project),*[str(p) for p in structures],
-                    '--charge',str(charge),'--multiplicity',str(multiplicity)],check=True)
-    wf=project/'workflow'
-    shutil.copytree(ROOT,wf,ignore=shutil.ignore_patterns('__pycache__','*.pyc','legacy_original','submissions.tsv','.git','.site-resources','.history','.venv','.validation-wheels','confonmr-resources','VALIDATION_*.json','VALIDATION_*.log'))
-    install_resources(site,wf,needs_workbooks)
-    atomic_text(wf/'config/cluster.json',json.dumps(site,ensure_ascii=False,indent=2)+'\n')
-    atomic_text(wf/'cluster_runtime.sh',runtime_text(site))
-    p=wf/'run_nmr.pbs';s=p.read_text(encoding='utf-8')
-    pattern=r"(?m)^readonly WORKFLOW_HOME='[^'\n]*'$"
-    if len(re.findall(pattern,s))!=1:raise ValueError('PBS程序路径格式已改变，请保留项目并检查')
-    atomic_text(p,re.sub(pattern,lambda _:"readonly WORKFLOW_HOME='"+str(wf)+"'",s))
-    cfg=json.loads((project/'job.json').read_text(encoding='utf-8'))
-    if budget_profile not in BUDGET_PROFILES and budget_profile != 'custom':
-        raise ValueError('无效构象预算档位：'+str(budget_profile))
-    preset = BUDGET_PROFILES.get(budget_profile, {'max_conformers': 10, 'gfn2_energy_window_kcal': 5.0})
-    cfg['output']='过程文件';cfg['output_layout']='direct_v1'
-    cfg['budget_profile']=budget_profile if cap is None else 'custom'
-    cfg['max_conformers']=preset['max_conformers'] if cap is None else cap
-    cfg['gfn2_energy_window_kcal']=preset['gfn2_energy_window_kcal']
-    cfg['opt_engine']=opt_engine
-    cfg['opt_solvation']=opt_solvation
-    cfg['coupling_mode']='bally_du4'
-    cfg['software']=dict(site['software'])
-    cfg['sampling_charge']='xtb'
-    cfg['merge_md_trajectories']=True
-    cfg['md_max_frames']=1500
-    cfg['sp_before_freq']=True
-    cfg['sp_freq_window_kcal']=3.5
-    cfg['nmr_min_weight']=0.02
-    cfg['nmr_energy_window_kcal']=3.0
-    cfg['gmx_thread_mode']='thread_mpi'
-    cfg['openconf']={'enabled':True,'max_out':50,'random_seed':64281,'preset':'ensemble'}
-    cfg['allow_cross_class_candidates']=True
-    cfg['auto_swap_diastereotopic']=False
-    cfg['exclude_exchangeable_h']=False
-    cfg['auto_assign_unassigned']=False
-    cfg['modules']=modules or dict(mo.DEFAULT_MODULES)
-    cfg['module_analysis']=module_analysis or dict(mo.DEFAULT_ANALYSIS)
-    cfg['solvent']=canonical_solvent(solvent)
-    apply_choices(cfg,nmr_profile,clustering_profile)
-    mo.validate(cfg)
-    for b in cfg['postprocessing']:b['allow_exploratory']=True
-    atomic_text(project/'job.json',json.dumps(cfg,ensure_ascii=False,indent=2)+'\n')
-    atomic_text(project/'project.ini',settings_text(cfg))
-    atomic_text(project/'计算方案.md',overview(cfg))
-    preview_inputs(project,cfg,wf)
-    install_entries(project,wf,site['python']);manifest(project,wf)
-    guide=ROOT/'docs/QUICKSTART_V2.md'
-    if guide.exists():shutil.copy2(guide,project/'使用说明.md')
-    collect(project,False)
-    atomic_text(project/'模块选择.json',json.dumps({'modules':mo.options(cfg),'analysis':mo.analysis(cfg)},ensure_ascii=False,indent=2)+'\n')
-    templates={'experiment_j.template.csv':'signal,j_hz,mode,bond_count\n',
-               'assignments_j.template.csv':'candidate,signal,atoms_a,atoms_b\n',
-               'experiment_ecd.template.csv':'wavelength_nm,delta_epsilon\n'}
-    for name,text in templates.items():atomic_text(project/name,text)
-    print('\nConfoNMR V2项目已经准备好：'+str(project)+'\n请编辑 project.ini；需要实验比较时填写相应CSV；然后运行 01_submit.sh。没有提交计算。')
+    project.mkdir(parents=True)
+    try:
+        initialize(project, structures, charge, multiplicity)
+        for pdb in pdb_companions:
+            shutil.copy2(pdb, project/'inputs'/(candidate_id(pdb.stem)+'.pdb'))
+        wf=project/'workflow'
+        shutil.copytree(ROOT,wf,ignore=shutil.ignore_patterns('__pycache__','*.pyc','legacy_original','submissions.tsv','.git','.site-resources','.history','.venv','.validation-wheels','confonmr-resources','VALIDATION_*.json','VALIDATION_*.log'))
+        install_resources(site,wf,needs_workbooks)
+        atomic_text(wf/'config/cluster.json',json.dumps(site,ensure_ascii=False,indent=2)+'\n')
+        atomic_text(wf/'cluster_runtime.sh',runtime_text(site))
+        p=wf/'run_nmr.pbs';s=p.read_text(encoding='utf-8')
+        pattern=r"(?m)^readonly WORKFLOW_HOME='[^'\n]*'$"
+        if len(re.findall(pattern,s))!=1:raise ValueError('PBS程序路径格式已改变，请检查 run_nmr.pbs')
+        atomic_text(p,re.sub(pattern,lambda _:"readonly WORKFLOW_HOME='"+str(wf)+"'",s))
+        cfg=json.loads((project/'job.json').read_text(encoding='utf-8'))
+        if budget_profile not in BUDGET_PROFILES and budget_profile != 'custom':
+            raise ValueError('无效构象预算档位：'+str(budget_profile))
+        preset = BUDGET_PROFILES.get(budget_profile, {'max_conformers': 10, 'gfn2_energy_window_kcal': 5.0})
+        custom_override = (cap is not None) or (gfn2_energy_window_kcal is not None) or (budget_profile == 'custom')
+        cfg['output']='过程文件';cfg['output_layout']='direct_v1'
+        cfg['budget_profile']='custom' if custom_override else budget_profile
+        cfg['max_conformers']=preset['max_conformers'] if cap is None else int(cap)
+        cfg['gfn2_energy_window_kcal']=preset['gfn2_energy_window_kcal'] if gfn2_energy_window_kcal is None else float(gfn2_energy_window_kcal)
+        cfg['opt_engine']=opt_engine
+        cfg['opt_solvation']=opt_solvation
+        cfg['coupling_mode']='bally_du4'
+        cfg['software']=dict(site['software'])
+        cfg['sampling_engine']=sampling_engine
+        cfg['sampling_solvation']=sampling_solvation
+        cfg['sampling_tier']='auto'
+        cfg['sampling_gfn2_max_frames']=200
+        cfg['sampling_auto_fallback']=True
+        cfg['sp_before_freq']=True
+        cfg['sp_freq_window_kcal']=3.5
+        cfg['nmr_min_weight']=0.02
+        cfg['nmr_energy_window_kcal']=3.0
+        cfg['openconf']={'enabled':bool(openconf_enabled),'max_out':50,'random_seed':64281,'preset':'ensemble'}
+        cfg['allow_cross_class_candidates']=True
+        cfg['auto_swap_diastereotopic']=False
+        cfg['exclude_exchangeable_h']=False
+        cfg['auto_assign_unassigned']=False
+        cfg.update(task)
+        cfg['solvent']=canonical_solvent(solvent)
+        apply_choices(cfg,nmr_profile,clustering_profile)
+        for b in cfg['postprocessing']:b['allow_exploratory']=True
+        from nmrflow import validate_config
+        validate_config(cfg)
+        cfg['task_preset'] = (task_preset if task_preset == 'custom' and nmr_methods is None
+                              else infer_task_preset(cfg))
+        atomic_text(project/'job.json',json.dumps(cfg,ensure_ascii=False,indent=2)+'\n')
+        atomic_text(project/'project.ini',settings_text(cfg))
+        atomic_text(project/'计算方案.md',overview(cfg))
+        preview_inputs(project,cfg,wf)
+        install_entries(project,wf,site['python']);manifest(project,wf)
+        guide=ROOT/'docs/QUICKSTART_V2.md'
+        if guide.exists():shutil.copy2(guide,project/'使用说明.md')
+        collect(project,False)
+        write_module_selection(project,cfg)
+        templates={'experiment_j.template.csv':'signal,j_hz,mode,bond_count,du4_class\n',
+                   'assignments_j.template.csv':'candidate,signal,atoms_a,atoms_b,du4_class\n',
+                   'experiment_noe.template.csv':'signal,intensity,is_reference,ref_distance_angstrom\n',
+                   'assignments_noe.template.csv':'candidate,signal,atoms_a,atoms_b\n',
+                   'experiment_ecd.template.csv':'wavelength_nm,delta_epsilon\n'}
+        for name,text in templates.items():atomic_text(project/name,text)
+        if experiment is not None:
+            shutil.copyfile(experiment, project/'experiment.csv')
+    except BaseException:
+        shutil.rmtree(project)
+        raise
+    print('\nConfoNMR V4.2 项目已建好：'+str(project)
+          +'\n先核对 project.ini 和 计算方案.md，再运行 01_submit.sh 提交。'
+          +'\n实验 CSV 可稍后补齐。操作步骤见 使用说明.md。')
 
 
-def sync(project,write=True):
+def _studio_candidate_path(folder, value, cid, suffix):
+    if not isinstance(value, str):
+        raise ValueError(f'{cid}: Studio 导出 {suffix} 路径无效')
+    relative = Path(value)
+    if relative.anchor or '..' in relative.parts or ':' in value:
+        raise ValueError(f'{cid}: Studio 导出 {suffix} 路径超出导出目录')
+    path = (folder/relative).resolve()
+    if folder not in path.parents or path.name != cid+suffix or not path.is_file():
+        raise ValueError(f'{cid}: Studio 导出 {suffix} 路径无效或文件缺失')
+    return path
+
+
+def prepare_from_export(project, export_path):
+    from stereo_enum import MAX_STRUCTURE_BYTES, validate_candidate_blocks
+
+    export_path = Path(export_path).expanduser().resolve()
+    data = json.loads(export_path.read_text(encoding='utf-8'))
+    if (not isinstance(data, dict) or data.get('format') != STUDIO_EXPORT_FORMAT
+            or data.get('version') != 1):
+        raise ValueError('不支持的 Studio 导出格式或版本')
+    candidates = data.get('candidates')
+    if (any(key not in data for key in STUDIO_EXPORT_OPTIONS if key not in OPTIONAL_STUDIO_EXPORT_OPTIONS)
+            or not isinstance(candidates, list) or not candidates):
+        raise ValueError('Studio 导出缺少建项参数或候选')
+    if type(data['charge']) is not int:
+        raise ValueError('Studio 导出的 charge 必须为整数')
+    folder = export_path.parent
+    structures, pdb_companions, seen = [], [], set()
+    for candidate in candidates:
+        cid = candidate.get('id') if isinstance(candidate, dict) else None
+        if not isinstance(cid, str) or not re.fullmatch(r'[A-Za-z0-9_-]+', cid) or cid.casefold() in seen:
+            raise ValueError('Studio 导出候选的 ID 无效或重复')
+        seen.add(cid.casefold())
+        pdb = _studio_candidate_path(folder, candidate.get('input'), cid, '.pdb')
+        sdf = _studio_candidate_path(folder, candidate['sdf'], cid, '.sdf') if 'sdf' in candidate else None
+        for path in (pdb, sdf):
+            if path is not None and path.stat().st_size > MAX_STRUCTURE_BYTES:
+                raise ValueError(f'{cid}: Studio 导出结构文件过大')
+        validate_candidate_blocks(
+            cid, pdb.read_text(encoding='utf-8-sig'),
+            sdf.read_text(encoding='utf-8-sig') if sdf else None, data['charge'])
+        structures.append(sdf or pdb)
+        if sdf:
+            pdb_companions.append(pdb)
+    experiment = folder/'experiment.csv'
+    if data.get('experiment') and not experiment.is_file():
+        raise ValueError('Studio 导出缺少 experiment.csv')
+    return prepare(project, structures, experiment=experiment if experiment.is_file() else None,
+                   pdb_companions=pdb_companions,
+                   **{key: data[key] for key in STUDIO_EXPORT_OPTIONS if key in data})
+
+
+def write_module_selection(project,cfg):
+    selection = {'task_preset': cfg.get('task_preset', infer_task_preset(cfg)),
+                 'nmr_methods': cfg['methods'], 'modules': mo.options(cfg), 'analysis': mo.analysis(cfg)}
+    atomic_text(Path(project)/'模块选择.json',json.dumps(selection,ensure_ascii=False,indent=2)+'\n')
+
+
+def direct_job_task_edit(project, ini_cfg, job_task):
+    """Recognize a job.json edit when the INI still has the last saved task details."""
+    snapshot = project/'模块选择.json'
+    try:
+        published = json.loads(snapshot.read_text(encoding='utf-8'))
+    except (OSError, ValueError):
+        return False
+    if not isinstance(published, dict) or not isinstance(published.get('modules'), dict):
+        return False
+    previous_modules = mo.options({'modules': published['modules']})
+    return (previous_modules == mo.options(ini_cfg) and
+            published.get('nmr_methods') == ini_cfg['methods'] and
+            (previous_modules != mo.options(job_task) or published['nmr_methods'] != job_task['methods']))
+
+
+def update_ini_task_details(ini, cfg):
+    """Keep user comments and comparison settings when syncing a direct job edit."""
+    modules = mo.options(cfg)
+    values = {**modules, 'ecd_methods': ','.join(modules['ecd_methods']),
+              'task_preset': cfg['task_preset'], 'nmr_methods': ','.join(cfg['methods'])}
+    text = ini.read_text(encoding='utf-8-sig')
+    pattern = r'(?ms)^[ \t]*\[模块\][^\n]*\n.*?(?=^[ \t]*\[[^\n]+\]|\Z)'
+    def update(match):
+        section = match.group()
+        for key, value in values.items():
+            section, count = re.subn(r'(?m)^([ \t]*'+key+r'[ \t]*=[ \t]*)[^\n]*',
+                                     lambda m: m[1]+str(value), section)
+            if not count:
+                section += key+' = '+str(value)+'\n'
+        return section
+    atomic_text(ini, re.sub(pattern, update, text, count=1))
+
+
+def install_missing_workbooks(workflow):
+    site_path = workflow/'config/cluster.json'
+    if not site_path.is_file():
+        return
+    names = [name for name in EXTERNAL_WORKBOOKS if not (workflow/'upstream'/name).is_file()]
+    if not names:
+        return
+    bundle = Path(load_site(site_path)['resource_bundle'])/'upstream'
+    missing = [name for name in names if not (bundle/name).is_file()]
+    if missing:
+        raise ValueError('外部资源缺少：'+', '.join(missing))
+    for name in names:
+        link_file(bundle/name, workflow/'upstream'/name, copy=True)
+
+
+def sync(project,write=True,*,submission_locked=False):
+    from nmrflow import output_lock
+    if write and not submission_locked:
+        with output_lock(Path(project)/'运行日志/提交互斥'):
+            return _sync(project,write)
+    return _sync(project,write)
+
+
+def _sync(project,write):
+    project = Path(project).resolve()
     path,cfg,out=load_config(project)
+    prior = json.loads(json.dumps(cfg))
     if path.name!='job.json':raise ValueError('这是已有完成项目的计算配置；仅支持查看/整理，不能用新入口覆盖后重新提交')
     ini=Path(project)/'project.ini'
     if not ini.is_file():ini=Path(project)/'项目配置.ini'  # Read-only naming compatibility for tests and earlier snapshots.
     if not ini.is_file():raise ValueError('缺少项目配置；请先通过00_new_project.sh建立项目')
     p=configparser.ConfigParser(interpolation=None);p.read(ini,encoding='utf-8-sig')
-    known_calc={'charge','multiplicity','max_conformers','population_coverage','output','cores','md_threads','memory_gb','orca_maxcore_mb','temperature','pressure'}
-    optional_calc={'gfn2_energy_window_kcal','md_max_frames','sp_freq_window_kcal','nmr_min_weight','nmr_energy_window_kcal'}
+    known_calc={'charge','multiplicity','max_conformers','population_coverage','output','cores','memory_gb','orca_maxcore_mb','temperature','pressure'}
+    optional_calc={'budget_profile','gfn2_energy_window_kcal','sampling_tier','sampling_gfn2_max_frames','openconf_enabled','sampling_auto_fallback','sampling_ewin','sampling_crest_quick','sp_freq_window_kcal','nmr_min_weight','nmr_energy_window_kcal'}
     known_post={'allow_exploratory','assignments','experiment','experiment_pattern','upper_experiment','lower_experiment','upper_assignments','lower_assignments'}
     optional_post={'allow_cross_class_candidates','auto_swap_diastereotopic','exclude_exchangeable_h','auto_assign_unassigned'}
+    if p.has_section('对比'):
+        optional_post.update(key for key in p['对比'] if mo.sample_evidence_option(key))
     required_post={'allow_exploratory','assignments','experiment'}
-    if set(p.sections()) not in ({'方案','计算','对比'},{'方案','计算','对比','模块','模块后处理'}) or not {'clustering_profile','nmr_profile'} <= set(p['方案']) <= {'clustering_profile','nmr_profile','solvent'} or not known_calc <= set(p['计算']) <= (known_calc | optional_calc) or not required_post <= set(p['对比']) or not set(p['对比']) <= (known_post | optional_post):
+    if set(p.sections()) not in ({'方案','计算','对比'},{'方案','计算','对比','模块','模块后处理'}) or not {'clustering_profile','nmr_profile'} <= set(p['方案']) <= {'clustering_profile','nmr_profile','solvent','sampling_engine','sampling_solvation'} or not known_calc <= set(p['计算']) <= (known_calc | optional_calc) or not required_post <= set(p['对比']) or not set(p['对比']) <= (known_post | optional_post):
         raise ValueError('配置的节名或字段有遗漏/拼写错误，请参考原始project.ini')
     if cfg.get('method_layout')!=LAYOUT:raise ValueError('该项目使用历史编号；请用原固定程序，或建立新项目')
     cfg['solvent']=canonical_solvent(p.get('方案','solvent',fallback=cfg.get('solvent','chloroform')))
+    if 'sampling_engine' in p['方案']:
+        cfg['sampling_engine']=p.get('方案','sampling_engine').strip()
+    if 'sampling_solvation' in p['方案']:
+        cfg['sampling_solvation']=p.get('方案','sampling_solvation').strip()
+    old_flags = {(branch['kind'], branch['method']): branch.get('allow_exploratory', False)
+                 for branch in cfg['postprocessing']}
     apply_choices(cfg,p.get('方案','nmr_profile').strip(),p.get('方案','clustering_profile').strip())
-    for key in ['charge','multiplicity','max_conformers','cores','md_threads','memory_gb','orca_maxcore_mb']:cfg[key]=p.getint('计算',key)
+    job_task = {key: cfg[key] for key in ('modules','methods','task_preset') if key in cfg}
+    for key in ['charge','multiplicity','max_conformers','cores','memory_gb','orca_maxcore_mb']:cfg[key]=p.getint('计算',key)
+    if 'sampling_tier' in p['计算']:
+        cfg['sampling_tier']=p.get('计算','sampling_tier').strip()
+    if 'sampling_gfn2_max_frames' in p['计算']:
+        raw_v=p.get('计算','sampling_gfn2_max_frames').strip()
+        if raw_v.lower() in ('','none','null'):
+            cfg.pop('sampling_gfn2_max_frames', None)
+        else:
+            cfg['sampling_gfn2_max_frames']=int(raw_v)
+    if 'sampling_ewin' in p['计算']:
+        raw_v=p.get('计算','sampling_ewin').strip()
+        if raw_v.lower() in ('','auto','none','null'):
+            cfg.pop('sampling_ewin', None)
+        else:
+            cfg['sampling_ewin']=float(raw_v)
+    if 'sampling_crest_quick' in p['计算']:
+        raw_v=p.get('计算','sampling_crest_quick').strip()
+        if raw_v.lower() in ('','auto','none','null'):
+            cfg.pop('sampling_crest_quick', None)
+        else:
+            cfg['sampling_crest_quick']=p.getboolean('计算','sampling_crest_quick')
+    if 'sampling_auto_fallback' in p['计算']:
+        cfg['sampling_auto_fallback']=p.getboolean('计算','sampling_auto_fallback')
+    if 'openconf_enabled' in p['计算']:
+        oc=dict(cfg.get('openconf') or {'max_out':50,'random_seed':64281,'preset':'ensemble'})
+        oc['enabled']=p.getboolean('计算','openconf_enabled')
+        cfg['openconf']=oc
     if 'gfn2_energy_window_kcal' in p['计算']:
         raw_win=p.get('计算','gfn2_energy_window_kcal').strip()
         if raw_win.lower() in ('','none','null'):
             cfg.pop('gfn2_energy_window_kcal', None)
         else:
             cfg['gfn2_energy_window_kcal']=float(raw_win)
-    for int_opt in ('md_max_frames',):
-        if int_opt in p['计算']:
-            raw_v=p.get('计算',int_opt).strip()
-            if raw_v.lower() in ('','none','null'):
-                cfg.pop(int_opt, None)
-            else:
-                cfg[int_opt]=int(raw_v)
+    profile = p.get('计算', 'budget_profile', fallback=cfg.get('budget_profile', '')).strip()
+    if profile:
+        preset = BUDGET_PROFILES.get(profile)
+        cfg['budget_profile'] = ('custom' if preset and any(cfg.get(key) != value for key, value in preset.items())
+                                 else profile)
     for float_opt in ('sp_freq_window_kcal','nmr_min_weight','nmr_energy_window_kcal'):
         if float_opt in p['计算']:
             raw_v=p.get('计算',float_opt).strip()
@@ -250,57 +452,110 @@ def sync(project,write=True):
     if 'auto_assign_unassigned' in p['对比']:
         cfg['auto_assign_unassigned']=p.getboolean('对比','auto_assign_unassigned')
     mo.read_settings(p,cfg)
-    for b in cfg['postprocessing']:b['allow_exploratory']=p.getboolean('对比','allow_exploratory')
-    from nmrflow import validate_config,calculation_config
+    direct_edit = '模块' in p and direct_job_task_edit(project,cfg,job_task)
+    if direct_edit:
+        cfg.update(job_task)
+        apply_choices(cfg,cfg['nmr_profile'],cfg['clustering_profile'])
+        cfg['task_preset'] = infer_task_preset(cfg)
+    exploratory = p.get('对比', 'allow_exploratory').strip().lower()
+    for branch in cfg['postprocessing']:
+        if exploratory == 'mixed':
+            branch['allow_exploratory'] = old_flags.get((branch['kind'], branch['method']), False)
+        else:
+            branch['allow_exploratory'] = p.getboolean('对比', 'allow_exploratory')
+    from nmrflow import (validate_config, calculation_config, is_additive_config_extension,
+                         resolve_calculation_paths, candidate_locks, output_lock)
     validate_config(cfg)
-    resolved=json.loads(json.dumps(cfg));resolved['output']=str((Path(project)/cfg['output']).resolve())
-    for c in resolved['candidates']:c['input']=str((Path(project)/c['input']).resolve())
-    # Do not lose a previous identity merely by editing output to a different directory.
-    prior=json.loads(path.read_text(encoding='utf-8'));oldout=(Path(project)/prior['output']).resolve()
-    for c in prior['candidates']:
-        state=oldout/c['id']/'state.json'
-        if state.exists():
-            existing=json.loads(state.read_text(encoding='utf-8'))['identity']['config']
-            if existing!=calculation_config(resolved):
-                raise ValueError('已有计算记录，计算配置发生变化。请新建项目；只改实验表/对比开关不需要新计算。')
-    if not write:
-        if calculation_config(prior)!=calculation_config(cfg):
-            raise ValueError('仅检查模式不接受尚未提交的计算条件改动；请核对project.ini与job.json')
-        return path,cfg,p
-    atomic_text(path,json.dumps(cfg,ensure_ascii=False,indent=2)+'\n')
-    atomic_text(Path(project)/'计算方案.md',overview(cfg))
-    atomic_text(Path(project)/'模块选择.json',json.dumps({'modules':mo.options(cfg),'analysis':mo.analysis(cfg)},ensure_ascii=False,indent=2)+'\n')
-    preview_inputs(Path(project),cfg,ROOT)
+    target = calculation_config(resolve_calculation_paths(cfg, project))
+    changed = calculation_config(prior) != calculation_config(cfg)
+    candidate_ids = [c['id'] for c in prior['candidates']]
+
+    def check_extensions():
+        extending = False
+        for cid in candidate_ids:
+            state = out/cid/'state.json'
+            if state.is_file():
+                existing = json.loads(state.read_text(encoding='utf-8'))['identity']['config']
+                if calculation_config(existing) == target:
+                    continue
+                if not is_additive_config_extension(existing, target):
+                    raise ValueError('已有计算记录，计算配置发生变化。请新建项目；只改实验表/对比开关不需要新计算。')
+                extending = True
+        return extending
+
+    extending = check_extensions()
+    with ExitStack() as locks:
+        if write and (extending or changed or direct_edit) and out.is_dir():
+            locks.enter_context(candidate_locks(out, candidate_ids))
+            locks.enter_context(output_lock(out, guard_name='.workflow.guard_post'))
+            locks.enter_context(output_lock(out))
+            extending = check_extensions()
+        if prior != json.loads(path.read_text(encoding='utf-8')):
+            raise ValueError('job.json 已在同步期间更新，请重新读取并同步')
+        if not write:
+            if changed or extending or direct_edit:
+                raise ValueError('仅检查模式不接受尚未完成的计算条件改动；请核对project.ini与job.json')
+            return path,cfg,p
+        if (extending or changed) and any((project/name).is_file() for name in
+                ('提交记录.json', 'SUBMISSION.json', 'workflow/submissions.tsv')):
+            queue_guard(project)
+        if mo.options(cfg)['base'] == 'nmr' and (extending or mo.options(prior)['base'] == 'conformers'):
+            install_missing_workbooks(project/'workflow')
+        atomic_text(path,json.dumps(cfg,ensure_ascii=False,indent=2)+'\n')
+        if direct_edit:
+            update_ini_task_details(ini,cfg)
+            p.read(ini,encoding='utf-8-sig')
+        atomic_text(project/'计算方案.md',overview(cfg))
+        write_module_selection(project,cfg)
+        preview_inputs(project,cfg,ROOT)
     return path,cfg,p
 
 
 def preview_inputs(project,cfg,workflow):
     """Publish exact NMR route choices, without inventing molecular coordinates."""
-    from protocol_options import nmr_text
-    if mo.options(cfg)['conformer_weight']=='free_energy':
+    from protocol_options import nmr_text, template_method
+    folder = Path(project)/'参数预览'
+    m = mo.options(cfg)
+    methods = cfg['methods'] if m['base'] == 'nmr' else []
+    nmr_names = {mid: 'NMR_'+mid+'_模板_含坐标占位符.gjf' for mid in ('01','02','03','04')}
+    orca_names = {'ORCA_'+stage+'_模板_含坐标占位符.inp' for stage in ('单点','优化','频率')}
+    coupling_names = ['08_coupling_fc.gjf','08_coupling_du4.gjf','08_coupling_shielding.gjf']
+    ecd_names = ['07_tem'+mid+'_ecd.gjf' for mid in ('01','02','03')]
+    managed = set(nmr_names.values()) | orca_names | set(coupling_names+ecd_names+['J_模板说明.txt'])
+    written = set()
+
+    def publish(name,text):
+        atomic_text(folder/name,text)
+        written.add(name)
+
+    if m['conformer_weight']=='free_energy':
         from nmrflow import orca_input, orca_opt_freq_input, ORCA_OPT_ENGINES
-        atomic_text(Path(project)/'参数预览/ORCA_单点_模板_含坐标占位符.inp',
+        publish('ORCA_单点_模板_含坐标占位符.inp',
                     orca_input(cfg,template=Path(workflow)/'resources/05_tem.inp'))
         if cfg.get('opt_engine','gaussian') in ORCA_OPT_ENGINES:
-            atomic_text(Path(project)/'参数预览/ORCA_优化_模板_含坐标占位符.inp',
+            publish('ORCA_优化_模板_含坐标占位符.inp',
                         orca_opt_freq_input(Path(workflow)/'resources/03_orca_opt_tem1.inp',cfg))
-            atomic_text(Path(project)/'参数预览/ORCA_频率_模板_含坐标占位符.inp',
+            publish('ORCA_频率_模板_含坐标占位符.inp',
                         orca_opt_freq_input(Path(workflow)/'resources/04_orca_freq_tem.inp',cfg))
-    for mid in (cfg['methods'] if mo.options(cfg)['base']=='nmr' else []):
+    for mid in methods:
         from annpra_nmr import NUMBER, TEMPLATE
-        source=Path(workflow)/TEMPLATE if mid==NUMBER else Path(workflow)/'resources'/('06_tem'+mid+'_nmr.gjf')
+        source=Path(workflow)/TEMPLATE if mid==NUMBER else Path(workflow)/'resources'/('06_tem'+template_method(mid,cfg)+'_nmr.gjf')
         text=source.read_text(encoding='utf-8')
         if mid!=NUMBER:
             text=nmr_text(text,cfg)
         text=re.sub(r'%mem=.*','%mem={}GB'.format(cfg['memory_gb']),text,flags=re.I)
         text=re.sub(r'%nprocshared=.*','%nprocshared={}'.format(cfg['cores']),text,flags=re.I)
         text=re.sub(r'(?m)^0 1$','{} {}'.format(cfg['charge'],cfg['multiplicity']),text)
-        atomic_text(Path(project)/'参数预览'/('NMR_'+mid+'_模板_含坐标占位符.gjf'),text)
-    names=[];m=mo.options(cfg)
+        publish(nmr_names[mid],text)
+    names=[]
     if m['coupling']:
         names+=['08_coupling_fc.gjf','08_coupling_du4.gjf']
-        if cfg.get('coupling_mode','legacy_dj')!='bally_du4':
+        if coupling_mode(cfg) == 'legacy_dj':
             names.append('08_coupling_shielding.gjf')
+        publish('J_模板说明.txt',
+                    '[GEOMETRY] 在实际计算时替换为该构象的坐标。\n'
+                    '[BASIS] 在实际计算时按该候选元素填入 Gen 基组。\n'
+                    '08_coupling_fc.gjf 使用 Bally–Rablen 基组，08_coupling_du4.gjf 使用 DU4 基组。\n')
     if m['ecd']:names+=['07_tem'+mid+'_ecd.gjf' for mid in m['ecd_methods']]
     for name in names:
         text=(Path(workflow)/'resources'/name).read_text(encoding='utf-8')
@@ -308,7 +563,9 @@ def preview_inputs(project,cfg,workflow):
         text=re.sub(r'%mem=.*','%mem={}GB'.format(cfg['memory_gb']),text,flags=re.I)
         text=re.sub(r'%nprocshared=.*','%nprocshared={}'.format(cfg['cores']),text,flags=re.I)
         text=re.sub(r'(?m)^0 1$','{} {}'.format(cfg['charge'],cfg['multiplicity']),text)
-        atomic_text(Path(project)/'参数预览'/name,text)
+        publish(name,text)
+    for name in managed - written:
+        (folder/name).unlink(missing_ok=True)
 
 
 def queue_guard(project):
@@ -342,36 +599,44 @@ def queue_guard(project):
 def submit(project, batch_size=4):
     from nmrflow import output_lock
     with output_lock(Path(project)/'运行日志/提交互斥'):
-        return submit_once(project, batch_size)
+        return submit_once(project, batch_size, submission_locked=True)
 
 
 def _pending_candidates(project, cfg, out):
-    pending=[]
+    from nmrflow import candidate_complete, resolve_calculation_paths
+    expected = {'config': resolve_calculation_paths(cfg, project)}
+    pending = []
     for candidate in cfg['candidates']:
-        state=out/candidate['id']/'state.json'
-        done=state.is_file() and json.loads(state.read_text(encoding='utf-8'))['status']=='complete'
-        if not done:
-            pending.append(candidate['id'])
+        cid = candidate['id']
+        run = out/cid
+        if candidate_complete(run, expected):
+            continue
+        if 'task_preset' not in cfg and candidate_complete(run):
+            old = json.loads((run/'state.json').read_text(encoding='utf-8'))
+            if 'config' not in old.get('identity', {}):
+                continue  # Earliest records only reported completion.
+        pending.append(cid)
     return pending
 
 
-def submit_once(project, batch_size=4):
+def submit_once(project, batch_size=4, *, submission_locked=False):
     # A queued job reads job.json later: check the queue BEFORE rewriting it.
     project=Path(project)
     queue_guard(project)
-    path,cfg,_=sync(project)
+    path,cfg,_=sync(project,submission_locked=submission_locked)
     _,_,out=load_config(project)
     size=max(1,int(batch_size or 1))
     pending=_pending_candidates(project,cfg,out)
     if not pending:raise ValueError('本项目已经计算完成。复看用02，改实验数据用03，不重新提交。')
     batches=[pending[i:i+size] for i in range(0,len(pending),size)]
+    restrict_subset = len(pending) < len(cfg['candidates']) or len(batches) > 1
     print('检查配置、软件和输入，通过后提交{}批……'.format(len(batches)),flush=True)
     record=Path(project)/'提交记录.json';rows=json.loads(record.read_text(encoding='utf-8')) if record.exists() else []
     submitted=[]
     for group in batches:
-        subset=None if len(batches)==1 else ','.join(group)
         command=['bash',str(ROOT/'submit.sh'),str(path)]
-        if subset:command.append(subset)
+        if restrict_subset:
+            command.append(':'.join(group))
         r=subprocess.run(command,cwd=str(project),capture_output=True,text=True)
         stamp=datetime.now().strftime('%Y%m%d_%H%M%S_%f')
         atomic_text(Path(project)/'运行日志'/('submit_'+stamp+'.log'),r.stdout+r.stderr)
@@ -427,32 +692,32 @@ def compare(project,check_only=False,annpra_only=False,experiment=None,assignmen
 
 
 def refresh_modules(project,cfg):
-    # Independent J/ECD use their explicitly configured experiment tables.
-    from nmrflow import output_lock
+    from nmrflow import postprocess_lock
     c=json.loads(json.dumps(cfg));out=(Path(project)/c['output']).resolve();c['output']=str(out)
     for candidate in c['candidates']:candidate['input']=str((Path(project)/candidate['input']).resolve())
-    with output_lock(out):
+    with postprocess_lock(out, c['candidates']):
         from conformer_exports import export_all
         export_all(c,out)
-        if mo.options(c)['coupling']:
-            from coupling import export_all as export_j
-            export_j(c,out,Path(project))
-        if mo.options(c)['ecd']:
-            from ecd import export_all as export_ecd
-            export_ecd(c,out,Path(project))
 
 def main():
     p=argparse.ArgumentParser(description=__doc__);p.add_argument('action',choices=['prepare','submit','status','compare','collect']);p.add_argument('project',nargs='?');p.add_argument('--inputs',nargs='+');p.add_argument('--charge',type=int,default=0);p.add_argument('--multiplicity',type=int,default=1);p.add_argument('--cap',type=int,default=None)
-    p.add_argument('--budget-profile',choices=list(BUDGET_PROFILES),default='rigid',help='构象预算档位：rigid(5kcal/mol,10) 或 flexible(5kcal/mol,15)')
+    p.add_argument('--from-export', type=Path, help='prepare：从 Studio 的 studio_export.json 导入建项参数')
+    p.add_argument('--budget-profile',choices=list(BUDGET_PROFILES)+['custom'],default='rigid',help='构象预算档位：ultra_rigid(4.0,6) / rigid(5.0,10) / flexible(5.0,15) / very_flexible(6.0,25) / custom')
+    p.add_argument('--gfn2-window',type=float,default=None,help='自定义GFN2能量窗口(kcal/mol)，留空按档位')
     p.add_argument('--opt-engine',choices=['orca_b97_3c','orca_r2scan_svp','orca_r2scan3c','gaussian'],default='orca_b97_3c',help='几何优化与频率引擎：默认orca_b97_3c')
     p.add_argument('--opt-solvation',choices=['none','cpcm'],default='none',help='几何优化溶剂化：none(气相)或cpcm')
     p.add_argument('--nmr-profile',choices=list(NMR_PROFILES),default='legacy_pcm_g09')
-    p.add_argument('--solvent',default='chloroform',help='ORCA/NMR01–03共用溶剂；默认chloroform，04保持气相')
+    p.add_argument('--solvent',default='chloroform',help='ORCA/NMR01–03及CREST ALPB共用溶剂；默认chloroform，04保持气相')
+    p.add_argument('--sampling-engine',choices=['crest_gff_gfn2','crest_gfn2_quick'],default='crest_gff_gfn2',help='构象采样引擎：默认crest_gff_gfn2')
+    p.add_argument('--sampling-solvation',choices=['alpb','none'],default='alpb',help='CREST采样隐式溶剂：alpb(默认)或none(气相)')
+    p.add_argument('--no-openconf',action='store_true',help='关闭OpenConf <=50帧轻量并池补漏')
     p.add_argument('--clustering-profile',choices=list(CLUSTERS),default='coarse')
-    p.add_argument('--base',choices=['nmr','conformers'],default='nmr')
-    p.add_argument('--conformer-weight',choices=['free_energy','gfn2_energy'],default='free_energy')
-    p.add_argument('--coupling',action='store_true');p.add_argument('--ecd',action='store_true')
-    p.add_argument('--ann-pra',action='store_true',help='建项时增加第04套核磁及ANN-PRA，单候选建议开启')
+    p.add_argument('--task-preset',choices=[*TASK_PRESETS,'custom'])
+    p.add_argument('--nmr-methods',help='NMR方法编号，逗号分隔，例如 01,03')
+    p.add_argument('--base',choices=['nmr','conformers'])
+    p.add_argument('--conformer-weight',choices=['free_energy','gfn2_energy'])
+    p.add_argument('--coupling',action='store_true',default=None);p.add_argument('--ecd',action='store_true',default=None)
+    p.add_argument('--ann-pra',action='store_true',default=None,help='建项时增加第04套核磁及ANN-PRA，单候选建议开启')
     p.add_argument('--top-n',type=int,default=6)
     p.add_argument('--check-only',action='store_true',help='仅检查核磁实验表和原子归属，用于compare')
     p.add_argument('--annpra-only',action='store_true',help='只用已有屏蔽做ANN-PRA后期比较，不提交计算')
@@ -462,10 +727,17 @@ def main():
     p.add_argument('--auto-assign',action='store_true',dest='auto_assign',help='缺assignments.csv时按SELF-02单调排序自动归属后比较')
     p.add_argument('--batch-size',type=int,default=4,dest='batch_size',help='提交时每批候选数，默认4；候选更多时拆成多作业并发')
     a=p.parse_args()
+    if a.from_export:
+        if a.action != 'prepare' or not a.project or a.inputs:
+            p.error('--from-export 需要 prepare 和新项目目录，且与 --inputs 互斥')
+        return prepare_from_export(a.project, a.from_export)
     if a.action=='prepare':
         if a.project and a.inputs:
-            m=dict(mo.DEFAULT_MODULES,base=a.base,conformer_weight=a.conformer_weight,coupling=a.coupling,ecd=a.ecd,ann_pra=a.ann_pra)
-            return prepare(a.project,a.inputs,a.charge,a.multiplicity,a.cap,a.nmr_profile,a.clustering_profile,m,dict(mo.DEFAULT_ANALYSIS,top_n=a.top_n),solvent=a.solvent,budget_profile=a.budget_profile,opt_engine=a.opt_engine,opt_solvation=a.opt_solvation)
+            m = {key: getattr(a, key) for key in ('base','conformer_weight','coupling','ecd','ann_pra')
+                 if getattr(a, key) is not None}
+            methods = ([mid.strip() for mid in a.nmr_methods.split(',')] if a.nmr_methods else []
+                       ) if a.nmr_methods is not None else None
+            return prepare(a.project,a.inputs,a.charge,a.multiplicity,a.cap,a.nmr_profile,a.clustering_profile,m,{'top_n':a.top_n},solvent=a.solvent,budget_profile=a.budget_profile,opt_engine=a.opt_engine,opt_solvation=a.opt_solvation,sampling_engine=a.sampling_engine,sampling_solvation=a.sampling_solvation,openconf_enabled=(not a.no_openconf),gfn2_energy_window_kcal=a.gfn2_window,task_preset=a.task_preset,nmr_methods=methods)
         project=input('新项目英文名称（例如NMR_Molecule_20261013）：').strip()
         if not re.fullmatch(r'[A-Za-z0-9_-]+',project):raise ValueError('项目名称只能含英文、数字、下划线或短横线')
         folder=Path(input('已上传PDB所在目录：').strip()).expanduser();files=sorted(folder.glob('*.pdb'))
@@ -480,21 +752,21 @@ def main():
             value=input('构象布居：1快速GFN2电子能；2精修自由能（默认）：').strip() or '2'
             if value not in ('1','2'):raise ValueError('布居选项应为1或2')
             weight={'1':'gfn2_energy','2':'free_energy'}[value]
-        budget_choice=input('构象预算档位：1刚性分子(5 kcal/mol, 上限10，默认)；2柔性分子(5 kcal/mol, 上限15)：').strip() or '1'
-        if budget_choice not in ('1','2'):raise ValueError('构象预算选项应为1或2')
-        budget_profile={'1':'rigid','2':'flexible'}[budget_choice]
+        budget_choice=input('构象预算档位：1极刚性(4.0 kcal/mol, 上限6)；2刚性(5.0 kcal/mol, 上限10，默认)；3柔性(5.0 kcal/mol, 上限15)；4高柔性(6.0 kcal/mol, 上限25)：').strip() or '2'
+        if budget_choice not in ('1','2','3','4'):raise ValueError('构象预算选项应为1–4')
+        budget_profile={'1':'ultra_rigid','2':'rigid','3':'flexible','4':'very_flexible'}[budget_choice]
         cap_raw=input('自定义最大优化构象数[直接回车按档位，0全部；快速档不使用]：').strip()
         cap=int(cap_raw) if cap_raw else None
         top_n=int(input('导出前几个构象坐标与比例[默认6]：') or 6)
         coupling=ecd=ann_pra=False
-        def yes_no(prompt):
-            value=input(prompt).strip().lower() or 'n'
+        def yes_no(prompt, default='n'):
+            value=input(prompt).strip().lower() or default
             if value not in ('y','n'):raise ValueError('附加模块选项应为y或n')
             return value=='y'
         if weight=='free_energy':
             if len(files)==1 and base=='0':
                 print('只有一个候选：建议下面的耦合常数和ANN-PRA两项都选y；各自会增加量化计算。')
-            coupling=yes_no('增加2耦合常数/dJ-DP4模块？y/n[默认n]：')
+            coupling=yes_no('增加2耦合常数（Bally–Rablen + DU4 CH₂）模块？y/n[默认n]：')
             ecd=yes_no('增加3圆二色谱ECD模块？y/n[默认n]：')
         if base=='0':
             ann_pra=yes_no('增加ANN-PRA单候选判读及第4套核磁？y/n[默认n]：')
@@ -518,10 +790,17 @@ def main():
             else:solvent=canonical_solvent(choice_solvent)
         choice=input('聚类档位：1粗分类（旧标准，默认）；2细分类：').strip() or '1'
         if choice not in ('1','2'):raise ValueError('聚类选项应为1或2')
+        samp_choice=input('构象采样引擎：1 CREST GFN-FF + GFN2（自动分档，默认）；2 CREST 纯GFN2快筛：').strip() or '1'
+        if samp_choice not in ('1','2'):raise ValueError('采样引擎选项应为1或2')
+        sampling_engine={'1':'crest_gff_gfn2','2':'crest_gfn2_quick'}[samp_choice]
+        solv_choice=input('CREST采样溶剂化：1 ALPB跟随共用溶剂（默认）；2 气相：').strip() or '1'
+        if solv_choice not in ('1','2'):raise ValueError('采样溶剂选项应为1或2')
+        sampling_solvation={'1':'alpb','2':'none'}[solv_choice]
+        openconf_enabled=yes_no('开启OpenConf<=50帧轻量并池补漏？y/n[默认y]：', default='y')
         nmr=input('NMR方案：1旧PCM+G09兼容（默认）；2 PCM+G16；3 SMD+G16探索：').strip() or '1'
         if nmr not in ('1','2','3'):raise ValueError('NMR选项应为1、2或3')
         modules=dict(mo.DEFAULT_MODULES,base={'0':'nmr','1':'conformers'}[base],conformer_weight=weight,coupling=coupling,ecd=ecd,ann_pra=ann_pra)
-        prepare(Path(load_site()['projects_root'])/project,files,charge,multi,cap,{'1':'legacy_pcm_g09','2':'pcm_g16','3':'smd_g16'}[nmr],{'1':'coarse','2':'fine'}[choice],modules,dict(mo.DEFAULT_ANALYSIS,top_n=top_n),solvent=solvent,budget_profile=budget_profile,opt_engine=opt_engine,opt_solvation=opt_solvation)
+        prepare(Path(load_site()['projects_root'])/project,files,charge,multi,cap,{'1':'legacy_pcm_g09','2':'pcm_g16','3':'smd_g16'}[nmr],{'1':'coarse','2':'fine'}[choice],modules,dict(mo.DEFAULT_ANALYSIS,top_n=top_n),solvent=solvent,budget_profile=budget_profile,opt_engine=opt_engine,opt_solvation=opt_solvation,sampling_engine=sampling_engine,sampling_solvation=sampling_solvation,openconf_enabled=openconf_enabled)
     else:
         if not a.project:p.error('需要项目目录')
         project=Path(a.project).resolve()

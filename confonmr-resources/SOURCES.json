@@ -206,8 +206,8 @@
     },
     {
       "file": "README.md",
-      "bytes": 6744,
-      "sha256": "6da767265db4b62ac69cfdcccb3ff2395f7697ccc329701ce919ab53d4a9b28a"
+      "bytes": 2316,
+      "sha256": "ae70c0c4d16f497ef0a70cde2a8bb8a7a01ce1964f3743da3fbe9778eead9790"
     },
     {
       "file": "share/licenses/mctc-lib/jsonfortran/LICENSE",

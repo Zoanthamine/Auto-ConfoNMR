@@ -16,9 +16,9 @@ import sys
 import time
 import tempfile
 import uuid
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 import annpra_nmr
-from protocol_options import cluster_options, method_map, nmr_text, template_method, validate_choices
+from protocol_options import cluster_options, coupling_mode, method_map, nmr_text, template_method, validate_choices
 
 ROOT = Path(__file__).resolve().parent
 ELEMENTS = ('X H He Li Be B C N O F Ne Na Mg Al Si P S Cl Ar K Ca Sc Ti V Cr Mn '
@@ -125,11 +125,21 @@ def reclaim_stale_guard(guard):
     owner=_guard_owner(guard/'owner.json')
     if not guard_is_stale(owner):
         return None
+    token = owner.get('token', '')
+    claim = guard.parent/('.workflow.reclaim_'+hashlib.sha256(f'{guard.name}:{token}'.encode()).hexdigest())
+    try:
+        claim.mkdir()
+    except FileExistsError:
+        return None
     stale_tmp = guard.parent / (guard.name + '.stale_' + uuid.uuid4().hex)
     try:
+        if _guard_owner(guard/'owner.json') != owner:
+            return None
         guard.rename(stale_tmp)
     except (FileNotFoundError, OSError):
         return None
+    finally:
+        claim.rmdir()
     shutil.rmtree(stale_tmp, ignore_errors=True)
     return owner
 
@@ -155,6 +165,7 @@ def output_lock(output, guard_name='.workflow.guard'):
                              +str(guard/'owner.json')) from retry_exc
     owner_path=guard/'owner.json'
     owner={'token':uuid.uuid4().hex,'pid':os.getpid(),'host':socket.gethostname(),
+           'guard_name':guard_name,
            'pbs_job_id':os.environ.get('PBS_JOBID'),'started':time.strftime('%Y-%m-%d %H:%M:%S'),
            'mechanism':'atomic_directory_and_kernel','kernel_lock_errno':None}
     try:
@@ -212,15 +223,90 @@ def unlock_project(output, force=False, guard_name='.workflow.guard'):
     print('Released workflow gate: '+str(guard))
 
 
+@contextmanager
+def candidate_locks(output, candidate_ids):
+    with ExitStack() as locks:
+        for cid in sorted(candidate_ids):
+            require(re.fullmatch(r'[A-Za-z0-9_-]+', cid) is not None, 'Invalid candidate ID: '+cid)
+            locks.enter_context(output_lock(output, guard_name='.workflow.guard_cand_'+cid))
+        yield
+
+
+@contextmanager
+def _project_post_guard(output, candidates):
+    with output_lock(output, guard_name='.workflow.guard_post'):
+        incomplete = [c['id'] for c in candidates if not candidate_complete(output/c['id'])]
+        require(not incomplete, 'All candidates must be complete before postprocessing. 计算未完成或产物校验失败：'
+                + ', '.join(incomplete))
+        yield
+
+
+@contextmanager
+def postprocess_lock(output, candidates):
+    with candidate_locks(output, [candidate['id'] for candidate in candidates]):
+        with _project_post_guard(output, candidates):
+            yield
+
+
 def digest(path):
     return hashlib.sha256(Path(path).read_bytes()).hexdigest()
 
 
 def calculation_config(cfg):
-    return {k:v for k,v in cfg.items()
-            if k not in ('postprocessing','experiment','assignments','module_analysis',
-                         'allow_cross_class_candidates','auto_swap_diastereotopic','exclude_exchangeable_h',
-                         'auto_assign_unassigned')}
+    from module_options import options
+    result = base_calculation_config(cfg)
+    modules = options(cfg)
+    modules.pop('spectra')  # Plotting uses existing shieldings.
+    modules.pop('noe')  # Distances use existing geometries and populations.
+    if not modules['ecd']:
+        for key in ('ecd_methods', 'ecd_states', 'ecd_solvent'):
+            modules.pop(key)
+    else:
+        modules['ecd_methods'] = sorted(set(modules['ecd_methods']))
+    result['modules'] = modules
+    result['methods'] = sorted(set(cfg.get('methods', []))) if modules['base'] == 'nmr' else []
+    return result
+
+
+def base_calculation_config(cfg):
+    """Fields shared by the conformer foundation and all spectroscopy stages."""
+    return {key: value for key, value in cfg.items()
+            if key not in ('methods', 'modules', 'task_preset', 'nmr_methods',
+                           'postprocessing', 'experiment', 'assignments', 'module_analysis',
+                           'allow_cross_class_candidates', 'auto_swap_diastereotopic',
+                           'exclude_exchangeable_h', 'auto_assign_unassigned')}
+
+
+def is_additive_config_extension(old_cfg, new_cfg):
+    from module_options import options
+    old, new = options(old_cfg), options(new_cfg)
+    if (base_calculation_config(old_cfg) != base_calculation_config(new_cfg)
+            or old['conformer_weight'] != 'free_energy' or new['conformer_weight'] != 'free_energy'
+            or (old['base'] != new['base'] and (old['base'], new['base']) != ('conformers', 'nmr'))):
+        return False
+    old_methods = set(calculation_config(old_cfg)['methods'])
+    new_methods = set(calculation_config(new_cfg)['methods'])
+    switches = ('ann_pra', 'coupling', 'ecd')
+    if not old_methods <= new_methods or any(old[key] and not new[key] for key in switches):
+        return False
+    ecd_extended = False
+    if old['ecd']:
+        old_ecd, new_ecd = set(old['ecd_methods']), set(new['ecd_methods'])
+        if not old_ecd <= new_ecd or any(old[key] != new[key] for key in ('ecd_states', 'ecd_solvent')):
+            return False
+        ecd_extended = old_ecd < new_ecd
+    return (old['base'] != new['base'] or old_methods < new_methods or ecd_extended
+            or any(new[key] and not old[key] for key in switches))
+
+
+def manifest_matches_config(manifest, cfg):
+    return calculation_config(manifest['config']) == calculation_config(cfg)
+
+
+def resolve_calculation_paths(cfg, directory):
+    directory = Path(directory)
+    return dict(cfg, output=str((directory/cfg['output']).resolve()),
+                candidates=[dict(c, input=str((directory/c['input']).resolve())) for c in cfg['candidates']])
 
 
 def save(path, obj):
@@ -231,8 +317,29 @@ def save(path, obj):
     tmp.replace(path)
 
 
+def candidate_complete(run, expected_identity=None):
+    manifest = run/'conformers.json'
+    try:
+        state = json.loads((run/'state.json').read_text(encoding='utf-8'))
+        if not (isinstance(state, dict) and state.get('status') == 'complete' and manifest.is_file()
+                and ('conformers_sha256' not in state or state['conformers_sha256'] == digest(manifest))):
+            return False
+        if expected_identity is None:
+            return True
+        identity = state.get('identity', {})
+        return all((calculation_config(identity[key]) == calculation_config(value) if key == 'config'
+                    else identity[key] == value) for key, value in expected_identity.items())
+    except (KeyError, OSError, TypeError, ValueError):
+        return False
+
+
+def complete_candidate(run, identity):
+    save(run/'state.json', {'identity': identity, 'status': 'complete',
+                            'conformers_sha256': digest(run/'conformers.json')})
+
+
 def xyz_read(path):
-    lines = Path(path).read_text().splitlines()
+    lines = Path(path).read_text(encoding='utf-8').splitlines()
     result = []
     i = 0
     while i < len(lines):
@@ -483,6 +590,27 @@ def artifact_stem(directory, cfg, software, stage):
     return '{}_{}_{}_{}'.format(software,phase,candidate,conformer)
 
 
+class RejectedOptimization(ValueError):
+    """An optimization finished and its unusable output has a verified receipt."""
+
+
+def reject_optimization(receipt, log, signature, exc, *, normal_termination, **artifacts):
+    require(normal_termination in log.read_text(errors='replace'),
+            'Unfinished {}stage {}; archive it before retrying'.format(
+                'ORCA ' if normal_termination.startswith('ORCA') else '', log.parent))
+    save(receipt, {'input_sha256': signature, 'output_sha256': digest(log), 'stage': 'opt',
+                   'status': 'rejected_opt', 'reason': str(exc), **artifacts})
+    raise RejectedOptimization(str(exc)) from exc
+
+
+def verify_stage_receipt(receipt, inp, log, signature, label):
+    old = json.loads(receipt.read_text(encoding='utf-8'))
+    require(old['input_sha256'] == signature and inp.is_file() and digest(inp) == signature
+            and log.is_file() and digest(log) == old['output_sha256'],
+            'Changed {}input/output in {}; choose a new run directory'.format(label, log.parent))
+    return old
+
+
 def quantum(template, geom, cfg, directory, stage):
     directory.mkdir(parents=True, exist_ok=True)
     text = Path(template).read_text()
@@ -510,9 +638,9 @@ def quantum(template, geom, cfg, directory, stage):
     inp, log, receipt = directory/(stem+'.gjf'), directory/(stem+'.log'), directory/'receipt.json'
     signature = hashlib.sha256(text.encode()).hexdigest()
     if receipt.exists():
-        old = json.loads(receipt.read_text())
-        require(old['input_sha256'] == signature and digest(log) == old['output_sha256'],
-                'Changed input/output in {}; choose a new run directory'.format(directory))
+        old = verify_stage_receipt(receipt, inp, log, signature, '')
+        if stage == 'opt' and old.get('status') == 'rejected_opt':
+            raise RejectedOptimization(old['reason'])
         result=gaussian_read(log, stage)
         if stage=='ecd':
             from module_options import options
@@ -529,11 +657,13 @@ def quantum(template, geom, cfg, directory, stage):
     command([cfg['software']['g16']], directory, log, env=env, stdin=text)
     try:
         result = gaussian_read(log, stage)
+        require(rms(geom, result['geometry']) < (100 if stage == 'opt' else 1e-4), 'Single-point geometry changed')
     except ValueError as exc:
+        if stage == 'opt':
+            reject_optimization(receipt, log, signature, exc, normal_termination='Normal termination of Gaussian')
         if stage == 'freq' and 'imaginary/zero frequencies' in str(exc):
             save(receipt, {'input_sha256':signature,'output_sha256':digest(log),'stage':stage,'status':'rejected_frequency'})
         raise
-    require(rms(geom, result['geometry']) < (100 if stage == 'opt' else 1e-4), 'Single-point geometry changed')
     if stage=='ecd':
         from module_options import options
         require(len(result['transitions'])==options(cfg)['ecd_states'],'Incomplete/unexpected ECD state count')
@@ -619,18 +749,30 @@ def orca_opt_freq(template, geom, cfg, directory, stage):
     xyz_out = directory / (stem + '.xyz')
     receipt = directory / 'receipt.json'
     signature = hashlib.sha256(text.encode()).hexdigest()
+    xyz_path = xyz_out if stage == 'opt' else None
     if receipt.exists():
-        old = json.loads(receipt.read_text())
-        require(old['input_sha256'] == signature and digest(log) == old['output_sha256'],
-                'Changed ORCA input/output in {}; choose a new run directory'.format(directory))
-        return orca_read(log, stage, xyz_path=(xyz_out if stage == 'opt' else None))
+        old = verify_stage_receipt(receipt, inp, log, signature, 'ORCA ')
+        if stage == 'opt' and 'xyz_sha256' in old:
+            expected_xyz = old['xyz_sha256']
+            require((not xyz_out.exists() if expected_xyz is None else
+                     xyz_out.is_file() and digest(xyz_out) == expected_xyz),
+                    'Changed ORCA optimization XYZ in {}; choose a new run directory'.format(directory))
+        if stage == 'opt' and old.get('status') == 'rejected_opt':
+            raise RejectedOptimization(old['reason'])
+        return orca_read(log, stage, xyz_path=xyz_path)
     require(not log.exists(), 'Unfinished ORCA stage {}; archive it before retrying'.format(directory))
     with inp.open('w', encoding='utf-8', newline='\n') as handle:
         handle.write(text)
     command([cfg['software']['orca'], inp.name], directory, log, env=_orca_env(cfg))
+    artifacts = {'xyz_sha256': digest(xyz_out) if xyz_out.is_file() else None} if stage == 'opt' else {}
     try:
-        result = orca_read(log, stage, xyz_path=(xyz_out if stage == 'opt' else None))
+        result = orca_read(log, stage, xyz_path=xyz_path)
+        if stage == 'opt':
+            require(rms(geom, result['geometry']) < 100, 'ORCA optimization geometry changed excessively')
     except ValueError as exc:
+        if stage == 'opt':
+            reject_optimization(receipt, log, signature, exc, normal_termination='ORCA TERMINATED NORMALLY',
+                                **artifacts)
         if stage == 'freq' and 'imaginary/zero frequencies' in str(exc):
             save(receipt, {'input_sha256': signature, 'output_sha256': digest(log), 'stage': stage, 'status': 'rejected_frequency'})
         raise
@@ -638,7 +780,8 @@ def orca_opt_freq(template, geom, cfg, directory, stage):
         require(rms(geom, result['geometry']) < 1e-4, 'ORCA freq geometry changed')
     save(receipt, {'input_sha256': signature, 'output_sha256': digest(log), 'stage': stage,
                    'opt_solvation': cfg.get('opt_solvation', 'none'),
-                   'solvent': cfg.get('solvent', 'chloroform') if cfg.get('opt_solvation', 'none') == 'cpcm' else None})
+                   'solvent': cfg.get('solvent', 'chloroform') if cfg.get('opt_solvation', 'none') == 'cpcm' else None,
+                   **artifacts})
     _cleanup_orca_scratch(directory)
     return result
 
@@ -650,7 +793,8 @@ def orca_sp(geom, cfg, directory):
     inp, log = directory/(stem+'.inp'), directory/(stem+'.log')
     receipt = directory/'receipt.json'
     signature = hashlib.sha256(text.encode()).hexdigest()
-    if receipt.exists():
+    cached = receipt.is_file()
+    if cached:
         old = json.loads(receipt.read_text())
         require(old['input_sha256'] == signature and old['output_sha256'] == digest(log)
                 and inp.is_file() and digest(inp)==signature, 'ORCA stage changed')
@@ -664,12 +808,21 @@ def orca_sp(geom, cfg, directory):
     energy = float(values[0])
     require(math.isfinite(energy), 'Invalid ORCA energy')
     from solvent_options import metadata
-    save(receipt, {'input_sha256': signature, 'output_sha256': digest(log),'solvation':metadata(cfg)})
-    _cleanup_orca_scratch(directory)
+    if not cached:
+        save(receipt, {'input_sha256': signature, 'output_sha256': digest(log),'solvation':metadata(cfg)})
+        _cleanup_orca_scratch(directory)
     return energy
 
 
-def populations(records, cfg, directory):
+def shermo_gibbs(log):
+    matches = re.findall(r'Sum of electronic energy and thermal correction to G:\s*('+NUMBER+')', log.read_text())
+    require(len(matches) == 1, 'Expected one Shermo Gibbs energy: '+str(log))
+    energy = float(matches[0].replace('D','E').replace('d','e'))
+    require(math.isfinite(energy), 'Nonfinite Shermo Gibbs energy')
+    return energy
+
+
+def populations(records, cfg, directory, previous=None):
     directory.mkdir(parents=True, exist_ok=True)
     sher = cfg['shermo']
     settings = (ROOT/'resources/shermo_settings.ini').read_text()
@@ -683,17 +836,35 @@ def populations(records, cfg, directory):
             settings = re.sub(pattern, lambda _: line, settings)
         else:
             settings = line+'\n'+settings
-    (directory/'settings.ini').write_text(settings)
+    settings_path = directory/'settings.ini'
+    old_settings_match = settings_path.is_file() and settings_path.read_text() == settings
+    if not old_settings_match:
+        settings_path.write_text(settings)
+    legacy = {row['id']: row for row in (previous or {}).get('records', [])}
     # Run individually: explicit ID-to-energy mapping, never parse sorted percentages.
     for row in records:
         name = 'Shermo_weight_{}_{}'.format(directory.parent.name,row['id'].upper()) if cfg.get('output_layout')=='direct_v1' else row['id']
         log = directory/(name+'.log')
+        receipt = log.with_suffix('.receipt.json')
         argv = [cfg['software']['shermo'], row['frequency'], '-E', str(row['sp_energy'])]
-        command(argv, directory, log)
-        matches = re.findall(r'Sum of electronic energy and thermal correction to G:\s*('+NUMBER+')', log.read_text())
-        require(len(matches) == 1, 'Expected one Shermo Gibbs energy: '+str(log))
-        row['gibbs_hartree'] = float(matches[0].replace('D','E').replace('d','e'))
-        require(math.isfinite(row['gibbs_hartree']), 'Nonfinite Shermo Gibbs energy')
+        inputs = {'frequency_sha256': digest(row['frequency']), 'sp_energy': row['sp_energy'],
+                  'settings_sha256': digest(settings_path)}
+        if receipt.is_file():
+            saved = json.loads(receipt.read_text(encoding='utf-8'))
+            require(log.is_file() and saved == dict(inputs, output_sha256=digest(log)),
+                    'Changed Shermo input/output in '+str(log))
+            energy = shermo_gibbs(log)
+        else:
+            prior = legacy.get(row['id'], {})
+            if (old_settings_match and log.is_file() and prior.get('shermo_log') == str(log)
+                    and all(prior.get(key) == row[key] for key in ('sp_energy', 'frequency'))):
+                energy = shermo_gibbs(log)
+                require(energy == prior.get('gibbs_hartree'), 'Changed Shermo Gibbs energy in '+str(log))
+            else:
+                command(argv, directory, log)
+                energy = shermo_gibbs(log)
+            save(receipt, dict(inputs, output_sha256=digest(log)))
+        row['gibbs_hartree'] = energy
         row['shermo_log'] = str(log)
     low = min(r['gibbs_hartree'] for r in records)
     factors = [math.exp(-(r['gibbs_hartree']-low)*627.509474/(.00198720425864083*sher['T'])) for r in records]
@@ -703,24 +874,98 @@ def populations(records, cfg, directory):
     return sorted(records, key=lambda r: r['gibbs_hartree'])
 
 
+def deduplicate_optimized(opt_rows, cfg, dedup, previous):
+    dedup.mkdir(exist_ok=True)
+    opt_xyz = dedup/'optimized.xyz'
+    receipt = dedup/'receipt.json'
+    payload = ''.join(xyz_text(row['geometry'], str(row['opt_energy'])) for row in opt_rows)
+    inputs_match = opt_xyz.is_file() and opt_xyz.read_text(encoding='utf-8') == payload
+    if receipt.is_file():
+        saved = json.loads(receipt.read_text(encoding='utf-8'))
+        require(re.fullmatch(r'cluster_[A-Za-z0-9_-]+', saved['directory']), 'Invalid DFT cluster directory')
+        cluster = dedup/saved['directory']/'cluster.xyz'
+        require(inputs_match and digest(opt_xyz) == saved['input_sha256'] and cluster.is_file()
+                and digest(cluster) == saved['output_sha256'], 'Changed DFT cluster input/output in '+str(dedup))
+    else:
+        require(not (dedup/'cluster.xyz').exists() or previous is not None, 'Incomplete clustering stage')
+        # Completed historical runs may have identical results from multiple retries.
+        legacy = sorted(dedup.glob('cluster_*/cluster.xyz')) if previous is not None and inputs_match else []
+        if legacy and len({digest(path) for path in legacy}) == 1:
+            cluster = legacy[0]
+        else:
+            if not inputs_match:
+                opt_xyz.write_text(payload, encoding='utf-8')
+            cluster_dir = Path(tempfile.mkdtemp(prefix='cluster_',dir=str(dedup)))
+            command([ROOT/'resources/isostat', opt_xyz, *cluster_options(cfg,'DFT'),
+                     '-nt', cfg['cores']], cluster_dir, cluster_dir/'isostat.log')
+            cluster = cluster_dir/'cluster.xyz'
+    kept, matched = [], set()
+    for _, geom in xyz_read(cluster):
+        distance, cid, row = min((rms(geom, r['geometry']), r['id'], r) for r in opt_rows)
+        require(distance < 1e-4 and cid not in matched, 'Cannot uniquely map DFT cluster to parent ID')
+        matched.add(cid)
+        kept.append(row)
+    if not receipt.is_file():
+        save(receipt, {'directory': cluster.parent.name, 'input_sha256': digest(opt_xyz),
+                       'output_sha256': digest(cluster)})
+    return kept, matched
+
+
 def run_candidate(candidate, cfg, run, config_dir=None):
-    from sampling import sample
+    from sampling import (_load_rdkit_ref_mol, filter_rdkit_chemistry, filter_stereochemistry,
+                          reference_metadata, sample, sdf_reference, _rdkit_chemistry_split)
     from module_options import options
     modules=options(cfg)
     source = Path(candidate['input']).resolve()
     require(source.exists(), 'Missing input '+str(source))
+    validate_input_structure(source, cfg)
     run.mkdir(parents=True, exist_ok=True)
     state = run/'state.json'
     identity = {'config': calculation_config(cfg), 'candidate': candidate, 'input_sha256': digest(source),
                 'resources_sha256': {p.name:digest(p) for p in (ROOT/'resources').iterdir() if p.is_file()}}
+    sdf = sdf_reference(source)
+    if sdf is not None and sdf != source:
+        identity['sdf_sha256'] = digest(sdf)
+    previous = None
     if state.exists():
-        require(json.loads(state.read_text())['identity'] == identity, 'Run configuration changed; use new run_id')
-    save(state, {'identity': identity, 'status': 'running'})
-    ensemble = source if source.suffix.lower() == '.xyz' else sample(source, cfg, run/'sampling')
+        saved = json.loads(state.read_text(encoding='utf-8'))
+        old = saved['identity']
+        old_config = old.get('config', {})
+        require({k: v for k, v in old.items() if k != 'config'} ==
+                {k: v for k, v in identity.items() if k != 'config'} and
+                (calculation_config(old_config) == identity['config'] or
+                 is_additive_config_extension(old_config, identity['config'])),
+                'Run configuration changed; use new run_id')
+        manifest = run/'conformers.json'
+        if (saved.get('conformers_sha256') is not None or saved.get('status') == 'complete') and manifest.is_file():
+            previous_hash = digest(manifest)
+            matches = saved.get('conformers_sha256', previous_hash) == previous_hash
+            require(matches or saved.get('status') != 'complete', 'Changed conformer manifest in '+str(run))
+            if matches:
+                previous = json.loads(manifest.read_text(encoding='utf-8'))
+    running = {'identity': identity, 'status': 'running'}
+    if previous is not None:
+        running['conformers_sha256'] = previous_hash
+    save(state, running)
+    direct_xyz = source.suffix.lower() == '.xyz'
+    sampling_dir = run/'sampling'
+    ensemble = source if direct_xyz else sample(source, cfg, sampling_dir)
     blocks = xyz_read(ensemble)
-    electrons = sum(ELEMENTS.index(a[0]) for a in blocks[0][1])-cfg['charge']
-    require(electrons >= cfg['multiplicity']-1 and (electrons-(cfg['multiplicity']-1)) % 2 == 0,
-            'Electron count incompatible with charge/multiplicity')
+    validate_electrons([a[0] for a in blocks[0][1]], cfg)
+    ref_info = None
+    if direct_xyz:
+        ref_info = _load_rdkit_ref_mol(source, sampling_dir/'molecule.mol2', blocks[0][1], cfg['charge'])
+        if ref_info is not None and ref_info['authoritative']:
+            _, rejected = _rdkit_chemistry_split(blocks, ref_info)
+            require(not rejected, 'Direct XYZ ensemble differs from authoritative SDF: '+str(rejected))
+        sampling_dir.mkdir(exist_ok=True)
+        save(sampling_dir/'sampling.json', {'protocol': 'external_xyz', 'atom_reference': str(source),
+             'input_frame_count': len(blocks), 'input_energy_model': cfg.get('input_energy_model'),
+             'reference_graph': reference_metadata(ref_info, source),
+             'rdkit_topology_filter': ref_info is not None})
+        save(sampling_dir/'atom_map.json', [
+            {'input_serial': i, 'calculation_atom': i, 'element': atom[0]}
+            for i, atom in enumerate(blocks[0][1], 1)])
     if modules['base']=='conformers' and modules['conformer_weight']=='gfn2_energy':
         from conformer_exports import electronic_records
         require(source.suffix.lower()!='.xyz' or cfg.get('input_energy_model')=='gfn2',
@@ -729,18 +974,17 @@ def run_candidate(candidate, cfg, run, config_dir=None):
         save(run/'conformers.json',{'candidate':candidate['id'],'config':cfg,'ensemble_total':len(blocks),
              'dft_selected':0,'coverage_within_computed_ensemble':1.0,'records':rows,'nmr_ids':[],
              'exclusions':[],'weight_model':'gfn2_electronic_energy'})
-        save(state,{'identity':identity,'status':'complete'})
+        complete_candidate(run, identity)
         return
-    stereo = json.loads((run/'sampling/stereocenters.json').read_text()) if (run/'sampling/stereocenters.json').exists() else []
+    stereo_path = run/'sampling/stereocenters.json'
+    stereo = json.loads(stereo_path.read_text(encoding='utf-8')) if stereo_path.is_file() else []
     limit = cfg['max_conformers']
     require(limit == 0 or limit > 0, 'Invalid conformer cap')
     selected = select_ensemble(blocks, limit, cfg.get('gfn2_energy_window_kcal'))
-    electrons = sum(ELEMENTS.index(a[0]) for a in selected[0][2])-cfg['charge']
-    require(electrons >= cfg['multiplicity']-1 and (electrons-(cfg['multiplicity']-1)) % 2 == 0,
-            'Electron count incompatible with charge/multiplicity')
-    from sampling import _load_rdkit_ref_mol, filter_rdkit_chemistry, filter_stereochemistry
-    mol2_path = run / 'sampling' / 'molecule.mol2'
-    ref_info = _load_rdkit_ref_mol(source, mol2_path if mol2_path.is_file() else None, selected[0][2])
+    validate_electrons([a[0] for a in selected[0][2]], cfg)
+    if not direct_xyz:
+        mol2_path = sampling_dir/'molecule.mol2'
+        ref_info = _load_rdkit_ref_mol(source, mol2_path, selected[0][2], cfg['charge'])
     opt_engine = cfg.get('opt_engine', 'gaussian')
     opt_templates = (('03_orca_opt_tem1.inp', '03_orca_opt_tem2.inp')
                      if opt_engine in ORCA_OPT_ENGINES
@@ -751,7 +995,7 @@ def run_candidate(candidate, cfg, run, config_dir=None):
         work = run/'conformers'/cid
         work.mkdir(parents=True, exist_ok=True)
         source_name = 'Geom_source_{}_{}.xyz'.format(candidate['id'],cid.upper()) if cfg.get('output_layout')=='direct_v1' else 'source.xyz'
-        (work/source_name).write_text(xyz_text(geom, comment))
+        (work/source_name).write_text(xyz_text(geom, comment), encoding='utf-8')
         optimized = None
         current_geom = geom
         for attempt, template_name in enumerate(opt_templates, 1):
@@ -762,7 +1006,9 @@ def run_candidate(candidate, cfg, run, config_dir=None):
                 else:
                     candidate_opt = quantum(ROOT/'resources'/template_name, current_geom, cfg, attempt_dir, 'opt')
             except ValueError as exc:
-                if (attempt_dir/'receipt.json').exists() or 'Unfinished ORCA stage' in str(exc) or 'Unfinished stage' in str(exc):
+                if not isinstance(exc, RejectedOptimization) and (
+                        (attempt_dir/'receipt.json').exists() or 'Unfinished ORCA stage' in str(exc)
+                        or 'Unfinished stage' in str(exc)):
                     raise
                 exclusions.append({'id': cid, 'attempt': attempt, 'reason': str(exc)})
                 # Carry forward last available coordinates on restart when compatible.
@@ -792,42 +1038,26 @@ def run_candidate(candidate, cfg, run, config_dir=None):
             continue
         opt_rows.append({'id': cid, 'geometry': optimized['geometry'], 'opt_energy': optimized['energy']})
     require(bool(opt_rows), 'All optimization attempts failed for every selected conformer')
-    dedup = run/'dft_dedup'
-    dedup.mkdir(exist_ok=True)
-    opt_xyz = dedup/'optimized.xyz'
-    opt_xyz.write_text(''.join(xyz_text(r['geometry'], str(r['opt_energy'])) for r in opt_rows))
-    require(not (dedup/'cluster.xyz').exists() or (run/'conformers.json').exists(), 'Incomplete clustering stage')
-    # isostat is rerun in a new private directory on resume; no stale generic output.
-    cluster_dir = Path(tempfile.mkdtemp(prefix='cluster_',dir=str(dedup)))
-    command([ROOT/'resources/isostat', opt_xyz, *cluster_options(cfg,'DFT'),
-             '-nt', cfg['cores']], cluster_dir, cluster_dir/'isostat.log')
-    kept, matched = [], set()
-    for _, geom in xyz_read(cluster_dir/'cluster.xyz'):
-        distances = sorted((rms(geom, r['geometry']), r['id'], r) for r in opt_rows)
-        distance, cid, row = distances[0]
-        require(distance < 1e-4 and cid not in matched, 'Cannot uniquely map DFT cluster to parent ID')
-        matched.add(cid)
-        kept.append(row)
+    kept, matched = deduplicate_optimized(opt_rows, cfg, run/'dft_dedup', previous)
     exclusions += [{'id': r['id'], 'reason': 'DFT isostat duplicate/threshold exclusion'} for r in opt_rows if r['id'] not in matched]
     sp_before_freq = bool(cfg.get('sp_before_freq', False))
+    sp_window = cfg.get('sp_freq_window_kcal') if sp_before_freq else None
+    anchor_sp = None
     if sp_before_freq:
         for row in kept:
             work = run/'conformers'/row['id']
             row['sp_energy'] = orca_sp(row['geometry'], cfg, work/'sp')
-        sp_win = cfg.get('sp_freq_window_kcal')
-        if sp_win is not None and len(kept) > 1:
-            min_sp = min(r['sp_energy'] for r in kept)
-            win_val = float(sp_win)
-            sp_kept = []
-            for row in kept:
-                rel_sp = (row['sp_energy'] - min_sp) * 627.509474
-                if rel_sp <= win_val + 1e-12:
-                    sp_kept.append(row)
-                else:
-                    exclusions.append({'id': row['id'], 'reason': 'SP energy window exclusion (ΔE_SP = {:.2f} kcal/mol > {:.2f})'.format(rel_sp, win_val)})
-            kept = sp_kept
+        if sp_window is not None:
+            sp_window = float(sp_window)
+            kept.sort(key=lambda row: row['sp_energy'])
     records = []
     for row in kept:
+        if anchor_sp is not None:
+            rel_sp = (row['sp_energy'] - anchor_sp) * 627.509474
+            if rel_sp > sp_window + 1e-12:
+                exclusions.append({'id': row['id'], 'delta_sp_kcal': rel_sp,
+                                   'reason': 'SP energy window exclusion (ΔE_SP = {:.2f} kcal/mol > {:.2f})'.format(rel_sp, sp_window)})
+                continue
         work = run/'conformers'/row['id']
         try:
             if opt_engine in ORCA_OPT_ENGINES:
@@ -844,9 +1074,11 @@ def run_candidate(candidate, cfg, run, config_dir=None):
         row.update(frequency=str(freq_dir/(artifact_stem(freq_dir,cfg,freq_sw,'freq')+'.log')), geometry=freq['geometry'])
         if not sp_before_freq:
             row['sp_energy'] = orca_sp(row['geometry'], cfg, work/'sp')
+        if sp_window is not None and anchor_sp is None:
+            anchor_sp = row['sp_energy']
         records.append(row)
     require(bool(records), 'No frequency-qualified conformers')
-    records = populations(records, cfg, run/'shermo')
+    records = populations(records, cfg, run/'shermo', previous)
     low_g = records[0]['gibbs_hartree']
     min_w = cfg.get('nmr_min_weight')
     g_win = cfg.get('nmr_energy_window_kcal')
@@ -885,7 +1117,7 @@ def run_candidate(candidate, cfg, run, config_dir=None):
         if modules['coupling']:
             row['coupling']={}
             c_stages = [('coupling','08_coupling_fc.gjf'),('coupling_du4','08_coupling_du4.gjf')]
-            if cfg.get('coupling_mode', 'legacy_dj') != 'bally_du4':
+            if coupling_mode(cfg) == 'legacy_dj':
                 c_stages.append(('coupling_shielding','08_coupling_shielding.gjf'))
             for stage,template in c_stages:
                 directory=run/'conformers'/row['id']/stage
@@ -899,9 +1131,11 @@ def run_candidate(candidate, cfg, run, config_dir=None):
                 row['ecd'][method]=str(directory/(artifact_stem(directory,cfg,'Gau',directory.name)+'.log'))
     save(run/'conformers.json', {'candidate': candidate['id'], 'config': cfg, 'ensemble_total': len(blocks),
          'dft_selected': len(selected), 'coverage_within_computed_ensemble': covered,
+         'target_population_coverage': cfg['population_coverage'], 'actual_nmr_coverage': covered,
+         'coverage_shortfall': covered < cfg['population_coverage'] - 1e-9,
          'records': records, 'nmr_ids': [r['id'] for r in chosen], 'exclusions': exclusions,
          'weight_model':'orca_shermo_free_energy'})
-    save(state, {'identity': identity, 'status': 'complete'})
+    complete_candidate(run, identity)
 
 
 UNSUPPORTED_ELEMENTS = {
@@ -911,25 +1145,95 @@ UNSUPPORTED_ELEMENTS = {
 
 
 def input_elements(path):
-    """Explicit element symbols from a geometry file (PDB or XYZ/MOL-like)."""
-    path = Path(path); text = path.read_text(encoding='utf-8-sig')
-    if path.suffix.lower() == '.pdb':
-        result = [line[76:78].strip().title() for line in text.splitlines()
-                  if line.startswith(('ATOM  ', 'HETATM'))]
+    """Explicit element symbols from one input geometry."""
+    return input_structure(Path(path))[0]
+
+
+def input_structure(path):
+    suffix = path.suffix.lower()
+    formal_charge, missing_h = None, False
+    if suffix == '.xyz':
+        elements = [a[0] for a in xyz_read(path)[0][1]]
+    elif suffix == '.pdb':
+        atoms = [line for line in path.read_text(encoding='utf-8-sig').splitlines()
+                 if line.startswith(('ATOM  ', 'HETATM'))]
+        elements = [line[76:78].strip().title() for line in atoms]
+        charges = [line[78:80].strip() for line in atoms if line[78:80].strip()]
+        if charges and all(re.fullmatch(r'[1-9][+-]', c) for c in charges):
+            formal_charge = sum(int(c[0]) * (1 if c[1] == '+' else -1) for c in charges)
+    elif suffix in ('.sdf', '.mol', '.mol2'):
+        text = path.read_text(encoding='utf-8-sig').split('$$$$', 1)[0]
+        try:
+            from rdkit import Chem
+        except ImportError:
+            mol = None
+        else:
+            reader = Chem.MolFromMol2Block if suffix == '.mol2' else Chem.MolFromMolBlock
+            mol = reader(text, sanitize=False, removeHs=False)
+            if mol is not None:
+                formal_charge = Chem.GetFormalCharge(mol)
+                if Chem.SanitizeMol(mol, catchErrors=True) == Chem.SanitizeFlags.SANITIZE_NONE:
+                    missing_h = any(a.GetNumImplicitHs() or a.GetNumExplicitHs() for a in mol.GetAtoms())
+        if mol is not None:
+            elements = [a.GetSymbol() for a in mol.GetAtoms()]
+        elif suffix == '.mol2':
+            block = text.partition('@<TRIPOS>ATOM')[2].split('@<TRIPOS>', 1)[0]
+            elements = [line.split()[5].split('.')[0].title() for line in block.splitlines()
+                        if len(line.split()) >= 6]
+        else:
+            elements, formal_charge = molfile_atoms(text)
     else:
-        result = []
-        for line in text.splitlines():
-            fields = line.split()
-            if len(fields) != 4 or not re.fullmatch(r'[A-Z][a-z]?', fields[0]):
-                continue
-            try:
-                [float(v) for v in fields[1:]]
-            except ValueError:
-                continue
-            result.append(fields[0])
-    if not result or any(not x for x in result):
-        raise ValueError('Cannot determine explicit input elements: '+str(path))
-    return result
+        elements = []
+    require(elements and all(el in ELEMENTS[1:] for el in elements),
+            'Cannot determine explicit input elements: '+str(path))
+    return elements, formal_charge, missing_h
+
+
+def molfile_atoms(text):
+    """Read explicit elements and MDL formal-charge records when RDKit is unavailable."""
+    lines = text.splitlines()
+    if len(lines) < 4:
+        return [], None
+    if 'V3000' in lines[3]:
+        block = text.replace('-\nM  V30 ', '').partition('BEGIN ATOM')[2].partition('END ATOM')[0]
+        rows = [line.split()[2:] for line in block.splitlines() if len(line.split()) >= 8]
+        return [r[1] for r in rows], sum(int(c) for c in re.findall(r'\bCHG=(-?\d+)\b', block))
+    if not lines[3][:3].strip().isdigit():
+        return [], None
+    rows = lines[4:4+int(lines[3][:3])]
+    codes = {'1': 3, '2': 2, '3': 1, '5': -1, '6': -2, '7': -3}
+    charges = {i: codes.get(row[36:39].strip(), 0) for i, row in enumerate(rows, 1)}
+    records = [row.split()[3:] for row in lines if row.startswith('M  CHG')]
+    if records:
+        charges = {int(atom): int(charge) for record in records
+                   for atom, charge in zip(record[::2], record[1::2])}
+    return [row[31:34].strip() for row in rows], sum(charges.values())
+
+
+def validate_electrons(elements, cfg):
+    electrons = sum(ELEMENTS.index(el) for el in elements) - cfg['charge']
+    unpaired = cfg['multiplicity'] - 1
+    require(electrons >= unpaired and (electrons-unpaired) % 2 == 0,
+            'Electron count incompatible with charge/multiplicity; verify explicit hydrogen atoms')
+
+
+def validate_input_structure(path, cfg):
+    elements, formal_charge, missing_h = input_structure(path)
+    require(formal_charge is None or formal_charge == cfg['charge'],
+            '{}: input formal charge {} conflicts with configured charge {}'.format(path, formal_charge, cfg['charge']))
+    require(not missing_h, str(path)+': include all hydrogen atoms explicitly before sampling')
+    validate_electrons(elements, cfg)
+    return elements
+
+
+def validate_optimization(cfg):
+    opt_engine = cfg.get('opt_engine', 'gaussian')
+    require(opt_engine in (('gaussian',) + tuple(ORCA_OPT_ENGINES)),
+            'opt_engine must be one of gaussian, ' + ', '.join(ORCA_OPT_ENGINES))
+    opt_solvation = cfg.get('opt_solvation', 'none')
+    require(opt_solvation in ('none', 'cpcm'), 'opt_solvation must be none or cpcm')
+    require(opt_engine != 'gaussian' or opt_solvation != 'cpcm',
+            'Gaussian geometry optimization does not support opt_solvation=cpcm')
 
 
 def validate_config(cfg):
@@ -941,41 +1245,25 @@ def validate_config(cfg):
             'Charge, multiplicity, resources and conformer cap must be integers')
     require(cfg['cores'] > 0 and cfg['memory_gb'] > 0, 'Invalid resources')
     require(cfg['max_conformers'] >= 0 and cfg['orca_maxcore_mb'] > 0, 'Invalid conformer cap/MaxCore')
-    require(isinstance(cfg.get('md_threads',4),int) and 0 < cfg.get('md_threads',4) <= cfg['cores'], 'Invalid MD thread count')
     require(cfg['orca_maxcore_mb']*cfg['cores'] < cfg['memory_gb']*1024*.85, 'ORCA MaxCore leaves insufficient memory margin')
     require(0 < cfg['population_coverage'] <= 1, 'Coverage must be (0,1]')
-    allowed_methods = {'01','02','03'}
-    if (cfg.get('modules') or {}).get('ann_pra'):
-        allowed_methods.add(annpra_nmr.NUMBER)
-    require(cfg['methods'] and set(cfg['methods']) <= allowed_methods, 'Unknown method')
-    require(len(set(cfg['methods'])) == len(cfg['methods']), 'Duplicate NMR method')
     require(cfg['charge'] == int(cfg['charge']) and cfg['multiplicity'] >= 1, 'Invalid charge/spin')
-    from solvent_options import canonical_solvent, orca_model
+    from solvent_options import canonical_solvent, orca_model, crest_alpb_solvent
     canonical_solvent(cfg.get('solvent','chloroform'))
     orca_model(cfg)
     require(all(isinstance(cfg['shermo'][k],(int,float)) and not isinstance(cfg['shermo'][k],bool)
                 and math.isfinite(cfg['shermo'][k]) and cfg['shermo'][k]>0 for k in ('T','P')),
             'Invalid thermochemistry state')
     require(cfg['candidates'], 'No candidates supplied')
-    require(len(cfg['md_seeds']) == 3 and len(set(cfg['md_seeds'])) == 3
-            and all(isinstance(v,int) and not isinstance(v,bool) and -2147483648 <= v <= 2147483647 and v != -1
-                    for v in cfg['md_seeds']), 'Three distinct fixed MD seeds required')
-    require(isinstance(cfg['grompp_maxwarn'],int) and cfg['grompp_maxwarn'] >= 0, 'Invalid grompp warning limit')
-    require(0 <= cfg['resp2']['delta'] <= 1 and cfg['resp2']['solvent'] == 'water', 'RESP2 requires delta in [0,1] and water')
-    opt_engine = cfg.get('opt_engine', 'gaussian')
-    require(opt_engine in (('gaussian',) + tuple(ORCA_OPT_ENGINES)),
-            'opt_engine must be one of gaussian, ' + ', '.join(ORCA_OPT_ENGINES))
-    opt_solvation = cfg.get('opt_solvation', 'none')
-    require(opt_solvation in ('none', 'cpcm'), 'opt_solvation must be none or cpcm')
+    validate_optimization(cfg)
+    from protocol_options import BUDGET_PROFILES
     budget_profile = cfg.get('budget_profile', 'custom')
-    require(budget_profile in ('rigid', 'flexible', 'custom'), 'budget_profile must be rigid, flexible or custom')
+    require(budget_profile in (tuple(BUDGET_PROFILES) + ('custom',)),
+            'budget_profile must be one of ' + ', '.join(tuple(BUDGET_PROFILES) + ('custom',)))
     window = cfg.get('gfn2_energy_window_kcal')
     if window is not None:
         require(isinstance(window, (int, float)) and not isinstance(window, bool) and math.isfinite(window) and window > 0,
                 'gfn2_energy_window_kcal must be a finite positive number or null')
-    if 'md_max_frames' in cfg and cfg['md_max_frames'] is not None:
-        require(isinstance(cfg['md_max_frames'], int) and not isinstance(cfg['md_max_frames'], bool) and cfg['md_max_frames'] >= 0,
-                'md_max_frames must be a non-negative integer')
     if 'sp_before_freq' in cfg:
         require(isinstance(cfg['sp_before_freq'], bool), 'sp_before_freq must be boolean')
     for pos_win in ('sp_freq_window_kcal', 'nmr_energy_window_kcal'):
@@ -987,14 +1275,37 @@ def validate_config(cfg):
         mw = cfg['nmr_min_weight']
         require(isinstance(mw, (int, float)) and not isinstance(mw, bool) and math.isfinite(mw) and 0 <= mw < 1,
                 'nmr_min_weight must be in [0, 1)')
-    coupling_mode = cfg.get('coupling_mode', 'legacy_dj')
-    require(coupling_mode in ('legacy_dj', 'bally_du4'), 'coupling_mode must be legacy_dj or bally_du4')
-    sampling_charge = cfg.get('sampling_charge', 'resp2')
-    require(sampling_charge in ('xtb', 'resp2'), 'sampling_charge must be xtb or resp2')
-    if 'merge_md_trajectories' in cfg:
-        require(isinstance(cfg['merge_md_trajectories'], bool), 'merge_md_trajectories must be boolean')
-    if 'gmx_thread_mode' in cfg:
-        require(cfg['gmx_thread_mode'] in ('thread_mpi', 'mpi'), 'gmx_thread_mode must be thread_mpi or mpi')
+    mode = coupling_mode(cfg)
+    require(mode in ('legacy_dj', 'bally_du4'), 'coupling_mode must be legacy_dj or bally_du4')
+    require(mode != 'legacy_dj' or cfg.get('method_layout') is None,
+            'legacy_dj is only supported for historical projects without method_layout; use bally_du4')
+    sampling_engine = cfg.get('sampling_engine', 'crest_gff_gfn2')
+    require(sampling_engine in ('crest_gff_gfn2', 'crest_gfn2_quick'),
+            'sampling_engine must be crest_gff_gfn2 or crest_gfn2_quick')
+    sampling_solvation = cfg.get('sampling_solvation', 'alpb')
+    require(sampling_solvation in ('alpb', 'none'),
+            'sampling_solvation must be alpb or none')
+    if sampling_solvation == 'alpb':
+        crest_alpb_solvent(cfg)
+    sampling_tier = cfg.get('sampling_tier', 'auto')
+    require(sampling_tier in ('auto', 'rigid', 'flexible'),
+            'sampling_tier must be auto, rigid or flexible')
+    if 'sampling_gfn2_max_frames' in cfg and cfg['sampling_gfn2_max_frames'] is not None:
+        sgf = cfg['sampling_gfn2_max_frames']
+        require(isinstance(sgf, int) and not isinstance(sgf, bool) and sgf >= 0,
+                'sampling_gfn2_max_frames must be a non-negative integer')
+    if 'sampling_ewin' in cfg and cfg['sampling_ewin'] is not None:
+        se = cfg['sampling_ewin']
+        require(isinstance(se, (int, float)) and not isinstance(se, bool) and math.isfinite(se) and se > 0,
+                'sampling_ewin must be a finite positive number or null')
+    if 'sampling_crest_quick' in cfg and cfg['sampling_crest_quick'] is not None:
+        require(isinstance(cfg['sampling_crest_quick'], bool), 'sampling_crest_quick must be boolean or null')
+    if 'sampling_auto_fallback' in cfg:
+        require(isinstance(cfg['sampling_auto_fallback'], bool), 'sampling_auto_fallback must be boolean')
+    if 'sampling_fallback_min_ratio' in cfg and cfg['sampling_fallback_min_ratio'] is not None:
+        mr = cfg['sampling_fallback_min_ratio']
+        require(isinstance(mr, (int, float)) and not isinstance(mr, bool) and math.isfinite(mr) and 0 <= mr <= 1,
+                'sampling_fallback_min_ratio must be in [0, 1]')
     for flag in ('allow_cross_class_candidates', 'auto_swap_diastereotopic', 'exclude_exchangeable_h',
                  'auto_assign_unassigned'):
         if flag in cfg:
@@ -1003,14 +1314,14 @@ def validate_config(cfg):
         oc = cfg['openconf']
         require(isinstance(oc, dict), 'openconf must be a mapping')
         require(isinstance(oc.get('enabled', False), bool), 'openconf.enabled must be boolean')
-        require(isinstance(oc.get('max_out', 50), int) and not isinstance(oc.get('max_out', 50), bool) and oc.get('max_out', 50) > 0,
-                'openconf.max_out must be a positive integer')
+        from sampling import openconf_max_out
+        openconf_max_out(oc)
         require(isinstance(oc.get('random_seed', 64281), int) and not isinstance(oc.get('random_seed', 64281), bool),
                 'openconf.random_seed must be an integer')
         require(isinstance(oc.get('preset', 'ensemble'), str) and bool(oc.get('preset', 'ensemble').strip()),
                 'openconf.preset must be a non-empty string')
     validate_choices(cfg)
-    parameters = json.loads((ROOT/'calibration.json').read_text())
+    parameters = json.loads((ROOT/'calibration.json').read_text(encoding='utf-8'))
     branches = set()
     for branch in cfg['postprocessing']:
         kind, method = branch['kind'], branch['method']
@@ -1052,9 +1363,17 @@ def module_preflight(cfg, config_dir, modules):
             require(Path(name).suffix.lower() in ('.dat', '.txt', '.csv', '.out'),
                     'ANMR trace must be a text table: '+str(name))
     if modules['ann_pra']:
-        from ann_pra import network_path
+        from ann_pra import load_network, load_standards, network_path, standards_path
         network = network_path(cfg, config_dir)
-        require(settings['annpra_method'] in cfg['methods'], 'ANN-PRA method is not enabled')
+        source = settings['annpra_reference_source']
+        if source == 'network':
+            require(load_network(network).get('references'),
+                    'ANN-PRA reference source network needs a network with references')
+        if source == 'standards':
+            require(load_standards(standards_path(cfg, config_dir)) is not None,
+                    'ANN-PRA reference source standards needs a standards file')
+        if settings['annpra_level'] == 'nmr':
+            require(settings['annpra_method'] in cfg['methods'], 'ANN-PRA method is not enabled')
         annpra_nmr.checked(cfg)
         require(annpra_nmr.NUMBER in cfg['methods'],
                 'ANN-PRA computes the fourth NMR set (method 04); cfg[methods] does not list it')
@@ -1072,8 +1391,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('action', choices=['check','run','post','unlock'])
     parser.add_argument('config')
-    parser.add_argument('--candidate', help='run: execute only one candidate ID (per-candidate lock, skips postprocessing)')
-    parser.add_argument('--candidates', help='run: comma-separated candidate subset (batch lock, skips postprocessing)')
+    parser.add_argument('--candidate', help='run or unlock a single candidate ID')
+    parser.add_argument('--candidates', help='run: comma- or colon-separated candidate subset (skips postprocessing)')
     parser.add_argument('--force', action='store_true',
                         help='unlock: release the gate even when its owner still looks alive')
     args = parser.parse_args()
@@ -1086,12 +1405,35 @@ def main():
         require(cfg['output']==str(config_path.parent/'过程文件') and not (config_path.parent/'过程文件').is_symlink(),
                 'Direct layout requires a real project/过程文件 directory')
     if args.action=='unlock':
-        guard_name = '.workflow.guard_' + args.candidate if args.candidate else '.workflow.guard'
-        unlock_project(cfg['output'], force=args.force, guard_name=guard_name)
+        require(args.candidates is None, 'unlock accepts --candidate for a single candidate')
+        output = Path(cfg['output'])
+        if args.candidate is not None:
+            require(re.fullmatch(r'[A-Za-z0-9_-]+', args.candidate) is not None, 'Invalid candidate ID')
+            names = ['.workflow.guard_cand_'+args.candidate]
+            legacy = '.workflow.guard_'+args.candidate
+            # Old candidate IDs may overlap the names now used by project/new candidate guards.
+            if legacy == '.workflow.guard_post' or legacy.startswith('.workflow.guard_cand_'):
+                owner = _guard_owner(output/legacy/'owner.json')
+                if owner and 'guard_name' not in owner:
+                    names.append(legacy)
+            else:
+                names.append(legacy)
+        else:
+            names = sorted(path.name for path in output.glob('.workflow.guard*')
+                           if re.fullmatch(r'\.workflow\.guard(?:_[A-Za-z0-9_-]+)?', path.name))
+        errors = []
+        for name in names:
+            try:
+                unlock_project(output, force=args.force, guard_name=name)
+            except ValueError as exc:
+                errors.append(str(exc))
+        require(not errors, '\n'.join(errors))
+        if not names:
+            print('No workflow gates to release: '+str(output))
         return
     validate_config(cfg)
     require(not (args.candidate and args.candidates), '--candidate and --candidates are mutually exclusive')
-    batch = [item.strip() for item in (args.candidates or '').split(',') if item.strip()]
+    batch = [item.strip() for item in re.split(r'[,:]', args.candidates or '') if item.strip()]
     if len(set(batch)) != len(batch):
         raise ValueError('Duplicate candidate ID in --candidates: ' + str(args.candidates))
     known = [c['id'] for c in cfg['candidates']]
@@ -1107,37 +1449,39 @@ def main():
         modules=options(cfg)
         quick=modules['base']=='conformers' and modules['conformer_weight']=='gfn2_energy'
         pdb=any(not c['input'].lower().endswith('.xyz') for c in cfg['candidates'])
-        for name, path in cfg['software'].items():
+        required_sw = ('g16', 'formchk', 'orca', 'openmpi', 'crest', 'shermo', 'obabel')
+        for name in required_sw:
             if quick and (not pdb or name in ('orca','openmpi','shermo')):continue
+            path = cfg['software'].get(name)
+            require(bool(path), 'Missing {}: {}'.format(name,path))
             resolved = path if Path(path).is_absolute() else shutil.which(path)
             require(resolved and Path(resolved).exists(), 'Missing {}: {}'.format(name,path))
             if name != 'openmpi':
                 require(os.access(resolved,os.X_OK), 'Software not executable: '+path)
-        if pdb and cfg.get('sampling_charge', 'resp2') == 'xtb':
-            xtb_cfg = cfg['software'].get('xtb')
-            xtb_resolved = (xtb_cfg if Path(xtb_cfg).is_absolute() else shutil.which(xtb_cfg)) if xtb_cfg else shutil.which('xtb')
-            require(xtb_resolved and Path(xtb_resolved).exists() and os.access(xtb_resolved, os.X_OK),
-                    'sampling_charge=xtb requires executable xtb in software.xtb or PATH')
         import numpy
         import openpyxl
         if modules['ecd']:
             import matplotlib
         opt_engine = cfg.get('opt_engine', 'gaussian')
-        req_templates = ['05_tem.inp','06_tem01_nmr.gjf','06_tem02_nmr.gjf','06_tem03_nmr.gjf',
-                         'isostat','sobtop','atomtype','shermo_settings.ini']
+        req_templates = ['05_tem.inp','isostat','shermo_settings.ini']
+        if modules['base'] == 'nmr':
+            req_templates += ['06_tem'+template_method(mid,cfg)+'_nmr.gjf' for mid in cfg['methods']
+                              if mid != annpra_nmr.NUMBER]
         if opt_engine in ORCA_OPT_ENGINES:
             req_templates += ['03_orca_opt_tem1.inp','03_orca_opt_tem2.inp','04_orca_freq_tem.inp']
         else:
             req_templates += ['03_tem1.gjf','03_tem2.gjf','03_tem3.gjf','04_tem.gjf']
         for filename in req_templates:
             require((ROOT/'resources'/filename).exists(), 'Missing workflow resource '+filename)
-        c_templates = (['08_coupling_fc.gjf','08_coupling_du4.gjf'] + ([] if cfg.get('coupling_mode', 'legacy_dj') == 'bally_du4' else ['08_coupling_shielding.gjf'])) if modules['coupling'] else []
+        c_templates = ['08_coupling_fc.gjf', '08_coupling_du4.gjf'] if modules['coupling'] else []
+        if modules['coupling'] and coupling_mode(cfg) == 'legacy_dj':
+            c_templates.append('08_coupling_shielding.gjf')
         for filename in c_templates + (['07_tem'+m+'_ecd.gjf' for m in modules['ecd_methods']] if modules['ecd'] else []):
             require((ROOT/'resources'/filename).exists(),'Missing module template '+filename)
         module_preflight(cfg, config_path.parent, modules)
         for c in cfg['candidates']:
             require(Path(c['input']).exists(), 'Missing input '+c['input'])
-            elems = input_elements(c['input'])
+            elems = validate_input_structure(Path(c['input']), cfg)
             for element in elems:
                 require(element not in UNSUPPORTED_ELEMENTS,
                         UNSUPPORTED_ELEMENTS.get(element, 'Unsupported element '+element))
@@ -1152,25 +1496,15 @@ def main():
                     for comment,_ in blocks:ensemble_energy(comment)
                 select_ensemble(blocks, cfg['max_conformers'], cfg.get('gfn2_energy_window_kcal'))
             else:
-                for filename in ['md01.mdp','md02.mdp','md03.mdp','sobtop.ini','mol2_xyz','xyz2QC','bonded_param.dat',
-                                 'assign_AT.dat','ATOMTYPE_GFF.DEF','LJ_param.dat']:
-                    require((ROOT/'resources'/filename).exists(), 'Missing sampling resource '+filename)
-                from sampling import md_parameters
-                for i,seed in enumerate(cfg['md_seeds'],1):
-                    md_parameters((ROOT/'resources'/('md%02d.mdp'%i)).read_text(),seed)
+                require(bool(cfg['software'].get('crest')) and bool(cfg['software'].get('obabel')),
+                        'CREST iMTD-GC sampling requires crest and obabel in software')
+                if cfg.get('sampling_solvation', 'alpb') == 'alpb':
+                    from solvent_options import crest_alpb_solvent
+                    crest_alpb_solvent(cfg)
         print('Configuration and input checks passed; no computation submitted')
         return
-    output = Path(cfg['output'])
-    if args.action == 'run' and args.candidate:
-        guard_name = '.workflow.guard_' + args.candidate
-    elif args.action == 'run' and batch:
-        digest8 = hashlib.sha256(','.join(sorted(batch)).encode('utf-8')).hexdigest()[:8]
-        guard_name = '.workflow.guard_batch_' + digest8
-    else:
-        guard_name = '.workflow.guard'
-    with output_lock(output, guard_name=guard_name):
-        execute(args.action,cfg,output,config_path.parent,candidate_id=args.candidate,
-                candidate_ids=batch or None)
+    execute(args.action, cfg, Path(cfg['output']), config_path.parent,
+            candidate_id=args.candidate, candidate_ids=batch or None)
 
 
 def execute(action,cfg,output,config_dir,candidate_id=None,candidate_ids=None):
@@ -1189,17 +1523,23 @@ def execute(action,cfg,output,config_dir,candidate_id=None,candidate_ids=None):
                         'Node available memory is below application memory plus safety margin')
         selected = [candidate_id] if candidate_id else list(candidate_ids or [])
         targets = [c for c in cfg['candidates'] if c['id'] in selected] if selected else cfg['candidates']
-        for candidate in targets:
-            run_candidate(candidate, cfg, output/candidate['id'], config_dir)
+        with candidate_locks(output, [candidate['id'] for candidate in targets]):
+            for candidate in targets:
+                run_candidate(candidate, cfg, output/candidate['id'], config_dir)
+            if not selected:
+                with _project_post_guard(output, cfg['candidates']):
+                    _export_results(cfg, output, config_dir)
         if selected:
             print('Candidate {} complete; postprocessing deferred until all candidates finish.'.format(
                 ','.join(c['id'] for c in targets)), flush=True)
-            return
+        return
+    with postprocess_lock(output, cfg['candidates']):
+        _export_results(cfg, output, config_dir)
+
+
+def _export_results(cfg, output, config_dir):
     from module_options import options
-    modules=options(cfg)
-    for c in cfg['candidates']:
-        state=output/c['id']/'state.json'
-        require(state.is_file() and json.loads(state.read_text())['status']=='complete','All candidates must be complete before postprocessing')
+    modules = options(cfg)
     if modules['base']=='nmr':
         from postprocess import export
         export(cfg, output, config_dir)
@@ -1217,6 +1557,9 @@ def execute(action,cfg,output,config_dir,candidate_id=None,candidate_ids=None):
     if modules['ecd']:
         from ecd import export_all as export_ecd
         export_ecd(cfg,output,config_dir)
+    if modules['noe']:
+        from noe import export_all as export_noe
+        export_noe(cfg, output, config_dir)
 
 
 if __name__ == '__main__':

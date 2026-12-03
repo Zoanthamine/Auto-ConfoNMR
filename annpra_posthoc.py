@@ -6,7 +6,7 @@ import shutil
 
 
 def run(project, cfg, settings, check_only=False, experiment=None, assignments=None, method='04'):
-    from nmrflow import require, output_lock, digest
+    from nmrflow import require, candidate_complete, postprocess_lock, digest
     import ann_pra
     from experiment_batch import discover, read_table, EXPERIMENT_COLUMNS, ASSIGNMENT_COLUMNS
     from project_views import atomic_text
@@ -14,8 +14,7 @@ def run(project, cfg, settings, check_only=False, experiment=None, assignments=N
     point=json.loads(json.dumps(cfg));point['output']=str(out)
     for candidate in point['candidates']:
         candidate['input']=str((project/candidate['input']).resolve())
-        state=out/candidate['id']/'state.json'
-        require(state.is_file() and json.loads(state.read_text())['status']=='complete',
+        require(candidate_complete(out/candidate['id']),
                 candidate['id']+': 计算未完成，暂不能进行ANN-PRA后期比较')
     require(method in ('01','02','04'),'ANN-PRA后期方法只接受01、02或04；默认04')
     require(method in point['methods'],
@@ -50,7 +49,7 @@ def run(project, cfg, settings, check_only=False, experiment=None, assignments=N
         reports.append(dict(item,experiment_sha256=digest(item['experiment']),assignments_sha256=assign_sha))
     if check_only:
         return {'status':'checked','method':method,'samples':[{'sample':r['sample']} for r in reports]}
-    with output_lock(out):
+    with postprocess_lock(out, point['candidates']):
         stamp=datetime.now().strftime('%Y%m%d_%H%M%S_%f');run_name='annpra_'+stamp
         root=project/'results'/run_name;root.mkdir(parents=True)
         record={'run':run_name,'status':'running','kind':'annpra_only','method':method,'samples':[]}

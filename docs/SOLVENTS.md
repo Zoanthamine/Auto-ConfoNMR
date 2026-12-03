@@ -1,4 +1,4 @@
-# 共用溶剂设置（V3.1）
+# V4.2 共用溶剂设置
 
 建项时按提示选溶剂，直接回车默认氯仿。也可在计算开始前编辑 `project.ini`：
 
@@ -33,7 +33,8 @@ solvent = chloroform
 |NMR 01–03|替换Gaussian的 `SCRF` 溶剂名称；保留所选IEFPCM/SMD和G09/G16设置|
 |NMR 04 / ANN-PRA屏蔽|气相模板保持原样，不加入SCRF或CPCM|
 |共同构象布居|使用新的溶剂单点能与原气相频率热校正，所以权重及加权后的第四套数据也可能改变|
-|采样、RESP、优化、频率|保留原设置；其中两相RESP仍使用原气相/水设置|
+|CREST 3 采样|默认 ALPB 使用共用溶剂。设为气相时不启用 ALPB。|
+|优化、频率|默认气相。选择 ORCA 且将优化溶剂化设为 CPCM 时，跟随共用溶剂。|
 |J、ECD|自身输入保留独立设置；共用构象和权重会沿用更新后的结果|
 
 ORCA的CPCM和Gaussian的IEFPCM/SMD是不同实现，不应把“同一溶剂”写成“同一溶剂模型”。ORCA设置依据[官方隐式溶剂文档](https://www.faccts.de/docs/orca/6.1/manual/contents/essentialelements/solvationmodels.html)，Gaussian关键词见[SCRF说明](https://gaussian.com/scrf/)。
@@ -54,4 +55,4 @@ NMR 04：气相，无SCRF
 
 ## 后期比较
 
-本次没有重新拟合DP4+/STS参数。非氯仿的NMR输入可以生成，但现有STS表仍是CDCl3校准表；输出会保留实际溶剂和条件差异，不能将其称为该溶剂下重新验证过的概率。方法04仍使用原气相参数，相关文件不会被换成所选溶剂的校准表。
+方法 03 的 STS 已接入三套原生校准表。氯仿使用 CDCl₃ 表，甲醇使用 CD₃OD 表，DMSO-d₆ 使用代码中标识为 `DMSO` 的表。丙酮、水、乙腈、苯、四氢呋喃和二氯甲烷继续使用 CDCl₃ 表做探索比较。结果会记录实际计算溶剂和校准差异。DP4+ 的条件差异独立记录，方法 04 使用气相参数。

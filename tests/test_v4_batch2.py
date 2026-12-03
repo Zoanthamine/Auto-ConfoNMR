@@ -12,6 +12,7 @@ import pytest
 
 import ann_pra
 import annpra_posthoc
+import diagnostic_report
 import experiment_batch as eb
 import nmrflow
 import postprocess
@@ -103,9 +104,6 @@ def _setup_two_candidate_project(tmp_path: Path, cfg_overrides=None):
         'orca_maxcore_mb': 1000,
         'max_conformers': 5,
         'population_coverage': 0.99,
-        'md_seeds': [1, 2, 3],
-        'grompp_maxwarn': 0,
-        'resp2': {'delta': 0.5, 'solvent': 'water'},
         'shermo': {'T': 298.15, 'P': 1.0},
         'clustering': {'gfn1_rmsd': 0.5, 'gfn1_energy': 0.5, 'gfn2_rmsd': 0.3, 'gfn2_energy': 0.2, 'dft_rmsd': 0.3, 'dft_energy': 0.2},
         'modules': {'base': 'nmr', 'conformer_weight': 'free_energy', 'ann_pra': True, 'coupling': False, 'ecd': False},
@@ -222,6 +220,154 @@ def test_gen01_cross_class_candidates_and_workbook_export(tmp_path):
     assert 'Cross_class_input' in book.sheetnames
 
 
+@pytest.mark.parametrize('mode', ['ranked', 'single', 'skipped', 'no_branches'])
+def test_formal_export_winners_sts_residuals_and_diagnostic_status(tmp_path, mode):
+    proj, out, cfg = _setup_two_candidate_project(tmp_path)
+    calibration = json.loads((ROOT/'calibration.json').read_text(encoding='utf-8'))
+    sts = calibration['sts']['CDCl3']
+    tms = calibration['dp4']['B3LYP|PCM|6-31G(d)']['TMS']
+    if mode == 'single':
+        cfg['candidates'] = cfg['candidates'][1:]
+    if mode == 'no_branches':
+        cfg['postprocessing'] = []
+    if mode == 'skipped':
+        for branch in cfg['postprocessing']:
+            branch['allow_exploratory'] = False
+    (proj/'assignments.csv').write_text(
+        (proj/'assignments.csv').read_text(encoding='utf-8').replace(
+            'cand_B,C2,2,sp3,sp3-CH2/CH/C,\n', 'cand_B,C2,2,sp3,sp3-CH2/CH/C,C-Br\n'),
+        encoding='utf-8')
+    b_carbon = {1: 120., 2: 142., 3: 66., 4: 15.}
+    kinds = ['sp2-CH', 'sp3-CH2/CH/C', 'sp2-CH', 'sp2-CH']
+    ppm_c = {}
+    for (index, shielding), kind in zip(b_carbon.items(), kinds):
+        if index == 2:
+            a, b = sts['heavy'][kind+'|C-Br']
+            shielding = a*shielding+b
+        a, b = sts['scale'][kind]
+        ppm_c[index] = a*shielding+b
+    ppm_h = dict(zip((5, 6, 7, 9, 10), (1., 2., 3., 4., 5.)))
+    (proj/'experiment.csv').write_text(
+        'signal,nucleus,ppm\n'+''.join(f'{el}{i},{el},{val}\n'
+            for el, values in [('C', ppm_c), ('H', ppm_h)] for i, val in values.items()), encoding='utf-8')
+    match_dp4 = {i: tms[el]-val for el, values in [('C', ppm_c), ('H', ppm_h)] for i, val in values.items()}
+    scatter_h = dict(zip(ppm_h, [30., 20., 29., 25., 24.]))
+    for candidate in cfg['candidates']:
+        cid = candidate['id']
+        path = out/cid/'conformers.json'
+        manifest = json.loads(path.read_text(encoding='utf-8'))
+        manifest['config'] = nmrflow.calculation_config(cfg)
+        record = manifest['records'][0]
+        geometry = _clean_4c_geometry()
+        record['geometry'] = geometry
+        if cid == 'cand_B':
+            manifest.update(coverage_within_computed_ensemble=0.91, actual_nmr_coverage=0.91,
+                            target_population_coverage=0.99, coverage_shortfall=True)
+            shields = {'01': match_dp4, '03': {**b_carbon, **scatter_h}, '04': match_dp4}
+        else:
+            perturbed = {i: match_dp4[i] + delta for i, delta in zip(match_dp4, [40, -35, 20, -10, 3, -3, 2, -2, 1])}
+            shields = {'01': perturbed, '03': {**dict(zip(b_carbon, [80., 55., 100., 120.])), **scatter_h},
+                       '04': perturbed}
+        for method, values in shields.items():
+            _write_nmr_log(Path(record['nmr'][method]), geometry, {8: 0., 11: 0., **values})
+        nmrflow.save(path, manifest)
+
+    destination = out/'diagnostic'
+    postprocess.export(cfg, out, proj, destination)
+    result = json.loads((destination/'comparison_results.json').read_text(encoding='utf-8'))
+    absolute = result['absolute_quality']
+    eb.review_results(destination, {'sample': 'Batch A', 'warnings': []})
+    report = (destination/'诊断报告.html').read_text(encoding='utf-8')
+    assert '[NMR 覆盖率不足] cand_B 实际布居覆盖率 91.00%，目标 99.00%' in report
+    if mode != 'ranked':
+        assert absolute['status'] == 'not_evaluated'
+        assert all(branch['status'] == 'not_evaluated' for branch in absolute['branches'].values())
+        assert 'LIT-02 全局怀疑灯：尚未评估' in report
+        assert '赢家候选的绝对偏差均在阈值内' not in report
+        return
+    stats = result['statistics']
+    assert '赢家候选的绝对偏差均在阈值内' in report
+    dp4plus = stats['dp4plus_01']['result']['probabilities_percent']['all_combined']
+    assert dp4plus['cand_B'] > dp4plus['cand_A']
+    assert stats['sts_03']['result']['cand_B']['Prel_percent'] > stats['sts_03']['result']['cand_A']['Prel_percent']
+    for branch in absolute['branches'].values():
+        assert branch['winner'] == 'cand_B'
+        assert not branch['red_line_triggered']
+    assert absolute['branches']['sts_03']['C_CMAE'] == pytest.approx(0, abs=1e-12)
+    assert 'H_CMAE' not in absolute['branches']['sts_03']
+    raw_fit = result['descriptive_fits']['03']['cand_B']
+    assert raw_fit['C']['fitted_MAE'] > 2.5 and raw_fit['H']['fitted_MAE'] > 0.25
+    assert '<td>dp4plus_01</td><td>all_combined</td><td>cand_B</td>' in report
+    assert '<td>sts_03</td><td>Prel_percent</td><td>cand_B</td>' in report
+    assert 'cand_B:100.0 / cand_A:0.0' in report
+    sts_panel = report.split('id="p_cand_B_sts_03"', 1)[1].split('</table>', 1)[0]
+    assert '¹³C 残差' in sts_panel and '<td>H5</td>' not in sts_panel and '¹H MAE' not in sts_panel
+
+
+@pytest.mark.parametrize('carbon_signals', [0, 2])
+def test_sparse_carbon_preserves_proton_dp4_and_records_sts_skip(tmp_path, carbon_signals):
+    proj, out, cfg = _setup_two_candidate_project(tmp_path)
+    experiment, assignments = proj/'experiment.csv', proj/'assignments.csv'
+    exp = [row for row in postprocess.table(experiment)
+           if row['nucleus'] == 'H' or row['signal'] in ['C1', 'C2'][:carbon_signals]]
+    signals = {row['signal'] for row in exp}
+    mapping = [row for row in postprocess.table(assignments) if row['signal'] in signals]
+    # Keep the fixture independent of the licensed shared-class workbook.
+    next(row for row in mapping if (row['candidate'], row['signal']) == ('cand_B', 'H5'))['hybridization'] = 'sp2'
+    postprocess.write_csv(experiment, list(exp[0]), exp)
+    postprocess.write_csv(assignments, list(mapping[0]), mapping)
+    check = eb.validate_sample({'sample': 'sparse', 'experiment': experiment, 'assignments': assignments}, cfg, out)
+    assert any('STS 至少需要 3 条' in message for message in check['warnings'])
+    destination = out/'sparse'
+    postprocess.export(cfg, out, proj, destination)
+    result = json.loads((destination/'comparison_results.json').read_text(encoding='utf-8'))
+    assert result['statistics']['sts_03']['status'] == 'insufficient_signals'
+    assert set(result['statistics']['dp4plus_01']['result']['probabilities_percent']) == {
+        'H_scaled', 'H_unscaled', 'H_combined', 'all_combined'}
+    assert (destination/'dp4plus_method01_exploratory.xlsx').is_file()
+    assert not (destination/'sts_method03_exploratory.xlsx').exists()
+    assert 'STS 至少需要 3 条' in diagnostic_report.build(destination).read_text(encoding='utf-8')
+
+
+def test_comparison_report_uses_module_summaries_from_its_own_batch(tmp_path):
+    import coupling
+    import ecd
+    proj, out, cfg = _setup_two_candidate_project(tmp_path, cfg_overrides={
+        'modules': {'base': 'nmr', 'coupling': True, 'ecd': True, 'ann_pra': False, 'spectra': False},
+    })
+    settings = configparser.ConfigParser(interpolation=None)
+    settings.read_dict({'对比': {'experiment': 'experiment.csv', 'assignments': 'assignments.csv'}})
+    old = out/'module_exports/coupling/J_comparison_bally.csv'
+    old.parent.mkdir(parents=True)
+    old.write_text('candidate,error_hz\ncand_A,99\n', encoding='utf-8')
+
+    def export_j(*args, destination, evidence):
+        assert (out/'.workflow.guard_post').is_dir()
+        destination.mkdir(parents=True)
+        (destination/'J_comparison_bally.csv').write_text('candidate,error_hz\ncand_A,1.50\n', encoding='utf-8')
+        (destination/'DU4_comparison.csv').write_text('candidate,error_hz\ncand_A,-0.25\n', encoding='utf-8')
+
+    def export_ecd(*args, destination, evidence):
+        destination.mkdir(parents=True)
+        nmrflow.save(destination/'metadata.json', {
+            'status': 'ecd_exports_complete', 'coverage': {'cand_A': 1, 'cand_B': 1},
+            'experimental_sha256': 'current-ecd',
+        })
+
+    with patch.object(coupling, 'export_all', side_effect=export_j) as j, patch.object(
+            ecd, 'export_all', side_effect=export_ecd) as circular:
+        result = eb.run_batch(proj, cfg, settings)
+    j.assert_called_once()
+    circular.assert_called_once()
+    destination = proj/result['samples'][0]['result']
+    old.write_text('candidate,error_hz\ncand_A,17\n', encoding='utf-8')
+    for path in (destination/'诊断报告.html', diagnostic_report.build(destination)):
+        report = path.read_text(encoding='utf-8')
+        assert '平均 |ΔJ| = 1.50 Hz' in report
+        assert 'DU4 平均 |ΔJ| = 0.25 Hz' in report
+        assert '已配对实验（2 个候选）' in report
+
+
 def test_gen06_halogen_hala_warnings_and_dp4plus_sensitivity(tmp_path):
     proj, out, cfg_abs = _setup_two_candidate_project(tmp_path)
     item = {'sample': 'single', 'experiment': proj / 'experiment.csv', 'assignments': proj / 'assignments.csv'}
@@ -243,7 +389,7 @@ def test_gen06_check_cli_emits_hala_warning(tmp_path):
     import shutil
     wf = tmp_path / 'wf'
     shutil.copytree(ROOT, wf, ignore=shutil.ignore_patterns('.git', '__pycache__', '.pytest_cache', '.venv', 'upstream'))
-    for fname in ('isostat', 'sobtop', 'atomtype'):
+    for fname in ('isostat',):
         p = wf / 'resources' / fname
         p.write_text('#!/bin/sh\nexit 0\n', encoding='utf-8')
         p.chmod(0o755)
@@ -262,7 +408,6 @@ def test_gen06_check_cli_emits_hala_warning(tmp_path):
     cfg['input_energy_model'] = 'gfn2'
     cfg['opt_engine'] = 'orca_r2scan3c'
     cfg['coupling_mode'] = 'bally_du4'
-    cfg['sampling_charge'] = 'xtb'
     cfg['budget_profile'] = 'rigid'
     cfg['max_conformers'] = 10
     cfg['gfn2_energy_window_kcal'] = 5.0
@@ -355,16 +500,20 @@ def test_self03_hala_skip_precedence_with_two_h_signals(tmp_path):
     }
     params = json.loads((ROOT / 'calibration.json').read_text(encoding='utf-8'))
     _w, sens = postprocess.evaluate_halogen_hala(cfg_abs, assembled, {'cand_A': geom, 'cand_B': geom_no_br}, params)
-    assert sens['dp4plus_01']['status'] == 'skipped_insufficient_signals_after_exclusion'
+    assert sens['dp4plus_01']['status'] == 'complete'
+    assert sens['dp4plus_01']['nuclei']['H']['status'] == 'insufficient_signals'
+    assert set(sens['dp4plus_01']['probabilities_percent']) == {
+        'C_scaled', 'C_unscaled', 'C_combined', 'all_combined'}
 
 
 def test_self04_job_example_aligned_with_v4():
     example = json.loads((ROOT / 'job.example.json').read_text(encoding='utf-8'))
-    assert example['protocol'] == 'Auto_ConfoNMR_V4'
-    assert example['opt_engine'] == 'orca_r2scan3c'
+    assert example['protocol'] == 'Auto_ConfoNMR_V4.2'
+    assert example['opt_engine'] == 'orca_b97_3c'
     assert example['opt_solvation'] == 'none'
+    assert example['sampling_engine'] == 'crest_gff_gfn2'
     for branch in example['postprocessing']:
-        assert any('ORCA r2SCAN-3c' in d for d in branch['differences'])
+        assert any('ORCA B97-3c' in d for d in branch['differences'])
         assert not any('B3LYP-D3BJ/6-31G(d)' in d for d in branch['differences'])
 
 
@@ -446,4 +595,13 @@ def test_self01_diastereotopic_swap_records_pre_swap_and_rank_change_warning(tmp
     assert any('[选择偏倚警告]' in w and 'dp4plus_01' in w for w in swaps['warnings'])
     disk_swaps = json.loads((dest / 'diastereotopic_swaps.json').read_text(encoding='utf-8'))
     assert disk_swaps == swaps
+    snapshot = {(row['method'], row['candidate'], row['signal']): row['atoms']
+                for row in postprocess.table(dest/'assignment_snapshot.csv')}
+    assert snapshot['01', 'cand_A', 'H5'] == '6'
+    assert snapshot['03', 'cand_A', 'H5'] == '5'
+    html = diagnostic_report.build(dest).read_text(encoding='utf-8')
+    for method, atom in [('01', 'H6'), ('03', 'H5')]:
+        panel = html.split(f'id="p_cand_A_{method}"', 1)[1].split('</table>', 1)[0]
+        row = panel.split('<td>H5</td>', 1)[1].split('</tr>', 1)[0]
+        assert '<td>'+atom in row
 

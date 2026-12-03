@@ -17,7 +17,7 @@ class ClusterConfigurationChecks(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.base = Path(self.tmp.name)
-        self.site = json.loads((cc.ROOT/'config/cluster.example.json').read_text())
+        self.site = json.loads((cc.ROOT/'config/cluster.example.json').read_text(encoding='utf-8'))
         for key in ('projects_root','scratch_root','resource_bundle'):
             self.site[key] = str(self.base/key)
         self.site['python'] = sys.executable
@@ -70,15 +70,24 @@ class ClusterConfigurationChecks(unittest.TestCase):
         self.assertEqual(args, ['-q','test_queue','-l','select=1:ncpus=8:mem=24gb',
                                 '-l','walltime=72:00:00','-A','account'])
 
-    def test_sobtop_paths_are_configured_without_changing_shared_resources(self):
-        self.resources();source=Path(self.site['resource_bundle'])/'sobtop.ini'
-        source.write_text('iskipgendih= 0\nMultiwfn_cmd= "old"\nOpenBabel_cmd= "old"\n',encoding='utf-8')
-        before=source.read_bytes();target=self.base/'workflow'
-        cc.install_resources(self.site,target)
-        text=(target/'resources/sobtop.ini').read_text(encoding='utf-8')
-        self.assertIn('Multiwfn_cmd= "'+self.site['software']['multiwfn']+'"',text)
-        self.assertIn('OpenBabel_cmd= "'+self.site['software']['obabel']+'"',text)
-        self.assertIn('iskipgendih= 0',text);self.assertEqual(source.read_bytes(),before)
+    def test_load_site_accepts_v42_and_legacy_optional_software(self):
+        minimal = self.load()
+        self.assertEqual(set(minimal['software']), set(cc.SOFTWARE))
+        self.assertIn('OMP_STACKSIZE', cc.runtime_text(minimal))
+        self.assertNotIn('Multiwfnpath', cc.runtime_text(minimal))
+        with_legacy = copy.deepcopy(self.site)
+        with_legacy['software'].update({
+            'xtb': str(self.base/'software/xtb'),
+            'multiwfn': str(self.base/'software/multiwfn'),
+            'vmd': str(self.base/'software/vmd'),
+            'gmx': 'gmx',
+        })
+        legacy_path = self.base/'legacy_site.json'
+        legacy_path.write_text(json.dumps(with_legacy), encoding='utf-8')
+        loaded = cc.load_site(legacy_path)
+        self.assertEqual(loaded['software'], with_legacy['software'])
+        self.assertNotIn('Multiwfnpath', cc.runtime_text(loaded))
+        self.assertIn('OMP_STACKSIZE', cc.runtime_text(loaded))
 
     def test_bundled_xtb_data_path_is_exported_only_when_present(self):
         self.assertNotIn('export XTBPATH=',cc.runtime_text(self.site))

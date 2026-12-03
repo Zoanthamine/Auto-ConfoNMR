@@ -112,4 +112,76 @@ class StaleGuardChecks(unittest.TestCase):
             nf.unlock_project(out)
 
 
+class CandidateGuardChecks(unittest.TestCase):
+    def test_overlapping_and_whole_project_runs_conflict_across_processes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp)
+            cfg = {'candidates': [{'id': cid} for cid in ('A', 'B', 'C', 'D')],
+                   'allow_local_compute': True}
+            code = """
+import os, sys
+from pathlib import Path
+import nmrflow as nf
+os.environ.pop('PBS_JOBID', None)
+out = Path(sys.argv[1])
+cfg = {'candidates': [{'id': cid} for cid in ('A', 'B', 'C', 'D')], 'allow_local_compute': True}
+def run(candidate, *args):
+    print('ready', flush=True)
+    sys.stdin.readline()
+    nf.save(out/candidate['id']/'conformers.json', {})
+    nf.complete_candidate(out/candidate['id'], {})
+nf.run_candidate = run
+nf._export_results = lambda *args: None
+nf.execute('run', cfg, out, out, candidate_ids=sys.argv[2:] or None)
+"""
+            for held in (('B', 'C'), ()):
+                with self.subTest(held=held), subprocess.Popen(
+                        [sys.executable, '-c', code, tmp, *held], cwd=nf.ROOT,
+                        stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                        text=True, encoding='utf-8') as process:
+                    try:
+                        self.assertEqual(process.stdout.readline().strip(), 'ready')
+                        with patch.dict(os.environ), patch.object(nf, 'run_candidate') as run:
+                            os.environ.pop('PBS_JOBID', None)
+                            with self.assertRaisesRegex(ValueError, 'Another workflow'):
+                                nf.execute('run', cfg, out, out)
+                            with self.assertRaisesRegex(ValueError, 'Another workflow'):
+                                nf.execute('run', cfg, out, out, candidate_ids=['A', 'B'])
+                            run.assert_not_called()
+                            if held:
+                                nf.execute('run', cfg, out, out, candidate_ids=['D', 'A'])
+                                self.assertEqual([call.args[0]['id'] for call in run.call_args_list], ['A', 'D'])
+                    finally:
+                        _, stderr = process.communicate(input='\n', timeout=10)
+                    self.assertEqual(process.returncode, 0, stderr)
+                self.assertFalse(any(path.is_dir() for path in out.glob('.workflow.guard_cand_*')))
+
+    def test_post_lock_and_manual_unlock_cover_modern_and_legacy_guards(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp)
+            cfg = {'candidates': [{'id': 'A', 'input': 'A.xyz'}], 'output': str(out)}
+            config = out/'job.json'
+            nf.save(config, cfg)
+            nf.save(out/'A/conformers.json', {})
+            nf.complete_candidate(out/'A', {})
+            with nf.postprocess_lock(out, cfg['candidates']):
+                self.assertTrue((out/'.workflow.guard_post').is_dir())
+                with self.assertRaisesRegex(ValueError, 'Another workflow'):
+                    nf.execute('post', cfg, out, out)
+                with patch.object(sys, 'argv', ['nmrflow.py', 'unlock', str(config), '--candidate', 'post', '--force']):
+                    nf.main()
+                self.assertTrue((out/'.workflow.guard_post').is_dir())
+            names = ['.workflow.guard', '.workflow.guard_A', '.workflow.guard_cand_A',
+                     '.workflow.guard_post', '.workflow.guard_batch_abcd']
+            for name in names:
+                nf.save(out/name/'owner.json', {'token': 'dead', 'pid': 999999, 'host': nf.socket.gethostname()})
+            with patch.object(sys, 'argv', ['nmrflow.py', 'unlock', str(config), '--candidate', 'A']):
+                nf.main()
+            self.assertEqual({path.name for path in out.glob('.workflow.guard*') if path.is_dir()},
+                             {names[0], names[3], names[4]})
+            with patch.object(sys, 'argv', ['nmrflow.py', 'unlock', str(config)]):
+                nf.main()
+            self.assertFalse(any(path.is_dir() for path in out.glob('.workflow.guard*')))
+
+
 if __name__=='__main__':unittest.main()
