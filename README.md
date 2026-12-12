@@ -2,7 +2,17 @@
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
-**V4.2** 从三维候选结构出发，利用 `CREST 3` 与 `ORCA` 生成构象集合与自由能布居，计算多套核磁屏蔽（DP4+、STS 与 ANN-PRA）并结合实验数据进行评估；同时内置零额外算力的定量 **NOE 空间距离辅助**、**Bally–Rablen / DU4 双轨 J 耦合及显著差异诊断** 与 **TDDFT ECD**。支持 Web Studio 本机检查立体/E-Z/区域异构体结构并预览 4 视图离线诊断报告，量化任务运行于 Linux/PBS 单节点。
+**当前发布版为 V4.3.2，运行源码及完整说明位于 [`codex/v4.3.2`](https://github.com/Zoanthamine/Auto-ConfoNMR/tree/codex/v4.3.2)。**
+
+Auto-ConfoNMR 将构象搜索、量化计算、核磁归属与多候选谱学对照串成一套工作流。Web Studio 在本机识别立体中心、生成候选、推荐计算组合并整理实验归属。集群计算完成后，可在离线诊断报告里联动查看结构、残差、耦合、NOE 和模拟谱。
+
+- **单结构质检**有独立的两种预设。ANN-PRA 快速档用方法 04，DP5 档用方法 02 的计算屏蔽与已归属的 ¹³C 实验峰。
+- **多氢键方案**结合低能构象与多样氢键拓扑，使用 CPCM 优化和单点能窗口控制后续频率与 NMR 开销。
+- **补算与比较**提供追加量化方法和重跑后处理两个入口，可复用通过校验的构象与已有计算。实验输入待补时，自动报告先展示可用预测。
+
+[V4.3.2 完整使用说明](https://github.com/Zoanthamine/Auto-ConfoNMR/tree/codex/v4.3.2#从工作台到诊断报告)
+
+以下为 `main` 分支 V4.2 的历史使用说明。
 
 ## 计算流程
 
