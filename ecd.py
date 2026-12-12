@@ -89,19 +89,25 @@ def plot(path,wavelengths,curves,exp=None,normalize=False,title='ECD',individual
     plt.close(fig)
 
 
-def export_all(cfg,output,config_dir):
+def export_all(cfg,output,config_dir,destination=None,*,evidence=None):
     import numpy as np
-    from nmrflow import require,save,digest,gaussian_read,rms,calculation_config
+    from nmrflow import require,save,digest,gaussian_read,rms,manifest_matches_config
     from postprocess import write_csv
     output,config_dir=Path(output),Path(config_dir);a,m=analysis(cfg),options(cfg)
     wavelengths=np.arange(a['ecd_min_nm'],a['ecd_max_nm']+a['ecd_step_nm']*.5,a['ecd_step_nm'])
-    exp_path=config_dir/a['ecd_experiment'];exp=experimental(exp_path)
-    parent=output/'module_exports';parent.mkdir(exist_ok=True)
+    from module_options import experimental_evidence
+    evidence = experimental_evidence(cfg, config_dir, 'ecd', evidence)
+    exp_path = evidence['files'].get('ecd_experiment')
+    exp = experimental(exp_path) if exp_path is not None else None
+    final = Path(destination) if destination is not None else output/'module_exports/ecd'
+    parent = final.parent
+    parent.mkdir(parents=True, exist_ok=True)
     pending=Path(tempfile.mkdtemp(prefix='.ecd_pending_',dir=str(parent)))
     allcurves={mid:{} for mid in m['ecd_methods']};provenance=[];coverage={}
     for candidate in cfg['candidates']:
-        cid=candidate['id'];manifest=output/cid/'conformers.json';state=json.loads(manifest.read_text())
-        require(calculation_config(state['config'])==calculation_config(cfg),'ECD manifest/config mismatch')
+        cid=candidate['id'];manifest=output/cid/'conformers.json';state=json.loads(manifest.read_text(encoding='utf-8'))
+        require(manifest_matches_config(state, cfg),
+                'ECD manifest/config mismatch for '+cid+'; finish pending calculations')
         chosen=[r for r in state['records'] if r['id'] in state['nmr_ids']]
         require(chosen and abs(sum(r['nmr_weight'] for r in chosen)-1)<1e-8,'Invalid ECD weights')
         coverage[cid]=state['coverage_within_computed_ensemble']
@@ -109,7 +115,7 @@ def export_all(cfg,output,config_dir):
             dest=pending/cid/('method'+mid);dest.mkdir(parents=True)
             raw_curve=np.zeros_like(wavelengths);display=np.zeros_like(wavelengths);individual={};transitions=[]
             for row in chosen:
-                log=Path(row['ecd'][mid]);receipt=json.loads((log.parent/'receipt.json').read_text())
+                log=Path(row['ecd'][mid]);receipt=json.loads((log.parent/'receipt.json').read_text(encoding='utf-8'))
                 require(receipt['output_sha256']==digest(log) and receipt['input_sha256']==digest(log.with_suffix('.gjf')) and receipt['stage']=='ecd','ECD receipt/input/output hash mismatch')
                 parsed=gaussian_read(log,'ecd')
                 require(rms(parsed['geometry'],row['geometry'])<1e-4,'ECD geometry/manifest mismatch')
@@ -133,7 +139,11 @@ def export_all(cfg,output,config_dir):
     if exp is not None:
         import shutil
         shutil.copy2(exp_path,pending/'experiment_original.csv')
-    save(pending/'metadata.json',{'status':'ecd_exports_complete','settings':a,'modules':m,'coverage':coverage,'provenance':provenance,
+    unpaired = evidence['status'] == 'unpaired_for_sample'
+    save(pending/'metadata.json',{'status':'unpaired_for_sample' if unpaired else 'ecd_exports_complete',
+         'experiment_status':evidence['status'],
+         'settings':dict(a, ecd_experiment=str(exp_path) if exp_path is not None else None),
+         'modules':m,'coverage':coverage,'provenance':provenance,
          'experimental_sha256':digest(exp_path) if exp is not None else None,
          'units':'delta_epsilon: L mol^-1 cm^-1; Gaussian R: 10^-40 cgs',
          'protocol_difference':'Gas-phase optimized geometries and thermal corrections; ORCA weighting solvent is recorded separately; TDDFT uses its independent ECD solvent',
@@ -141,6 +151,5 @@ def export_all(cfg,output,config_dir):
          'population_solvent':cfg.get('solvent','chloroform') if cfg.get('orca_solvation') else None,
          'broadening_reference':'https://doi.org/10.1007/s11418-013-0768-x',
          'notes':['No experimental clipping/smoothing/baseline replacement/mirroring','No automatic shift, scale or candidate probability fit','30 states may not cover the requested short-wavelength range; inspect transitions and convergence']})
-    final=parent/'ecd'
     if final.exists():final.rename(parent/('ecd_previous_'+time.strftime('%Y%m%d_%H%M%S')+'_'+pending.name[-6:]))
     pending.rename(final)

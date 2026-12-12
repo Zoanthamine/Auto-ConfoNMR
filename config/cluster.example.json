@@ -10,10 +10,7 @@
     "openmpi": "/CHANGE_ME/openmpi",
     "crest": "/CHANGE_ME/software/crest3/crest",
     "shermo": "/CHANGE_ME/Auto_ConfoNMR/confonmr-resources/bin/Shermo",
-    "multiwfn": "/CHANGE_ME/Auto_ConfoNMR/confonmr-resources/multiwfn/Multiwfn_noGUI",
-    "obabel": "/CHANGE_ME/conda/envs/confonmr/bin/obabel",
-    "vmd": "/CHANGE_ME/vmd/lib/vmd/vmd_LINUXAMD64",
-    "gmx": "gmx"
+    "obabel": "/CHANGE_ME/conda/envs/confonmr/bin/obabel"
   },
   "modules": [],
   "gaussian_profile": "/CHANGE_ME/gaussian/g16/bsd/g16.profile",

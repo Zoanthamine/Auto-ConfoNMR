@@ -1,39 +1,53 @@
-> 默认 NMR 基础参考；V2.1 全模块操作以 [README](../README.md) 和 [简明 SOP](QUICKSTART_V2.md) 为准。
+# V4.2 输出路径、命名与日志
 
-# 输出路径、文件命名与日志
-
-适用于V1.1起由00创建的新项目。已运行项目不能通过修改output_layout强行转换。
+`00_new_project.sh` 创建的新项目将过程文件写入项目下的 `过程文件/`。真实软件输入、日志和检查点留在各候选及构象目录，`04_collect.sh` 汇总结果与索引。
 
 ```text
 项目/
+  inputs/
+    candidate_A.sdf
+    candidate_A.pdb
   过程文件/
-    001RR/
-      sampling/resp_gas/Gau_RESP_gas_001RR.out
-      sampling/resp_solvent/Gau_RESP_solvent_001RR.fchk
+    candidate_A/
+      sampling/
+        input.xyz
+        molecule.mol2
+        atom_map.json
+        sampling.json
+        crest_gff/ 或 crest_gfn2/
+        gfn2_crest/
+        gfn2_openconf/          # 有 OpenConf 池时生成
+        gfn2/                   # isostat 输入、日志与聚类结果
+        gfn2.xyz
       conformers/c0001/
-        opt1/Gau_opt_001RR_C0001_A01.gjf
-        opt1/Gau_opt_001RR_C0001_A01.log
-        opt1/Gau_opt_001RR_C0001_A01.chk
-        freq/Gau_freq_001RR_C0001.log
-        sp/Orca_sp_001RR_C0001.inp
-        sp/Orca_sp_001RR_C0001.log
-        sp/Orca_sp_001RR_C0001.gbw
-        nmr01/Gau_nmr01_001RR_C0001.log
-      shermo/Shermo_weight_001RR_C0001.log
+        opt1/Orca_opt_candidate_A_C0001_A01.inp
+        opt1/Orca_opt_candidate_A_C0001_A01.log
+        freq/Orca_freq_candidate_A_C0001.log
+        sp/Orca_sp_candidate_A_C0001.log
+        nmr01/ 至 nmr04/        # 仅生成启用的 NMR 分支
+        coupling/
+        coupling_du4/
+        ecd01/ 至 ecd03/
+      shermo/
       conformers.json
       state.json
     exports/
-  运行日志/run_时间_作业号.log
+    module_exports/
+  results/comparison_<时间>/
+    _inputs_<样品>/
+    <样品>/
+      comparison_results.json
+      信号误差.csv
+      诊断报告.html
+      module_exports/
+  运行日志/
   文件索引.csv
-  构象布居与混合比例.csv
 ```
 
-Gau表示Gaussian，Orca表示ORCA，opt/freq/sp分别为优化/频率/单点。C0001是候选内部构象编号，A01/A02/A03是优化尝试编号。nmr01为B3LYP→DP4+，nmr02为mPW1PW91→DP4+，nmr03为wB97XD→STS。输入、输出和检查点采用相同主文件名，ORCA生成的gbw等附属文件随输入名生成。RESP在构象搜索前进行，只有候选编号，没有构象编号。
+- `sampling.json` 包含参考图、各阶段帧数、结构过滤、OpenConf 回退与 `source_summary.gfn2_true_sources`。后者逐簇列出达到代表的 CREST/OpenConf 帧索引，及仅 CREST、仅 OpenConf、两池均达到的汇总。`atom_map.json` 把输入原子顺序映射到计算编号，`molecule.mol2` 记录传给后续工具的连接图。SDF 优先提供参考键级和形式电荷。高级 XYZ 直入时采样记录标为 `external_xyz`。
+- `Orca_opt`、`Orca_freq` 和 `Orca_sp` 是优化、频率和单点的文件名前缀，正文为 `.log`。选择 Gaussian 优化时相应前缀为 `Gau_opt` 和 `Gau_freq`。`opt1/`、`opt2/` 等保留不同尝试的输入、输出和回执。
+- `nmr01` 是 B3LYP DP4+，`nmr02` 是 mPW1PW91 DP4+，`nmr03` 是 wB97XD STS，`nmr04` 是气相 mPW1PW91 的 ANN-PRA / DP4+。`coupling` 和 `coupling_du4` 分别保存 Bally–Rablen 与 DU4 的原始量化文件，`ecd01` 至 `ecd03` 保存选用的 TDDFT 分支。
+- `03_compare.sh` 为每个样品保存比较和输入快照。未配对的 J/ECD 样品保留理论输出及 `unpaired_for_sample` 状态。`最终结果/附加模块/` 汇总项目级附加模块，样品级结果以独立比较目录为准。已有的比较批次会保留。
+- PBS 总日志位于 `运行日志/run_*.log`，提交日志为 `submit_*.log`，样品比较日志为 `compare_*.log`。根据总日志定位阶段，再检查该阶段的原始输出和 `receipt.json`。
 
-软件固定生成的内部文件名（如CREST的crest_ensemble.xyz）、机器状态文件state.json/receipt.json以及MD原生文件名保留，避免破坏软件调用和断点恢复。它们保存在各候选独立目录，通过完整路径和文件索引辨认。优化失败尝试的目录和输出保留，不覆盖。
-
-总日志保留MD搜索、Sobtop、CREST、聚类及其他工具的现有输出，也保留Gaussian/ORCA的起止、路径和返回值；其冗长计算详情只写入独立文件。软件失败时先读总日志定位路径，再打开对应独立日志。独立日志在运行中会增长，04不替换它们。
-
-新项目无需额外scratch原始目录或查看软链接；大检查点和轨迹也是真实文件。00创建时固定output=过程文件，之后不要手工修改。项目根目录必须是计算节点可读写的共享存储，迁移时备份整个项目。04更新构型/权重/索引，并复制最终结果汇总；不删除原始数据。
-
-历史正在运行项目继续使用原固定代码。只有作业完全停止、验收和比较结束后，才能另外生成真实文件整理副本和精简日志；原始数据与原总日志必须保留以便追溯。
+历史工程使用其固定的程序与路径布局。更多信息见 [V4.2 简明操作手册](QUICKSTART_V2.md) 和 [任务模块说明](MODULES.md)。

@@ -62,27 +62,6 @@ class DirectOutputChecks(unittest.TestCase):
             self.assertEqual(run.call_count,1)
         self.assertTrue((directory/'Orca_sp_002SR_C0007.gbw').exists())
 
-    def test_resp_formchk_multiwfn_file_chain_uses_new_stem(self):
-        work=self.root/'001RR/sampling';work.mkdir(parents=True)
-        def fake(argv,cwd,log,env=None,stdin=None):
-            argv=[str(v) for v in argv];cwd=Path(cwd);Path(log).write_text('normal utility output')
-            if argv[0]==self.cfg['software']['obabel']:
-                (work/'input.xyz').write_text(nf.xyz_text(self.geom))
-            elif argv[0]==self.cfg['software']['g16']:
-                self.assertEqual(env['NMR_DETAIL_LOG'],'0')
-                stem=Path(log).stem;self.assertIn('%chk='+stem+'.chk',stdin)
-                self.assertIn('B3LYP/6-31g pop=MK IOp(6/33=2,6/42=6)',stdin)
-                Path(log).write_text('Normal termination of Gaussian')
-                (cwd/(stem+'.chk')).write_bytes(b'chk')
-            elif argv[0]==self.cfg['software']['formchk']:
-                self.assertTrue((cwd/argv[1]).is_file());(cwd/argv[2]).write_text('fchk')
-            elif argv[0]==self.cfg['software']['multiwfn']:
-                stem=Path(argv[1]).stem;self.assertIn(stem+'.out',stdin)
-                (cwd/(stem+'.chg')).write_text('\n'.join(' '.join(map(str,a+[0])) for a in self.geom))
-        with patch.object(sp,'command',side_effect=fake):sp.resp2(work/'molecule.mol2',self.cfg,work)
-        self.assertTrue((work/'resp_solvent/Gau_RESP_solvent_001RR.fchk').exists())
-        self.assertEqual(sum(json.loads((work/'resp2.json').read_text())['mixed']),0)
-
     def test_collect_real_large_files_no_symlinks_no_alias_copies(self):
         self.cfg.update(output='过程文件',candidates=[{'id':'001RR','input':'inputs/001RR.pdb'}])
         (self.root/'inputs').mkdir();(self.root/'inputs/001RR.pdb').write_text('input')

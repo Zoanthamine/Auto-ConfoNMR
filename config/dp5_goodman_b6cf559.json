@@ -1,0 +1,10 @@
+{
+  "commit": "b6cf559007a5d13fe79654f37daf945ee1661a23",
+  "sha256": {
+    "DP5.py": "2015c0912b6c4a31e7efb3829ebb6bc6e01a69be4d546f7cf9a559ebeddb52ab",
+    "folded_scaled_errors.p": "c59bd8d3218b28db0e5dde3cf70911688ce530351c45f7930a4b470bd9d200dd",
+    "atomic_reps.gz": "bb8f798c1dd898811801a9fdd9f4bf037e434968f66e050acf3fb616a7652a65",
+    "c_w_kde_mean_s_0.025.p": "246025abffd97e32cc405d8956deaf3fd03e7426ff688e7052340135e79dc309",
+    "i_w_kde_mean_s_0.025.p": "2d523808d3859e8a48c695f5dbf8f9b9fe1fd3f02ee2dc70c8016414cf8f383e"
+  }
+}

@@ -10,16 +10,19 @@ import re
 import shutil
 
 from project_views import atomic_text
-from nmrflow import digest, output_lock
+from nmrflow import digest, postprocess_lock, is_truthy_ch2_lock
+from module_options import EVIDENCE_FILES, analysis, options, sample_evidence_option
 
 EXPERIMENT_COLUMNS = ['signal', 'nucleus', 'ppm']
 ASSIGNMENT_COLUMNS = ['candidate', 'signal', 'atoms', 'hybridization', 'carbon_type', 'heavy_atom']
 
 
-def read_table(path, columns):
+def read_table(path, columns, optional=()):
     with Path(path).open(encoding='utf-8-sig', newline='') as stream:
         reader = csv.DictReader(stream)
-        if reader.fieldnames is None or len(reader.fieldnames) != len(columns) or set(reader.fieldnames) != set(columns):
+        fields = reader.fieldnames
+        req_set, opt_set = set(columns), set(optional)
+        if fields is None or len(fields) != len(set(fields)) or not (req_set <= set(fields) <= (req_set | opt_set)):
             raise ValueError(str(path)+': 表头必须为 '+','.join(columns))
         rows = []
         for line, row in enumerate(reader, 2):
@@ -33,6 +36,10 @@ def read_table(path, columns):
     return rows
 
 
+class MissingAssignments(ValueError):
+    """An experiment exists but has no independent assignment file."""
+
+
 def discover(project, settings, allow_empty=False, require_assignments=True):
     project = Path(project)
     pattern = settings.get('对比', 'experiment_pattern', fallback='experiment_*.csv').strip()
@@ -40,13 +47,18 @@ def discover(project, settings, allow_empty=False, require_assignments=True):
         raise ValueError('experiment_pattern 必须为项目根目录的文件名模式，如 experiment_*.csv')
     found = {}
     # Module CSVs are separate schemas, never NMR shift samples (even when disabled).
-    reserved={(project/name).resolve() for name in ('experiment_j.csv','experiment_ecd.csv')}
-    for key in ('j_experiment','ecd_experiment'):
-        name=settings.get('模块后处理',key,fallback='').strip()
-        if name:reserved.add((project/name).resolve())
+    reserved={(project/name).resolve() for name in ('experiment_j.csv','experiment_ecd.csv','experiment_noe.csv')}
+    module_files = tuple(key for keys in EVIDENCE_FILES.values() for key in keys)
+    for section in ('模块后处理', '对比'):
+        if not settings.has_section(section):
+            continue
+        for key, name in settings.items(section):
+            if name.strip() and (key in module_files or sample_evidence_option(key)
+                                 and key.startswith(tuple(k+'_' for k in module_files))):
+                reserved.add((project/name.strip()).resolve())
     def add(path, sample, assignment=''):
         path = path.resolve()
-        if not path.is_file():
+        if not path.is_file() or path in reserved or path.name.endswith('.template.csv'):
             return
         if not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_-]*', sample):
             raise ValueError('实验样品名只使用英文、数字、下划线或短横线：'+sample)
@@ -59,7 +71,7 @@ def discover(project, settings, allow_empty=False, require_assignments=True):
         mapping = project/assignment if assignment else specific if specific.is_file() else project/settings.get('对比', 'assignments')
         if not mapping.is_file():
             if require_assignments:
-                raise ValueError(sample+': 缺少原子归属表 '+str(mapping))
+                raise MissingAssignments(sample+': 缺少原子归属表 '+str(mapping))
             found[sample.casefold()] = {'sample': sample, 'experiment': path, 'assignments': None}
         else:
             found[sample.casefold()] = {'sample': sample, 'experiment': path, 'assignments': mapping.resolve()}
@@ -71,14 +83,87 @@ def discover(project, settings, allow_empty=False, require_assignments=True):
         if name:
             add(project/name, sample, settings.get('对比', akey, fallback='').strip() if key != 'experiment' else '')
     for path in sorted(project.glob(pattern)):
-        if path.resolve() in reserved or path.name.endswith(".template.csv"):continue
+        if not path.is_file() or path.resolve() in reserved or path.name.endswith('.template.csv'):
+            continue
         if path.name.startswith('experiment_') and path.suffix == '.csv':
+            with path.open(encoding='utf-8-sig', newline='') as stream:
+                columns = set(next(csv.reader(stream), []))
+            if any(signature <= columns for signature in (
+                    {'signal', 'intensity'}, {'signal', 'j_hz'}, {'wavelength_nm', 'delta_epsilon'})):
+                continue
+            if path.name.startswith(('experiment_j_', 'experiment_ecd_', 'experiment_noe_')) and not ({'signal', 'nucleus', 'ppm'} <= columns):
+                continue
             add(path, path.stem[len('experiment_'):])
         else:
             raise ValueError('实验文件应命名为 experiment_样品名.csv：'+path.name)
     if not found and not allow_empty:
         raise ValueError('没有实验数据。填写 experiment_样品名.csv 和对应 assignments_样品名.csv（或共用 assignments.csv）。')
     return sorted(found.values(), key=lambda item: item['sample'].casefold())
+
+
+def sample_module_evidence(project, cfg, settings, sample, multiple):
+    """Select complete per-sample evidence pairs and snapshot their expected hashes."""
+    table_names = {'j_experiment': 'experiment_j', 'j_assignments': 'assignments_j',
+                   'ecd_experiment': 'experiment_ecd', 'noe_experiment': 'experiment_noe',
+                   'noe_assignments': 'assignments_noe'}
+    defaults = analysis(cfg)
+    for key in table_names:
+        defaults[key] = settings.get('模块后处理', key, fallback=defaults[key]).strip()
+    choices = {}
+    for section in ('对比', '模块后处理'):
+        if settings.has_section(section):
+            choices.update({key: value.strip() for key, value in settings.items(section)
+                            if sample_evidence_option(key)})
+    result = {}
+
+    def available(paths, keys):
+        if len(paths) != len(keys) or not all(path.is_file() for path in paths.values()):
+            return False
+        if multiple:
+            for path in paths.values():
+                with path.open(encoding='utf-8-sig', newline='') as stream:
+                    if not next(csv.DictReader(stream), None):
+                        return False
+        return True
+
+    for kind, keys in EVIDENCE_FILES.items():
+        shared_key = 'shared_'+kind+'_experiment'
+        shared = False
+        if shared_key in choices:
+            try:
+                shared = settings.BOOLEAN_STATES[choices[shared_key].lower()]
+            except KeyError as exc:
+                raise ValueError(shared_key+' 必须为 true 或 false') from exc
+        overrides = {key: choices[key+'_'+sample.lower()] for key in keys
+                     if key+'_'+sample.lower() in choices}
+        paths = {key: (Path(project)/overrides.get(key, table_names[key]+'_'+sample+'.csv')).resolve()
+                 for key in keys if key not in overrides or overrides[key]}
+        paired = available(paths, keys)
+        origin = 'sample'
+        if not overrides and not paired and (not multiple or shared):
+            paths = {key: (Path(project)/defaults[key]).resolve() for key in keys if defaults[key]}
+            origin = 'shared' if multiple else 'single_default'
+            paired = available(paths, keys)
+        result[kind] = {'status': ('paired_experiment' if paired else
+                                   'unpaired_for_sample' if multiple else 'theory_only'),
+                        'origin': origin, 'requested': {key: str(path) for key, path in paths.items()},
+                        'files': {key: {'path': str(path), 'sha256': digest(path)}
+                                  for key, path in paths.items()} if paired else {}}
+    return result
+
+
+def _snapshot_module_evidence(evidence, inputs):
+    snapshots = {}
+    for kind, pairing in evidence.items():
+        files = {}
+        for key, record in pairing['files'].items():
+            path = inputs/(key+'.csv')
+            shutil.copy2(record['path'], path)
+            if digest(path) != record['sha256']:
+                raise ValueError(key+'：检查后输入发生变化，请重新运行03')
+            files[key] = path
+        snapshots[kind] = {**pairing, 'files': files}
+    return snapshots
 
 
 def atom_elements(out, candidate):
@@ -97,9 +182,13 @@ def atom_elements(out, candidate):
 
 
 def validate_sample(item, cfg, out):
-    from postprocess import validate_branch_data, detect_halogen_alpha_carbons, detect_exchangeable_protons
+    from postprocess import (comparison_rows, insufficient_signals_note, validate_branch_data,
+                             detect_halogen_alpha_carbons, detect_exchangeable_protons)
     exp = read_table(item['experiment'], EXPERIMENT_COLUMNS)
-    mapping = read_table(item['assignments'], ASSIGNMENT_COLUMNS)
+    mapping = read_table(item['assignments'], ASSIGNMENT_COLUMNS, optional=('ch2_lock',))
+    for row in mapping:
+        if 'ch2_lock' in row:
+            is_truthy_ch2_lock(row['ch2_lock'])
     signals = {row['signal']: row for row in exp}
     if len(signals) != len(exp) or '' in signals:
         raise ValueError('signal 不能为空或重复')
@@ -118,8 +207,8 @@ def validate_sample(item, cfg, out):
             warnings.append(row['signal']+': 位移超出常见范围，请核对核种、单位、小数点和实验来源')
     for nucleus in ('C', 'H'):
         values = [float(row['ppm']) for row in exp if row['nucleus'] == nucleus]
-        if len(cfg['candidates'])>=2 and values and (len(values) < 3 or max(values) == min(values)):
-            raise ValueError(nucleus+': 每种参与拟合的核至少三条信号，且位移不能全部相同')
+        if len(cfg['candidates']) >= 2 and len(values) >= 3 and max(values) == min(values):
+            raise ValueError(nucleus+': 参与拟合的位移不能全部相同')
     candidates = [c['id'] for c in cfg['candidates']]
     keys = [(r['candidate'], r['signal']) for r in mapping]
     expected = {(candidate, signal) for candidate in candidates for signal in signals}
@@ -176,17 +265,25 @@ def validate_sample(item, cfg, out):
                                     f"[可交换质子预警] {candidate}:{row['signal']} (H{atom} 连于 {','.join(heteros)})："
                                     f"OH/NH/SH 质子隐式溶剂 GIAO 偏差常达数 ppm（{action}）"
                                 )
-    parameters = json.loads((Path(__file__).parent/'calibration.json').read_text())
+    parameters = json.loads((Path(__file__).parent/'calibration.json').read_text(encoding='utf-8'))
+    compared_signals = set()
     for branch in cfg['postprocessing']:
-        if len(candidates)<2:
+        kind = branch['kind']
+        branch_rows = comparison_rows(kind, assembled)
+        if not branch_rows:
+            warnings.append('方法 '+branch['method']+'：'+insufficient_signals_note(kind))
             continue
-        validate_branch_data(branch, assembled, parameters)
-        if branch['kind'] == 'sts' and (len(candidates) > 12 or sum(e['nucleus'] == 'C' for e in exp) > 91):
+        first = branch_rows[candidates[0]]
+        compared_signals.update(row['signal'] for row in first)
+        if len(candidates) < 2:
+            continue
+        validate_branch_data(branch, branch_rows, parameters)
+        if kind == 'sts' and (len(candidates) > 12 or len(first) > 91):
             raise ValueError('上游 STS 工作簿最多12个候选、91条碳信号；实验样品文件数量没有此限制')
-        if branch['kind'] == 'dp4plus' and (len(candidates) > 128 or len(exp) > 300):
+        if kind == 'dp4plus' and (len(candidates) > 128 or len(first) > 300):
             raise ValueError('上游 DP4+ 工作簿容量超限')
     allow_cross_class = bool(cfg.get('allow_cross_class_candidates', False))
-    for signal in signals:
+    for signal in (signal for signal in signals if signal in compared_signals):
         rows = [r for r in mapping if r['signal'] == signal]
         fields = ['hybridization'] + (['carbon_type', 'heavy_atom'] if signals[signal]['nucleus'] == 'C' else [])
         differing = [field for field in fields if len({r[field] for r in rows}) != 1]
@@ -207,12 +304,54 @@ def csv_text(columns, rows):
     return '\ufeff'+stream.getvalue()
 
 
-def review_results(destination, report):
+def validate_experiment_only(item, cfg, out):
+    """Experiment-table checks used when SELF-02 auto assignment replaces assignments.csv."""
+    exp = read_table(item['experiment'], EXPERIMENT_COLUMNS)
+    signals = {row['signal']: row for row in exp}
+    if len(signals) != len(exp) or '' in signals:
+        raise ValueError('signal 不能为空或重复')
+    warnings = ['[免归属模式] 未提供 assignments.csv，已启用 auto_assign_unassigned：'
+                'DP4+/STS 使用 SELF-02 单调排序匹配自动归属，结果需人工复核']
+    for row in exp:
+        if row['nucleus'] not in ('C', 'H'):
+            raise ValueError(row['signal']+': nucleus 只填写 C 或 H')
+        try:
+            ppm = float(row['ppm'])
+        except ValueError as exc:
+            raise ValueError(row['signal']+': ppm 必须为数字，不填写单位或区间') from exc
+        if not math.isfinite(ppm):
+            raise ValueError(row['signal']+': ppm 不能为 NaN/Inf')
+        lo, hi = (-20, 250) if row['nucleus'] == 'C' else (-5, 20)
+        if not lo <= ppm <= hi:
+            warnings.append(row['signal']+': 位移超出常见范围，请核对核种、单位、小数点和实验来源')
+    from postprocess import comparison_rows, insufficient_signals_note
+    for nucleus in ('C', 'H'):
+        values = [float(row['ppm']) for row in exp if row['nucleus'] == nucleus]
+        if len(cfg['candidates']) >= 2 and len(values) >= 3 and max(values) == min(values):
+            raise ValueError(nucleus+': 参与拟合的位移不能全部相同')
+    for branch in cfg['postprocessing']:
+        if not comparison_rows(branch['kind'], {'experiment': exp}):
+            warnings.append('方法 '+branch['method']+'：'+insufficient_signals_note(branch['kind']))
+    return {'sample': item['sample'], 'experiment': str(item['experiment']),
+            'assignments': 'auto_assignments.csv (SELF-02)',
+            'experiment_sha256': digest(item['experiment']), 'assignments_sha256': None,
+            'atom_map_sha256': {}, 'signals': len(exp),
+            'candidates': [c['id'] for c in cfg['candidates']],
+            'warnings': warnings, 'checked_assignments': [], 'assignment_mode': 'auto_sorted_unassigned'}
+
+
+def review_results(destination, report, *, inputs=None, source='export_replay'):
     """Expose fitted signal residuals, while keeping all statistical formulas unchanged."""
     from postprocess import table
-    result = json.loads((destination/'comparison_results.json').read_text())
+    result = json.loads((destination/'comparison_results.json').read_text(encoding='utf-8'))
     residuals = []
     warnings = list(report['warnings'])
+    red_lines = [aw for aw in (result.get('absolute_quality') or {}).get('warnings') or []
+                 if aw not in warnings]
+    warnings = red_lines + warnings
+    for warning in result.get('coverage_warnings') or []:
+        if warning not in warnings:
+            warnings.append(warning)
     for hw in result.get('hala_warnings') or []:
         if hw not in warnings:
             warnings.append(hw)
@@ -229,18 +368,23 @@ def review_results(destination, report):
         if bw not in warnings:
             warnings.append(bw)
     for method, candidates in result['descriptive_fits'].items():
-        inputs = table(destination/('method'+method+'_comparison_input.csv'))
+        method_inputs = table(destination/('method'+method+'_comparison_input.csv'))
         for candidate, nuclei in candidates.items():
             for nucleus, fit in nuclei.items():
+                if 'slope' not in fit:
+                    warnings.append('method'+method+'/'+candidate+'/'+nucleus+': '+fit['reason'])
+                    continue
                 if fit['slope'] >= 0:
                     warnings.append('method'+method+'/'+candidate+'/'+nucleus+': 屏蔽-位移拟合斜率非负，请核对归属和输入是否误填位移')
-                for row in (r for r in inputs if r['nucleus'] == nucleus):
+                for row in (r for r in method_inputs if r['nucleus'] == nucleus):
                     fitted = fit['slope']*float(row[candidate])+fit['intercept']
                     residuals.append({'method': method, 'candidate': candidate, 'signal': row['signal'], 'nucleus': nucleus,
                                       'experimental_ppm': float(row['experimental_ppm']), 'fitted_ppm': fitted,
                                       'residual_ppm': fitted-float(row['experimental_ppm'])})
     atomic_text(destination/'信号误差.csv', csv_text(
         ['method', 'candidate', 'signal', 'nucleus', 'experimental_ppm', 'fitted_ppm', 'residual_ppm'], residuals))
+    from comparison_audit import write_comparison_audit
+    write_comparison_audit(destination, result, residuals, inputs=inputs, source=source)
     lines = ['# 实验数据与比较结果复核', '', '样品：'+report['sample'], '',
              '此清单和信号误差用于发现问题，不代替实验归属审核。信号误差是对当前数据拟合后的残差，不能视作外部预测误差。', '',
              '## 需要人工核对', '',
@@ -257,6 +401,71 @@ def review_results(destination, report):
     for row in sorted(residuals, key=lambda r: abs(r['residual_ppm']), reverse=True)[:20]:
         lines.append('|{method}|{candidate}|{signal}|{nucleus}|{residual_ppm:.5f}|'.format(**row))
     atomic_text(destination/'数据与结果复核.md', '\n'.join(lines)+'\n')
+    try:
+        from diagnostic_report import build as build_report
+        build_report(destination, report, residuals=residuals, warnings=warnings)
+    except Exception as exc:  # 诊断报告失败不得阻断 03_compare
+        print('诊断报告生成失败（不影响比较结果）：'+str(exc), flush=True)
+
+
+def _export_sample_modules(cfg, output, project, folder, evidence):
+    modules = options(cfg)
+    destination = folder/'module_exports'
+    shift_data = None
+    if modules['coupling'] or modules['noe']:
+        try:
+            from isomer_align import read_shift_label_data
+        except ImportError:
+            pass
+        else:
+            shift_data = read_shift_label_data(folder)
+    if modules['coupling']:
+        from coupling import export_all
+        export_all(cfg, output, project, destination=destination/'coupling',
+                   evidence=evidence['j'], shift_data=shift_data)
+    if modules['ecd']:
+        from ecd import export_all
+        export_all(cfg, output, project, destination=destination/'ecd', evidence=evidence['ecd'])
+    if modules['ann_pra']:
+        from ann_pra import export_all
+        export_all(cfg, output, project, destination=destination/'ann_pra')
+    if modules['spectra']:
+        from spectrum import export_all
+        export_all(cfg, output, project, destination=destination/'spectra', evidence=evidence['j'])
+    if modules['noe']:
+        from noe import export_all
+        export_all(cfg, output, project, destination=destination/'noe',
+                   evidence=evidence['noe'], shift_data=shift_data)
+
+
+def _effective_pair_inputs(folder, inputs, evidence, candidates):
+    numbering = folder/'model_numbering.json'
+    if not numbering.is_file():
+        return evidence
+    from model_numbering import normalize_pairs
+    from postprocess import table, write_csv
+
+    labels = json.loads(numbering.read_text(encoding='utf-8'))['model_hydrogen_labels']
+    effective = dict(evidence)
+    for kind in ('j','noe'):
+        pairing = evidence[kind]
+        files = pairing['files']
+        exp_key, map_key = f'{kind}_experiment', f'{kind}_assignments'
+        if exp_key not in files or map_key not in files:
+            continue
+        original = [table(files[key]) for key in (exp_key,map_key)]
+        if not all(original):
+            continue
+        rows = normalize_pairs(*original, labels, candidates)
+        if list(rows) == original:
+            continue
+        mapped = dict(files)
+        for key, table_rows in zip((exp_key,map_key), rows):
+            path = inputs/f'model_{key}.csv'
+            write_csv(path, list(table_rows[0]), table_rows)
+            mapped[key] = path
+        effective[kind] = {**pairing, 'files': mapped}
+    return effective
 
 
 def run_batch(project, cfg, settings, check_only=False):
@@ -267,30 +476,55 @@ def run_batch(project, cfg, settings, check_only=False):
     resolved['output'] = str(out)
     for candidate in resolved['candidates']:
         candidate['input'] = str((project/candidate['input']).resolve())
-    items = discover(project, settings)
+    hydrogen_audit = None
+    if len(resolved['candidates']) > 1:
+        try:
+            from isomer_align import audit_input_hydrogens
+            hydrogen_audit = audit_input_hydrogens(project, resolved['candidates'], cfg.get('charge', 0))
+        except (ImportError, ValueError, RuntimeError) as exc:
+            hydrogen_audit = {'status': 'unavailable', 'reason': str(exc)}
+    items = discover(project, settings,
+                     require_assignments=not bool(cfg.get('auto_assign_unassigned', False)))
     reports, errors = [], []
     for item in items:
         try:
-            reports.append(validate_sample(item, resolved, out))
+            if item['assignments'] is None:
+                report = validate_experiment_only(item, resolved, out)
+            else:
+                report = validate_sample(item, resolved, out)
+            report['module_evidence'] = sample_module_evidence(
+                project, resolved, settings, item['sample'], len(items) > 1)
+            peaks = project/'ch2_experimental_peaks.csv'
+            if peaks.is_file():
+                entries = read_table(peaks, ('signal', 'nucleus', 'ppm', 'source'))
+                names = {row['signal']: float(row['ppm']) for row in entries}
+                if len(names) != len(entries) or any(
+                        row['nucleus'] != 'H' or not re.fullmatch(r'C[1-9]\d*-H[ab]', row['signal'])
+                        or not math.isfinite(names[row['signal']]) or not row['source'] for row in entries):
+                    raise ValueError('亚甲基实验峰需要唯一的计算碳号-Ha／Hb 标签、有限的 ppm 和来源')
+                for site in {name[:-1] for name in names}:
+                    if not names.get(site+'a', -math.inf) > names.get(site+'b', math.inf):
+                        raise ValueError(site[:-2]+' 的 Ha、Hb 实验峰需成对，且 Ha 的位移大于 Hb')
+                report['ch2_experimental_peaks_sha256'] = digest(peaks)
+            reports.append(report)
         except (ValueError, KeyError, OSError) as exc:
             errors.append(item['sample']+': '+str(exc))
     stamp = datetime.now().strftime('%Y%m%d_%H%M%S_%f')
     check = {'checked_at': stamp, 'status': 'invalid' if errors else 'format_and_mapping_checked',
              'samples': reports, 'errors': errors, 'note': '自动检查不证明化学归属正确；比较后还需人工复核。'}
+    if hydrogen_audit is not None:
+        check['input_hydrogen_alignment'] = hydrogen_audit
     atomic_text(project/'运行日志'/('data_check_'+stamp+'.json'), json.dumps(check, ensure_ascii=False, indent=2)+'\n')
     if errors:
         raise ValueError('实验表检查未通过，未进行本批比较：\n'+'\n'.join(errors))
     for item, report in zip(items, reports):
+        mapping_name = item['assignments'].name if item['assignments'] else 'auto_assignments.csv (SELF-02)'
         print('样品 {}：{}；归属 {}；{} 条信号；{} 项人工复核提示'.format(
-            item['sample'], item['experiment'].name, item['assignments'].name, report['signals'], len(report['warnings'])), flush=True)
+            item['sample'], item['experiment'].name, mapping_name, report['signals'], len(report['warnings'])), flush=True)
     if check_only:
         print('检查完成，未执行统计比较。详见运行日志/data_check_'+stamp+'.json')
         return check
-    with output_lock(out):
-        for candidate in cfg['candidates']:
-            state = out/candidate['id']/'state.json'
-            if not state.is_file() or json.loads(state.read_text())['status'] != 'complete':
-                raise ValueError(candidate['id']+': 计算未完成，拒绝进行本批比较')
+    with postprocess_lock(out, cfg['candidates']):
         run = project/'results'/('comparison_'+stamp)
         run.mkdir(parents=True, exist_ok=False)
         index = {'run': run.name, 'status': 'running', 'samples': []}
@@ -302,12 +536,19 @@ def run_batch(project, cfg, settings, check_only=False):
             for item, report in zip(items, reports):
                 name = item['sample']; folder = run/name; inputs = run/('_inputs_'+name)
                 inputs.mkdir()
-                for key in ('experiment', 'assignments'):
+                keys = ('experiment',) if item['assignments'] is None else ('experiment', 'assignments')
+                for key in keys:
                     shutil.copy2(item[key], inputs/(key+'.csv'))
                     if digest(inputs/(key+'.csv')) != report[key+'_sha256']:
                         raise ValueError(name+': 检查后输入发生变化，请重新运行03')
                 point = json.loads(json.dumps(resolved))
                 point.update(experiment=str(inputs/'experiment.csv'), assignments=str(inputs/'assignments.csv'))
+                evidence = _snapshot_module_evidence(report['module_evidence'], inputs)
+                if 'ch2_experimental_peaks_sha256' in report:
+                    peaks = 'ch2_experimental_peaks.csv'
+                    shutil.copy2(project/peaks, inputs/peaks)
+                    if digest(inputs/peaks) != report['ch2_experimental_peaks_sha256']:
+                        raise ValueError(name+': 亚甲基实验峰在预检后发生变化，请重新运行03')
                 atomic_text(inputs/'job_post.json', json.dumps(point, ensure_ascii=False, indent=2)+'\n')
                 atomic_text(inputs/'data_check.json', json.dumps(report, ensure_ascii=False, indent=2)+'\n')
                 log = project/'运行日志'/('compare_'+name+'_'+stamp+'.log')
@@ -317,14 +558,21 @@ def run_batch(project, cfg, settings, check_only=False):
                 try:
                     with log.open('w', encoding='utf-8') as stream, contextlib.redirect_stdout(stream), contextlib.redirect_stderr(stream):
                         export(point, out, project, destination=folder)
-                        from module_options import options
-                        if options(point)['ann_pra']:
-                            from ann_pra import export_all as export_ann
-                            export_ann(point,out,project,destination=folder/'module_exports/ann_pra')
-                        if options(point)['spectra']:
-                            from spectrum import export_all as export_spectra
-                            export_spectra(point,out,project,destination=folder/'module_exports/spectra')
-                        review_results(folder, report)
+                        if 'ch2_experimental_peaks_sha256' in report:
+                            shutil.copy2(inputs/'ch2_experimental_peaks.csv', folder/'ch2_experimental_peaks.csv')
+                        if hydrogen_audit is not None:
+                            atomic_text(folder/'input_hydrogen_alignment.json',
+                                        json.dumps(hydrogen_audit, ensure_ascii=False, indent=2)+'\n')
+                        effective = _effective_pair_inputs(folder, inputs, evidence,
+                                                           [c['id'] for c in point['candidates']])
+                        _export_sample_modules(point, out, project, folder, effective)
+                        if options(point)['dp5']:
+                            entry['dp5'] = json.loads((folder/'dp5_batch_status.json').read_text(encoding='utf-8'))
+                        else:
+                            entry['dp5'] = {c['id']: {'status': 'disabled'} for c in point['candidates']}
+                            atomic_text(folder/'dp5_batch_status.json',
+                                        json.dumps(entry['dp5'], ensure_ascii=False, indent=2)+'\n')
+                        review_results(folder, report, inputs=inputs, source='comparison')
                     entry['status'] = 'complete'; record()
                     atomic_text(project/'最终结果'/('最新_'+name+'_结果位置.txt'), str(folder)+'\n')
                     print(name+' 完成：'+str(folder)+'；请阅读 数据与结果复核.md', flush=True)

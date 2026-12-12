@@ -60,15 +60,18 @@ def checked(cfg):
 
 def _chosen(cfg, output, cid):
     from nmrflow import require
-    state = json.loads((Path(output)/cid/'conformers.json').read_text(encoding='utf-8'))
+    manifest = Path(output)/cid/'conformers.json'
+    require(manifest.is_file(), 'Missing conformer manifest for '+cid+'; finish pending calculations')
+    state = json.loads(manifest.read_text(encoding='utf-8'))
     rows = [row for row in state['records'] if row['id'] in state['nmr_ids']]
     require(bool(rows), 'No representative conformer for '+cid)
     import math
     require(all(math.isfinite(row['nmr_weight']) and row['nmr_weight']>=0 for row in rows)
             and abs(sum(row['nmr_weight'] for row in rows)-1.0)<1e-8,
             'Invalid fourth-set ensemble weights for '+cid)
-    require(all((row.get('nmr') or {}).get(NUMBER) for row in rows),
-            'Conformer '+rows[0]['id']+' has no fourth-set shielding; rerun with ann_pra on')
+    for row in rows:
+        require((row.get('nmr') or {}).get(NUMBER),
+                'Conformer '+cid+'/'+row['id']+' has no fourth-set shielding; rerun with ann_pra on')
     return rows
 
 

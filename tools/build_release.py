@@ -1,57 +1,122 @@
-"""Build the V3.1 source/runtime/resource archives from a clean Git commit."""
+"""Build the source, runtime and Linux resource archives from a clean Git commit."""
 import argparse
 import hashlib
 import io
 import json
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 import subprocess
 import tarfile
 import zipfile
 
 
+RESOURCE_PREFIX = 'confonmr-resources/'
+RETIRED_RESOURCES = {
+    'sobtop', 'sobtop.ini', 'atomtype', 'mol2_xyz', 'xyz2QC', 'bonded_param.dat',
+    'assign_AT.dat', 'ATOMTYPE_AMBER.DEF', 'ATOMTYPE_GFF.DEF', 'CORR_NAME_TYPE.DAT',
+    'LJ_param.dat', 'bondcrit.dat',
+}
+REQUIRED_FILES = {
+    'ann_pra.py', 'annpra_posthoc.py', 'annpra_tables.py', 'docs/POSTPROCESS.md',
+    'sampling.py', 'web_studio.py', 'stereo_enum.py', 'diagnostic_report.py',
+    'nmr_assignment.py', 'coupling_methods.py', 'solvent_options.py', 'protocol_options.py',
+}
+
+
+def _keep_runtime(name):
+    resource = name.removeprefix(RESOURCE_PREFIX)
+    return (not name.startswith(('tests/', '.github/'))
+            and PurePosixPath(name).name != '08_coupling_shielding.gjf'
+            and name not in ('resources/md01.mdp', 'resources/md02.mdp', 'resources/md03.mdp')
+            and (resource == name or (resource not in RETIRED_RESOURCES
+                                     and not resource.startswith(('multiwfn/', 'optional/molclus/')))))
+
+
+def _filtered_files(files, resources_only=False):
+    selected = {name: data for name, data in files.items()
+                if _keep_runtime(name) and (not resources_only or name.startswith(RESOURCE_PREFIX))}
+    checksum = RESOURCE_PREFIX+'SHA256SUMS.txt'
+    if checksum in selected:
+        lines = selected[checksum].decode('utf-8').splitlines(keepends=True)
+        selected[checksum] = ''.join(
+            line for line in lines if RESOURCE_PREFIX+line[66:].rstrip('\r\n') in selected
+        ).encode('utf-8')
+    return selected
+
+
+def _archive_mode(name, data, git_mode):
+    path = PurePosixPath(name)
+    binary_tool = (not path.suffix and (data.startswith((b'\x7fELF', b'MZ'))
+                                       or name == RESOURCE_PREFIX+'isostat'
+                                       or path.parent == PurePosixPath(RESOURCE_PREFIX+'bin')))
+    return 0o755 if path.suffix in ('.sh', '.pbs') or git_mode & 0o111 or binary_tool else 0o644
+
+
+def _manifest(version, commit, files):
+    return json.dumps({
+        'version': version, 'source_commit': commit,
+        'files_sha256': {name: hashlib.sha256(data).hexdigest() for name, data in files.items()},
+    }, ensure_ascii=False, indent=2).encode('utf-8')
+
+
+def _write_zip(path, package_root, files, modes, meta):
+    with zipfile.ZipFile(path, 'w') as archive:
+        for name, data in {**files, 'RELEASE_MANIFEST.json': meta}.items():
+            info = zipfile.ZipInfo(package_root+'/'+name)
+            info.create_system = 3
+            info.external_attr = _archive_mode(name, data, modes.get(name, 0)) << 16
+            archive.writestr(info, data, compress_type=zipfile.ZIP_DEFLATED, compresslevel=6)
+    with zipfile.ZipFile(path) as archive:
+        assert archive.testzip() is None
+        for name, sha256 in json.loads(meta)['files_sha256'].items():
+            assert hashlib.sha256(archive.read(package_root+'/'+name)).hexdigest() == sha256
+
+
 def build(root, destination):
-    root=Path(root).resolve();destination=Path(destination).resolve()
-    def git(*args):return subprocess.check_output(['git',*args],cwd=str(root))
-    if git('status','--porcelain').strip():raise ValueError('Commit the reviewed source before packaging')
-    commit=git('rev-parse','HEAD').decode().strip()
-    version=(root/'VERSION').read_text().strip()
-    names=git('ls-files','-z').decode('utf-8').rstrip('\0').split('\0')
-    files={name:(root/name).read_bytes() for name in names}
+    root = Path(root).resolve()
+    destination = Path(destination).resolve()
+
+    def git(*args):
+        return subprocess.check_output(['git', *args], cwd=str(root))
+
+    if git('status', '--porcelain').strip():
+        raise ValueError('Commit the reviewed source before packaging')
+    commit = git('rev-parse', 'HEAD').decode('utf-8').strip()
+    version = (root/'VERSION').read_text(encoding='utf-8').strip()
+    modes = {}
+    for entry in git('ls-files', '--stage', '-z').decode('utf-8').split('\0'):
+        if entry:
+            header, name = entry.split('\t', 1)
+            modes[name] = int(header.split()[0], 8)
+    files = {name: (root/name).read_bytes() for name in modes}
     assert 'config/cluster.json' not in files
-    for name in ['ann_pra.py','annpra_posthoc.py','annpra_tables.py','docs/POSTPROCESS.md']:
-        assert name in files
-    destination.mkdir(parents=True,exist_ok=True)
-    package_root='Auto_ConfoNMR_'+version
-    metadata={'version':version,'source_commit':commit,'files_sha256':{
-              name:hashlib.sha256(data).hexdigest() for name,data in files.items()}}
-    meta=json.dumps(metadata,ensure_ascii=False,indent=2).encode('utf-8')
-    for kind in ['source','runtime']:
-        archive=destination/(package_root+'_'+kind+'.zip')
-        with zipfile.ZipFile(archive,'w',compression=zipfile.ZIP_DEFLATED,compresslevel=6) as target:
-            for name,data in files.items():
-                if kind=='runtime' and (name.startswith('tests/') or name.startswith('.github/')):continue
-                target.writestr(package_root+'/'+name,data)
-            target.writestr(package_root+'/RELEASE_MANIFEST.json',meta)
-    archive=destination/(package_root+'_linux_resources.tar.gz')
-    with tarfile.open(archive,'w:gz') as target:
-        for name,data in files.items():
-            if not name.startswith('confonmr-resources/'):continue
-            info=tarfile.TarInfo(package_root+'/'+name);info.size=len(data)
-            info.mode=0o755 if not Path(name).suffix and '/sources/' not in name else 0o644
-            target.addfile(info,io.BytesIO(data))
-        info=tarfile.TarInfo(package_root+'/RELEASE_MANIFEST.json');info.size=len(meta)
-        target.addfile(info,io.BytesIO(meta))
-    assets=sorted(destination.glob(package_root+'_*'))
-    (destination/'SHA256SUMS.txt').write_text(''.join(hashlib.sha256(f.read_bytes()).hexdigest()+'  '+f.name+'\n' for f in assets),encoding='utf-8')
-    (destination/'RELEASE_MANIFEST.json').write_bytes(meta)
-    for file in destination.glob('*.zip'):
-        with zipfile.ZipFile(file) as archive:
-            assert archive.testzip() is None
-            for name in archive.namelist():
-                if name.endswith('RELEASE_MANIFEST.json'):continue
-                rel=name.split('/',1)[1]
-                assert hashlib.sha256(archive.read(name)).hexdigest()==metadata['files_sha256'][rel]
-    print(json.dumps({'version':version,'commit':commit,'assets':[{'name':f.name,'bytes':f.stat().st_size} for f in assets]},indent=2))
+    assert REQUIRED_FILES <= files.keys(), 'Missing release files: '+', '.join(sorted(REQUIRED_FILES-files.keys()))
+
+    destination.mkdir(parents=True, exist_ok=True)
+    package_root = 'Auto_ConfoNMR_'+version
+    source_meta = _manifest(version, commit, files)
+    runtime = _filtered_files(files)
+    resources = _filtered_files(files, resources_only=True)
+    assets = []
+    for kind, contents, meta in [('source', files, source_meta), ('runtime', runtime, _manifest(version, commit, runtime))]:
+        path = destination/(package_root+'_'+kind+'.zip')
+        _write_zip(path, package_root, contents, modes, meta)
+        assets.append(path)
+
+    path = destination/(package_root+'_linux_resources.tar.gz')
+    meta = _manifest(version, commit, resources)
+    with tarfile.open(path, 'w:gz') as archive:
+        for name, data in {**resources, 'RELEASE_MANIFEST.json': meta}.items():
+            info = tarfile.TarInfo(package_root+'/'+name)
+            info.size = len(data)
+            info.mode = _archive_mode(name, data, modes.get(name, 0))
+            archive.addfile(info, io.BytesIO(data))
+    assets.append(path)
+    assets.sort()
+    (destination/'SHA256SUMS.txt').write_text(
+        ''.join(hashlib.sha256(f.read_bytes()).hexdigest()+'  '+f.name+'\n' for f in assets), encoding='utf-8')
+    (destination/'RELEASE_MANIFEST.json').write_bytes(source_meta)
+    print(json.dumps({'version': version, 'commit': commit,
+                      'assets': [{'name': f.name, 'bytes': f.stat().st_size} for f in assets]}, indent=2))
 
 
 if __name__=='__main__':

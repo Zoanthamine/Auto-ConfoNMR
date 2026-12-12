@@ -1,6 +1,7 @@
 """V3.1 solvent input/identity regressions; no real electronic calculation."""
 import configparser
 import json
+import re
 from pathlib import Path
 import tempfile
 import unittest
@@ -11,6 +12,7 @@ import protocol_options as po
 import solvent_options as so
 import module_options as mo
 import annpra_nmr
+import web_studio
 from test_nmrflow import gaussian
 
 
@@ -28,7 +30,10 @@ class SolventSelectionChecks(unittest.TestCase):
         for name,(_,gaussian_name,orca_name,_) in so.SOLVENTS.items():
             for profile in po.NMR_PROFILES:
                 with self.subTest(solvent=name,profile=profile):
-                    cfg=self.cfg();cfg['solvent']=name;po.apply_choices(cfg,profile)
+                    cfg=self.cfg();cfg['solvent']=name
+                    if name not in so.CREST_ALPB_SOLVENTS:
+                        cfg['sampling_solvation']='none'
+                    po.apply_choices(cfg,profile)
                     nf.validate_config(cfg)
                     self.assertEqual(nf.orca_input(cfg).count('CPCM('+orca_name+')'),1)
                     for method in ('01','02','03'):
@@ -46,6 +51,20 @@ class SolventSelectionChecks(unittest.TestCase):
             self.assertEqual(so.canonical_solvent(alias),name)
         for value in ['dmso) opt','water\n! HF',None,'not-a-solvent']:
             with self.assertRaises(ValueError):so.canonical_solvent(value)
+
+    def test_studio_solvents_and_crest_alpb_capability(self):
+        expected = {'chloroform': 'chcl3', 'dmso': 'dmso', 'methanol': 'methanol',
+                    'acetone': 'acetone', 'water': 'water', 'acetonitrile': 'acetonitrile',
+                    'benzene': 'benzene', 'thf': 'thf', 'dichloromethane': 'ch2cl2', 'dmf': 'dmf'}
+        self.assertEqual(set(so.SOLVENTS), set(expected) | {'pyridine'})
+        self.assertEqual(so.CREST_ALPB_SOLVENTS, expected)
+        dropdown = web_studio.PAGE.split('<select id="solvent">', 1)[1].split('</select>', 1)[0]
+        self.assertEqual(set(re.findall(r'<option value="([^"]+)"', dropdown)), set(so.SOLVENTS))
+        for value in ('pyridine', 'C5D5N', '吡啶'):
+            with self.subTest(solvent=value):
+                self.assertEqual(so.canonical_solvent(value), 'pyridine')
+                with self.assertRaisesRegex(ValueError, 'sampling_solvation = none'):
+                    nf.validate_config(dict(self.cfg(), solvent=value, sampling_solvation='alpb'))
 
     def test_legacy_config_without_marker_still_renders_gas_orca(self):
         cfg=self.cfg();cfg.pop('orca_solvation')

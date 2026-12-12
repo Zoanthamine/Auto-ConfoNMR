@@ -80,8 +80,8 @@ LIMITATIONS = [
     'Network output is a two-node correct/incorrect code, not a probability and not a ranking',
     'the reference shieldings of the network belong to its own geometry level; reusing them '
     'with a geometry from another level leaves that offset in the descriptors',
-    'MSTD descriptors need benzene/methanol reference shieldings; the published constants are '
-    'reused, they are not recomputed at this workflow level',
+    'MSTD descriptors use the benzene and methanol shieldings from the selected reference source; '
+    'the protocol records the values used in the descriptors',
     'Training level is GIAO-mPW1PW91/6-31G(d) gas phase; a branch with another basis or solvent '
     'model is an extrapolation even when the functional matches',
     'ANN-PRA judges compatibility of one candidate; DP4+/STS does the ranking',
@@ -121,8 +121,11 @@ def load_standards(path):
     require(data.get('format') == 'annpra_standards' and data.get('version') == 1,
             'Unsupported ANN-PRA standards format: '+str(path))
     require(bool(data.get('source')), 'ANN-PRA standards must record where the numbers came from')
-    for name in ('sigma_methanol_C', 'sigma_benzene_C'):
-        require(isinstance(data.get(name), (int, float)) and math.isfinite(data[name]),
+    shieldings = ['sigma_methanol_C', 'sigma_benzene_C']
+    if 'sigma_TMS_C' in data:
+        shieldings.append('sigma_TMS_C')
+    for name in shieldings:
+        require(type(data.get(name)) in (int, float) and math.isfinite(data[name]),
                 'ANN-PRA standards need a finite '+name)
     for name in ('delta_methanol_C', 'delta_benzene_C'):
         data.setdefault(name, STANDARDS['MSTD'][name])
@@ -254,17 +257,45 @@ def infer_carbon_hybridizations(geometry):
             for idx, (el, *_) in enumerate(geometry, 1) if el == 'C'}
 
 
-def _candidate_carbon_hybridizations(output, cid):
+def _candidate_carbon_hybridizations(output, cid, charge=0):
+    from nmr_assignment import classify_atoms
+    geometry = _candidate_geometry(output, cid)
+    if not geometry:
+        return {}
+    mol2 = Path(output)/cid/'sampling/molecule.mol2'
+    classes = classify_atoms(geometry, mol2, charge)
+    return {i: classes[i]['hybridization'] for i, (element, *_) in enumerate(geometry, 1) if element == 'C'}
+
+
+def _candidate_geometry(output, cid):
     manifest = Path(output)/cid/'conformers.json'
-    if manifest.is_file():
+    if not manifest.is_file():
+        return None
+    try:
         records = json.loads(manifest.read_text(encoding='utf-8')).get('records') or []
-        if records and records[0].get('geometry'):
-            return infer_carbon_hybridizations(records[0]['geometry'])
-    return {}
+    except (ValueError, OSError):
+        return None
+    if records and records[0].get('geometry'):
+        return records[0]['geometry']
+    return None
+
+
+def _candidate_carbon_equivalents(output, cid, charge=0):
+    """Symmetry-equivalent carbon groups (1-based atoms) for assignment-free matching."""
+    geometry = _candidate_geometry(output, cid)
+    if not geometry:
+        return []
+    from nmr_assignment import detect_symmetry_groups
+    mol2 = Path(output)/cid/'sampling/molecule.mol2'
+    return [list(group['atoms']) for group in detect_symmetry_groups(geometry, mol2, charge)
+            if group.get('element') == 'C' and len(group.get('atoms') or []) > 1]
 
 
 def _match_sorted_carbons(exp_carbon, calc_carbon):
     """Monotonic order-preserving assignment minimizing squared shift residuals when exp < calc."""
+    from nmr_assignment import match_sorted_groups
+    if len(exp_carbon) < len(calc_carbon):
+        return match_sorted_groups(exp_carbon, calc_carbon)
     k_len, n_len = len(exp_carbon), len(calc_carbon)
     if n_len == k_len:
         return list(range(n_len))
@@ -315,30 +346,48 @@ def assignment_free_input_rows(cfg, output, config_dir, method, standards=None, 
     else:
         reference = spectrum.reference(cfg, method)
         shifts = spectrum.weighted_shielding(cfg, output, method)
-    rows, warnings = {}, []
+    rows, warnings, merged = {}, [], []
     for candidate in cfg['candidates']:
         cid = candidate['id']
-        hybrids = _candidate_carbon_hybridizations(output, cid)
+        charge = candidate.get('charge', cfg.get('charge', 0))
+        hybrids = _candidate_carbon_hybridizations(output, cid, charge)
+        equivalents = _candidate_carbon_equivalents(output, cid, charge)
+        group_of = {atom: index for index, atoms in enumerate(equivalents) for atom in atoms}
+        seen = set()
+        if equivalents:
+            merged.append(f'assignment-free: 候选 {cid} 已合并等价碳组 '
+                          + '; '.join('{' + ','.join(map(str, atoms)) + '}'
+                                      for atoms in equivalents))
         calc_carbon = []
         for atom_idx, (el, sigma) in sorted(shifts[cid].items()):
             if el != 'C':
                 continue
+            group = group_of.get(atom_idx)
+            if group is None:
+                members = [atom_idx]
+            else:
+                if group in seen:
+                    continue
+                seen.add(group)
+                members = [atom for atom in equivalents[group] if atom in shifts[cid]]
+            sigma = sum(shifts[cid][atom][1] for atom in members)/len(members)
             delta_tms = reference['TMS']['C'] - sigma
             hybrid = hybrids.get(atom_idx) or ('sp2' if delta_tms >= 95.0 else 'sp3')
-            calc_carbon.append((atom_idx, sigma, delta_tms, hybrid))
+            calc_carbon.append((atom_idx, sigma, delta_tms, hybrid, members))
         require(len(calc_carbon) >= len(exp_carbon),
                 f'实验 13C 信号数 ({len(exp_carbon)}) 多于候选 {cid} 计算碳数 ({len(calc_carbon)})，无法进行无归属匹配')
         calc_carbon.sort(key=lambda item: item[2], reverse=True)
         chosen_indices = _match_sorted_carbons(exp_carbon, calc_carbon)
         if len(calc_carbon) > len(exp_carbon):
-            unmatched = [calc_carbon[i][0] for i in range(len(calc_carbon)) if i not in set(chosen_indices)]
+            taken = set(chosen_indices)
+            unmatched = [f'{calc_carbon[i][4]}' for i in range(len(calc_carbon)) if i not in taken]
             warnings.append(
                 f'assignment-free: 实验 13C 信号数 ({len(exp_carbon)}) 少于候选 {cid} 计算碳数 ({len(calc_carbon)})；'
-                f'已按单调最小残差匹配（未匹配碳原子：{",".join(map(str, unmatched))}）'
+                f'已按单调最小残差匹配（SELF-02 余下未匹配的碳分组：{", ".join(unmatched)}）'
             )
         rows[cid] = []
         for (sig, exp_ppm), idx in zip(exp_carbon, chosen_indices):
-            atom_idx, sigma, delta_tms, hybrid = calc_carbon[idx]
+            atom_idx, sigma, delta_tms, hybrid, members = calc_carbon[idx]
             mstd = None
             if standards is not None:
                 if hybrid == 'sp3':
@@ -346,10 +395,11 @@ def assignment_free_input_rows(cfg, output, config_dir, method, standards=None, 
                 else:
                     mstd = standards['sigma_benzene_C'] - sigma + standards['delta_benzene_C']
             rows[cid].append({
-                'signal': sig, 'atoms': [atom_idx], 'hybridization': hybrid,
+                'signal': sig, 'atoms': list(members), 'hybridization': hybrid,
                 'shielding_ppm': sigma, 'delta_exp_ppm': exp_ppm,
                 'delta_calc_ppm': delta_tms, 'delta_calc_mstd_ppm': mstd,
             })
+    warnings = merged + warnings
     return rows, reference, warnings
 
 
@@ -661,6 +711,24 @@ def _fallback_calibration(cfg, method, parameters):
     return {}
 
 
+def descriptor_references(mode, network, standards, reference):
+    from nmrflow import require
+    embedded = (network or {}).get('references')
+    if mode == 'network':
+        require(embedded, 'ANN-PRA reference source network needs a network with references')
+    if mode == 'standards':
+        require(standards is not None, 'ANN-PRA reference source standards needs a standards file')
+    if mode == 'standards' or (mode == 'auto' and standards is not None
+                               and ('sigma_TMS_C' in standards or not embedded)):
+        return 'standards', {'TMS': standards.get('sigma_TMS_C', reference['TMS']['C']),
+                             'sp2': standards['sigma_benzene_C'], 'sp3': standards['sigma_methanol_C'],
+                             'delta_benzene_C': standards['delta_benzene_C'],
+                             'delta_methanol_C': standards['delta_methanol_C']}
+    if embedded:
+        return 'network', embedded
+    return None, None
+
+
 def export_all(cfg, output, config_dir, destination=None):
     """Write the descriptor table, the residual gate and (if present) network outputs."""
     from nmrflow import require, ROOT, save
@@ -668,6 +736,17 @@ def export_all(cfg, output, config_dir, destination=None):
     from postprocess import write_csv
     output, config_dir = Path(output), Path(config_dir)
     settings = analysis(cfg)
+    reference_mode = settings['annpra_reference_source']
+    network_file = network_path(cfg, config_dir)
+    if reference_mode == 'network':
+        network = load_network(network_file)
+        require(network.get('references'), 'ANN-PRA reference source network needs a network with references')
+    else:
+        network = None
+    standards = None
+    if reference_mode == 'standards':
+        standards = load_standards(standards_path(cfg, config_dir))
+        require(standards is not None, 'ANN-PRA reference source standards needs a standards file')
     method, level = settings['annpra_method'], settings['annpra_level']
     if level == 'training':
         from annpra_nmr import NUMBER
@@ -677,17 +756,24 @@ def export_all(cfg, output, config_dir, destination=None):
     parent.mkdir(parents=True, exist_ok=True)
     experiment, assignments = config_dir/cfg['experiment'], config_dir/cfg['assignments']
     if not experiment.is_file():
-        pending = Path(tempfile.mkdtemp(prefix='.ann_pra_pending_', dir=str(parent)))
         status = {'status':'awaiting_experimental_data','method':method,
                   'needed':[str(experiment),str(assignments)],
                   'note':'Shielding calculations are retained. Supply experiment and assignments, then run 03.'}
+    elif sum(row['nucleus'] == 'C' for row in read_table(experiment)) < 4:
+        status = {'status': 'insufficient_signals', 'method': method,
+                  'note': 'ANN-PRA needs at least four 13C experimental signals.'}
+    else:
+        status = None
+    if status:
+        pending = Path(tempfile.mkdtemp(prefix='.ann_pra_pending_', dir=str(parent)))
         save(pending/'annpra_status.json', status)
         from annpra_tables import write_bundle
         write_bundle(pending,cfg,output,method)
         _publish_export(pending,final)
-        print('ANN-PRA: awaiting experiment/assignment tables; calculations do not need to be repeated.')
+        print('ANN-PRA: '+status['note'])
         return status
-    standards = load_standards(standards_path(cfg, config_dir))
+    if reference_mode == 'auto':
+        standards = load_standards(standards_path(cfg, config_dir))
     assignment_warnings = []
     if assignments.is_file():
         assignment_mode = 'explicit_assignments'
@@ -695,7 +781,7 @@ def export_all(cfg, output, config_dir, destination=None):
     else:
         assignment_mode = 'assignment_free_ranked'
         rows, reference, assignment_warnings = assignment_free_input_rows(cfg, output, config_dir, method, standards, level)
-    parameters = json.loads((ROOT/'calibration.json').read_text())
+    parameters = json.loads((ROOT/'calibration.json').read_text(encoding='utf-8'))
     branch = next((item for item in cfg['postprocessing'] if item['method'] == method), None)
     if branch is not None:
         group = {'dp4': 'dp4_classic', 'dp4plus': 'dp4', 'sts': 'sts'}[branch['kind']]
@@ -706,21 +792,22 @@ def export_all(cfg, output, config_dir, destination=None):
     gate = residual_gate(rows, calibration)
     gate_note = ('C-only unscaled Gaussian/t model; not ANN-PRA' if 'unscaled' in calibration
                  else 'branch carries no unscaled C parameters; gate reports MAE/RMSE only')
-    network_file = network_path(cfg, config_dir)
-    network = load_network(network_file) if network_file.is_file() else None
+    if network is None and network_file.is_file():
+        network = load_network(network_file)
     if network is None and settings['annpra_requires_network']:
         require(False, 'ANN-PRA strict mode needs the network weights: '+str(network_file))
-    references = None
-    if network is not None and network.get('references'):
-        references = network['references']
-    elif standards is not None:
-        references = {'TMS': reference['TMS']['C'], 'sp2': standards['sigma_benzene_C'],
-                      'sp3': standards['sigma_methanol_C'],
-                      'delta_benzene_C': standards['delta_benzene_C'],
-                      'delta_methanol_C': standards['delta_methanol_C']}
+    reference_source, references = descriptor_references(reference_mode, network, standards, reference)
     names = network['input']['names'] if network is not None else []
     published = bool(names) and all(name in DESCRIPTORS_ESI for name in names)
-    table = descriptor_table(rows, standards is not None) if not published else esi_table(rows, references)
+    if published:
+        require(references is not None, 'The published descriptors need their reference shieldings')
+        table = esi_table(rows, references)
+    else:
+        descriptor_rows = rows
+        if reference_source == 'standards' and 'sigma_TMS_C' in standards:
+            descriptor_rows = {cid: [dict(row, delta_calc_ppm=references['TMS']-row['shielding_ppm'])
+                                     for row in signals] for cid, signals in rows.items()}
+        table = descriptor_table(descriptor_rows, standards is not None)
     status, scores = ('network_weights_loaded' if network is not None else 'network_weights_missing'), {}
     if network is not None:
         scores = network_scores(network, table)
@@ -742,7 +829,6 @@ def export_all(cfg, output, config_dir, destination=None):
     write_csv(pending/'annpra_shifts.csv', list(shift_rows[0]), shift_rows)
     descriptor_rows = []
     if published:
-        require(references is not None, 'The published descriptors need their reference shieldings')
         for cid, item in table.items():
             record = {'candidate': cid}
             record.update({name: item[name] for name in names})
@@ -776,6 +862,7 @@ def export_all(cfg, output, config_dir, destination=None):
                 'descriptors': {'produced': names if published else DESCRIPTORS,
                                 'not_reproduced': MISSING_DESCRIPTORS,
                                 'standards_available': references is not None,
+                                'reference_source': reference_source,
                                 'references': references,
                                 'tables': ['annpra_shifts.csv', 'annpra_descriptors.csv']},
                 'network': {'path': str(network_file), 'status': status,
@@ -793,8 +880,8 @@ def export_all(cfg, output, config_dir, destination=None):
                                   'assignments':digest_file(assignments) if assignments.is_file() else None},
                 'scores': scores,
                 'shift_columns': {'delta_calc_ppm':'TMS reference of the actual NMR calibration branch',
-                                  'delta_network_tms_ppm':'TMS reference carried by the ANN network',
-                                  'delta_network_mstd_ppm':'MSTD reference carried by the ANN network'},
+                                  'delta_network_tms_ppm':'TMS reference used for ANN-PRA descriptors',
+                                  'delta_network_mstd_ppm':'MSTD references used for ANN-PRA descriptors'},
                 'limitations': list(LIMITATIONS)}
     save(pending/'annpra_protocol.json', protocol)
     save(pending/'annpra_status.json', {'status':'complete','method':method,'network_status':status})

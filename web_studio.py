@@ -1,0 +1,2280 @@
+"""Local-only browser studio for building Auto-ConfoNMR projects.
+
+The server is a plain ``ThreadingHTTPServer`` bound to 127.0.0.1.  Every feature is
+also exposed as a JSON endpoint so the workflow can be exercised without a browser
+(see tests/test_v4_stage2.py).  No third-party frontend framework and no external
+network asset is used.
+"""
+
+from __future__ import annotations
+
+import argparse
+import csv
+import io
+import ipaddress
+import json
+import math
+import re
+import shlex
+import shutil
+import socket
+import tempfile
+import threading
+import urllib.parse
+import webbrowser
+from contextlib import nullcontext
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+import diagnostic_report
+import stereo_enum
+from protocol_options import BUDGET_PROFILES, DEFAULT_NMR_METHODS, LAYOUT, TASK_PRESETS, method_map, task_selection
+from solvent_options import POLAR_HBOND_SOLVENTS, SOLVENTS, canonical_solvent
+
+MAX_BODY = 8*1024*1024
+MAX_REPORT = 32*1024*1024
+LOOPBACK_HOSTS = {'127.0.0.1', 'localhost', '::1'}
+REPORT_CSP = "sandbox allow-scripts allow-downloads; default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:"
+VERSION = Path(__file__).with_name('VERSION').read_text(encoding='utf-8-sig').strip()
+REPORT_ARTIFACTS = {
+    'model_shift_results.csv', 'model_experiment.csv', 'model_assignments.csv',
+    'ch2_experimental_peaks.csv', 'comparison_evidence.json', 'reproducibility_manifest.json',
+    'module_exports/ann_pra/annpra_summary.csv', 'module_exports/spectra/spectrum_peaks.csv',
+}
+_DEMO_REPORT_CACHE = None
+TASK_PRESET_LABELS = {
+    'ann_check': 'ANN-PRA 单结构快速质检 · 04 气相 + ANN-PRA',
+    'economy_nmr': '经济双范式初筛 · 01 DP4+ + 03 STS',
+    'standard_nmr': '精准主力 · 02 DP4+ + 03 STS + 04 ANN-PRA',
+    'full_nmr': '全套常规核磁 · 01–04 + ANN-PRA + J + DP5',
+    'full_evidence': '全证据发表级 · 01–04 + ANN-PRA + J + DP5 + ECD',
+    'conformers_only': '纯构象 / 专项谱 · 仅构象底座',
+    'custom': '自定义 · 逐项勾选',
+}
+
+
+def _demo_report_html():
+    """Build and cache an in-memory offline diagnostic report preview."""
+    global _DEMO_REPORT_CACHE
+    if _DEMO_REPORT_CACHE is not None:
+        return _DEMO_REPORT_CACHE
+    from rdkit import Chem
+    from rdkit.Chem import AllChem
+    mols, h_anchors = {}, {}
+    for cid, smi in (('candidate_A', 'CC12CCC(C1(C)C)[C@@H](O)C2'),
+                     ('candidate_B', 'CC12CCC(C1(C)C)[C@H](O)C2')):
+        mol = Chem.AddHs(Chem.MolFromSmiles(smi))
+        AllChem.EmbedMolecule(mol, AllChem.ETKDGv3())
+        AllChem.MMFFOptimizeMolecule(mol)
+        conf = mol.GetConformer()
+        lines = [str(mol.GetNumAtoms()), cid]
+        for atom in mol.GetAtoms():
+            pt = conf.GetAtomPosition(atom.GetIdx())
+            lines.append('{} {:.6f} {:.6f} {:.6f}'.format(atom.GetSymbol(), pt.x, pt.y, pt.z))
+        mols[cid] = '\n'.join(lines) + '\n'
+        h_anchors[cid] = {
+            'H_c9': next(n.GetIdx()+1 for n in mol.GetAtomWithIdx(8).GetNeighbors() if n.GetAtomicNum() == 1),
+            'H_c5': next(n.GetIdx()+1 for n in mol.GetAtomWithIdx(4).GetNeighbors() if n.GetAtomicNum() == 1),
+            'H_c11': sorted(n.GetIdx()+1 for n in mol.GetAtomWithIdx(10).GetNeighbors() if n.GetAtomicNum() == 1),
+            'H_c1': sorted(n.GetIdx()+1 for n in mol.GetAtomWithIdx(0).GetNeighbors() if n.GetAtomicNum() == 1),
+        }
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        (root/'geometries').mkdir()
+        for cid, xyz in mols.items():
+            (root/'geometries'/(cid+'.xyz')).write_text(xyz, encoding='utf-8')
+        # Representative signals spanning low (green), moderate (amber) and hotspot (red) carbons & protons
+        # plus diastereotopic CH2 (H3a/H3b on C11) and symmetry-merged CH3 (H4 on C1)
+        (root/'method01_comparison_input.csv').write_text(
+            'signal,nucleus,experimental_ppm,candidate_A,candidate_B\n'
+            'C1,C,49.5,140.4,140.2\n'
+            'C2,C,45.1,144.8,144.2\n'
+            'C3,C,77.3,112.5,105.1\n'
+            'C4,C,39.0,151.1,157.8\n'
+            'C5,C,28.3,161.6,158.7\n'
+            'C6,C,13.3,176.6,176.5\n'
+            'H1,H,4.01,28.18,28.86\n'
+            'H2,H,1.68,30.50,30.20\n'
+            'H3a,H,2.27,29.91,29.55\n'
+            'H3b,H,1.89,30.31,30.28\n'
+            'H4,H,0.85,31.34,31.32\n', encoding='utf-8')
+        snap_lines = ['candidate,signal,atoms,nucleus']
+        for cid in ('candidate_A', 'candidate_B'):
+            snap_lines.extend([
+                '{},C1,2,C'.format(cid), '{},C2,5,C'.format(cid),
+                '{},C3,9,C'.format(cid), '{},C4,11,C'.format(cid),
+                '{},C5,4,C'.format(cid), '{},C6,1,C'.format(cid),
+                '{},H1,{},H'.format(cid, h_anchors[cid]['H_c9']),
+                '{},H2,{},H'.format(cid, h_anchors[cid]['H_c5']),
+                '{},H3a,{},H'.format(cid, h_anchors[cid]['H_c11'][0]),
+                '{},H3b,{},H'.format(cid, h_anchors[cid]['H_c11'][1]),
+                '{},H4,{},H'.format(cid, ';'.join(str(x) for x in h_anchors[cid]['H_c1'])),
+            ])
+        (root/'assignment_snapshot.csv').write_text('\n'.join(snap_lines)+'\n', encoding='utf-8')
+        (root/'comparison_results.json').write_text(json.dumps({
+            'assignment_mode': 'demo_preview',
+            'statistics': {
+                'dp4plus_01': {'status': 'exploratory_custom_protocol',
+                               'probabilities_percent': {'all_combined': {'candidate_A': 96.4, 'candidate_B': 3.6}}},
+                'sts_03': {'status': 'exploratory_custom_protocol',
+                           'result': {'candidate_A': {'Prel_percent': 92.8}, 'candidate_B': {'Prel_percent': 7.2}}},
+                'ann_pra': {'candidate_A': {'verdict': 'correct', 'probability': 0.91},
+                            'candidate_B': {'verdict': 'incorrect', 'probability': 0.18}},
+            },
+            'descriptive_fits': {
+                '01': {
+                    'candidate_A': {'C': {'slope': -1.0, 'intercept': 190.0, 'fitted_MAE': 0.12, 'fitted_RMSE': 0.13},
+                                    'H': {'slope': -1.0, 'intercept': 32.19, 'fitted_MAE': 0.01, 'fitted_RMSE': 0.01}},
+                    'candidate_B': {'C': {'slope': -1.0, 'intercept': 190.0, 'fitted_MAE': 3.10, 'fitted_RMSE': 4.34},
+                                    'H': {'slope': -1.0, 'intercept': 32.19, 'fitted_MAE': 0.28, 'fitted_RMSE': 0.37}},
+                }
+            },
+            'absolute_quality': {
+                'candidate_set_suspect': False,
+                'warnings': [],
+                'branches': {'dp4plus_01': {'winner': 'candidate_A', 'C_CMAE': 0.15, 'C_CMaxErr': 0.30,
+                                            'H_CMAE': 0.01, 'H_CMaxErr': 0.01, 'red_line_triggered': False}},
+            },
+            'hala_warnings': [], 'diastereotopic_swaps': {'warnings': [], 'swaps': []},
+        }, ensure_ascii=False), encoding='utf-8')
+        path = diagnostic_report.build(root, {'sample': 'demo_borneol_vs_isoborneol'})
+        _DEMO_REPORT_CACHE = path.read_text(encoding='utf-8')
+    return _DEMO_REPORT_CACHE
+
+
+def _json_body(handler):
+    sizes = handler.headers.get_all('Content-Length', [])
+    if len(sizes) != 1 or handler.headers.get('Transfer-Encoding'):
+        raise ValueError('需要明确的请求体长度')
+    if handler.headers.get_content_type() != 'application/json':
+        raise ValueError('请求体必须为 application/json')
+    length = int(sizes[0])
+    if length <= 0:
+        raise ValueError('请求体为空')
+    if length > MAX_BODY:
+        raise ValueError('请求体过大')
+    payload = handler.rfile.read(length)
+    if len(payload) != length:
+        raise ValueError('请求体未接收完整')
+    try:
+        result = json.loads(payload.decode('utf-8'))
+    except ValueError as exc:
+        raise ValueError('请求体不是合法 JSON：'+str(exc))
+    if not isinstance(result, dict):
+        raise ValueError('请求体必须是 JSON 对象')
+    return result
+
+
+# ------------------------------------------------------------------ api handlers
+def _readonly_structure_descriptors(structure, fmt='smiles'):
+    """Return UI-only RDKit descriptors; this does not alter candidate or scoring data."""
+    return _describe_molecule(stereo_enum.load_structure(structure, fmt=fmt))
+
+
+def _describe_molecule(explicit):
+    from rdkit.Chem import Lipinski, rdMolDescriptors
+
+    molecule = _heavy_mol(explicit)
+    # Match protocol_options.conformer_risk_warnings: count only OH/NH donors.
+    donors = sum(molecule.GetAtomWithIdx(i).GetAtomicNum() in (7, 8)
+                 for (i,) in molecule.GetSubstructMatches(Lipinski.HDonorSmarts))
+    rotors = int(rdMolDescriptors.CalcNumRotatableBonds(molecule))
+    rings = molecule.GetRingInfo().AtomRings()
+    max_ring = max(map(len, rings), default=0)
+    if max_ring >= 10 or rotors >= 7:
+        budget, reason = 'very_flexible', '大环或至少 7 根可旋转键，建议扩大搜索以减少漏采。'
+    elif rotors >= 3 or max_ring >= 7:
+        budget, reason = 'flexible', '存在多根可旋转键或中等环，建议提高构象上限。'
+    elif rotors == 0 and max_ring <= 6:
+        budget, reason = 'ultra_rigid', '无可旋转键且无中大环，可先从小预算开始。'
+    else:
+        budget, reason = 'rigid', '可旋转键较少，可从常规档位开始。'
+    sites = _atom_sites(explicit)
+    hala = [{'atom': a.GetIntProp('_studio_index'), 'element': a.GetSymbol(), 'strong': a.GetSymbol() in ('Br', 'I')}
+            for a in molecule.GetAtoms() if a.GetSymbol() in ('Br', 'I', 'Cl', 'S', 'P', 'Si')]
+    return {'hbond_donors': donors, 'rotatable_bonds': rotors, 'ring_count': len(rings),
+            'max_ring_size': max_ring, 'has_macrocycle': max_ring >= 10,
+            'has_bridgehead': bool(rdMolDescriptors.CalcNumBridgeheadAtoms(molecule)),
+            'has_spiro': bool(rdMolDescriptors.CalcNumSpiroAtoms(molecule)),
+            'recommended_budget': budget, 'budget_reason': reason, 'heavy_atoms_hala': hala,
+            'exchangeable_hs': [{'atom': idx, 'parent': site['parent'], 'kind': site['exchangeable']}
+                                for idx, site in sites.items() if site['exchangeable']],
+            'ch2_sites': [{'carbon': idx, 'hs': site['hs'],
+                          'diastereotopic': _diastereotopic_ch2(explicit, idx-1, site['hs'][0]-1)}
+                          for idx, site in sites.items()
+                          if site['element'] == 'C' and len(site['hs']) == 2],
+            'total_atoms': explicit.GetNumAtoms(), 'atom_sites': sites}
+
+
+def _diastereotopic_ch2(mol, carbon, hydrogen):
+    """Probe H substitution in the fixed input stereoisomer, not its NMR timescale."""
+    from rdkit import Chem
+
+    probe = Chem.Mol(mol)
+    probe.GetAtomWithIdx(hydrogen).SetIsotope(2)
+    potential = Chem.FindPotentialStereo(probe)
+    for item in potential:
+        if item.type != Chem.StereoType.Bond_Double:
+            continue
+        bond = probe.GetBondWithIdx(item.centeredOn)
+        if carbon in (bond.GetBeginAtomIdx(), bond.GetEndAtomIdx()):
+            return True  # isotope substitution can create two distinct E/Z isomers
+    if not any(item.type == Chem.StereoType.Atom_Tetrahedral and item.centeredOn == carbon
+               for item in potential):
+        return False
+    center = probe.GetAtomWithIdx(carbon)
+    center.SetChiralTag(Chem.ChiralType.CHI_TETRAHEDRAL_CW)
+    left = Chem.MolToSmiles(probe)
+    center.InvertChirality()
+    right = Chem.MolToSmiles(probe)
+    for atom in probe.GetAtoms():
+        if atom.GetChiralTag() in (Chem.ChiralType.CHI_TETRAHEDRAL_CW, Chem.ChiralType.CHI_TETRAHEDRAL_CCW):
+            atom.InvertChirality()
+    return left != right and left != Chem.MolToSmiles(probe)
+
+
+def _heavy_mol(mol):
+    from rdkit import Chem
+
+    copy = Chem.Mol(mol)
+    for atom in copy.GetAtoms():
+        atom.SetIntProp('_studio_index', atom.GetIdx()+1)
+    params = Chem.RemoveHsParameters()
+    params.removeIsotopes = True
+    params.removeDefiningBondStereo = True
+    return Chem.RemoveHs(copy, params)
+
+
+def _atom_sites(mol):
+    from rdkit import Chem
+    from nmr_assignment import _sts_params
+
+    sts_heavy = {tag for params in _sts_params().values() for tag in params.get('heavy', {})}
+
+    def carbonyl(atom):
+        return atom.GetAtomicNum() == 6 and any(
+            b.GetBondType() == Chem.BondType.DOUBLE and b.GetOtherAtom(atom).GetAtomicNum() == 8
+            for b in atom.GetBonds())
+
+    sites = {}
+    for atom in mol.GetAtoms():
+        element = atom.GetSymbol()
+        neighbors = list(atom.GetNeighbors())
+        hs = sorted(n.GetIdx()+1 for n in neighbors if n.GetAtomicNum() == 1)
+        parent = next((n for n in neighbors if n.GetAtomicNum() > 1), None) if element == 'H' else None
+        hybrid_atom = parent if parent is not None else atom
+        hybrid = 'sp3' if hybrid_atom.GetHybridization() == Chem.HybridizationType.SP3 else 'sp2'
+        carbon_type, heavy_atom, exchangeable = '', 'None', ''
+        if element == 'C':
+            single = [b.GetOtherAtom(atom) for b in atom.GetBonds() if b.GetBondType() == Chem.BondType.SINGLE]
+            if carbonyl(atom):
+                if any(n.GetAtomicNum() == 8 and any(h.GetAtomicNum() == 1 for h in n.GetNeighbors()) for n in single):
+                    carbon_type = 'COOH'
+                elif any(n.GetAtomicNum() in (7, 8) for n in single):
+                    carbon_type = 'X-C=O'
+                else:
+                    carbon_type = 'C=O'
+            elif any(b.GetBondType() == Chem.BondType.TRIPLE for b in atom.GetBonds()):
+                carbon_type = 'sp-CH' if hs else 'sp-C'
+            elif hybrid == 'sp3':
+                carbon_type = 'sp3-CH3' if len(hs) >= 3 else 'sp3-CH2/CH/C'
+            else:
+                carbon_type = 'sp2-CH2' if len(hs) >= 2 else 'sp2-CH' if hs else 'sp2-C'
+            for symbol in ('Br', 'Cl', 'S'):
+                tag = 'C-'+symbol
+                if any(n.GetSymbol() == symbol for n in neighbors) and carbon_type+'|'+tag in sts_heavy:
+                    heavy_atom = tag
+                    break
+        elif parent is not None:
+            exchangeable = {'O': 'OH', 'N': 'NH', 'S': 'SH'}.get(parent.GetSymbol(), '')
+            if exchangeable == 'OH' and any(carbonyl(n) for n in parent.GetNeighbors()):
+                exchangeable = 'COOH'
+        sites[atom.GetIdx()+1] = {'element': element, 'parent': parent.GetIdx()+1 if parent is not None else None,
+                                  'hs': hs, 'hetero': sorted({n.GetSymbol() for n in neighbors if n.GetAtomicNum() not in (1, 6)}),
+                                  'hybridization': hybrid, 'carbon_type': carbon_type,
+                                  'heavy_atom': heavy_atom, 'exchangeable': exchangeable}
+    return sites
+
+
+def _assignment_svg(mol):
+    from rdkit import Chem
+    from rdkit.Chem import rdDepictor
+    from rdkit.Chem.Draw import rdMolDraw2D
+
+    work = Chem.Mol(mol)
+    for atom in work.GetAtoms():
+        atom.SetIntProp('_studio_orig_idx', atom.GetIdx()+1)
+    draw_mol = Chem.RemoveHs(work)
+    for atom in draw_mol.GetAtoms():
+        orig = atom.GetIntProp('_studio_orig_idx') if atom.HasProp('_studio_orig_idx') else atom.GetIdx()+1
+        atom.SetProp('atomNote', str(orig))
+    rdDepictor.Compute2DCoords(draw_mol)
+    drawer = rdMolDraw2D.MolDraw2DSVG(640, 400)
+    drawer.drawOptions().annotationFontScale = 0.72
+    drawer.DrawMolecule(draw_mol)
+    targets = []
+    for atom in draw_mol.GetAtoms():
+        point = drawer.GetDrawCoords(atom.GetIdx())
+        orig = atom.GetIntProp('_studio_orig_idx') if atom.HasProp('_studio_orig_idx') else atom.GetIdx()+1
+        targets.append(f'<circle class="studio-atom" data-atom="{orig}" cx="{point.x:.2f}" '
+                       f'cy="{point.y:.2f}" r="9"><title>{atom.GetSymbol()}{orig}</title></circle>')
+    drawer.FinishDrawing()
+    return drawer.GetDrawingText().replace('</svg>', ''.join(targets)+'</svg>')
+
+
+def api_suggest_atom_map(payload):
+    from rdkit import Chem
+    from rdkit.Chem import rdFMCS
+
+    source = stereo_enum.load_structure(payload.get('structure', ''), fmt=payload.get('fmt', 'smiles'))
+    target = stereo_enum.load_structure(payload.get('candidate_structure', ''), fmt=payload.get('candidate_fmt', 'auto'))
+    a, b = _heavy_mol(source), _heavy_mol(target)
+    result = rdFMCS.FindMCS([a, b], timeout=3, ringMatchesRingOnly=True,
+                           atomCompare=rdFMCS.AtomCompare.CompareElements,
+                           bondCompare=rdFMCS.BondCompare.CompareOrder)
+    query = Chem.MolFromSmarts(result.smartsString) if result.numAtoms else None
+    heavy, attached = {}, {}
+    if query is not None:
+        for i, j in zip(a.GetSubstructMatch(query), b.GetSubstructMatch(query)):
+            src = a.GetAtomWithIdx(i).GetIntProp('_studio_index')
+            dst = b.GetAtomWithIdx(j).GetIntProp('_studio_index')
+            heavy[src] = dst
+            hs = sorted(n.GetIdx()+1 for n in source.GetAtomWithIdx(src-1).GetNeighbors() if n.GetAtomicNum() == 1)
+            ht = sorted(n.GetIdx()+1 for n in target.GetAtomWithIdx(dst-1).GetNeighbors() if n.GetAtomicNum() == 1)
+            if len(hs) == len(ht):
+                attached.update(zip(hs, ht))
+    return {'ok': True, 'heavy_atom_map': heavy, 'hydrogen_map': attached, 'timed_out': result.canceled,
+            'matched_atoms': len(heavy), 'reference_heavy_atoms': a.GetNumAtoms(),
+            'note': '按拓扑和编号预填；对称位点及 Ha/Hb 不代表立体归属，请人工核对。'}
+
+
+def api_inspect(payload):
+    result = stereo_enum.inspect_structure(payload.get('structure', ''),
+                                           payload.get('fmt', 'smiles'),
+                                           show_h_numbers=bool(payload.get('show_h_numbers', False)),
+                                           show_ch_notes=bool(payload.get('show_ch_notes', False)))
+    structure, fmt = payload.get('structure', ''), payload.get('fmt', 'smiles')
+    mol = stereo_enum.load_structure(structure, fmt=fmt)
+    result.update(_describe_molecule(mol), assignment_svg=_assignment_svg(mol))
+    return result
+
+
+def api_enumerate(payload):
+    centers = payload.get('centers') or []
+    if isinstance(centers, str):
+        centers = [int(value) for value in centers.replace('，', ',').split(',') if value.strip()]
+    raw_groups = payload.get('linked_groups') or []
+    groups = []
+    for item in raw_groups:
+        if isinstance(item, str):
+            grp = [int(v) for v in item.replace('，', ',').split(',') if v.strip()]
+        else:
+            grp = [int(v) for v in item]
+        if grp:
+            groups.append(grp)
+    maximum = int(payload.get('max_variants') or 32)
+    if not 1 <= maximum <= 128:
+        raise ValueError('max_variants 必须在 1–128 之间')
+    return stereo_enum.enumerate_diastereomers(
+        payload.get('structure', ''), centers, fmt=payload.get('fmt', 'smiles'),
+        max_variants=maximum,
+        energy_filter_kcal=float(payload.get('energy_filter_kcal') or 40.0),
+        linked_groups=groups, suspect_double_bonds=payload.get('double_bonds'))
+
+
+def api_custom_candidate(payload):
+    result = stereo_enum.prepare_custom_candidate(
+        payload.get('name') or payload.get('id') or 'custom_01',
+        payload.get('structure', ''),
+        fmt=payload.get('fmt', 'auto'))
+    mol = stereo_enum.load_structure(result['variant']['sdf_text'], fmt='sdf')
+    descriptors = _describe_molecule(mol)
+    result.update(descriptors)
+    result['variant'].update(descriptors, assignment_svg=_assignment_svg(mol))
+    return result
+
+
+def api_parse_nmr(payload):
+    parsed = stereo_enum.parse_nmr_text(payload.get('text', ''))
+    parsed['csv'] = stereo_enum.experiment_csv(parsed['rows'])
+    return parsed
+
+
+def _local_path(raw):
+    if not isinstance(raw, str) or not raw.strip() or re.search(r'[\x00-\x1f\x7f]', raw):
+        raise ValueError('需要合法的本地绝对路径')
+    path = Path(raw.strip()).expanduser()
+    if (not path.is_absolute() or '..' in path.parts or path.drive.startswith('\\\\')
+            or (path.drive and any(':' in part for part in path.parts[1:]))):
+        raise ValueError('需要本地绝对路径，不能使用 ..、网络共享或数据流')
+    return path
+
+
+def _modules(payload, multiplicity=1):
+    from module_options import DEFAULT_ANALYSIS, DEFAULT_MODULES, validate
+    from protocol_options import add_ann_pra_branch
+
+    for key, defaults in [('modules', DEFAULT_MODULES), ('module_analysis', DEFAULT_ANALYSIS)]:
+        supplied = payload.get(key, {})
+        if not isinstance(supplied, dict) or supplied.keys() - defaults.keys():
+            raise ValueError('无效模块配置：'+key)
+        for name, value in supplied.items():
+            expected = (float, int) if type(defaults[name]) is float else (type(defaults[name]),)
+            if type(value) not in expected:
+                raise ValueError('无效模块参数类型：'+name)
+    cfg = task_selection(payload.get('task_preset'), payload.get('nmr_methods'),
+                         payload.get('modules'), payload.get('module_analysis'))
+    cfg.update(postprocessing=[], multiplicity=multiplicity, method_layout=LAYOUT)
+    if cfg['modules']['ann_pra']:
+        add_ann_pra_branch(cfg)
+    validate(cfg)
+    return cfg['modules'], cfg['module_analysis']
+
+
+def _integer(value, name):
+    if type(value) is int or (isinstance(value, str) and re.fullmatch(r'[+-]?[0-9]+', value)):
+        return int(value)
+    raise ValueError(name+' 必须为整数')
+
+
+ASSIGNMENT_COLUMNS = ('candidate', 'signal', 'atoms', 'hybridization', 'carbon_type', 'heavy_atom', 'ch2_lock')
+CLUSTER_STEPS = {
+    'export': ['# 在已配置的 Auto-ConfoNMR 程序目录运行；修改以下两个集群路径',
+               'EXPORT_DIR=/path/to/studio_export', 'PROJECT_DIR=/path/to/new_project',
+               'bash 00_new_project.sh "$PROJECT_DIR" --from-export "$EXPORT_DIR/studio_export.json"'],
+    'copy': ['cp -- "$EXPORT_DIR/assignments.csv" "$PROJECT_DIR/assignments.csv"'],
+    'prepare': ['# 从在目标集群完成配置的项目目录执行', 'PROJECT_DIR=/path/to/project'],
+    'submit': ['cd -- "$PROJECT_DIR"', 'bash 01_submit.sh',
+               '# 等待全部计算完成；可用 bash 02_status.sh 查看状态，再运行下面的比较命令'],
+    'dp5': ['# 03 出报告前自动运行 DP5；请在目标站点预先配置受信任的运行环境',
+            '# export DP5_PYTHON=/path/to/dp5/env/bin/python',
+            '# export DP5_UPSTREAM=/path/to/trusted/dp5'],
+}
+
+
+def _assignment_csv(rows, peaks, candidate_mols):
+    from nmrflow import is_truthy_ch2_lock
+
+    signals = {}
+    for row in peaks:
+        signal, nucleus = row.get('signal'), row.get('nucleus')
+        if (not isinstance(signal, str) or not signal.strip() or signal != signal.strip()
+                or signal in signals or nucleus not in ('C', 'H')):
+            raise ValueError('有归属时，实验 signal 必须全局唯一且核种为 C 或 H')
+        signals[signal] = nucleus
+    if not signals:
+        raise ValueError('提交归属时必须同时提交实验峰表')
+    sites = {cid: _atom_sites(mol) for cid, mol in candidate_mols.items()}
+    keys, used = set(), {cid: set() for cid in sites}
+    buffer = io.StringIO()
+    writer = csv.DictWriter(buffer, fieldnames=ASSIGNMENT_COLUMNS, lineterminator='\n')
+    writer.writeheader()
+    for row in rows:
+        if not isinstance(row, dict):
+            raise ValueError('assignment_rows 每行必须是对象')
+        cid, signal, atom_text = (row.get(key) for key in ('candidate', 'signal', 'atoms'))
+        if not isinstance(cid, str) or cid not in sites or not isinstance(signal, str) or signal not in signals:
+            raise ValueError('归属必须引用已选候选及有效实验信号')
+        key = (cid, signal)
+        if key in keys:
+            raise ValueError(f'{cid}:{signal} 的归属行重复')
+        keys.add(key)
+        if not isinstance(atom_text, str) or not re.fullmatch(r'[1-9][0-9]{0,5}(;[1-9][0-9]{0,5})*', atom_text):
+            raise ValueError(f'{cid}:{signal} 的 atoms 必须为 1-based 原子号，等价原子用分号分隔')
+        atoms = [int(value) for value in atom_text.split(';')]
+        selected = [sites[cid].get(atom) for atom in atoms]
+        if any(not site or site['element'] != signals[signal] for site in selected):
+            raise ValueError(f'{cid}:{signal} 的原子号越界或核种不符')
+        if len(set(atoms)) != len(atoms) or used[cid].intersection(atoms):
+            raise ValueError(f'{cid}:{signal} 的候选原子号重复')
+        used[cid].update(atoms)
+        first = selected[0]
+        locked = is_truthy_ch2_lock(row.get('ch2_lock'))
+        parent = sites[cid].get(first['parent'], {})
+        if locked and (signals[signal] != 'H' or len(atoms) != 1 or parent.get('element') != 'C'
+                       or len(parent['hs']) != 2):
+            raise ValueError(f'{cid}:{signal} 的 ch2_lock 只能用于单个 CH₂ 氢')
+        classes = {field: first[field] for field in ('hybridization', 'carbon_type', 'heavy_atom')}
+        for field, expected in classes.items():
+            value = row.get(field)
+            if value in (None, '') or (field == 'heavy_atom' and value == 'None' and expected == 'None'):
+                continue
+            if value != expected:
+                raise ValueError(f'{cid}:{signal} 的 {field} 应与候选拓扑一致（{expected}）')
+        writer.writerow(dict(candidate=cid, signal=signal, atoms=atom_text, **classes,
+                             ch2_lock='true' if locked else ''))
+    if keys != {(cid, signal) for cid in sites for signal in signals}:
+        raise ValueError('归属表必须完整覆盖每个选中候选的全部实验信号')
+    return buffer.getvalue()
+
+
+def _cluster_commands(mode, *, assigned, unassigned, dp5):
+    lines = list(CLUSTER_STEPS[mode])
+    if mode == 'export' and assigned:
+        lines.extend(CLUSTER_STEPS['copy'])
+    lines.extend(CLUSTER_STEPS['submit'])
+    if dp5:
+        lines.extend(CLUSTER_STEPS['dp5'])
+    lines.append('bash 03_compare.sh'+(' --auto-assign' if unassigned else ''))
+    return '\n'.join(lines)+'\n'
+
+
+def api_prepare(payload):
+    from nmrflow import validate_optimization
+    from project_console import STUDIO_EXPORT_FORMAT, prepare
+
+    directory = _local_path(payload.get('directory')).resolve()
+    mode = (payload.get('mode') or 'export').lower()
+    if mode not in ('prepare', 'export'):
+        raise ValueError('未知建项模式：'+mode)
+    if directory.exists() and (mode == 'prepare' or not directory.is_dir() or any(directory.iterdir())):
+        raise ValueError('建项目录必须是新目录，导出也可使用空目录：'+str(directory))
+
+    candidates = payload.get('candidates')
+    if not isinstance(candidates, list) or not candidates or not all(isinstance(item, dict) for item in candidates):
+        raise ValueError('至少需要一个候选结构')
+    charge = _integer(payload.get('charge', 0), 'charge')
+    assignment_rows = payload.get('assignment_rows', [])
+    if not isinstance(assignment_rows, list):
+        raise ValueError('assignment_rows 必须为归属行列表')
+    structures_by_file, seen_ids, candidate_mols = {}, set(), {}
+    candidate_records = []
+    for index, item in enumerate(candidates, 1):
+        cid = item.get('id', 'candidate_{:02d}'.format(index))
+        if not isinstance(cid, str) or not re.fullmatch(r'[A-Za-z0-9_-]+', cid.strip()):
+            raise ValueError('候选标号只能使用字母、数字、下划线和短横线')
+        cid = cid.strip()
+        if cid.casefold() in seen_ids:
+            raise ValueError(cid+': 候选标号重复')
+        seen_ids.add(cid.casefold())
+        pdb_text = item.get('pdb_text') or item.get('pdb')
+        sdf_text = item.get('sdf_text')
+        stereo_enum.validate_candidate_blocks(cid, pdb_text, sdf_text, charge)
+        if assignment_rows:
+            from rdkit import Chem
+
+            candidate_mols[cid] = (Chem.MolFromMolBlock(sdf_text.split('\n$$$$', 1)[0], removeHs=False)
+                                   if sdf_text else Chem.MolFromPDBBlock(pdb_text, removeHs=False))
+            if candidate_mols[cid] is None:
+                raise ValueError(f'{cid}: 无法读取候选拓扑以验证归属')
+        record = {'id': cid, 'input': f'inputs/{cid}.pdb'}
+        structures_by_file[record['input']] = pdb_text
+        if sdf_text is not None:
+            record['sdf'] = f'inputs/{cid}.sdf'
+            structures_by_file[record['sdf']] = sdf_text
+        candidate_records.append(record)
+    rows = payload.get('experiment_rows') or []
+    if 'experiment_text' in payload:
+        rows = stereo_enum.parse_nmr_text(payload['experiment_text'])['rows']
+    if not isinstance(rows, list):
+        raise ValueError('experiment_rows 必须为峰表行列表')
+    experiment_text = stereo_enum.experiment_csv(rows) if rows else None
+    assignments_text = _assignment_csv(assignment_rows, rows, candidate_mols) if assignment_rows else None
+    cap = payload.get('cap')
+    if cap not in (None, ''):
+        cap = _integer(cap, 'cap')
+        if cap < 0:
+            raise ValueError('cap 必须大于或等于 0')
+    window = payload.get('gfn2_energy_window_kcal')
+    if window not in (None, ''):
+        if type(window) not in (str, float, int):
+            raise ValueError('gfn2_energy_window_kcal 必须为有限正数')
+        window = float(window)
+        if not math.isfinite(window) or window <= 0:
+            raise ValueError('gfn2_energy_window_kcal 必须为有限正数')
+    multiplicity = _integer(payload.get('multiplicity', 1), 'multiplicity')
+    if multiplicity < 1:
+        raise ValueError('multiplicity 必须大于或等于 1')
+    profile = payload.get('hbond_profile', 'off')
+    if profile == 'polyol' and not any(key in payload for key in ('task_preset', 'nmr_methods')):
+        choices = payload.get('modules') or {}
+        if isinstance(choices, dict) and choices.get('base') != 'conformers':
+            payload = dict(payload, nmr_methods=['02', '03'], modules={'dp5': True, **choices})
+    modules, analysis = _modules(payload, multiplicity)
+    openconf = payload.get('openconf_enabled')
+    options = {
+        'solvent': canonical_solvent(payload.get('solvent') or 'chloroform'),
+        'charge': charge,
+        'multiplicity': multiplicity,
+        'budget_profile': payload.get('budget_profile') or 'rigid',
+        'cap': None if cap == '' else cap,
+        'gfn2_energy_window_kcal': None if window == '' else window,
+        'sampling_engine': payload.get('sampling_engine') or 'crest_gff_gfn2',
+        'sampling_solvation': payload.get('sampling_solvation') or 'alpb',
+        'openconf_enabled': True if openconf is None else bool(openconf),
+        'opt_engine': payload.get('opt_engine') or 'orca_b97_3c',
+        'opt_solvation': payload.get('opt_solvation') or 'none',
+        'modules': modules,
+        'module_analysis': analysis,
+        'nmr_profile': payload.get('nmr_profile') or 'legacy_pcm_g09',
+        'clustering_profile': payload.get('clustering_profile') or 'coarse',
+    }
+    options.update({key: payload[key] for key in ('task_preset', 'nmr_methods') if key in payload})
+    if profile == 'polyol':
+        from polyol import DEFAULT_CAP, DEFAULT_SP_WINDOW, DEFAULT_WINDOW
+        if cap == 0 or modules['conformer_weight'] == 'gfn2_energy':
+            raise ValueError('多氢键方案需要有限构象上限与 DFT 自由能')
+        slots = payload.get('hbond_reserve_slots')
+        if slots not in (None, ''):
+            slots = _integer(slots, 'hbond_reserve_slots')
+            if not 0 <= slots < (cap or DEFAULT_CAP):
+                raise ValueError('补充构象数必须是小于 DFT 构象上限的非负整数')
+            options['hbond_reserve_slots'] = slots
+        raw_sp = payload.get('sp_freq_window_kcal')
+        if raw_sp is not None and type(raw_sp) not in (str, int, float):
+            raise ValueError('SP 到频率的能量窗必须为有限正数')
+        sp_window = DEFAULT_SP_WINDOW if raw_sp in (None, '') else float(raw_sp)
+        if not math.isfinite(sp_window) or sp_window <= 0:
+            raise ValueError('SP 到频率的能量窗必须为有限正数')
+        options.update(hbond_profile=profile, opt_engine='orca_b97_3c', opt_solvation='cpcm',
+                       nmr_profile='legacy_pcm_g09', cap=cap or DEFAULT_CAP,
+                       gfn2_energy_window_kcal=window or DEFAULT_WINDOW, sp_freq_window_kcal=sp_window)
+    elif profile != 'off':
+        raise ValueError('无效多氢键方案')
+    validate_optimization(options)
+    experiment = {'input': 'experiment.csv', 'rows': rows} if rows else None
+    written = [str(directory/path) for path in structures_by_file]
+    if experiment:
+        written.append(str(directory/experiment['input']))
+    result = {'ok': True, 'mode': mode, 'directory': str(directory), 'inputs': written, **options}
+
+    commands = _cluster_commands(mode, assigned=bool(assignments_text), dp5=modules['dp5'],
+                                 unassigned=bool(rows and not assignments_text and modules['base'] == 'nmr'))
+    result['cluster_commands'] = commands
+    if assignments_text:
+        result.update(assignments='assignments.csv')
+        written.append(str(directory/'assignments.csv'))
+
+    staging = tempfile.TemporaryDirectory(prefix='confonmr_studio_') if mode == 'prepare' else nullcontext(directory)
+    with staging as location:
+        folder = Path(location).resolve()
+        (folder/'inputs').mkdir(parents=True)
+        for name, content in structures_by_file.items():
+            path = (folder/name).resolve()
+            if folder not in path.parents:
+                raise ValueError('候选结构路径超出建项或暂存目录')
+            with path.open('x', encoding='utf-8') as handle:
+                handle.write(content if content.endswith('\n') else content+'\n')
+        experiment_path = folder/experiment['input'] if experiment else None
+        if experiment_path is not None:
+            experiment_path.write_text(experiment_text, encoding='utf-8')
+        assignment_path = folder/'assignments.csv'
+        if assignments_text:
+            assignment_path.write_text(assignments_text, encoding='utf-8')
+        if mode == 'prepare':
+            structures = [folder/item.get('sdf', item['input']) for item in candidate_records]
+            pdb_companions = [folder/item['input'] for item in candidate_records if 'sdf' in item]
+            prepare(directory, structures, experiment=experiment_path, pdb_companions=pdb_companions, **options)
+            if assignments_text:
+                shutil.copyfile(assignment_path, directory/'assignments.csv')
+            result.update(project=str(directory), job_json=str(directory/'job.json'),
+                          command='bash 01_submit.sh')
+        else:
+            export_path = directory/'studio_export.json'
+            export_path.write_text(json.dumps({
+                'format': STUDIO_EXPORT_FORMAT, 'version': 1, **options,
+                'candidates': candidate_records, 'experiment': experiment,
+                **({'assignments': 'assignments.csv'} if assignments_text else {}),
+            }, ensure_ascii=False, indent=2)+'\n', encoding='utf-8')
+            new_project = directory.with_name(directory.name+'_project')
+            result['inputs'].append(str(export_path))
+            result['command'] = shlex.join([
+                'bash', '00_new_project.sh', new_project.as_posix(), '--from-export', export_path.as_posix(),
+            ])
+    if experiment_text:
+        guide = directory/'studio_cluster_steps.txt'
+        guide.write_text(commands, encoding='utf-8')
+        written.append(str(guide))
+    return result
+
+ROUTES = {'/api/inspect': api_inspect, '/api/enumerate': api_enumerate,
+          '/api/custom-candidate': api_custom_candidate, '/api/suggest-atom-map': api_suggest_atom_map,
+          '/api/parse-nmr': api_parse_nmr, '/api/prepare': api_prepare}
+
+
+def _report_artifact(name):
+    return name in REPORT_ARTIFACTS or bool(re.fullmatch(r'dp5_single(?:_[A-Za-z0-9_-]+)?\.json', name))
+
+
+# ------------------------------------------------------------------------ server
+class Handler(BaseHTTPRequestHandler):
+    server_version = 'ConfoNMRStudio/1.0'
+    timeout = 10
+
+    def log_message(self, fmt, *args):  # keep the console readable
+        pass
+
+    def _send(self, status, body, content_type, report=False, attachment=None):
+        data = body.encode('utf-8') if isinstance(body, str) else body
+        self.send_response(status)
+        self.send_header('Content-Type', content_type+'; charset=utf-8')
+        self.send_header('Content-Length', str(len(data)))
+        self.send_header('Cache-Control', 'no-store')
+        self.send_header('X-Content-Type-Options', 'nosniff')
+        if report:
+            self.send_header('Content-Security-Policy', REPORT_CSP)
+        if attachment:
+            self.send_header('Content-Disposition', f'attachment; filename="{attachment}"')
+        self.end_headers()
+        self.wfile.write(data)
+
+    def _trusted_request(self, check_origin=False):
+        hosts = self.headers.get_all('Host', [])
+        origins = self.headers.get_all('Origin', [])
+        if len(hosts) != 1 or (check_origin and len(origins) > 1):
+            return False
+        host = _http_origin('http://'+hosts[0])
+        if host is None or host[2] != self.server.server_port:
+            return False
+        if host[1] not in self.server.allowed_hosts:
+            if not self.server.allow_ip_hosts:
+                return False
+            try:
+                ipaddress.ip_address(host[1])
+            except ValueError:
+                return False
+        if check_origin and origins:
+            origin = _http_origin(origins[0])
+            return origin is not None and (origin == host or origin in self.server.allowed_origins)
+        return True
+
+    def _reject_untrusted(self):
+        # Drain a small body without parsing it so Windows can deliver the 403 before closing.
+        size = self.headers.get('Content-Length', '')
+        if self.command == 'POST' and re.fullmatch(r'[0-9]{1,4}', size) and int(size) <= 8192:
+            self.connection.settimeout(0.5)
+            try:
+                self.rfile.read(int(size))
+            except OSError:
+                pass
+            finally:
+                self.connection.settimeout(self.timeout)
+        self._send(403, json.dumps({'ok': False, 'error': 'Host 或 Origin 未获允许'}, ensure_ascii=False),
+                   'application/json')
+
+    def do_GET(self):
+        if not self._trusted_request():
+            self._reject_untrusted()
+            return
+        parsed = urllib.parse.urlsplit(self.path)
+        path = parsed.path
+        if path in ('/', '/index.html'):
+            self._send(200, PAGE, 'text/html')
+        elif path == '/demo-report':
+            try:
+                self._send(200, _demo_report_html(), 'text/html', report=True)
+            except Exception as exc:
+                self._send(500, json.dumps({'ok': False, 'error': str(exc)}, ensure_ascii=False), 'application/json')
+        elif path in ('/report', '/report-artifact'):
+            artifact_request = path == '/report-artifact'
+            params = urllib.parse.parse_qs(parsed.query)
+            try:
+                path = _local_path((params.get('path') or [''])[0])
+                target = path.resolve()
+                root = self.server.report_root
+                if target.suffix.lower() != '.html' or (
+                        not (root in target.parents if root else target.name == path.name == '诊断报告.html')):
+                    raise ValueError('报告应为诊断报告.html 或位于 --report-root 内')
+                if target.stat().st_size > MAX_REPORT or not target.is_file():
+                    raise ValueError('报告不是可预览的 HTML 文件，或文件过大')
+                if artifact_request:
+                    name = (params.get('file') or [''])[0]
+                    if not _report_artifact(name):
+                        raise ValueError('报告附件类型不受支持')
+                    artifact = (target.parent/name).resolve()
+                    if target.parent not in artifact.parents or artifact.stat().st_size > MAX_REPORT:
+                        raise ValueError('报告附件超出范围或大小限制')
+                    content = artifact.read_bytes()
+                else:
+                    report = target.read_text(encoding='utf-8')
+                    def artifact_link(match):
+                        name = match[1]
+                        if not _report_artifact(name):
+                            return match[0]
+                        query = urllib.parse.urlencode({'path': str(target), 'file': name})
+                        return 'href="/report-artifact?'+query.replace('&', '&amp;')+'"'
+                    report = re.sub(r'href="([^"]+)"', artifact_link, report)
+            except FileNotFoundError:
+                self._send(404, json.dumps({'ok': False, 'error': '未找到报告文件'}, ensure_ascii=False), 'application/json')
+                return
+            except (ValueError, OSError, RuntimeError) as exc:
+                self._send(400, json.dumps({'ok': False, 'error': str(exc)}, ensure_ascii=False), 'application/json')
+                return
+            if artifact_request:
+                kind = 'text/csv' if artifact.suffix == '.csv' else 'application/json'
+                self._send(200, content, kind, attachment=Path(name).name)
+            else:
+                self._send(200, report, 'text/html', report=True)
+        else:
+            self._send(404, json.dumps({'ok': False, 'error': '未知路径'}, ensure_ascii=False), 'application/json')
+
+    def do_POST(self):
+        if not self._trusted_request(check_origin=True):
+            self._reject_untrusted()
+            return
+        path = self.path.split('?')[0]
+        handler = ROUTES.get(path)
+        if handler is None:
+            self._send(404, json.dumps({'ok': False, 'error': '未知接口'}, ensure_ascii=False),
+                       'application/json')
+            return
+        try:
+            payload = _json_body(self)
+            result = handler(payload)
+            status = 200
+        except TimeoutError:
+            self.close_connection = True
+            result, status = {'ok': False, 'error': '读取请求体超时'}, 408
+        except Exception as exc:
+            result = {'ok': False, 'error': str(exc)}
+            status = 400
+        self._send(status, json.dumps(result, ensure_ascii=False), 'application/json')
+
+
+def _http_origin(value):
+    if not value or re.search(r'[\s\\,/?#@]', value.split('://', 1)[-1]):
+        return None
+    try:
+        url = urllib.parse.urlsplit(value)
+        if url.scheme in ('http', 'https') and url.hostname and url.netloc:
+            return url.scheme, url.hostname.lower(), url.port or (443 if url.scheme == 'https' else 80)
+    except ValueError:
+        pass
+    return None
+
+
+class IPv6Server(ThreadingHTTPServer):
+    address_family = socket.AF_INET6
+
+
+def create_server(host='127.0.0.1', port=0, *, allow_remote=False, allow_origins=(), report_root=None):
+    host = host.removeprefix('[').removesuffix(']').lower()
+    if host not in LOOPBACK_HOSTS and not allow_remote:
+        raise ValueError('非回环地址需要显式设置 --allow-remote')
+    origins = {_http_origin(value) for value in allow_origins}
+    if None in origins or (not allow_remote and any(origin[1] not in LOOPBACK_HOSTS for origin in origins)):
+        raise ValueError('无效的 --allow-origin')
+    root = Path(report_root).expanduser().resolve() if report_root else None
+    if root is not None and not root.is_dir():
+        raise ValueError('--report-root 必须是有效目录')
+    server_cls = IPv6Server if ':' in host else ThreadingHTTPServer
+    server = server_cls((host, int(port)), Handler)
+    server.allowed_hosts = LOOPBACK_HOSTS | {host} | {origin[1] for origin in origins}
+    server.allow_ip_hosts = allow_remote and host in ('0.0.0.0', '::', '')
+    server.allowed_origins = origins
+    server.report_root = root
+    url_host = '127.0.0.1' if host in ('0.0.0.0', '') else '::1' if host == '::' else host
+    server.url = 'http://{}:{}'.format('['+url_host+']' if ':' in url_host else url_host, server.server_port)
+    return server
+
+
+def start_server(host='127.0.0.1', port=0, **options):
+    server = create_server(host, port, **options)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    return server, thread, server.url
+
+
+# -------------------------------------------------------------------------- page
+PAGE = """<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Auto-ConfoNMR {{version}} 建项工作台</title>
+<style>{{design_tokens}}
+body{font-family:var(--font-ui);margin:0;background:var(--bg);color:var(--ink)}
+header{background:linear-gradient(135deg,#1b2234,#273452);color:white;padding:var(--space-4) var(--space-5)}
+header h1{margin:0;font-size:20px;letter-spacing:.3px}
+header p{margin:var(--space-1) 0 0;color:#c2cce0;font-size:12px}
+main{max-width:1240px;margin:0 auto;padding:var(--space-4)}
+section{background:var(--surface);border-radius:var(--radius-card);padding:var(--space-4) var(--space-5);margin-bottom:var(--space-4);box-shadow:var(--shadow-card)}
+h2{font-size:16px;margin:22px 0 var(--space-3);border-left:4px solid var(--accent);padding-left:10px;color:var(--ink)}
+h2:first-child{margin-top:0}
+textarea,input,select{font:inherit;border:1px solid #cbd3e1;border-radius:7px;padding:7px 10px;width:100%;box-sizing:border-box;background:#fff;transition:border-color .15s}
+textarea:focus,input:focus,select:focus{outline:none;border-color:#3b5bdb}
+input[type="checkbox"],input[type="file"]{width:auto;padding:0;border:0}
+input[type="checkbox"]{margin:0;accent-color:#3b5bdb;cursor:pointer;transform:scale(1.08)}
+textarea{min-height:84px;font-family:Consolas,monospace;font-size:12px;line-height:1.45}
+button{border:0;border-radius:7px;background:#3b5bdb;color:#fff;padding:8px 16px;cursor:pointer;font-size:13px;font-weight:500;white-space:nowrap;flex:0 0 auto}
+button:hover{background:#324fc7}
+button.ghost{background:#eef2ff;color:#2f49b5}
+button.ghost:hover{background:#dfe7ff}
+.toolbar{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin:10px 0}
+.form-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:12px;margin:10px 0;align-items:end}
+.field label{display:block;font-size:12px;color:#475569;margin-bottom:4px;font-weight:600}
+.inspect-layout{display:grid;grid-template-columns:minmax(380px,1.25fr) 1fr;gap:18px;align-items:start;margin-top:12px}
+@media(max-width:900px){.inspect-layout{grid-template-columns:1fr}}
+.svg-panel{border:1px solid #e2e8f0;border-radius:10px;padding:12px;background:#fafbfe;text-align:center;min-height:220px;display:flex;align-items:center;justify-content:center}
+.svg-panel svg{max-width:100%;height:auto}
+.centers-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(175px,1fr));gap:10px}
+.variants-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(255px,1fr));gap:14px;margin-top:10px}
+.card{border:1px solid #dce3ef;border-radius:10px;padding:12px;font-size:12px;background:#fff;transition:all .15s}
+.card.on{border-color:#3b5bdb;background:#f5f7ff;box-shadow:0 0 0 1px rgba(59,91,219,.15)}
+.card-head{display:flex;justify-content:space-between;align-items:center;gap:6px;margin-bottom:4px}
+.card-meta{color:#526075;margin:4px 0 8px;line-height:1.45}
+.thumb{border:1px solid #edf1f8;border-radius:8px;background:#fff;padding:4px;margin-bottom:8px;text-align:center}
+.thumb svg{max-width:100%;height:auto}
+.badge{display:inline-block;padding:2px 7px;border-radius:12px;font-size:11px;font-weight:600;background:#eef2ff;color:#3b5bdb;white-space:nowrap;flex-shrink:0}
+.badge.low{background:var(--ok-soft);color:var(--ok)}
+.badge.warn{background:var(--warn-soft);color:var(--warn)}
+.badge.custom{background:#f3e8ff;color:#6b21a8}
+.chip{display:inline-flex;align-items:center;gap:6px;background:#fff4e5;color:#9a3412;border:1px solid #fed7aa;border-radius:14px;padding:3px 10px;font-size:12px;font-weight:600}
+.chip button{background:transparent;color:#9a3412;padding:0 2px;font-size:13px;line-height:1}
+.box-sub{border:1px dashed #cbd5e1;border-radius:10px;padding:12px 14px;margin-top:14px;background:#f8fafc}
+.ch-box{border:1px solid #e2e8f0;border-radius:10px;padding:10px 12px;margin-top:10px;background:#f8fafc}
+.ch-box-title{font-size:12px;font-weight:700;color:#334155;margin-bottom:6px}
+.ch-grid{display:flex;flex-wrap:wrap;gap:6px}
+.ch-tag{font-size:11px;background:#fff;border:1px solid #cbd5e1;border-radius:6px;padding:3px 8px;color:#1e293b}
+.ch-tag.chiral{border-color:#93c5fd;background:#eff6ff}
+.variants-grid>.card:has(.candidate-numbering[open]){grid-column:1/-1}
+.candidate-numbering{margin-top:10px}
+.candidate-numbering summary{cursor:pointer;color:#263f91;font-weight:600}
+.candidate-numbering .svg-panel{margin-top:8px;min-height:0}
+#mixedTopology{padding:8px 10px;border-radius:7px;background:#fff7e8;color:#854000}
+label.chk{display:inline-flex;align-items:center;gap:6px;cursor:pointer;user-select:none;font-size:12px;color:#1e293b}
+.hint{font-size:12px;color:#5b6478}
+.task-panel{margin:12px 0;padding:14px 16px;border:1px solid #cfdaf5;border-radius:10px;background:#f8faff}
+.task-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,200px),1fr));gap:12px;margin:12px 0}
+.task-grid[hidden]{display:none}
+.task-grid fieldset{min-width:0;margin:0;padding:9px 10px;border:1px solid #dce3ef;border-radius:7px;background:#fff}
+.task-grid legend{font-size:12px;font-weight:600;color:#334155}
+.task-grid .chk{display:flex;margin:5px 0 9px}
+.task-grid input:disabled{cursor:default}
+.task-grid label:has(input:disabled){color:#687388;cursor:default}
+.task-grid select:disabled{background:#f3f5fa;color:#687388}
+#taskHint{padding:8px 10px;margin:0;background:#eef2ff;color:#253970;border-radius:7px;line-height:1.6;white-space:pre-line}
+pre{background:#f3f5fa;padding:12px;border-radius:8px;font-size:12px;overflow:auto;max-height:280px;border:1px solid #e6ebf4}
+pre.attention{border-color:#f4be69;background:#fff7e8;color:#854000}
+@media(max-width:560px){
+  main{padding:10px}section{padding:14px}.form-grid{grid-template-columns:minmax(0,1fr)}
+  .form-grid .field{grid-column:auto!important}
+  .variants-grid{grid-template-columns:repeat(auto-fit,minmax(min(100%,255px),1fr))}
+}
+.tabs{display:flex;gap:8px;margin-bottom:14px}
+.tabs button{background:#e7ebf6;color:#26314a}
+.tabs button.on{background:#3b5bdb;color:#fff}
+/* Report preview and transient feedback */
+iframe.report-frame{
+  width:100%;height:70vh;min-height:420px;border:1px solid var(--border);
+  border-radius:var(--radius-card);background:var(--surface);margin-top:var(--space-3)
+}
+iframe.report-frame.fullscreen-fallback{
+  position:fixed;inset:var(--space-3);width:calc(100vw - var(--space-5));height:calc(100vh - var(--space-5));
+  min-height:0;z-index:1000;box-shadow:0 0 0 200vmax rgba(15,23,42,.65)
+}
+iframe.report-frame:fullscreen{width:100vw;height:100vh;min-height:0;border:0;border-radius:0}
+.toast-region{
+  position:fixed;top:var(--space-3);right:var(--space-3);z-index:1200;display:grid;gap:var(--space-2);
+  width:min(420px,calc(100vw - var(--space-5)));pointer-events:none
+}
+.toast{
+  padding:var(--space-3);border-radius:var(--radius-sm);background:var(--ink);color:white;
+  box-shadow:var(--shadow-card);font-size:13px;pointer-events:auto
+}
+.toast.error{background:var(--danger)}
+.toast.success{background:var(--ok)}
+.toast.warning{background:var(--warn)}
+.workflow-progress{margin:-5px 0 var(--space-4)}
+.workflow-progress ol{list-style:none;padding:0;margin:0;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:var(--space-2)}
+.workflow-progress li{
+  display:flex;align-items:center;padding:var(--space-2) var(--space-3);border:1px solid var(--border);
+  border-radius:var(--radius-card);background:var(--surface-muted);color:var(--muted);font-size:12px
+}
+.workflow-progress li a{display:flex;align-items:center;gap:var(--space-2);color:inherit;text-decoration:none;width:100%}
+.workflow-progress li span{display:grid;place-items:center;width:26px;height:26px;flex-shrink:0;border-radius:50%;background:var(--border);font-weight:700}
+.workflow-progress li[aria-current="step"]{border-color:var(--accent);background:var(--accent-soft);color:var(--accent-ink)}
+.workflow-progress li[aria-current="step"] span,.workflow-progress li.done span{background:var(--accent);color:white}
+.workflow-progress li.done{color:var(--accent-ink)}
+.inline-feedback{font-size:12px;margin:var(--space-1) 0}
+.inline-feedback.error{color:var(--danger)}
+.inline-feedback.success{color:var(--ok)}
+.inline-feedback.warn{color:var(--warn,#92400e)}
+/* Input feedback and preparation */
+.csv-preview{max-height:260px;overflow:auto}
+.csv-preview table{font-size:12px;margin:var(--space-2) 0}
+.csv-preview th,.csv-preview td{padding:5px var(--space-2)}
+.csv-preview .csv-error{color:var(--danger);background:var(--danger-soft)}
+.risk-callout{
+  display:flex;justify-content:space-between;align-items:center;gap:var(--space-3);
+  margin:var(--space-3) 0;padding:var(--space-3) var(--space-4);
+  border:1px solid var(--border);border-left:4px solid var(--warn);border-radius:var(--radius-card);
+  background:var(--warn-soft);color:var(--warn)
+}
+.risk-callout[hidden]{display:none}
+.risk-callout p{margin:var(--space-1) 0 0;font-size:12px;line-height:1.5}
+.prepare-summary{
+  margin:var(--space-3) 0;padding:var(--space-3) var(--space-4);background:var(--surface-muted);
+  border:1px solid var(--border);border-radius:var(--radius-card);font-size:12px;color:var(--ink)
+}
+.prepare-summary-head,.prepare-estimate{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:var(--space-2)}
+.prepare-summary-head>b{font-size:14px}
+.prepare-estimate{
+  margin:var(--space-2) 0;padding:var(--space-2) var(--space-3);color:var(--accent-ink);
+  background:var(--accent-soft);border-radius:var(--radius-sm)
+}
+.prepare-estimate strong{margin-left:auto}
+.prepare-module-status{display:flex;flex-wrap:wrap;gap:var(--space-2);margin:var(--space-2) 0}
+.prepare-summary p{margin:var(--space-1) 0 0;line-height:1.65;white-space:pre-line}
+.advanced-controls{padding:var(--space-2) var(--space-3);border:1px dashed var(--border-strong);border-radius:var(--radius-sm);background:var(--surface-muted)}
+.advanced-controls>summary{cursor:pointer;font-weight:600;color:var(--muted)}
+@media(max-width:720px){
+  .workflow-progress ol{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .risk-callout{align-items:flex-start;flex-direction:column}
+}
+.studio-r3{margin:12px 0;padding:14px;border:1px solid var(--border,#dbe3ef);border-radius:12px;background:var(--surface,#fff)}
+.studio-r3 h3,.studio-r3 h4{margin:0 0 8px}.studio-r3 ul{padding-left:20px;margin:8px 0}
+.studio-r3 li{margin:5px 0}.studio-r3 .badge{white-space:normal}.badge.stop{background:#fee2e2;color:#991b1b}
+.r3-scroll{overflow:auto;max-height:460px}.r3-table{width:100%;border-collapse:collapse}.r3-table th,.r3-table td{text-align:left;padding:6px;border-bottom:1px solid var(--border,#dbe3ef)}
+.r3-table th{position:sticky;top:0;background:var(--surface,#fff);z-index:1}.r3-table input:not([type=checkbox]){width:100%;min-width:6em}.r3-table .muted-row{background:var(--surface-muted,#f1f5f9);color:var(--muted,#64748b)}
+.r3-table tr.active{background:#dbeafe}.r3-figures{display:grid;grid-template-columns:repeat(auto-fit,minmax(245px,1fr));gap:10px}.r3-figures figure{margin:0}.r3-figures figcaption{color:var(--muted,#475569)}
+.r3-svg svg{width:100%;height:auto;display:block;max-height:420px}.studio-atom{fill:transparent;stroke:none;cursor:pointer}.studio-atom.active{fill:#60a5fa38;stroke:#1d4ed8;stroke-width:2}
+.r3-frame{display:grid;grid-template-columns:minmax(240px,1fr) minmax(0,1.55fr);gap:12px;align-items:start}.r3-frame .r3-svg{position:sticky;top:10px}
+#clusterCommands{white-space:pre-wrap;overflow-wrap:anywhere;user-select:all}#methodsPlan li{white-space:pre-line}
+#adviceActions[hidden],#alignmentEditor[hidden]{display:none}
+@media(max-width:800px){.r3-frame{grid-template-columns:1fr}.r3-frame .r3-svg{position:static}}
+</style></head><body>
+<header><h1>Auto-ConfoNMR {{version}} 建项工作台</h1>
+<p>本地运行 · 仅监听 127.0.0.1 · 不联网、不上传结构 · 2D 原子编号与导出 3D SDF/PDB 一致</p></header>
+<main>
+<div id="toastRegion" class="toast-region" aria-live="polite" aria-atomic="true"></div>
+<div class="tabs"><button id="tab1" class="on">① 建项工作台</button><button id="tab2">② 报告查看器</button></div>
+<section id="pane1">
+  <nav id="studioProgress" class="workflow-progress" aria-label="建项进度"><ol>
+    <li data-step="1" aria-current="step"><a href="#studioStep1"><span>01</span><b>结构输入</b></a></li>
+    <li data-step="2"><a href="#studioStep2"><span>02</span><b>候选审阅</b></a></li>
+    <li data-step="3"><a href="#studioStep3"><span>03</span><b>实验峰表</b></a></li>
+    <li data-step="4"><a href="#studioStep4"><span>04</span><b>计算与建项</b></a></li>
+  </ol></nav>
+  <h2 id="studioStep1">1 · 输入结构与识别手性中心和 E/Z 双键</h2>
+  <div class="toolbar">
+    <button class="ghost" type="button" onclick="fillExample()">填入三醇示例</button>
+    <label class="chk">或加载本地结构文件：<input id="molfile" type="file" accept=".mol,.sdf,.pdb,.smi,.txt" onchange="loadMolFile(this)"></label>
+    <label class="chk" style="margin-left:auto"><input id="showch" type="checkbox" onchange="if(state.structure)inspect()"> 图上标出 C/H 氢号</label>
+    <label class="chk"><input id="showh" type="checkbox" onchange="if(state.structure)inspect()"> 显示全部氢原子编号</label>
+  </div>
+  <textarea id="smiles" placeholder="粘贴 SMILES，或粘贴 MOL/SDF/PDB 结构文本">C[C@H](O)[C@@H](C)CC</textarea>
+  <div class="toolbar">
+    <button type="button" onclick="inspect()">渲染并识别立体位点</button>
+    <button class="ghost" type="button" onclick="pickNonBridgehead()">一键勾选非桥头中心</button>
+    <button class="ghost" type="button" onclick="addBridgeheadGroup()">一键添加桥头联动组（整体同翻）</button>
+    <span class="hint" id="info"></span>
+  </div>
+  <div class="inspect-layout">
+    <div>
+      <div id="svgbox" class="svg-panel"><span class="hint">渲染后显示带编号的 2D 结构，蓝色光晕标出手性中心</span></div>
+      <div id="chbox" class="ch-box" style="display:none"></div>
+    </div>
+    <div>
+      <section class="studio-r3" aria-labelledby="chemHeading">
+        <h3 id="chemHeading">分子化学特征与计算建议卡</h3>
+        <div id="chemicalAdvice" class="hint" aria-live="polite">请先渲染主结构。</div>
+        <div id="adviceActions" class="toolbar" hidden>
+          <button class="ghost" type="button" onclick="applyBudgetAdvice()">采纳推荐构象档位</button>
+          <button class="ghost" id="adviceCpcm" type="button" onclick="applySolvationRecommendation()">采纳极性溶剂 CPCM + 扩大预算</button>
+        </div>
+      </section>
+      <div class="hint" style="margin-bottom:8px">勾选独立存疑中心；桥头/稠环碳请通过下方联动组整体同步翻转：</div>
+      <div id="centers" class="centers-grid"></div>
+      <div class="box-sub">
+        <div class="hint" style="font-weight:600;color:#1e293b;margin-bottom:6px">联动翻转组（桥头或环连接碳绑定同步正反翻转）</div>
+        <div class="toolbar" style="margin:4px 0">
+          <input id="groupInput" style="flex:1 1 160px" placeholder="输入原子编号，如 7,8,9,13">
+          <button class="ghost" type="button" onclick="addCustomGroup()">添加联动组</button>
+        </div>
+        <div id="linkedList" class="toolbar" style="margin:4px 0 0"><span class="hint">（暂无联动组）</span></div>
+      </div>
+      <div class="box-sub">
+        <div class="ch-box-title">可立体翻转双键（E/Z 顺反异构）</div>
+        <div id="doubleBonds" class="centers-grid"><span class="hint">请先渲染结构</span></div>
+        <div class="hint" style="margin-top:6px">7 元及以下小环中的双键不直接翻转。</div>
+      </div>
+    </div>
+  </div>
+
+  <h2 id="studioStep2">2 · 枚举非对映异构体与自定义补充候选</h2>
+  <div class="toolbar">
+    <button type="button" onclick="enumerate()">枚举勾选的中心、联动组和双键</button>
+    <button class="ghost" type="button" onclick="addReferenceCandidate()">将主结构加入候选</button>
+    <button class="ghost" type="button" onclick="toggleAllVariants(true)">全选候选</button>
+    <button class="ghost" type="button" onclick="toggleAllVariants(false)">取消全选</button>
+    <span class="hint" id="enuminfo">所有枚举候选采用同一 2D 朝向对照</span>
+  </div>
+  <p class="hint">粗张力差仅来自 RDKit ETKDGv3 单构象与 MMFF94s 力场粗优化（无参数时标为 UFF）；用于剔除 &gt;40 kcal/mol 高张力不可能体，非 DFT 自由能，不作构象权重。</p>
+  <div id="variants" class="variants-grid"></div>
+  <p id="mixedTopology" class="hint attention" role="status" hidden>已混入不同连接方式的区域/骨架异构体。请在下方对齐器核对各候选的模型原子号，确认后再导出 <code>assignments.csv</code>。</p>
+  <div class="box-sub">
+    <div class="hint" style="font-weight:600;color:#1e293b;margin-bottom:6px">补充自定义候选（区域选择性异构体 / 骨架异构体 / 直接提交外部 3D PDB·SDF·MOL 文件）</div>
+    <div class="toolbar">
+      <label class="chk">批量导入本地 3D/2D 结构文件：<input id="customFiles" type="file" multiple accept=".pdb,.sdf,.mol,.smi,.txt" onchange="uploadCustomFiles(this)"></label>
+    </div>
+    <div class="form-grid" style="margin:6px 0">
+      <div class="field"><label for="customName">候选 ID</label><input id="customName" placeholder="例如 regio_B"></div>
+      <div class="field" style="grid-column:span 2"><label for="customStruct">区域异构体 SMILES 或 3D PDB/MOL 文本</label><textarea id="customStruct" rows="2" placeholder="粘贴 SMILES 或 PDB/MOL 文本"></textarea></div>
+      <div><button class="ghost" type="button" onclick="addCustomCandidate()">添加自定义候选</button></div>
+    </div>
+  </div>
+
+  <section id="alignmentEditor" class="studio-r3" hidden>
+    <h3>区域/骨架异构体原子编号对齐器</h3>
+    <div class="toolbar"><label for="alignCandidate">自定义候选</label><select id="alignCandidate" onchange="renderAlignment()"></select>
+      <button class="ghost" type="button" onclick="suggestAtomMap()">一键 MCS 自动预对齐</button></div>
+    <p id="alignFeedback" class="inline-feedback" role="status"></p>
+    <p class="hint">填候选的 1-based 模型原子号；甲基 3H 用分号分隔。MCS 只提供拓扑建议，不判定对称位点及 Ha/Hb 的立体对应。</p>
+    <div class="r3-figures"><figure><figcaption>主结构</figcaption><div id="alignReferenceSvg" class="r3-svg"></div></figure>
+      <figure><figcaption>当前候选</figcaption><div id="alignCandidateSvg" class="r3-svg"></div></figure></div>
+    <div id="alignRows" class="r3-scroll"></div>
+  </section>
+
+  <h2 id="studioStep3">3 · 可视化核磁归属填表（可选）</h2>
+  <div class="studio-r3">
+    <label for="assignmentMode">提交方式</label>
+    <select id="assignmentMode" onchange="updatePrepareSummary()"><option value="assigned">按当前结构归属（双 CSV）</option>
+      <option value="unassigned">独立峰表（无归属 experiment.csv）</option></select>
+    <p class="hint">只提交填有 δ 的启用行；Ha/Hb 初始按模型编号列出，未锁定位点由后处理按 shift_rank 配对。仅有明确 J/NOESY 立体证据时才锁定物理原子。</p>
+    <div class="r3-frame"><div id="assignmentSvg" class="r3-svg hint">请先渲染主结构。</div><div id="assignmentTables"></div></div>
+    <p id="assignmentFeedback" class="inline-feedback" role="status"></p>
+  </div>
+  <textarea id="nmr" placeholder="直接粘贴论文 SI 段落，例如：&#10;13C NMR (150 MHz, CDCl3) δ 142.1, 125.6, 84.3, 72.1, 25.9&#10;1H NMR (600 MHz, CDCl3) δ 7.21 (d, J = 8.0 Hz, 1H), 1.02 (s, 9H)"></textarea>
+  <div class="toolbar">
+    <button type="button" onclick="parseNmr()">解析文献 SI 峰表</button>
+    <button class="ghost" type="button" onclick="backfillNmr(false)">按输入顺序回填</button>
+    <button class="ghost" type="button" onclick="backfillNmr(true)">按 δ 降序回填</button>
+    <button class="ghost" type="button" onclick="fillNmrExample()">填入示例峰表</button>
+    <label class="chk">或上传峰表 CSV：<input id="nmrCsv" type="file" accept=".csv,text/csv" onchange="loadNmrCsv(this)"></label>
+  </div>
+  <p id="nmrSummary" class="hint" aria-live="polite">尚未解析核磁数据</p>
+  <p id="csvFeedback" class="inline-feedback" role="status"></p>
+  <div id="csvPreview" class="csv-preview" aria-live="polite"></div>
+  <details><summary>展开解析明细与 CSV</summary><pre id="nmrout"></pre></details>
+
+  <h2 id="studioStep4">4 · 导出输入或直接建项</h2>
+  <div class="task-panel">
+    <label class="chk"><input id="polyolProfile" type="checkbox" onchange="if(this.checked)applySolvationRecommendation();else updatePrepareSummary()">多氢键分层选帧</label>
+    <div id="polyolOptions" class="task-grid" hidden>
+      <div class="field"><label for="hbondSlots">补充构象名额</label><input id="hbondSlots" type="number" min="0" step="1" placeholder="默认总数的 1/3" oninput="updatePrepareSummary()"></div>
+      <div class="field"><label for="hbondSpWindow">单点能筛选窗（kcal/mol）</label><input id="hbondSpWindow" type="number" min="0.1" step="any" placeholder="4.0" oninput="updatePrepareSummary()"></div>
+    </div>
+    <div class="field"><label for="task_preset">任务组合</label>
+      <select id="task_preset" onchange="onTaskPresetChange()">{{task_preset_options}}</select>
+    </div>
+    <details><summary>展开计算方法和附加模块</summary><div class="task-grid">
+      <fieldset><legend>NMR 计算方法</legend>
+        <label class="chk"><input id="nmr_01" type="checkbox" onchange="onTaskDetailChange(this.id)">01 B3LYP/6-31G*</label>
+        <label class="chk"><input id="nmr_02" type="checkbox" onchange="onTaskDetailChange(this.id)">02 mPW1PW91/6-311+G** · 高耗</label>
+        <label class="chk"><input id="nmr_03" type="checkbox" onchange="onTaskDetailChange(this.id)">03 wB97XD/6-31G* STS</label>
+        <label class="chk"><input id="nmr_04" type="checkbox" onchange="onTaskDetailChange(this.id)">04 气相 mPW1PW91/6-31G* · 联动 ANN-PRA</label>
+      </fieldset>
+      <fieldset><legend>附加模块</legend>
+        <label class="chk"><input id="mod_ann_pra" type="checkbox" onchange="onTaskDetailChange(this.id)">ANN-PRA 质检</label>
+        <label class="chk"><input id="mod_coupling" type="checkbox" onchange="onTaskDetailChange(this.id)">J 耦合 Bally–Rablen + DU4</label>
+        <label class="chk"><input id="mod_ecd" type="checkbox" onchange="onTaskDetailChange(this.id)">TDDFT ECD</label>
+        <label class="chk"><input id="mod_spectra" type="checkbox" onchange="onTaskDetailChange(this.id)">模拟核磁谱图</label>
+        <label class="chk"><input id="mod_noe" type="checkbox" checked onchange="updateTaskControls()">NOE 空间距离辅助 · 零算力</label>
+         <label class="chk"><input id="mod_dp5" type="checkbox" onchange="onTaskDetailChange(this.id)">DP5 自动体检（方法 02 · 出报告前执行 · 不重算量化）</label>
+         <span id="dp5Warning" class="inline-feedback" role="status"></span>
+      </fieldset>
+      <fieldset class="field"><legend>构象权重与 ECD 档位</legend>
+        <label for="conformer_weight">构象权重</label>
+        <select id="conformer_weight" onchange="onTaskDetailChange(this.id)">
+          <option value="free_energy">DFT 精修自由能</option>
+          <option value="gfn2_energy">GFN2 电子能 · 纯快速构象</option>
+        </select>
+        <label for="ecd_tier" style="margin-top:9px">ECD 泛函</label>
+        <select id="ecd_tier" onchange="onTaskDetailChange(this.id)">
+          <option value="02">02 快速单泛函 CAM-B3LYP</option>
+          <option value="01">01 快速单泛函 PBE0</option>
+          <option value="01,02,03" selected>01/02/03 标准三泛函</option>
+        </select>
+      </fieldset>
+    </div></details>
+    <p id="taskHint" class="hint" aria-live="polite"></p>
+  </div>
+  <div class="form-grid">
+    <div class="field" style="grid-column:span 2"><label for="dir">新项目绝对路径</label><input id="dir" placeholder="例如 E:/work/nmr_project"></div>
+    <div class="field"><label for="solvent">核磁溶剂</label>
+      <select id="solvent">{{solvent_options}}</select>
+    </div>
+    <div class="field"><label for="charge">分子总电荷</label><input id="charge" type="number" value="0"></div>
+    <div class="field"><label for="multiplicity">自旋多重度</label><input id="multiplicity" type="number" min="1" step="1" value="1"></div>
+    <div class="field"><label for="opt_engine">几何优化与频率</label>
+      <select id="opt_engine">
+        <option value="orca_b97_3c">ORCA B97-3c</option>
+        <option value="orca_r2scan_svp">ORCA r2SCAN/def2-SVP-D4</option>
+        <option value="orca_r2scan3c">ORCA r2SCAN-3c</option>
+        <option value="gaussian">Gaussian B3LYP-D3BJ/6-31G*</option>
+      </select>
+    </div>
+    <div class="field"><label for="opt_solvation">优化/频率隐式溶剂</label>
+      <select id="opt_solvation"><option value="none">none · 气相</option><option value="cpcm">CPCM · 跟随所选溶剂（ORCA）</option></select>
+      <span id="optFeedback" class="inline-feedback" role="status">CPCM 仅适用于 ORCA；Gaussian 路线需保持 none。</span>
+    </div>
+    <div class="field"><label for="budget">构象搜索规模档位 <span class="hint">（决定搜索多少构象、保留多大能量范围）</span></label>
+      <select id="budget" onchange="onBudgetChange()">
+        <option value="ultra_rigid">ultra_rigid（极刚性/快筛，窗口 4.0，上限 6）</option>
+        <option value="rigid" selected>rigid（常规刚性，窗口 5.0，上限 10）</option>
+        <option value="flexible">flexible（常规柔性，窗口 5.0，上限 15）</option>
+        <option value="very_flexible">very_flexible（高柔性/大环，窗口 6.0，上限 25）</option>
+        <option value="custom">custom（自定义上限与窗口）</option>
+      </select>
+    </div>
+    <details class="field advanced-controls" style="grid-column:1/-1"><summary>高级采样参数（常规任务可保持默认）</summary><div class="form-grid">
+      <div class="field"><label for="cap">最大 DFT 构象数（留空按档位，0=不限）</label><input id="cap" type="number" min="0" placeholder="按档位默认 (10)"></div>
+      <div class="field"><label for="gfn2_win">GFN2 能量窗 kcal/mol（留空按档位）</label><input id="gfn2_win" type="number" step="0.5" min="0.5" placeholder="按档位默认 (5.0)"></div>
+      <div class="field"><label for="sampling_engine">构象采样引擎</label>
+        <select id="sampling_engine"><option value="crest_gff_gfn2">crest_gff_gfn2（默认：自动分档 iMTD-GC）</option><option value="crest_gfn2_quick">crest_gfn2_quick（纯 GFN2 快筛备选）</option></select>
+      </div>
+      <div class="field"><label for="sampling_solvation">CREST 隐式溶剂</label>
+        <select id="sampling_solvation"><option value="alpb">alpb（跟随核磁溶剂，默认）</option><option value="none">none（气相采样）</option></select>
+      </div>
+      <div class="field"><label for="openconf_enabled">OpenConf 补充构象</label>
+        <select id="openconf_enabled"><option value="true">开启：用 OpenConf 额外生成 ≤50 个构象，合并进同一构象池补漏（默认）</option><option value="false">关闭：只用 CREST 采样</option></select>
+      </div>
+    </div></details>
+    <div class="field"><label for="mode">执行模式</label>
+      <select id="mode"><option value="export">导出候选与建项配置</option><option value="prepare">直接建项</option></select>
+    </div>
+  </div>
+  <div id="solvationRisk" class="risk-callout" role="status" hidden>
+    <div><b>极性溶剂 / 多供氢基团风险</b><p id="solvationRiskText"></p></div>
+    <button class="ghost" type="button" onclick="applySolvationRecommendation()">应用多氢键方案</button>
+  </div>
+  <div id="prepareSummary" class="prepare-summary" aria-live="polite">
+    <div class="prepare-summary-head"><b>建项前摘要</b><span id="prepareStatus" class="badge">待选择候选</span></div>
+    <div class="prepare-estimate"><span>预估计算量 · 候选数 × 构象上限</span><strong id="prepareEstimate" class="numeric-cell">—</strong></div>
+    <div class="prepare-module-status" aria-label="光谱模块启用状态">
+      <span id="prepareSpectraStatus" class="badge">模拟核磁谱图：未启用</span>
+      <span id="prepareEcdStatus" class="badge">TDDFT ECD：未启用</span>
+    </div>
+    <p>选择候选与计算条件后，这里显示最终提交摘要。</p>
+  </div>
+  <div class="toolbar">
+    <section class="studio-r3" style="width:100%" aria-labelledby="methodsHeading">
+      <h3 id="methodsHeading">本次计算方案预览 · Methods</h3>
+      <ol id="methodsPlan"><li id="planSampling"></li><li id="planOpt"></li><li id="planNmr"></li>
+        <li id="planExtras"></li><li id="planFiles"></li></ol>
+      <p class="hint">在集群配置好 Auto 脚本后建项。提交、比较和 DP5 分阶段执行，请等计算完成后再比较。</p>
+      <button class="ghost" type="button" onclick="copyClusterCommands()">一键复制迁移命令</button>
+      <pre id="clusterCommands"></pre>
+    </section>
+    <button id="prepareBtn" type="button" onclick="prepare()">执行导出 / 建项</button>
+  </div>
+  <pre id="prepareout" role="status">（尚未执行）</pre>
+</section>
+
+<section id="pane2" style="display:none">
+  <h2>报告查看器</h2>
+  <div class="toolbar">
+    <button type="button" onclick="loadDemoReport()">加载示例诊断报告（预览 2D 残差热图）</button>
+    <span class="hint">可免等计算，直接交互体验红线预警、2D 误差热图与多范式投票</span>
+  </div>
+  <div class="form-grid">
+    <div class="field" style="grid-column:span 2"><label for="report">本地诊断报告.html 绝对路径</label><input id="report" placeholder="例如 E:/AI/project/results/comparison_xxx/sample/诊断报告.html"></div>
+  </div>
+  <div class="toolbar">
+    <button class="ghost" type="button" onclick="embedReport()">在下方内嵌预览</button>
+    <button class="ghost" type="button" onclick="openReport()">在新标签页打开</button>
+    <button class="ghost" id="reportFullscreen" type="button" onclick="toggleReportFullscreen()">全屏查看</button>
+    <span class="hint">生成的 诊断报告.html 本身也是 100% 离线单文件，双击文件同样可打开</span>
+  </div>
+  <div class="field"><label for="reportFile">选择本机 HTML 文件预览</label>
+    <input id="reportFile" type="file" accept=".html,text/html" onchange="previewLocalReport(this)"></div>
+  <iframe id="reportFrame" sandbox="allow-scripts allow-downloads" allowfullscreen class="report-frame" style="display:none" title="诊断报告预览"></iframe>
+</section>
+</main>
+<script>
+var state={structure:'',structureVersion:0,inspectRequest:0,enumRequest:0,inspected:'',preparing:false,centers:[],picked:[],linkedGroups:[],pickedBonds:[],enumVariants:[],customVariants:[],experimentRows:null,csvRows:null,structureDescriptors:null};
+var taskPresets={{task_presets}};
+var nmrIds={{nmr_ids}};
+var polarHbondSolvents=new Set({{polar_hbond_solvents}});
+var budgetProfiles={{budget_profiles}};
+var moduleIds=['ann_pra','coupling','ecd','spectra','noe','dp5'];
+var clusterSteps={{cluster_steps}}, nmrMethodDetails={{nmr_method_details}};
+state.assignmentRows=[];state.ch2Locks=new Set();state.alignmentVersion=0;state.assignmentInput='';
+function el(id){return document.getElementById(id)}
+function post(url,body){return fetch(url,{method:'POST',headers:{'Content-Type':'application/json'},
+  body:JSON.stringify(body)}).then(function(r){return r.json()})}
+function friendlyError(e){
+  var s=(e==null?'':String(e));
+  if(/SMILES|parse|Sanitiz|valence|Kekuliz|explicit valence/i.test(s))return '结构式无法识别：请检查 SMILES 写法（价键、括号、电荷或芳香标记可能有误）。'+(s?'原始信息：'+s:'');
+  if(/charge|电荷/i.test(s))return '电荷设置可能有误，请核对后再试。'+(s?'原始信息：'+s:'');
+  if(/timeout|超时/i.test(s))return '请求超时，请稍后重试。';
+  if(/not found|未找到|404/i.test(s))return '未找到对应的文件或接口。';
+  if(/Host|Origin|403/i.test(s))return '当前页面来源未获允许，请通过本机服务地址访问。';
+  return s||'操作失败，请稍后重试或检查输入。';
+}
+function structure(){return document.getElementById('smiles').value}
+function allVariants(){return state.enumVariants.concat(state.customVariants)}
+function selectedVariants(){return allVariants().filter(function(v){return v.selected!==false})}
+function showToast(message,type){
+  type=type||'error';var region=el('toastRegion'),toast=document.createElement('div');toast.className='toast '+type;toast.setAttribute('role',type==='error'?'alert':'status');
+  toast.textContent=String(message||'操作失败');region.appendChild(toast);
+  window.setTimeout(function(){toast.classList.add('leaving');window.setTimeout(function(){toast.remove()},250)},4500);
+}
+function showInline(id,message,type){var node=el(id);if(!node)return;node.textContent=message||'';node.className='inline-feedback'+(type?' '+type:'')}
+function renderMethodsPlan(){
+  var d=state.structureDescriptors, config=taskChoices(), m=config.modules, chosen=selectedVariants();
+  renderChemicalAdvice();
+  var fast=m.conformer_weight==='gfn2_energy', solvent=el('solvent').value, dp5=el('mod_dp5').checked;
+  var largest=Math.max(d&&structure()===state.assignmentInput?d.total_atoms:0,
+    ...chosen.map(function(v){return Number(v.total_atoms||v.atoms)||0}));
+  var flagged=dp5&&largest>=86;
+  showInline('dp5Warning',!dp5?(el('mod_dp5').disabled?'启用方法 02 后可勾选 DP5。':''):flagged?'显式原子数 ≥ 86，超出原版 DP5 单体完整构象上限（当前最大 '+largest+'）':
+    '独立质检，不是候选相对概率；需要至少 3 条已归属碳信号及本地可信 DP5 资源。',flagged?'warn':'');
+  var mode=el('mode').value, byModel=el('assignmentMode').value==='assigned';
+  var filled=byModel?state.assignmentRows.filter(function(row){return row.enabled&&row.ppm.trim()}):[];
+  var independent=!byModel&&!!((state.csvRows||[]).length||el('nmr').value.trim());
+  var assigned=filled.length>0;
+  var budget=budgetProfiles[el('budget').value]||{gfn2_energy_window_kcal:5};
+  var windowValue=el('gfn2_win').value||(el('polyolProfile')?.checked?5:budget.gfn2_energy_window_kcal);
+  el('planSampling').textContent='构象采样：'+el('sampling_engine').value+' · '+(el('sampling_solvation').value==='alpb'?'ALPB('+solvent+')':'气相')+
+    ' · GFN2 能量窗 '+windowValue+' kcal/mol · OpenConf '+(el('openconf_enabled').value==='true'?'开启（最多 50 个补充构象）':'关闭')+
+    (el('polyolProfile')?.checked?' · 约 2/3 低能保底，其余按氢键拓扑和重原子 RMSD 补齐':'');
+  var engine=el('opt_engine'),cap=currentConformerCeiling();
+  var ceiling=Number.isNaN(cap)?'无效':cap===Infinity?'不限':String(cap), estimate=Number.isFinite(cap)?' = 最多 '+chosen.length*cap+' 个':'';
+  el('planOpt').textContent=fast?'几何优化与频率：跳过 DFT；按 GFN2 电子能加权。':
+    '几何优化与频率：'+engine.options[engine.selectedIndex].text+' · '+(el('opt_solvation').value==='cpcm'?'CPCM('+solvent+')':'气相')+
+    ' · 单候选 DFT 上限 '+ceiling+'，估算 '+chosen.length+' × '+ceiling+estimate;
+  if(!fast&&el('polyolProfile')?.checked){
+    var slots=el('hbondSlots').value||Math.floor(cap/3), spCutoff=el('hbondSpWindow').value||'4.0';
+    el('planOpt').textContent+=' · 补充名额 '+slots+' · 单点能超过 '+spCutoff+' kcal/mol 跳过频率和 NMR';
+  }
+  var nmr=config.nmr_methods.map(function(id){
+    var details=nmrMethodDetails[id], model=id==='04'?'气相':'IEFPCM('+solvent+') / G09Defaults';
+    var kind=id==='04'?'ANN-PRA'+(m.ann_pra?' 已启用':' 未启用'):details[2]==='sts'?'STS（仅 ¹³C）':'DP4+';
+    return id+' '+details[0]+'/'+details[1]+' · '+model+' · '+kind;
+  });
+  el('planNmr').textContent='NMR 屏蔽张量：'+(nmr.length?'\\n'+nmr.join('\\n'):'未启用');
+  var locks=[...new Set(filled.filter(function(row){return row.nucleus==='H'&&row.label.startsWith('CH2')&&state.ch2Locks.has(row.parent)}).map(function(row){return 'C'+row.parent}))];
+  var extras=[m.coupling?'J：Bally–Rablen + DU4':'J：关',m.noe?'NOE：空间距离辅助':'NOE：关',
+    m.spectra?'模拟谱图：启用':'模拟谱图：关',m.ecd?'TDDFT ECD：'+m.ecd_methods.map(function(id){return {'01':'PBE0/TZVP','02':'CAM-B3LYP/6-311G*','03':'B3LYP/6-311G*'}[id]||id}).join(' / ')+' · SMD(甲醇) / 30 态':'TDDFT ECD：关',
+    dp5?'DP5：复用方法 02，比较完成后独立执行':'DP5：关','CH₂：shift_rank；已锁定 '+(locks.join('、')||'无')];
+  el('planExtras').textContent='附加谱学与后处理：\\n'+extras.join(' · ');
+  var names=chosen.flatMap(function(v){var path='inputs/'+candidateId(v);return v.sdf_text?[path+'.pdb',path+'.sdf']:[path+'.pdb']});
+  if(assigned||independent)names.push('experiment.csv');
+  if(assigned)names.push('assignments.csv');
+  if(mode==='export')names.push('studio_export.json');else names.push('job.json','project.ini','计算方案.md','01_submit.sh / 02_status.sh / 03_compare.sh / 04_collect.sh');
+  if(assigned||independent||dp5)names.push('studio_cluster_steps.txt');
+  el('planFiles').textContent='集群迁移文件：'+names.join('、')+'。'+(m.base==='nmr'&&(assigned||independent)?' 03_compare.sh 比较完成后自动生成离线诊断报告。':' 当前没有用于位移比较的实验峰表或 NMR 方法。');
+  var commands=clusterSteps[mode].slice();
+  if(mode==='export'&&assigned)commands.push(...clusterSteps.copy);
+  commands.push(...clusterSteps.submit);
+  if(dp5)commands.push(...clusterSteps.dp5);
+  commands.push('bash 03_compare.sh'+(independent&&m.base==='nmr'?' --auto-assign':''));
+  el('clusterCommands').textContent=commands.join('\\n')+'\\n';
+}
+async function copyClusterCommands(){
+  var box=el('clusterCommands');
+  try{await navigator.clipboard.writeText(box.textContent);showToast('已复制集群迁移命令。','success')}
+  catch(error){var range=document.createRange(),selection=window.getSelection();range.selectNodeContents(box);selection.removeAllRanges();selection.addRange(range);showToast('命令已选中，请按 Ctrl+C 复制。','warning')}
+}
+function currentConformerCeiling(){
+  var field=el('cap'),raw=field.value.trim();
+  if(field.validity&&field.validity.badInput)return NaN;
+  if(raw!==''){
+    var explicit=Number(raw);
+    if(!/^[+-]?[0-9]+$/.test(raw)||!Number.isSafeInteger(explicit)||explicit<0)return NaN;
+    return explicit===0?Infinity:explicit;
+  }
+  return el('polyolProfile')?.checked?15:(budgetProfiles[el('budget').value]||{max_conformers:10}).max_conformers;
+}
+function updateSolvationRisk(){
+  var selected=selectedVariants(),descriptors=selected.length?selected.map(function(v){
+    return (v.hbond_donors!==undefined||v.rotatable_bonds!==undefined)?v:state.structureDescriptors;
+  }).filter(Boolean):(state.structureDescriptors?[state.structureDescriptors]:[]);
+  // The generated project switches to the custom budget when either value is overridden.
+  var flexibleProfile=['flexible','very_flexible'].includes(el('budget').value)&&
+    !el('cap').value.trim()&&!el('gfn2_win').value.trim();
+  var riskDescriptor=descriptors.find(function(d){
+    return Number(d.hbond_donors)>=2&&(flexibleProfile||Number(d.rotatable_bonds)>0);
+  });
+  var solvent=el('solvent').value,cap=currentConformerCeiling(),gas=el('opt_solvation').value==='none';
+  var atRisk=Boolean(riskDescriptor)&&polarHbondSolvents.has(solvent)&&(gas||(cap>0&&cap<25&&!el('polyolProfile')?.checked));
+  el('solvationRisk').hidden=!atRisk;
+  if(atRisk){
+    var capLabel=cap===Infinity?'不限':Number.isNaN(cap)?'无效':cap;
+    el('solvationRiskText').textContent='N/O 供体 '+riskDescriptor.hbond_donors+' · 可旋转键 '+riskDescriptor.rotatable_bonds+
+      (flexibleProfile?' · 柔性档位':'')+'；'+solvent+' 为极性溶剂，当前优化溶剂 '+el('opt_solvation').value.toUpperCase()+
+      '，构象上限 '+capLabel+'。可用 ORCA CPCM 和分层选帧覆盖不同氢键拓扑。';
+  }
+  return atRisk;
+}
+function applySolvationRecommendation(){
+  el('polyolProfile').checked=true;
+  el('opt_engine').value='orca_b97_3c';el('opt_solvation').value='cpcm';
+  if(!el('cap').value||el('cap').value==='0'){el('budget').value='flexible';el('cap').value='15';onBudgetChange();}
+  el('conformer_weight').value='free_energy';
+  if(el('task_preset').value!=='conformers_only'){
+    el('task_preset').value='custom';el('conformer_weight').value='free_energy';
+    el('nmr_01').checked=false;el('nmr_02').checked=true;el('nmr_03').checked=true;el('nmr_04').checked=false;
+    el('mod_ann_pra').checked=false;el('mod_dp5').checked=true;updateTaskControls();
+  }
+  updateSolvationRisk();updatePrepareSummary();showToast('已启用 CPCM 和多氢键分层选帧。请核对构象上限及 NMR 方法。','success');
+}
+function updateOptimizationFeedback(){
+  var polyol=el('polyolProfile')?.checked;
+  var invalid=el('opt_engine').value==='gaussian'&&el('opt_solvation').value==='cpcm';
+  var field=el('opt_solvation');field.setAttribute('aria-invalid',invalid?'true':'false');
+  field.disabled=Boolean(polyol);el('opt_engine').disabled=Boolean(polyol);
+  showInline('optFeedback',polyol?'多氢键方案固定 ORCA B97-3c／CPCM，溶剂跟随本项目。':invalid?'Gaussian 几何优化不支持 CPCM，请改用 ORCA 或将优化溶剂设为 none。':'CPCM 仅适用于 ORCA；Gaussian 路线需保持 none。',invalid?'error':'');
+  return !invalid;
+}
+function updatePrepareSummary(){
+  var chosen=selectedVariants(),rows=state.experimentRows||state.csvRows||[];
+  if(el('assignmentMode')&&el('assignmentMode').value==='assigned'){
+    rows=state.assignmentRows.filter(function(row){return row.enabled&&row.ppm.trim()});
+  }
+  if(typeof renderMethodsPlan==='function')renderMethodsPlan();
+  var summary=['候选：'+(chosen.length?chosen.map(function(v){var d=(v.hbond_donors!==undefined||v.rotatable_bonds!==undefined)?v:(state.structureDescriptors||{});return v.id+'（HBD '+(d.hbond_donors||0)+' / 可旋转键 '+(d.rotatable_bonds||0)+'）'}).join('；'):'未选择'),
+    '溶剂：'+el('solvent').value+' · 几何优化溶剂：'+el('opt_solvation').value.toUpperCase()+' · 引擎：'+el('opt_engine').value,
+    '构象档位：'+el('budget').value+' · 构象上限：'+(el('cap').value||'按档位默认')+' · 采样：'+el('sampling_engine').value,
+    '核磁峰表：'+rows.length+' 行 · 模式：'+el('mode').value];
+  el('prepareSummary').querySelector('p').textContent=summary.join('\\n');
+  var validOptimization=updateOptimizationFeedback(),atRisk=updateSolvationRisk();
+  var polyol=el('polyolProfile')?.checked, cap=currentConformerCeiling();
+  if(el('polyolOptions'))el('polyolOptions').hidden=!polyol;
+  var slots=el('hbondSlots'),spCutoff=el('hbondSpWindow');
+  var invalidPolyol=polyol&&(cap===Infinity||(slots?.value!==undefined&&slots.value!==''&&
+    (!/^[0-9]+$/.test(slots.value)||Number(slots.value)>=cap))||(spCutoff?.value!==undefined&&spCutoff.value!==''&&
+    (!Number.isFinite(Number(spCutoff.value))||Number(spCutoff.value)<=0)));
+  var invalidCap=Number.isNaN(cap)||invalidPolyol;
+  var stale=chosen.some(function(v){return !v.is_custom||v.is_reference})&&structure()!==state.structure;
+  var status=el('prepareStatus'),estimate=el('prepareEstimate');
+  var badges=state.preparing?['正在建项','']:!chosen.length?['待选择候选','']:
+    stale?['需重新枚举','warn']:!validOptimization||invalidCap?['需修正设置','warn']:
+    atRisk?['有构象风险','warn']:['可执行预检','low'];
+  status.textContent=badges[0];status.className='badge'+(badges[1]?' '+badges[1]:'');
+  estimate.textContent=!chosen.length||invalidCap?'—':cap===Infinity?chosen.length+' × 不限':
+    chosen.length+' × '+cap+' = 最多 '+(chosen.length*cap).toLocaleString('zh-CN')+' 个构象';
+  updateStudioProgress();
+}
+function updateStudioProgress(){
+  var structural=Boolean(state.inspected&&state.inspected===structure()),hasCandidates=selectedVariants().length>0;
+  var byModel=el('assignmentMode').value==='assigned',hasSource=!!(el('nmr').value.trim()||(state.csvRows||[]).length);
+  var hasNmr=!hasSource||(byModel?state.assignmentRows.some(function(row){return row.enabled&&row.ppm.trim()}):Boolean(state.experimentRows||state.csvRows));
+  var current=!structural?1:!hasCandidates?2:!hasNmr?3:4;
+  document.querySelectorAll('#studioProgress li').forEach(function(item){var step=Number(item.dataset.step);
+    item.classList.toggle('done',step<current);if(step===current)item.setAttribute('aria-current','step');else item.removeAttribute('aria-current');});
+}
+function fillExample(){
+  document.getElementById('smiles').value='C[C@H](O)[C@H](O)[C@H](O)CC';
+  inspect();
+}
+function fillNmrExample(){
+  document.getElementById('nmr').value='13C NMR (150 MHz, CDCl3) δ 142.1, 125.6, 84.3, 72.1, 25.9';
+  parseNmr();
+}
+function loadMolFile(el){
+  var f=el.files&&el.files[0];if(!f)return;
+  var r=new FileReader();r.onload=function(){document.getElementById('smiles').value=r.result;inspect();};r.readAsText(f);
+}
+function syncCenterCards(){
+  var grouped={};
+  state.linkedGroups.forEach(function(g){g.forEach(function(idx){grouped[idx]=true})});
+  document.querySelectorAll('#centers .card').forEach(function(div){
+    var idx=parseInt(div.dataset.idx,10);
+    var inGrp=Boolean(grouped[idx]);
+    if(inGrp){state.picked=state.picked.filter(function(x){return x!==idx})}
+    var on=state.picked.indexOf(idx)>=0;
+    div.className='card'+((on||inGrp)?' on':'');
+    var cb=div.querySelector('input[type="checkbox"]');
+    if(cb){cb.checked=on;cb.disabled=inGrp;}
+  });
+}
+function renderLinkedGroups(){
+  var box=document.getElementById('linkedList');box.innerHTML='';
+  if(!state.linkedGroups.length){box.innerHTML='<span class="hint">（暂无联动组）</span>';return}
+  state.linkedGroups.forEach(function(grp,i){
+    var span=document.createElement('span');span.className='chip';
+    span.innerHTML='联动组 ['+grp.join(',')+'] <button type="button" title="移除">×</button>';
+    span.querySelector('button').onclick=function(){
+      state.linkedGroups.splice(i,1);renderLinkedGroups();syncCenterCards();
+    };
+    box.appendChild(span);
+  });
+  syncCenterCards();
+}
+function addGroupIndices(nums){
+  var known={};state.centers.forEach(function(c){known[c.index]=true});
+  var clean=[];nums.forEach(function(n){if(!isNaN(n)&&known[n]&&clean.indexOf(n)<0)clean.push(n)});
+  if(clean.length<2){showToast('联动组至少需要 2 个有效手性中心编号');return}
+  var used={};state.linkedGroups.forEach(function(g){g.forEach(function(x){used[x]=true})});
+  for(var i=0;i<clean.length;i++){
+    if(used[clean[i]]){showToast('原子 '+clean[i]+' 已在现有联动组中');return}
+  }
+  state.linkedGroups.push(clean);
+  renderLinkedGroups();
+}
+function addBridgeheadGroup(){
+  if(!state.centers.length){showToast('请先渲染并识别结构');return}
+  var bh=state.centers.filter(function(c){return c.is_bridgehead}).map(function(c){return c.index});
+  if(bh.length<2){showToast('当前分子不足 2 个桥头手性中心，可使用右侧自定义联动组');return}
+  addGroupIndices(bh);
+}
+function addCustomGroup(){
+  var raw=document.getElementById('groupInput').value.trim();
+  if(!raw){showToast('请输入原子编号，如 7,8,9,13');return}
+  var nums=raw.replace(/，/g,',').split(',').map(function(s){return parseInt(s.trim(),10)});
+  addGroupIndices(nums);
+  document.getElementById('groupInput').value='';
+}
+function renderDoubleBonds(bonds){
+  var box=el('doubleBonds');box.innerHTML='';
+  var eligible=(bonds||[]).filter(function(bond){return bond.is_stereogenic});
+  if(!eligible.length){box.innerHTML='<span class="hint">当前结构无可翻转双键</span>';return}
+  eligible.forEach(function(bond){
+    var label=document.createElement('label');label.className='card chk';
+    var cb=document.createElement('input');cb.type='checkbox';
+    cb.checked=state.pickedBonds.some(function(pair){return pair.join(',')===bond.atoms.join(',')});
+    label.classList.toggle('on',cb.checked);
+    cb.onchange=function(){
+      if(cb.checked)state.pickedBonds.push(bond.atoms);
+      else state.pickedBonds=state.pickedBonds.filter(function(pair){return pair.join(',')!==bond.atoms.join(',')});
+      label.classList.toggle('on',cb.checked);
+    };
+    var stereo=bond.stereo==='unassigned'?'未指定':bond.stereo;
+    label.append(cb,' '+bond.atoms.join('–')+' · '+stereo+(bond.ring_size?' · '+bond.ring_size+' 元环':''));
+    box.appendChild(label);
+  });
+}
+function renderChTable(box,list,full){
+  var rows=(list||[]).filter(function(item){return full||(item.hs&&item.hs.length)});
+  if(!rows.length){box.style.display='none';box.innerHTML='';return}
+  var hasMerged=false;
+  var tags=rows.map(function(item){
+    if(item.merged)hasMerged=true;
+    var hText=full?(item.hs.map(function(h){return 'H'+h}).join(', ')||'–')
+      :(item.merged?('H'+item.rep_h+'*'):item.display_h);
+    var cls='ch-tag'+(item.is_chiral?' chiral':'');
+    return '<span class="'+cls+'"><b>'+item.symbol+item.orig+'</b>('+item.kind+'): '+hText+'</span>';
+  }).join('');
+  var foot=full?'':hasMerged?'<div class="hint" style="margin-top:6px">* 甲基 3H 等价兼并，仅列 1 个代表氢标号；亚甲基均列双氢；蓝色框为手性中心</div>'
+    :'<div class="hint" style="margin-top:6px">亚甲基均列双氢标号，与导出 PDB 顺序严格 1-based 一致</div>';
+  box.innerHTML='<div class="ch-box-title">C ↔ H 原子标号对照（与导出 PDB 一致）</div><div class="ch-grid">'+tags+'</div>'+foot;
+  box.style.display='block';
+}
+function makeNode(tag,text){
+  var node=document.createElement(tag);if(text!==undefined)node.textContent=text;return node;
+}
+function renderChemicalAdvice(){
+  var d=state.structureDescriptors, box=el('chemicalAdvice');
+  el('adviceActions').hidden=!d;box.replaceChildren();
+  if(!d){box.textContent='请先渲染主结构。';return}
+  var polar=polarHbondSolvents.has(el('solvent').value),strong=d.heavy_atoms_hala.some(function(a){return a.strong});
+  el('adviceCpcm').hidden=d.hbond_donors<2||!polar;
+  var list=makeNode('ul');
+  function add(status,title,text){
+    var li=makeNode('li'), tag=makeNode('span',status==='stop'?'需复核':status==='warn'?'注意':'常规');
+    tag.className='badge '+status;li.append(tag, ' '+title+'：'+text);list.append(li);
+  }
+  add(d.hbond_donors>=2?'warn':'low','N/O 供体',d.hbond_donors+' 个'+(d.hbond_donors>=2?'；极性溶剂下可用 ORCA CPCM 防范构象塌缩。':''));
+  add(d.has_macrocycle?'warn':'low','刚柔性',d.rotatable_bonds+' 根可旋转键 · '+d.ring_count+' 环 · 最大 '+d.max_ring_size+' 元'+
+    (d.has_bridgehead?' · 桥头':'')+(d.has_spiro?' · 螺环':'')+(d.has_macrocycle?' · 大环':''));
+  add(strong?'stop':d.heavy_atoms_hala.length?'warn':'low','HALA / 其他杂原子',d.heavy_atoms_hala.map(function(a){
+    return a.element+a.atom+(a.strong?'（强 HALA）':'');}).join('、')||'未发现 Br/I/Cl/S/P/Si');
+  add(d.exchangeable_hs.length?'warn':'low','可交换质子',d.exchangeable_hs.map(function(a){return a.kind+' H'+a.atom+'（母原子 '+a.parent+'）';}).join('、')||'未发现 OH/NH/SH');
+  add(d.ch2_sites.length?'warn':'low','CH₂ 位点',d.ch2_sites.length+' 个；* 表示固定输入构型下拓扑提示非对映异位：'+
+    (d.ch2_sites.map(function(s){return 'C'+s.carbon+' ('+s.hs.join(';')+')'+(s.diastereotopic?'*':'')}).join('、')||'—'));
+  add(d.total_atoms>=86?'warn':'low','显式原子数',d.total_atoms+'（DP5 上限 < 86）');
+  add(['flexible','very_flexible'].includes(d.recommended_budget)?'warn':'low','推荐构象档位',d.recommended_budget+' · '+d.budget_reason);
+  box.append(list);
+}
+function applyBudgetAdvice(){
+  if(!state.structureDescriptors)return;
+  el('budget').value=state.structureDescriptors.recommended_budget;
+  el('cap').value='';el('gfn2_win').value='';onBudgetChange();
+}
+function setupAssignments(d){
+  state.assignmentRows=[];state.ch2Locks.clear();state.assignmentInput=d?state.inspected:'';state.alignmentVersion++;
+  (d?d.ch_table:[]).forEach(function(item){
+    var c=item.orig,hs=item.hs,site=d.atom_sites[c],kind=['Cq','CH','CH2','CH3'][hs.length]||'CH'+hs.length;
+    function add(key,nucleus,atoms,label,detail,exchangeable){
+      state.assignmentRows.push({key:key,nucleus:nucleus,atoms:atoms,parent:c,label:label,detail:detail,
+        signal:'',ppm:'',exchangeable:!!exchangeable,enabled:!exchangeable});
+    }
+    if(item.symbol==='C'){
+      add('C'+c,'C',[c],kind,site.hetero.join('、')||'—');
+      if(hs.length===2){
+        add('H'+c+'a','H',[hs[0]],'CH2 Ha','原子 H'+hs[0]);
+        add('H'+c+'b','H',[hs[1]],'CH2 Hb','原子 H'+hs[1]);
+      }else if(hs.length){
+        add('H'+c,'H',hs,kind,hs.length===3?'3H 等价兼并 · 原子 '+hs.join(';'):'原子 H'+hs.join(';'));
+      }
+    }else{
+      hs.forEach(function(h,idx){
+        var exch=d.atom_sites[h].exchangeable;
+        var base=exch||item.symbol+'H';
+        var key=hs.length>1?(base+'-'+c+String.fromCharCode(97+idx)):(base+'-'+c);
+        add(key,'H',[h],base,exch?'可交换质子（默认不纳入打分）· 原子 H'+h:'母原子 '+item.symbol+c+' · 原子 H'+h,exch);
+      });
+    }
+  });
+  renderAssignments();syncAlignmentPicker();
+}
+function studioTable(headers){
+  var table=makeNode('table');table.className='r3-table';
+  var head=table.createTHead().insertRow();headers.forEach(function(label){var th=makeNode('th',label);th.scope='col';head.append(th)});
+  table.createTBody();return table;
+}
+function markAtoms(box,atoms){
+  box.querySelectorAll('.studio-atom').forEach(function(hit){hit.classList.toggle('active',atoms.includes(Number(hit.dataset.atom)))});
+}
+function renderAssignments(){
+  var box=el('assignmentTables'), figure=el('assignmentSvg');box.replaceChildren();
+  figure.innerHTML=state.structureDescriptors?state.structureDescriptors.assignment_svg:'';
+  if(!state.assignmentRows.length){if(!state.structureDescriptors)figure.textContent='请先渲染主结构。';return}
+  ['C','H'].forEach(function(nucleus){
+    box.append(makeNode('h4',nucleus==='C'?'¹³C 碳谱填表':'¹H 氢谱填表'));
+    var wrap=makeNode('div'),table=studioTable(['模型信号','类型 / 编号或杂原子','文献信号名（可选）','δ (ppm)','选项']);
+    wrap.className='r3-scroll';wrap.append(table);box.append(wrap);
+    state.assignmentRows.filter(function(row){return row.nucleus===nucleus}).forEach(function(row){
+      var tr=table.tBodies[0].insertRow();tr.dataset.site=row.key;tr.tabIndex=0;
+      tr.insertCell().textContent=row.key;tr.insertCell().textContent=row.label+' · '+row.detail;
+      function inputFor(key,type,label){
+        var input=makeNode('input');input.type=type;input.setAttribute('aria-label',row.key+' '+label);
+        if(type==='number')input.step='any';input.value=row[key];input.disabled=!row.enabled;
+        input.oninput=function(){row[key]=input.value;if(type==='number')row.badInput=input.validity.badInput;updatePrepareSummary()};
+        tr.insertCell().append(input);return input;
+      }
+      var signal=inputFor('signal','text','文献信号名'),ppm=inputFor('ppm','number','实测 δ');
+      var cell=tr.insertCell();
+      if(row.exchangeable||row.label==='CH2 Ha'){
+        var check=makeNode('input'),label=makeNode('label');check.type='checkbox';label.className='chk';cell.append(label);
+        if(row.exchangeable){
+          check.checked=row.enabled;label.append(check,' 纳入');tr.classList.toggle('muted-row',!row.enabled);
+          check.onchange=function(){row.enabled=check.checked;signal.disabled=ppm.disabled=!row.enabled;tr.classList.toggle('muted-row',!row.enabled);updatePrepareSummary()};
+        }else{
+          check.checked=state.ch2Locks.has(row.parent);label.append(check,' ch2_lock（成对）');
+          check.onchange=function(){if(check.checked)state.ch2Locks.add(row.parent);else state.ch2Locks.delete(row.parent);updatePrepareSummary()};
+        }
+      }
+      function highlight(){
+        box.querySelectorAll('tr.active').forEach(function(other){other.classList.remove('active')});
+        tr.classList.add('active');markAtoms(figure,row.nucleus==='H'?[row.parent]:row.atoms);
+      }
+      tr.addEventListener('focusin',highlight);tr.addEventListener('click',highlight);
+    });
+  });
+  figure.onclick=function(event){
+    var hit=event.target.closest('[data-atom]');if(!hit)return;
+    var row=state.assignmentRows.find(function(row){return row.atoms.includes(Number(hit.dataset.atom))});
+    var target=row&&Array.from(box.querySelectorAll('[data-site]')).find(function(tr){return tr.dataset.site===row.key});
+    if(target){target.focus();target.scrollIntoView({block:'nearest'})}
+  };
+}
+function candidateId(v){return v.is_custom?v.id:v.id+'_'+v.label.replace(/,/g,'_')}
+function mapCandidates(){return state.customVariants.filter(function(v){return !v.is_reference})}
+function syncAlignmentPicker(){
+  var select=el('alignCandidate'), old=select.value;
+  select.replaceChildren();mapCandidates().forEach(function(v,index){var opt=makeNode('option',v.id+(v.selected?'':'（未选）'));opt.value=index;select.append(opt)});
+  if(Array.from(select.options).some(function(option){return option.value===old}))select.value=old;
+  renderAlignment();
+}
+function alignedAtoms(row,v){
+  if(!v.is_custom||v.is_reference)return row.atoms.slice();
+  if(v.mappingVersion!==state.alignmentVersion)return [];
+  var text=(v.atomMap||{})[row.key]||'';
+  return /^[1-9][0-9]{0,5}(;[1-9][0-9]{0,5})*$/.test(text)?text.split(';').map(Number):[];
+}
+function mappingIssue(row,atoms,sites){
+  if(atoms.length!==row.atoms.length||new Set(atoms).size!==atoms.length)return '数量不符或存在重复';
+  if(atoms.some(function(id){return !sites[id]||sites[id].element!==row.nucleus}))return '编号越界或核种不符';
+  if(row.nucleus==='H'){
+    var h=sites[atoms[0]],c=sites[h.parent];
+    if(Boolean(h.exchangeable)!==row.exchangeable)return '可交换质子与碳氢不能混配';
+    if(row.label==='CH3'&&(!c||c.element!=='C'||c.hs.length!==3||atoms.some(function(id){return !c.hs.includes(id)})))return '甲基三氢须来自同一 CH3';
+    if(row.label.startsWith('CH2')&&(!c||c.element!=='C'||c.hs.length!==2))return 'Ha/Hb 须对应 CH2 氢';
+  }
+  return '';
+}
+function checkAlignment(v){
+  var seen=new Map(),errors=new Map(),sites=v.atom_sites;
+  state.assignmentRows.forEach(function(row){
+    if(!v.atomMap[row.key])return;
+    var atoms=alignedAtoms(row,v),problem=mappingIssue(row,atoms,sites);
+    if(problem)errors.set(row.key,problem);
+    atoms.forEach(function(atom){
+      if(seen.has(atom)){errors.set(row.key,'编号被多个位点使用');errors.set(seen.get(atom),'编号被多个位点使用')}
+      seen.set(atom,row.key);
+    });
+    if(row.label==='CH2 Hb'){
+      var key='H'+row.parent+'a', pair=sites[Number(v.atomMap[key])],current=sites[atoms[0]];
+      if(pair&&current&&current.parent!==pair.parent){errors.set(row.key,'Ha/Hb 须来自同一 CH2');errors.set(key,'Ha/Hb 须来自同一 CH2')}
+    }
+  });
+  el('alignRows').querySelectorAll('input').forEach(function(input){var issue=errors.get(input.dataset.site)||'';
+    input.setCustomValidity(issue);input.setAttribute('aria-invalid',issue?'true':'false');input.title=issue});
+  showInline('alignFeedback',errors.size?'对齐需修正：'+Array.from(errors).map(function(item){return item.join(' · ')}).join('；'):'已填编号通过检查；空白位点需在导出该信号前补齐。',errors.size?'error':'');
+}
+function renderAlignment(){
+  var v=mapCandidates()[Number(el('alignCandidate').value)], box=el('alignRows');box.replaceChildren();
+  el('alignmentEditor').hidden=!v||!state.assignmentRows.length||structure()!==state.assignmentInput;
+  if(el('alignmentEditor').hidden)return;
+  var ref=el('alignReferenceSvg'),candidate=el('alignCandidateSvg');
+  ref.innerHTML=state.structureDescriptors.assignment_svg;candidate.innerHTML=v.assignment_svg;
+  var table=studioTable(['主结构信号','主结构原子号','候选模型原子号']);box.append(table);
+  if(!v.atomMap||v.mappingVersion!==state.alignmentVersion){v.atomMap={};v.mappingVersion=state.alignmentVersion}
+  state.assignmentRows.forEach(function(row){
+    var tr=table.tBodies[0].insertRow(),input=makeNode('input');
+    tr.insertCell().textContent=row.key;tr.insertCell().textContent=row.atoms.join(';');tr.insertCell().append(input);
+    input.dataset.site=row.key;input.value=v.atomMap[row.key]||'';input.placeholder=row.atoms.length>1?'例如 4;5;6':'1-based';
+    input.setAttribute('aria-label',v.id+' '+row.key+' 的模型原子号');
+    function highlight(){
+      markAtoms(ref,row.nucleus==='H'?[row.parent]:row.atoms);
+      var candAtoms=alignedAtoms(row,v).map(function(a){return (v.atom_sites&&v.atom_sites[a]&&v.atom_sites[a].parent)||a});
+      markAtoms(candidate,candAtoms);
+    }
+    input.onfocus=highlight;input.oninput=function(){v.atomMap[row.key]=input.value.trim();highlight();checkAlignment(v);updatePrepareSummary()};
+  });
+  checkAlignment(v);
+}
+async function suggestAtomMap(){
+  var v=mapCandidates()[Number(el('alignCandidate').value)],source=state.assignmentInput, version=state.alignmentVersion;
+  if(!v||source!==structure())return;
+  showInline('alignFeedback','正在匹配最大公共子结构…');
+  try{
+    var d=await post('/api/suggest-atom-map',{structure:source,candidate_structure:v.sdf_text,candidate_fmt:'sdf'});
+    if(d.ok===false)throw new Error(d.error);
+    if(version!==state.alignmentVersion||source!==structure()||v!==mapCandidates()[Number(el('alignCandidate').value)])return;
+    var filled=0;
+    state.assignmentRows.forEach(function(row){
+      var map=row.nucleus==='C'?d.heavy_atom_map:d.hydrogen_map,atoms=row.atoms.map(function(atom){return map[atom]});
+      if(!v.atomMap[row.key]&&!mappingIssue(row,atoms,v.atom_sites)){v.atomMap[row.key]=atoms.join(';');filled++}
+    });
+    renderAlignment();updatePrepareSummary();
+    showToast((d.timed_out?'MCS 超时 · ':'')+'匹配 '+d.matched_atoms+'/'+d.reference_heavy_atoms+' 个重原子，新增 '+filled+' 处建议；请人工复核。','warning');
+  }catch(error){showInline('alignFeedback',error.message,'error')}
+}
+async function backfillNmr(sorted){
+  if(!state.assignmentRows.length||structure()!==state.assignmentInput){showToast('请先渲染当前主结构');return}
+  var input=el('nmr').value,version=state.alignmentVersion;
+  try{
+    var peaks=input.trim()?await readNmr(input):(state.csvRows||[]);
+    if(input!==el('nmr').value||version!==state.alignmentVersion||structure()!==state.assignmentInput)return;
+    if(!peaks.length)throw new Error('请先粘贴 SI 文本或上传 experiment.csv');
+    var pairs=['C','H'].map(function(nucleus){
+      var rows=state.assignmentRows.filter(function(row){return row.nucleus===nucleus&&row.enabled});
+      var selected=peaks.filter(function(peak){return peak.nucleus===nucleus});
+      if(selected.length>rows.length)throw new Error(nucleus+' 峰数超过可填位点；请核对重叠/可交换峰，或使用独立峰表模式');
+      if(sorted)selected.sort(function(a,b){return Number(b.ppm)-Number(a.ppm)});
+      return [rows,selected];
+    });
+    pairs.forEach(function(pair){pair[1].forEach(function(peak,i){
+      var row=pair[0][i];row.signal=peak.signal;row.ppm=String(peak.ppm_text||peak.ppm);row.badInput=false;
+    })});
+    el('assignmentMode').value='assigned';renderAssignments();updatePrepareSummary();
+    showInline('assignmentFeedback','已回填 '+peaks.length+' 条峰；仅作录入起点，请逐一核对归属。','success');
+  }catch(error){showInline('assignmentFeedback',error.message,'error')}
+}
+function assignedPayload(chosen){
+  var rows=state.assignmentRows.filter(function(row){return row.enabled&&(row.ppm.trim()||row.badInput)});
+  if(!rows.length)return {experiment_rows:[],assignment_rows:[]};
+  if(structure()!==state.assignmentInput)throw new Error('结构文本已修改，请重新渲染，不可导出旧归属');
+  var usedSignals=new Set(),assignments=[];
+  var peaks=rows.map(function(row){
+    var signal=row.signal.trim()||row.key;
+    if(usedSignals.has(signal))throw new Error('重复文献信号名：'+signal);usedSignals.add(signal);
+    if(row.badInput||!Number.isFinite(Number(row.ppm)))throw new Error(row.key+' 的 δ 不是有限数字');
+    return {signal:signal,nucleus:row.nucleus,ppm:row.ppm};
+  });
+  chosen.forEach(function(v){
+    var cid=candidateId(v),sites=(v.is_custom&&!v.is_reference)?v.atom_sites:state.structureDescriptors.atom_sites;
+    var seen=new Set(),mapped=new Map();
+    rows.forEach(function(row,index){
+      var atoms=alignedAtoms(row,v),problem=mappingIssue(row,atoms,sites);
+      if(problem||atoms.some(function(atom){return seen.has(atom)}))throw new Error(cid+' / '+row.key+'：'+(problem||'编号重复')+'，请检查候选对齐器');
+      atoms.forEach(function(atom){seen.add(atom)});mapped.set(row.key,atoms);
+      var site=sites[atoms[0]];
+      assignments.push({candidate:cid,signal:peaks[index].signal,atoms:atoms.join(';'),
+        hybridization:site.hybridization,carbon_type:site.carbon_type,heavy_atom:site.heavy_atom,
+        ch2_lock:row.nucleus==='H'&&row.label.startsWith('CH2')&&state.ch2Locks.has(row.parent)});
+    });
+    rows.filter(function(row){return row.label==='CH2 Hb'}).forEach(function(row){
+      var a=mapped.get('H'+row.parent+'a'),b=mapped.get(row.key);
+      if(a&&sites[a[0]].parent!==sites[b[0]].parent)throw new Error(cid+' / C'+row.parent+'：Ha/Hb 须来自同一候选 CH2');
+    });
+  });
+  return {experiment_rows:peaks,assignment_rows:assignments};
+}
+function inspect(){
+  var input=structure();
+  var request=++state.inspectRequest;
+  var sameStructure=(input===state.structure);
+  if(!sameStructure){
+    state.structure=input;state.structureVersion++;state.enumVariants=[];state.inspected='';
+    state.structureDescriptors=null;setupAssignments(null);
+    state.customVariants=state.customVariants.filter(function(v){return !v.is_reference});
+    state.centers=[];state.picked=[];state.linkedGroups=[];state.pickedBonds=[];
+    renderVariants();renderLinkedGroups();renderDoubleBonds([]);
+  }
+  var version=state.structureVersion;
+  var showH=document.getElementById('showh').checked;
+  var showCH=document.getElementById('showch').checked;
+  post('/api/inspect',{structure:input,show_h_numbers:showH,show_ch_notes:showCH}).then(function(d){
+    if(request!==state.inspectRequest||version!==state.structureVersion||input!==structure())return;
+    if(d.ok===false){showToast(friendlyError(d.error));showInline('info',friendlyError(d.error),'error');return}
+    state.structure=structure();state.centers=d.centers;
+    state.structureDescriptors=d;
+    if(!sameStructure){state.picked=[];state.linkedGroups=[];state.pickedBonds=[];}
+    if(state.inspected!==input&&d.formal_charge!==undefined)el('charge').value=d.formal_charge;
+    state.inspected=input;
+    if(state.assignmentInput!==input)setupAssignments(d);
+    document.getElementById('svgbox').innerHTML=d.svg;
+    renderChTable(el('chbox'),d.ch_table);
+    renderDoubleBonds(d.double_bonds);
+    document.getElementById('info').className='hint';
+    document.getElementById('info').innerText=d.formula+' · 重原子 '+d.heavy_atoms+'（总原子 '+d.atoms+'）· 手性中心 '+d.centers.length;
+    var box=document.getElementById('centers');box.innerHTML='';
+    d.centers.forEach(function(c){
+      var div=document.createElement('div');div.className='card';div.dataset.idx=c.index;
+      var ringTag=c.is_bridgehead?'<span class="badge warn">桥头</span>':'<span class="badge">'+(c.in_ring?'环内':'链上')+'</span>';
+      div.innerHTML='<div class="card-head"><b>原子 '+c.index+' · '+c.cip+'</b>'+ringTag+'</div>'+
+        '<div class="card-meta">环内：'+(c.in_ring?'是':'否')+' ｜ 桥头：'+(c.is_bridgehead?'是':'否')+'</div>'+
+        '<label class="chk"><input type="checkbox"> 勾选为存疑中心</label>';
+      div.querySelector('input').addEventListener('change',function(e){
+        if(e.target.checked){if(state.picked.indexOf(c.index)<0)state.picked.push(c.index)}
+        else{state.picked=state.picked.filter(function(x){return x!==c.index})}
+        div.className='card'+(e.target.checked?' on':'');
+      });
+      box.appendChild(div);
+    });
+    renderLinkedGroups();updatePrepareSummary();
+  }).catch(function(error){
+    if(request===state.inspectRequest){el('info').textContent='结构检查失败：'+error.message;showToast(friendlyError(error.message),'error')}
+  });
+}
+function pickNonBridgehead(){
+  if(!state.centers.length){showToast('请先渲染并识别结构');return}
+  var grouped={};state.linkedGroups.forEach(function(g){g.forEach(function(idx){grouped[idx]=true})});
+  state.picked=state.centers.filter(function(c){return !c.is_bridgehead&&!grouped[c.index]}).map(function(c){return c.index});
+  syncCenterCards();
+}
+function updateMixedTopology(){
+  var selected=selectedVariants();
+  var main=selected.filter(function(v){return !v.is_custom||v.is_reference});
+  el('mixedTopology').hidden=!main.length||!selected.some(function(v){
+    return v.is_custom&&(v.formula!==main[0].formula||v.topology_smiles!==main[0].topology_smiles);
+  });
+}
+function renderVariants(){
+  syncAlignmentPicker();
+  var box=document.getElementById('variants');box.innerHTML='';
+  allVariants().forEach(function(v){
+    if(v.selected===undefined)v.selected=!v.duplicate_of;
+    var div=document.createElement('div');div.className='card'+(v.selected?' on':'');
+    var badge=v.is_custom
+      ?'<span class="badge custom">'+(v.is_reference?'主结构原样':'手工/区域异构体')+'</span>'
+      :'<span class="badge'+(v.relative_kcal<0.05?' low':'')+'">'+(v.forcefield==='UFF'?'UFF':'MMFF94s')+' 粗张力差 '+v.relative_kcal.toFixed(2)+' kcal/mol</span>';
+    var sub=v.is_custom
+      ?('<div class="card-meta">'+(v.formula||'')+' · '+v.source_kind+' · '+v.label+'</div>')
+      :(v.duplicate_of?'<div class="card-meta"><span class="badge warn">与 '+v.duplicate_of+' 重复，默认未选</span></div>':'');
+    var extra=v.is_custom?' <button class="ghost" type="button" style="padding:2px 8px;font-size:11px;margin-left:auto">移除</button>':'';
+    div.innerHTML='<div class="thumb">'+v.svg+'</div>'+
+      '<div class="card-head"><b>'+v.id+' · '+v.label+'</b>'+badge+'</div>'+sub+
+      '<div class="card-head" style="margin-bottom:0"><label class="chk"><input type="checkbox"'+(v.selected?' checked':'')+'> 纳入计算候选</label>'+extra+'</div>';
+    div.querySelector('input').addEventListener('change',function(e){
+      v.selected=e.target.checked;div.className='card'+(v.selected?' on':'');
+      updateMixedTopology();
+      updateTaskControls();updatePrepareSummary();
+    });
+    if(v.is_custom){
+      div.querySelector('button').onclick=function(){
+        state.customVariants=state.customVariants.filter(function(item){return item!==v});
+        renderVariants();
+      };
+      var details=document.createElement('details');details.className='candidate-numbering';
+      details.innerHTML='<summary>查看原子编号与 C↔H 对照</summary><div class="svg-panel">'+v.numbered_svg+
+        '</div><div class="ch-box"></div>';
+      renderChTable(details.querySelector('.ch-box'),v.ch_table,true);
+      div.appendChild(details);
+    }
+    box.appendChild(div);
+  });
+  updateMixedTopology();
+  updateTaskControls();updatePrepareSummary();
+}
+function enumerate(){
+  if(!state.picked.length&&!state.linkedGroups.length&&!state.pickedBonds.length){
+    showToast('请勾选存疑手性中心或 E/Z 双键，或添加联动翻转组');return
+  }
+  var version=state.structureVersion;
+  if(structure()!==state.structure){showToast('请先检查新结构');return}
+  var request=++state.enumRequest;
+  post('/api/enumerate',{structure:state.structure,centers:state.picked,linked_groups:state.linkedGroups,
+    double_bonds:state.pickedBonds}).then(function(d){
+    if(request!==state.enumRequest||version!==state.structureVersion||structure()!==state.structure)return;
+    if(d.ok===false){showToast(friendlyError(d.error));return}
+    state.enumVariants=d.variants.map(function(v){v.selected=!v.duplicate_of;return v});
+    renderVariants();
+    var strained=(d.filtered_strained&&d.filtered_strained.length)?('；已过滤 '+d.filtered_strained.length+' 个高张力/不可能构型'):'';
+    document.getElementById('enuminfo').innerText='生成 '+d.variants.length+' 个合理非对映异构体'+strained;
+  }).catch(function(error){
+    if(request===state.enumRequest)el('enuminfo').textContent='候选生成失败：'+error.message;
+  });
+}
+async function addReferenceCandidate(){
+  var source=structure(),version=state.structureVersion;
+  if(!source||source!==state.inspected){showToast('请先渲染当前主结构');return}
+  if(state.customVariants.some(function(v){return v.is_reference}))return;
+  try{
+    var id='reference',n=1;while(allVariants().some(function(v){return candidateId(v).toLowerCase()===id}))id='reference_'+(++n);
+    var result=await post('/api/custom-candidate',{name:id,structure:source});
+    if(result.ok===false)throw new Error(result.error);
+    if(source!==structure()||version!==state.structureVersion||state.customVariants.some(function(v){return v.is_reference}))return;
+    result.variant.is_reference=true;state.customVariants.unshift(result.variant);renderVariants();
+  }catch(error){showToast(friendlyError(error.message),'error')}
+}
+function addCustomCandidate(){
+  var name=document.getElementById('customName').value.trim()||('custom_'+(state.customVariants.length+1));
+  var text=document.getElementById('customStruct').value;
+  if(!text.trim()){showToast('请填写自定义结构的 SMILES 或 PDB/MOL 文本');return}
+  post('/api/custom-candidate',{name:name,structure:text}).then(function(d){
+    if(d.ok===false){showToast(friendlyError(d.error));return}
+    state.customVariants.push(d.variant);
+    renderVariants();
+    document.getElementById('customName').value='';
+    document.getElementById('customStruct').value='';
+  }).catch(function(error){showToast(friendlyError(error.message),'error')});
+}
+function uploadCustomFiles(el){
+  var files=Array.prototype.slice.call(el.files||[]);
+  if(!files.length)return;
+  files.forEach(function(file){
+    var stem=file.name.replace(/\\.[^.]+$/,'');
+    var reader=new FileReader();
+    reader.onload=function(){
+      post('/api/custom-candidate',{name:stem,structure:reader.result}).then(function(d){
+        if(d.ok===false){showToast(file.name+'：'+friendlyError(d.error));return}
+        state.customVariants.push(d.variant);
+        renderVariants();
+      }).catch(function(error){showToast(file.name+'：'+friendlyError(error.message),'error')});
+    };
+    reader.readAsText(file);
+  });
+  el.value='';
+}
+function toggleAllVariants(flag){
+  allVariants().forEach(function(v){v.selected=flag});
+  renderVariants();
+}
+function parseCsvRows(text){
+  var matrix=[],row=[],cell='',quoted=false;
+  for(var i=0;i<text.length;i++){
+    var ch=text[i];
+    if(ch==='"'&&quoted&&text[i+1]==='"'){cell+='"';i++;continue}
+    if(ch==='"'){quoted=!quoted;continue}
+    if(ch===','&&!quoted){row.push(cell);cell='';continue}
+    if((ch==='\\n'||ch==='\\r')&&!quoted){row.push(cell);matrix.push(row);row=[];cell='';if(ch==='\\r'&&text[i+1]==='\\n')i++;continue}
+    cell+=ch;
+  }
+  if(cell.length||row.length){row.push(cell);matrix.push(row)}
+  matrix=matrix.filter(function(line){return line.some(function(value){return value.trim()})});
+  if(!matrix.length)throw new Error('CSV 文件为空');
+  var headers=matrix[0].map(function(value){var header=value.trim().toLowerCase();return header.charCodeAt(0)===65279?header.slice(1):header});
+  var signalCol=headers.indexOf('signal'),nucleusCol=headers.indexOf('nucleus'),ppmCol=headers.indexOf('ppm');
+  if(signalCol<0||nucleusCol<0||ppmCol<0)throw new Error('CSV 必须包含 signal、nucleus、ppm 三列');
+  var seen=new Set(),rows=[];
+  matrix.slice(1).forEach(function(line,index){
+    var signal=(line[signalCol]||'').trim(),nucleus=(line[nucleusCol]||'').trim().toUpperCase(),raw=(line[ppmCol]||'').trim();
+    var ppm=Number(raw),key=nucleus+'\\u0000'+signal.toLowerCase();
+    if(!signal||['C','H'].indexOf(nucleus)<0||!raw||!Number.isFinite(ppm))throw new Error('第 '+(index+2)+' 行需要有效信号名、C/H 核种和有限 ppm 数值');
+    if(seen.has(key))throw new Error('信号编号重复：'+signal+' ('+nucleus+')');seen.add(key);
+    rows.push({signal:signal,nucleus:nucleus,ppm:raw});
+  });
+  if(!rows.length)throw new Error('CSV 中没有峰表数据行');return rows;
+}
+function renderCsvPreview(rows){
+  var box=el('csvPreview');box.textContent='';if(!rows||!rows.length)return;
+  var table=document.createElement('table'),thead=document.createElement('thead'),head=document.createElement('tr');
+  ['信号名/归属号','核种','ppm'].forEach(function(label){var th=document.createElement('th');th.textContent=label;head.appendChild(th)});
+  thead.appendChild(head);table.appendChild(thead);var body=document.createElement('tbody');
+  rows.slice(0,250).forEach(function(item){var tr=document.createElement('tr');
+    [item.signal,item.nucleus,item.ppm].forEach(function(value){var td=document.createElement('td');td.textContent=value;tr.appendChild(td)});body.appendChild(tr)});
+  table.appendChild(body);box.appendChild(table);
+  if(rows.length>250){var note=document.createElement('p');note.className='hint';note.textContent='预览前 250 行；提交仍包含 '+rows.length+' 行。';box.appendChild(note)}
+}
+function loadNmrCsv(input){
+  var file=input.files&&input.files[0];if(!file)return;
+  state.csvRows=null;state.experimentRows=null;renderCsvPreview([]);
+  var reader=new FileReader();reader.onload=function(){
+    try{var rows=parseCsvRows(String(reader.result||''));state.csvRows=rows;state.experimentRows=rows;el('nmr').value='';
+      renderCsvPreview(rows);showInline('csvFeedback','校验通过：'+rows.length+' 条峰表记录。','success');
+      el('nmrSummary').textContent='CSV 峰表 '+rows.filter(function(row){return row.nucleus==='C'}).length+' 个 ¹³C · '+rows.filter(function(row){return row.nucleus==='H'}).length+' 个 ¹H';
+      el('nmrout').textContent='signal,nucleus,ppm\\n'+rows.map(function(row){return row.signal+','+row.nucleus+','+row.ppm}).join('\\n');
+      updatePrepareSummary();showToast('CSV 峰表已载入并通过结构校验。','success');
+    }catch(error){state.csvRows=null;state.experimentRows=null;renderCsvPreview([]);showInline('csvFeedback',error.message,'error');showToast(error.message,'error')}
+  };
+  reader.onerror=function(){showInline('csvFeedback','无法读取 CSV 文件。','error');showToast('无法读取 CSV 文件。','error')};reader.readAsText(file,'UTF-8');
+}
+async function readNmr(text){
+  var out=el('nmrout');
+  try{
+    var d=await post('/api/parse-nmr',{text:text});
+    if(d.ok===false)throw new Error(d.error);
+    var warnings=d.warnings||[];
+    var heading=warnings.length?'解析提示\\n'+warnings.join('\\n')+'\\n\\n':'';
+    out.classList.toggle('attention',warnings.length>0);
+    el('nmrSummary').textContent='¹³C '+d.carbons+' 条 · ¹H '+d.protons+' 条'+(warnings.length?' · '+warnings.length+' 条提示':'');
+    out.textContent=heading+'13C '+d.carbons+' 条 · 1H '+d.protons+' 条\\n\\n'+d.csv;
+    state.experimentRows=d.rows;state.csvRows=null;renderCsvPreview([]);showInline('csvFeedback','文本峰表解析通过。','success');
+    updatePrepareSummary();return d.rows;
+  }catch(error){
+    out.classList.add('attention');state.experimentRows=null;
+    el('nmrSummary').textContent='解析失败：'+error.message;
+    out.textContent='解析失败，请修正核磁文本\\n'+error.message;
+    showInline('csvFeedback',friendlyError(error.message),'error');updateStudioProgress();throw error;
+  }
+}
+async function parseNmr(){
+  try{await readNmr(el('nmr').value)}
+  catch(error){showToast(friendlyError(error.message),'error')}
+}
+function taskChoices(){
+  var methods=nmrIds.filter(function(id){return el('nmr_'+id).checked});
+  var modules={base:methods.length?'nmr':'conformers',conformer_weight:el('conformer_weight').value,
+    ecd_methods:el('ecd_tier').value.split(',')};
+  moduleIds.forEach(function(id){modules[id]=el('mod_'+id).checked});
+  return {task_preset:el('task_preset').value,nmr_methods:methods,modules:modules};
+}
+function applyTaskPreset(preset){
+  nmrIds.forEach(function(id){el('nmr_'+id).checked=preset.methods.indexOf(id)>=0});
+  moduleIds.forEach(function(id){el('mod_'+id).checked=preset.modules[id]});
+  el('conformer_weight').value=preset.modules.conformer_weight;
+  el('ecd_tier').value=preset.modules.ecd_methods.join(',');
+}
+function onTaskPresetChange(){
+  var name=el('task_preset').value;
+  if(name!=='custom')applyTaskPreset(taskPresets[name]);
+  else el('conformer_weight').value='free_energy';
+  updateTaskControls();
+}
+function onTaskDetailChange(id){
+  if(el('conformer_weight').value==='gfn2_energy'){
+    applyTaskPreset(taskPresets.conformers_only);
+    el('conformer_weight').value='gfn2_energy';
+    el('task_preset').value='conformers_only';
+  }else{
+    if(id==='mod_ann_pra')el('nmr_04').checked=el(id).checked;
+    if(id==='nmr_04')el('mod_ann_pra').checked=el(id).checked;
+    el('task_preset').value='custom';
+  }
+  updateTaskControls();
+}
+function updateTaskControls(){
+  var dp5=el('mod_dp5');
+  dp5.disabled=el('conformer_weight').value==='gfn2_energy'||!el('nmr_02').checked;
+  if(dp5.disabled)dp5.checked=false;
+  var config=taskChoices(), modules=config.modules;
+  var fast=modules.conformer_weight==='gfn2_energy';
+  var components=[fast?'GFN2 快速构象':'DFT 构象精修'];
+  var extraLabels={ann_pra:'ANN-PRA',coupling:'J 耦合',ecd:'ECD '+modules.ecd_methods.join('/'),
+    spectra:'模拟核磁谱图',noe:'NOE 空间距离',dp5:'DP5'};
+  nmrIds.map(function(id){return 'nmr_'+id}).concat(['mod_ann_pra','mod_coupling','mod_ecd'])
+    .forEach(function(id){el(id).disabled=fast});
+  el('ecd_tier').disabled=fast||!modules.ecd;
+  el('mod_spectra').disabled=modules.base!=='nmr';
+  if(el('mod_spectra').disabled)el('mod_spectra').checked=false;
+  [['prepareSpectraStatus','模拟核磁谱图',modules.base==='nmr'&&modules.spectra],
+   ['prepareEcdStatus','TDDFT ECD',!fast&&modules.ecd]].forEach(function(item){
+    var badge=el(item[0]);
+    badge.textContent=item[1]+'：'+(item[2]?'已启用':'未启用');
+    badge.className='badge'+(item[2]?' low':'');
+  });
+
+  if(config.nmr_methods.length)components.push('NMR '+config.nmr_methods.join('/'));
+  moduleIds.forEach(function(id){if(el('mod_'+id).checked)components.push(extraLabels[id])});
+  var lines=['当前将运行 '+components.join(' · ')+
+    '。已完成项目可在复用的底座支持下无损追加计算。'];
+  if(config.task_preset==='ann_check')lines.push('仅 04 气相与 ANN-PRA 质检，核磁耗时约为全套的 10–15%。');
+  if(config.task_preset==='economy_nmr')lines.push('用 01 DP4+ 和 03 STS 初筛，可节省高耗的 02。');
+  if(config.task_preset==='standard_nmr')lines.push('02 DP4+ 和 03 STS 比较候选，04 ANN-PRA 辅助识别候选中可能缺少正确结构的情况。');
+  if(config.task_preset==='full_nmr')lines.push('运行 01–04 四套位移、ANN-PRA 质检和 J 耦合；比较后自动尝试 DP5。');
+  if(config.task_preset==='conformers_only'&&!fast)lines.push('保留 DFT 精修时，可按需单独加选 J 或 ECD。');
+  var count=selectedVariants().length;
+  if(count===1)lines.push('当前仅 1 个候选，推荐 ann_check（ANN-PRA 单结构快速排雷），可按需加选 J/ECD。');
+  if(count>=6)lines.push('候选较多（≥6 个），算力有限时可先用 economy_nmr（01+03）初筛，后续可在同一项目内无损追加 02 / J / ECD。');
+  updatePrepareSummary();
+  el('taskHint').textContent=lines.join('\\n');
+}
+function onBudgetChange(){
+  var defaults=budgetProfiles[el('budget').value];
+  var capEl=el('cap'), winEl=el('gfn2_win');
+  if(defaults){
+    capEl.placeholder='按档位默认 ('+defaults.max_conformers+')';
+    winEl.placeholder='按档位默认 ('+defaults.gfn2_energy_window_kcal.toFixed(1)+')';
+  }else{
+    capEl.placeholder='请输入最大 DFT 构象数（0=不限）';
+    winEl.placeholder='请输入 GFN2 窗口 (kcal/mol)';
+    if(!capEl.value){capEl.focus();}
+  }
+  updatePrepareSummary();
+}
+async function prepare(){
+  if(state.preparing)return;
+  var chosen=selectedVariants();
+  if(!chosen.length){showToast('请先加入主结构、枚举异构体或添加自定义候选');return}
+  if(chosen.some(function(v){return !v.is_custom||v.is_reference})&&structure()!==state.structure){
+    showToast('结构文本已修改，请重新渲染并枚举候选后再导出或建项');return;
+  }
+  var candidates=chosen.map(function(v){
+    var cid=candidateId(v);
+    return {id:cid,pdb_text:v.pdb_text,sdf_text:v.sdf_text};
+  });
+  var nmrText=el('nmr').value;
+  var out=el('prepareout');updatePrepareSummary();
+  if(!updateOptimizationFeedback()){showToast('当前优化器不支持 CPCM，请修正溶剂设置。','error');return}
+  state.preparing=true;el('prepareBtn').disabled=true;updatePrepareSummary();
+  out.textContent='正在检查输入并生成项目文件…';
+  try{
+    var assigned=el('assignmentMode').value==='assigned';
+    var typed=assigned?assignedPayload(chosen):{experiment_rows:[],assignment_rows:[]};
+    if(assigned&&!typed.experiment_rows.length&&(nmrText.trim()||(state.csvRows||[]).length)){
+      throw new Error('请先回填归属表，或选择独立峰表模式提交解析结果。');
+    }
+    var rows=assigned?typed.experiment_rows:nmrText.trim()?await readNmr(nmrText):(state.csvRows||[]);
+    if(el('nmr').value!==nmrText)throw new Error('核磁文本已修改，请重新执行导出或建项');
+    if(chosen.some(function(v){return !v.is_custom||v.is_reference})&&structure()!==state.structure){
+      throw new Error('结构文本已修改，请重新渲染并枚举候选后再导出或建项');
+    }
+    var capRaw=document.getElementById('cap').value.trim();
+    var winRaw=document.getElementById('gfn2_win').value.trim();
+    var body={directory:document.getElementById('dir').value,candidates:candidates,
+      experiment_rows:rows,assignment_rows:typed.assignment_rows,
+      solvent:document.getElementById('solvent').value,
+      charge:document.getElementById('charge').value||'0',
+      multiplicity:document.getElementById('multiplicity').value||'1',
+      opt_engine:document.getElementById('opt_engine').value,
+      opt_solvation:document.getElementById('opt_solvation').value,
+      hbond_profile:el('polyolProfile')?.checked?'polyol':'off',
+      budget_profile:document.getElementById('budget').value,
+      sampling_engine:document.getElementById('sampling_engine').value,
+      sampling_solvation:document.getElementById('sampling_solvation').value,
+      openconf_enabled:document.getElementById('openconf_enabled').value==='true',
+      mode:document.getElementById('mode').value};
+    Object.assign(body,taskChoices());
+    if(body.hbond_profile==='polyol'){
+      if(el('hbondSlots').value!=='')body.hbond_reserve_slots=el('hbondSlots').value;
+      if(el('hbondSpWindow').value!=='')body.sp_freq_window_kcal=el('hbondSpWindow').value;
+    }
+    if(capRaw!==''){body.cap=capRaw;}
+    if(winRaw!==''){body.gfn2_energy_window_kcal=winRaw;}
+    var result=await post('/api/prepare',body);
+    if(result.ok===false)throw new Error(result.error);
+    out.textContent='完成：'+result.directory+'\\n后续命令：'+result.command+'\\n\\n'+(result.inputs||[]).join('\\n');
+    if(result.cluster_commands){
+      out.textContent+='\\n\\n本次生成包的完整集群执行清单：\\n'+result.cluster_commands;
+    }
+    showToast('导出 / 建项配置已完成。','success');
+  }catch(error){
+    out.textContent='失败：'+error.message;showToast(friendlyError(error.message),'error');
+  }finally{
+    state.preparing=false;el('prepareBtn').disabled=false;updatePrepareSummary();
+  }
+}
+function _reportUrl(){
+  var path=document.getElementById('report').value.trim();
+  if(!path){showToast('请填写诊断报告.html 的绝对路径');return null}
+  return '/report?path='+encodeURIComponent(path);
+}
+function embedReport(){
+  var url=_reportUrl();if(!url)return;
+  var f=document.getElementById('reportFrame');f.removeAttribute('srcdoc');f.src=url;f.style.display='block';
+}
+function openReport(){
+  var url=_reportUrl();if(!url)return;
+  window.open(url,'_blank','noopener');
+}
+function loadDemoReport(){
+  var f=document.getElementById('reportFrame');f.removeAttribute('srcdoc');f.src='/demo-report';f.style.display='block';
+}
+function previewLocalReport(input){
+  var file=input.files[0];
+  if(!file)return;
+  if(!/\\.html$/i.test(file.name)||file.size>32*1024*1024){showToast('请选择 32 MiB 以内的 HTML 文件');return}
+  var reader=new FileReader();
+  reader.onload=function(){
+    if(input.files[0]!==file)return;
+    var f=document.getElementById('reportFrame');
+    f.removeAttribute('src');f.srcdoc=reader.result;f.style.display='block';
+  };
+  reader.onerror=function(){showToast('无法读取本机报告文件')};
+  reader.readAsText(file,'UTF-8');
+}
+document.getElementById('tab1').onclick=function(){
+  document.getElementById('pane1').style.display='block';
+  document.getElementById('pane2').style.display='none';
+  this.classList.add('on');document.getElementById('tab2').classList.remove('on');
+};
+document.getElementById('tab2').onclick=function(){
+  document.getElementById('pane1').style.display='none';
+  document.getElementById('pane2').style.display='block';
+  this.classList.add('on');document.getElementById('tab1').classList.remove('on');
+};
+function toggleReportFullscreen(){
+  var frame=el('reportFrame');if(!frame.src&&!frame.srcdoc){showToast('请先加载或选择一份诊断报告。','warning');return}
+  if(document.fullscreenElement===frame){document.exitFullscreen();return}
+  if(frame.classList.contains('fullscreen-fallback')){frame.classList.remove('fullscreen-fallback');return}
+  if(frame.requestFullscreen){frame.requestFullscreen().catch(function(){frame.classList.add('fullscreen-fallback')})}
+  else frame.classList.add('fullscreen-fallback');
+}
+document.addEventListener('fullscreenchange',function(){el('reportFullscreen').textContent=document.fullscreenElement===el('reportFrame')?'退出全屏':'全屏查看'});
+document.addEventListener('keydown',function(event){if(event.key==='Escape')el('reportFrame').classList.remove('fullscreen-fallback')});
+window.addEventListener('message',function(event){
+  var frame=el('reportFrame'),message=event.data||{};
+  if(event.source!==frame.contentWindow||message.type!=='autoconfonmr-report-height')return;
+  var height=Number(message.height);if(Number.isFinite(height))frame.style.height=Math.max(420,Math.min(60000,height+12))+'px';
+});
+['input','change'].forEach(function(eventName){document.querySelectorAll('#pane1 input,#pane1 select,#pane1 textarea').forEach(function(field){
+  field.addEventListener(eventName,function(){
+    if(field.id==='nmr'&&eventName==='input'){state.experimentRows=null;state.csvRows=null;renderCsvPreview([]);showInline('csvFeedback','');}
+    updatePrepareSummary();
+  });
+})});
+el('smiles').addEventListener('input',function(){renderAlignment();updateStudioProgress();updatePrepareSummary()});
+applyTaskPreset(taskPresets.custom);
+updateTaskControls();updatePrepareSummary();
+</script></body></html>
+""".replace('{{solvent_options}}', ''.join(
+    '<option value="{}">{} ({})</option>'.format(name, name, label)
+    for name, (label, *_) in SOLVENTS.items()
+)).replace('{{task_preset_options}}', ''.join(
+    '<option value="{}"{}>{}</option>'.format(name, ' selected' if name == 'custom' else '',
+                                              TASK_PRESET_LABELS[name])
+    for name in (*TASK_PRESETS, 'custom')
+)).replace('{{task_presets}}', json.dumps({
+    name: task_selection(name) for name in (*TASK_PRESETS, 'custom')
+})).replace('{{nmr_ids}}', json.dumps([*DEFAULT_NMR_METHODS, '04'])).replace(
+    '{{polar_hbond_solvents}}', json.dumps(sorted(POLAR_HBOND_SOLVENTS))
+).replace('{{budget_profiles}}', json.dumps(BUDGET_PROFILES)).replace(
+    '{{cluster_steps}}', json.dumps(CLUSTER_STEPS, ensure_ascii=False)
+).replace('{{nmr_method_details}}', json.dumps(method_map({'method_layout': LAYOUT}))).replace(
+    '{{design_tokens}}', diagnostic_report.DESIGN_TOKENS
+).replace('{{version}}', VERSION)
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description='Auto-ConfoNMR 本地建项工作台')
+    parser.add_argument('--port', type=int, default=0)
+    parser.add_argument('--no-browser', action='store_true')
+    parser.add_argument('--host', default='127.0.0.1')
+    parser.add_argument('--allow-remote', action='store_true', help='显式允许绑定非回环地址')
+    parser.add_argument('--allow-origin', action='append', default=[], help='额外允许的完整 Origin，可重复指定')
+    parser.add_argument('--report-root', type=Path, help='把服务端报告预览限制在此目录下的 .html')
+    args = parser.parse_args(argv)
+    try:
+        server = create_server(args.host, args.port, allow_remote=args.allow_remote,
+                               allow_origins=args.allow_origin, report_root=args.report_root)
+    except (ValueError, OSError) as exc:
+        parser.error(str(exc))
+    url = server.url
+    print('建项工作台已启动：'+url)
+    print('按 Ctrl+C 结束；所有计算仍由 project_console.py / 01_submit.sh 负责。')
+    if not args.no_browser:
+        threading.Timer(0.4, lambda: webbrowser.open(url)).start()
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        server.server_close()
+
+
+if __name__ == '__main__':  # pragma: no cover
+    main()

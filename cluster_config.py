@@ -9,13 +9,9 @@ import shutil
 import sys
 
 ROOT = Path(__file__).resolve().parent
-EXTERNAL_RESOURCES = (
-    'isostat', 'sobtop', 'sobtop.ini', 'atomtype', 'mol2_xyz', 'xyz2QC',
-    'ATOMTYPE_AMBER.DEF', 'ATOMTYPE_GFF.DEF', 'CORR_NAME_TYPE.DAT',
-    'LJ_param.dat', 'assign_AT.dat', 'bondcrit.dat', 'bonded_param.dat',
-)
-SOFTWARE = ('g16', 'formchk', 'orca', 'openmpi', 'crest', 'shermo',
-            'multiwfn', 'obabel', 'vmd', 'gmx')
+EXTERNAL_RESOURCES = ('isostat',)
+SOFTWARE = ('g16', 'formchk', 'orca', 'openmpi', 'crest', 'shermo', 'obabel')
+OPTIONAL_SOFTWARE = ('xtb', 'multiwfn', 'vmd', 'gmx')
 EXTERNAL_WORKBOOKS = ('DP4plus.xlsx', 'STS.xlsx')
 
 
@@ -36,8 +32,8 @@ def load_site(path=None):
                 'ld_library_path_prepend', 'scheduler'}
     if set(site) != required:
         raise ValueError('集群配置字段有缺失或多余，请对照 cluster.example.json')
-    if set(site['software']) != set(SOFTWARE) and set(site['software']) != (set(SOFTWARE) | {'xtb'}):
-        raise ValueError('software 字段必须包含：'+', '.join(SOFTWARE)+'（可选 xtb）')
+    if not (set(SOFTWARE) <= set(site['software']) <= (set(SOFTWARE) | set(OPTIONAL_SOFTWARE))):
+        raise ValueError('software 字段必须包含：'+', '.join(SOFTWARE)+'（可选 '+', '.join(OPTIONAL_SOFTWARE)+'）')
     for key in ['python', 'projects_root', 'scratch_root', 'resource_bundle']:
         site[key] = str(Path(site[key]).expanduser())
         if not Path(site[key]).is_absolute() or 'CHANGE_ME' in site[key]:
@@ -78,18 +74,6 @@ def install_resources(site, workflow,workbooks=True):
     target.mkdir(parents=True, exist_ok=True)
     for name in EXTERNAL_RESOURCES:
         shutil.copy2(source/name, target/name)
-    # Site paths belong to the generated project, never the shared resource pack.
-    ini=target/'sobtop.ini'
-    text=ini.read_text(encoding='utf-8')
-    for key,command in {'Multiwfn_cmd':site['software']['multiwfn'],
-                        'OpenBabel_cmd':site['software']['obabel']}.items():
-        if any(c in command for c in ('\n','\r','"')):
-            raise ValueError('Sobtop executable path contains unsupported characters: '+key)
-        pattern=r'(?m)^[ \t]*'+key+r'[ \t]*=.*$'
-        text,count=re.subn(pattern,lambda _: '  '+key+'= "'+command+'"',text)
-        if count>1:raise ValueError('Duplicate Sobtop executable setting: '+key)
-        if not count:text+='\n  '+key+'= "'+command+'"\n'
-    ini.write_text(text,encoding='utf-8')
     upstream = Path(workflow)/'upstream'
     upstream.mkdir(exist_ok=True)
     for name in (EXTERNAL_WORKBOOKS if workbooks else []):
@@ -121,7 +105,7 @@ def runtime_text(site):
                   ': "${GAUSS_EXEDIR:?Gaussian profile did not set GAUSS_EXEDIR}"']
     xtb_data=Path(site['resource_bundle'])/'share/xtb'
     if xtb_data.is_dir():lines+=['export XTBPATH='+q(str(xtb_data))+':"${XTBPATH:-}"']
-    lines += ['export Multiwfnpath='+q(str(Path(site['software']['multiwfn']).parent)), '']
+    lines += ['export OMP_STACKSIZE="${OMP_STACKSIZE:-4G}"', '']
     return '\n'.join(lines)
 
 
