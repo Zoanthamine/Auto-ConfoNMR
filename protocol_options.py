@@ -17,6 +17,7 @@ def _nmr_preset(methods, *, ann_pra=False, coupling=False, ecd=False, dp5=False)
 
 TASK_PRESETS = {
     'ann_check': _nmr_preset(['04'], ann_pra=True),
+    'dp5_check': _nmr_preset(['02'], dp5=True),
     'economy_nmr': _nmr_preset(['01', '03']),
     'standard_nmr': _nmr_preset(['02', '03', '04'], ann_pra=True),
     'full_nmr': _nmr_preset(['01', '02', '03', '04'], ann_pra=True, coupling=True, dp5=True),

@@ -4,6 +4,8 @@
 
 PBS 项目最后一批候选完成后自动后处理。有实验峰表和归属时生成实验比较。实验输入待补时生成计算预测诊断报告，入口记录在 `最终结果/最新_预测报告位置.txt`，可查看已启用模块的可用数据。DP5 等待独立归属的 ¹³C 实验峰。补齐实验数据后运行 `03_compare.sh` 生成新比较，复用已有量化结果。
 
+已有方法 01 时，用 `bash 01_submit.sh --append-methods 02` 补算 02，另加 `--dp5` 可同时启用 DP5。已有方法 02 时，只需 `bash 03_compare.sh --dp5`。新建单候选时，`ann_check` 只用方法 04 做 ANN-PRA；`dp5_check` 独立计算方法 02。
+
 ## 1. 准备软件与候选结构
 
 首次安装时填写程序目录的 `config/cluster.json`。站点需要 Gaussian `g16` 与 `formchk`、ORCA 与匹配的 OpenMPI、CREST、Shermo 和 Open Babel，也需 PBS 及资源包的 isostat。NMR 模式需要上游 DP4+ 和 STS 工作簿。推荐用 `environment.yml` 准备 Python、RDKit 与 OpenConf。详细安装步骤在程序的 `docs/MIGRATION.md`，已建项目也可在 `workflow/docs/` 查看。

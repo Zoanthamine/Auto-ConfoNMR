@@ -242,6 +242,29 @@ chosen=[];updatePrepareSummary();assert.equal(elements.prepareStatus.textContent
     assert result.returncode == 0, result.stderr
 
 
+def test_structure_advice_recommends_polyol_and_separate_dp5_choices():
+    node = shutil.which('node')
+    if node is None:
+        pytest.skip('Node.js is required to exercise Studio recommendations')
+    start = web_studio.PAGE.index('function structureAdvice(')
+    end = web_studio.PAGE.index('function applyTaskAdvice(', start)
+    source = web_studio.PAGE[start:end]
+    scenario = """
+const assert = require('node:assert/strict');
+const polarHbondSolvents = new Set(['acetone']);
+const triol={hbond_donors:3,rotatable_bonds:3,total_atoms:25};
+const one=structureAdvice(triol,1,'chloroform');
+assert.equal(one.preset,'ann_check');
+assert.equal(one.dp5,true);
+assert.equal(one.polyol,true);
+assert.equal(structureAdvice(triol,2,'acetone').preset,'standard_nmr');
+assert.equal(structureAdvice({...triol,total_atoms:86},1,'acetone').dp5,undefined);
+assert.equal(structureAdvice({...triol,hbond_donors:0},1,'acetone').polyol,false);
+"""
+    result = subprocess.run([node, '-e', source+scenario], capture_output=True, encoding='utf-8', timeout=15)
+    assert result.returncode == 0, result.stderr
+
+
 def test_csv_parser_validates_and_preserves_quoted_signal_names():
     node = shutil.which('node')
     if node is None:

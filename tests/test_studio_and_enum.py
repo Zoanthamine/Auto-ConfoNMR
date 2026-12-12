@@ -341,6 +341,7 @@ def test_import_bounds_both_geometry_paths(studio_url, tmp_path, key, suffix):
 
 @pytest.mark.parametrize('preset,methods,modules', [
     ('ann_check', ['04'], {}),
+    ('dp5_check', ['02'], {'dp5': True}),
     ('economy_nmr', ['01', '03'], {}),
     ('standard_nmr', ['02', '03', '04'], {}),
     ('full_nmr', ['01', '02', '03', '04'], {}),

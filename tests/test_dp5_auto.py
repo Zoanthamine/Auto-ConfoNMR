@@ -71,6 +71,9 @@ def test_dp5_preset_and_cache_are_independent():
     assert full['modules']['dp5'] and not full['modules']['ecd']
     assert not off['modules']['dp5']
     assert not task_selection('standard_nmr')['modules']['dp5']
+    assert not task_selection('ann_check')['modules']['dp5']
+    single = task_selection('dp5_check')
+    assert single['methods'] == ['02'] and single['modules']['dp5'] and not single['modules']['ann_pra']
     assert calculation_config(full) == calculation_config(off)
     with pytest.raises(ValueError, match='DP5 需要核磁底座和方法 02'):
         _modules({'nmr_methods': ['01'], 'modules': {'dp5': True}})
@@ -101,3 +104,17 @@ def test_missing_input_status_page_escapes_reason(tmp_path, monkeypatch):
     second, = set(pages.glob('DP5_输入待补_*.html')) - {first}
     assert '缺少原子归属表' in second.read_text(encoding='utf-8')
     assert '&lt;missing&gt;.csv' in second.read_text(encoding='utf-8')
+
+
+def test_compare_dp5_switch_uses_existing_method_02(tmp_path, monkeypatch):
+    import pytest
+    import project_console as pc
+
+    cfg = {'methods': ['01'], 'modules': {'dp5': False}}
+    monkeypatch.setattr(pc, 'queue_guard', lambda path: None)
+    monkeypatch.setattr(pc, 'sync', lambda path: (tmp_path/'job.json', cfg, None))
+    monkeypatch.setattr(pc, 'compare_ready', lambda path, job, config, ini, **kw: config['modules']['dp5'])
+    with pytest.raises(ValueError, match='--append-methods 02'):
+        pc.compare(tmp_path, dp5=True)
+    cfg['methods'].append('02')
+    assert pc.compare(tmp_path, dp5=True)

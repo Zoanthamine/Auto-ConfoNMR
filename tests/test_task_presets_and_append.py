@@ -23,6 +23,7 @@ from test_v4_rc3 import _orca_freq_log, _orca_opt_log
 GEOM = [['C', 1.5*i, 0., 0.] for i in range(4)] + [['H', 0., 1., 0.], ['H', 3., 1., 0.]]
 PRESETS = {
     'ann_check': (['04'], True, False, False),
+    'dp5_check': (['02'], False, False, False),
     'economy_nmr': (['01', '03'], False, False, False),
     'standard_nmr': (['02', '03', '04'], True, False, False),
     'full_nmr': (['01', '02', '03', '04'], True, True, False),
@@ -154,7 +155,7 @@ def test_prepared_preset_round_trip_and_exports(preset, choices, project_factory
     assert cfg['methods'] == methods
     assert {b['method'] for b in cfg['postprocessing']} == set(methods)
     assert [mo.options(cfg)[name] for name in ('ann_pra','coupling','ecd')] == [ann,coupling,ecd]
-    assert parser.getboolean('模块', 'dp5') == cfg['modules']['dp5'] == (preset in ('full_nmr', 'full_evidence'))
+    assert parser.getboolean('模块', 'dp5') == cfg['modules']['dp5'] == (preset in ('dp5_check', 'full_nmr', 'full_evidence'))
     assert set(po.method_map(cfg)) == {'01','02','03','04'}
     assert preset in (project/'计算方案.md').read_text(encoding='utf-8')
     assert read_json(project/'模块选择.json')['nmr_methods'] == methods
@@ -236,6 +237,22 @@ def test_append_reuses_all_base_and_existing_spectroscopy(project_factory, monke
         with pytest.raises(ValueError, match='已有计算记录，计算配置发生变化'):
             pc.sync(project)
         assert job.read_bytes() == original_job
+
+
+def test_append_command_adds_only_method_02_and_dp5(project_factory, monkeypatch):
+    project = project_factory('economy_nmr', nmr_methods=['01'])
+    fake = FakeSoftware(monkeypatch)
+    cfg, out = compute(project)
+    assert cfg['methods'] == ['01']
+    first = out/'A/conformers/c0001/nmr01/receipt.json'
+    old_receipt = first.read_bytes()
+    _, updated, _ = pc.sync(project, append_methods=('02',), dp5=True)
+    assert updated['methods'] == ['01', '02'] and updated['modules']['dp5']
+    assert pc._pending_candidates(project, updated, out) == ['A']
+    fake.calls.clear()
+    cfg, _ = compute(project)
+    assert set(fake.calls) == {'nmr02'} and first.read_bytes() == old_receipt
+    assert cfg['modules']['dp5'] and pc._pending_candidates(project, cfg, out) == []
 
 
 def test_conformer_foundation_adopts_legacy_receipts_when_adding_nmr(project_factory, monkeypatch):

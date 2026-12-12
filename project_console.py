@@ -218,8 +218,8 @@ def prepare(project,structures,charge=0,multiplicity=1,cap=None,nmr_profile='leg
     task = task_selection(task_preset, nmr_methods, modules, module_analysis)
     needs_workbooks = task['modules']['base'] == 'nmr'
     if len(structures)==1 and needs_workbooks:
-        print('单候选提示：建议同时开启ANN-PRA和J耦合常数。DP4+/STS仍可出对比表和误差，'
-              '但不能用单候选相对概率判断结构；这些附加计算不会自动开启。')
+        checks = [name for key, name in (('dp5', 'DP5'), ('ann_pra', 'ANN-PRA')) if task['modules'][key]]
+        print('单候选报告会列出可用的位移误差。已选独立质检为 '+('、'.join(checks) or '无')+'。')
     site=load_site()
     missing=missing_resources(site,needs_workbooks)
     if missing:raise ValueError('外部资源缺少：'+', '.join(missing))
@@ -408,7 +408,8 @@ def update_ini_task_details(ini, cfg):
             if not count:
                 section += key+' = '+str(value)+'\n'
         return section
-    atomic_text(ini, re.sub(pattern, update, text, count=1))
+    revised, sections = re.subn(pattern, update, text, count=1)
+    atomic_text(ini, revised if sections else text.rstrip()+'\n\n'+mo.settings_text(cfg))
 
 
 def install_missing_workbooks(workflow):
@@ -426,15 +427,15 @@ def install_missing_workbooks(workflow):
         link_file(bundle/name, workflow/'upstream'/name, copy=True)
 
 
-def sync(project,write=True,*,submission_locked=False):
+def sync(project,write=True,*,submission_locked=False,append_methods=(),dp5=None):
     from nmrflow import output_lock
     if write and not submission_locked:
         with output_lock(Path(project)/'运行日志/提交互斥'):
-            return _sync(project,write)
-    return _sync(project,write)
+            return _sync(project,write,append_methods,dp5)
+    return _sync(project,write,append_methods,dp5)
 
 
-def _sync(project,write):
+def _sync(project,write,append_methods=(),dp5=None):
     project = Path(project).resolve()
     path,cfg,out=load_config(project)
     prior = json.loads(json.dumps(cfg))
@@ -546,6 +547,22 @@ def _sync(project,write):
         cfg.update(job_task)
         apply_choices(cfg,cfg['nmr_profile'],cfg['clustering_profile'])
         cfg['task_preset'] = infer_task_preset(cfg)
+    if append_methods or dp5 is not None:
+        modules = mo.options(cfg)
+        if append_methods:
+            if modules['conformer_weight'] != 'free_energy':
+                raise ValueError('补算 NMR 需要已启用 DFT 自由能精修；快速 GFN2 电子能构象项目需另建 DFT 项目。')
+            if set(append_methods) - {'01','02','03','04'}:
+                raise ValueError('补算方法仅接受 01、02、03、04。')
+            cfg['methods'] = sorted(set(cfg['methods']) | set(append_methods))
+            modules['base'] = 'nmr'
+            if '04' in append_methods:
+                modules['ann_pra'] = True
+        if dp5 is not None:
+            modules['dp5'] = dp5
+        cfg['modules'] = modules
+        apply_choices(cfg,cfg['nmr_profile'],cfg['clustering_profile'])
+        cfg['task_preset'] = infer_task_preset(cfg)
     exploratory = p.get('对比', 'allow_exploratory').strip().lower()
     for branch in cfg['postprocessing']:
         if exploratory == 'mixed':
@@ -591,7 +608,7 @@ def _sync(project,write):
         if mo.options(cfg)['base'] == 'nmr' and (extending or mo.options(prior)['base'] == 'conformers'):
             install_missing_workbooks(project/'workflow')
         atomic_text(path,json.dumps(cfg,ensure_ascii=False,indent=2)+'\n')
-        if direct_edit:
+        if direct_edit or append_methods or dp5 is not None:
             update_ini_task_details(ini,cfg)
             p.read(ini,encoding='utf-8-sig')
         publish_overview(project, cfg)
@@ -685,10 +702,10 @@ def queue_guard(project):
             raise ValueError('无法确认旧作业状态，暂不提交：'+job)
 
 
-def submit(project, batch_size=4):
+def submit(project, batch_size=4, *, append_methods=(), dp5=None):
     from nmrflow import output_lock
     with output_lock(Path(project)/'运行日志/提交互斥'):
-        return submit_once(project, batch_size, submission_locked=True)
+        return submit_once(project, batch_size, submission_locked=True, append_methods=append_methods, dp5=dp5)
 
 
 def _pending_candidates(project, cfg, out):
@@ -708,11 +725,12 @@ def _pending_candidates(project, cfg, out):
     return pending
 
 
-def submit_once(project, batch_size=4, *, submission_locked=False):
+def submit_once(project, batch_size=4, *, submission_locked=False, append_methods=(), dp5=None):
     # A queued job reads job.json later: check the queue BEFORE rewriting it.
     project=Path(project)
     queue_guard(project)
-    path,cfg,_=sync(project,submission_locked=submission_locked)
+    options = {'append_methods': append_methods, 'dp5': dp5} if append_methods or dp5 is not None else {}
+    path,cfg,_=sync(project,submission_locked=submission_locked,**options)
     _,_,out=load_config(project)
     size=max(1,int(batch_size or 1))
     pending=_pending_candidates(project,cfg,out)
@@ -760,7 +778,7 @@ def publish_dp5_input_status(project, reason):
     return path
 
 
-def compare(project,check_only=False,annpra_only=False,experiment=None,assignments=None,annpra_method='04',auto_assign=False):
+def compare(project,check_only=False,annpra_only=False,experiment=None,assignments=None,annpra_method='04',auto_assign=False,*,dp5=None):
     if not check_only:queue_guard(project)
     if annpra_only:
         path,cfg,_=load_config(project)
@@ -773,6 +791,10 @@ def compare(project,check_only=False,annpra_only=False,experiment=None,assignmen
     if experiment or assignments or annpra_method!='04':
         raise ValueError('单独指定实验表/ANN-PRA方法时，请同时使用--annpra-only')
     path,cfg,p=sync(project,write=False) if check_only else sync(project)
+    if dp5 is not None:
+        if dp5 and ('02' not in cfg['methods'] or mo.options(cfg)['base'] != 'nmr'):
+            raise ValueError('DP5 需要已有方法 02。缺少 02 时请用 01_submit.sh --append-methods 02 --dp5。')
+        cfg['modules'] = dict(mo.options(cfg), dp5=dp5)
     return compare_ready(project, path, cfg, p, check_only=check_only, auto_assign=auto_assign)
 
 
@@ -917,6 +939,7 @@ def main():
     p.add_argument('--clustering-profile',choices=list(CLUSTERS),default='coarse')
     p.add_argument('--task-preset',choices=[*TASK_PRESETS,'custom'])
     p.add_argument('--nmr-methods',help='NMR方法编号，逗号分隔，例如 01,03')
+    p.add_argument('--append-methods',help='submit 时保留旧方法并追加指定方法，例如 02 或 02,03')
     p.add_argument('--base',choices=['nmr','conformers'])
     p.add_argument('--conformer-weight',choices=['free_energy','gfn2_energy'])
     p.add_argument('--coupling',action='store_true',default=None);p.add_argument('--ecd',action='store_true',default=None)
@@ -933,6 +956,8 @@ def main():
     p.add_argument('--auto-assign',action='store_true',dest='auto_assign',help='缺assignments.csv时按SELF-02单调排序自动归属后比较')
     p.add_argument('--batch-size',type=int,default=4,dest='batch_size',help='提交时每批候选数，默认4；候选更多时拆成多作业并发')
     a=p.parse_args()
+    if a.append_methods is not None and (a.action != 'submit' or not a.append_methods.strip()):
+        p.error('--append-methods 仅用于 submit，需指定至少一个方法编号')
     if a.from_export:
         if a.action != 'prepare' or not a.project or a.inputs:
             p.error('--from-export 需要 prepare 和新项目目录，且与 --inputs 互斥')
@@ -1011,9 +1036,14 @@ def main():
     else:
         if not a.project:p.error('需要项目目录')
         project=Path(a.project).resolve()
-        if a.action=='submit':submit(project,a.batch_size)
+        if a.action=='submit':
+            appended = tuple(item.strip() for item in a.append_methods.split(',')) if a.append_methods else ()
+            if appended or a.dp5 is not None:
+                submit(project,a.batch_size,append_methods=appended,dp5=a.dp5)
+            else:
+                submit(project,a.batch_size)
         elif a.action=='status':status(project)
-        elif a.action=='compare':compare(project,a.check_only,a.annpra_only,a.experiment,a.assignments,a.annpra_method,a.auto_assign)
+        elif a.action=='compare':compare(project,a.check_only,a.annpra_only,a.experiment,a.assignments,a.annpra_method,a.auto_assign,dp5=a.dp5)
         else:print(json.dumps(collect(project,True),ensure_ascii=False))
 
 

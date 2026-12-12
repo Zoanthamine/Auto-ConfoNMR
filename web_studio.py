@@ -43,7 +43,8 @@ REPORT_ARTIFACTS = {
 }
 _DEMO_REPORT_CACHE = None
 TASK_PRESET_LABELS = {
-    'ann_check': 'ANN-PRA 单结构快速质检 · 04 气相 + ANN-PRA',
+    'ann_check': 'ANN-PRA 单结构快速质检 · 04 气相',
+    'dp5_check': 'DP5 单结构质检 · 02 屏蔽',
     'economy_nmr': '经济双范式初筛 · 01 DP4+ + 03 STS',
     'standard_nmr': '精准主力 · 02 DP4+ + 03 STS + 04 ANN-PRA',
     'full_nmr': '全套常规核磁 · 01–04 + ANN-PRA + J + DP5',
@@ -1028,7 +1029,7 @@ iframe.report-frame:fullscreen{width:100vw;height:100vh;min-height:0;border:0;bo
 .r3-svg svg{width:100%;height:auto;display:block;max-height:420px}.studio-atom{fill:transparent;stroke:none;cursor:pointer}.studio-atom.active{fill:#60a5fa38;stroke:#1d4ed8;stroke-width:2}
 .r3-frame{display:grid;grid-template-columns:minmax(240px,1fr) minmax(0,1.55fr);gap:12px;align-items:start}.r3-frame .r3-svg{position:sticky;top:10px}
 #clusterCommands{white-space:pre-wrap;overflow-wrap:anywhere;user-select:all}#methodsPlan li{white-space:pre-line}
-#adviceActions[hidden],#alignmentEditor[hidden]{display:none}
+#adviceActions[hidden],#adviceCpcm[hidden],#adviceDp5[hidden],#alignmentEditor[hidden]{display:none}
 @media(max-width:800px){.r3-frame{grid-template-columns:1fr}.r3-frame .r3-svg{position:static}}
 </style></head><body>
 <header><h1>Auto-ConfoNMR {{version}} 建项工作台</h1>
@@ -1068,7 +1069,9 @@ iframe.report-frame:fullscreen{width:100vw;height:100vh;min-height:0;border:0;bo
         <div id="chemicalAdvice" class="hint" aria-live="polite">请先渲染主结构。</div>
         <div id="adviceActions" class="toolbar" hidden>
           <button class="ghost" type="button" onclick="applyBudgetAdvice()">采纳推荐构象档位</button>
-          <button class="ghost" id="adviceCpcm" type="button" onclick="applySolvationRecommendation()">采纳极性溶剂 CPCM + 扩大预算</button>
+          <button class="ghost" id="adviceCpcm" type="button" onclick="applySolvationRecommendation()">启用多氢键优化与分层选帧</button>
+          <button class="ghost" id="adviceTask" type="button" onclick="applyTaskAdvice()">采用推荐任务</button>
+          <button class="ghost" id="adviceDp5" type="button" onclick="applyTaskAdvice('dp5_check')">选用 DP5 单结构质检</button>
         </div>
       </section>
       <div class="hint" style="margin-bottom:8px">勾选独立存疑中心；桥头/稠环碳请通过下方联动组整体同步翻转：</div>
@@ -1250,9 +1253,14 @@ iframe.report-frame:fullscreen{width:100vw;height:100vh;min-height:0;border:0;bo
       <h3 id="methodsHeading">本次计算方案预览 · Methods</h3>
       <ol id="methodsPlan"><li id="planSampling"></li><li id="planOpt"></li><li id="planNmr"></li>
         <li id="planExtras"></li><li id="planFiles"></li></ol>
-      <p class="hint">在集群配置好 Auto 脚本后建项。提交、比较和 DP5 分阶段执行，请等计算完成后再比较。</p>
+      <p class="hint">PBS 作业全部完成后会自动生成诊断报告。补齐实验峰表或归属后，可手动更新。</p>
       <button class="ghost" type="button" onclick="copyClusterCommands()">一键复制迁移命令</button>
       <pre id="clusterCommands"></pre>
+      <details><summary>已有项目 · 补算方法或更新报告</summary>
+        <p>进入已有项目目录。构象和 01 已算好时，<code>bash 01_submit.sh --append-methods 02</code> 会保留 01 并提交缺少的 02。需要同时启用 DP5 时加 <code>--dp5</code>。</p>
+        <p>方法已算完、只更新实验数据或报告时，运行 <code>bash 03_compare.sh</code>。已算 02 时可用 <code>bash 03_compare.sh --dp5</code> 临时启用 DP5 后处理。</p>
+        <p>旧项目如无追加命令，可在 <code>project.ini</code> 的 <code>[模块]</code> 保留原方法并添加 02，例如 <code>nmr_methods = 01,02</code>，再运行原项目的 <code>01_submit.sh</code>。</p>
+      </details>
     </section>
     <button id="prepareBtn" type="button" onclick="prepare()">执行导出 / 建项</button>
   </div>
@@ -1401,7 +1409,7 @@ function applySolvationRecommendation(){
   el('opt_engine').value='orca_b97_3c';el('opt_solvation').value='cpcm';
   if(!el('cap').value||el('cap').value==='0'){el('budget').value='flexible';el('cap').value='15';onBudgetChange();}
   el('conformer_weight').value='free_energy';
-  if(el('task_preset').value!=='conformers_only'){
+  if(!['conformers_only','ann_check','dp5_check'].includes(el('task_preset').value)){
     el('task_preset').value='custom';el('conformer_weight').value='free_energy';
     el('nmr_01').checked=false;el('nmr_02').checked=true;el('nmr_03').checked=true;el('nmr_04').checked=false;
     el('mod_ann_pra').checked=false;el('mod_dp5').checked=true;updateTaskControls();
@@ -1557,14 +1565,19 @@ function renderChemicalAdvice(){
   var d=state.structureDescriptors, box=el('chemicalAdvice');
   el('adviceActions').hidden=!d;box.replaceChildren();
   if(!d){box.textContent='请先渲染主结构。';return}
-  var polar=polarHbondSolvents.has(el('solvent').value),strong=d.heavy_atoms_hala.some(function(a){return a.strong});
-  el('adviceCpcm').hidden=d.hbond_donors<2||!polar;
+  var solvent=el('solvent').value,strong=d.heavy_atoms_hala.some(function(a){return a.strong});
+  var advice=structureAdvice(d,selectedVariants().length,solvent);
+  el('adviceCpcm').hidden=!advice.polyol||el('polyolProfile').checked;
+  el('adviceTask').textContent=advice.button;
+  el('adviceDp5').hidden=!advice.dp5;
   var list=makeNode('ul');
   function add(status,title,text){
     var li=makeNode('li'), tag=makeNode('span',status==='stop'?'需复核':status==='warn'?'注意':'常规');
     tag.className='badge '+status;li.append(tag, ' '+title+'：'+text);list.append(li);
   }
-  add(d.hbond_donors>=2?'warn':'low','N/O 供体',d.hbond_donors+' 个'+(d.hbond_donors>=2?'；极性溶剂下可用 ORCA CPCM 防范构象塌缩。':''));
+  add('low','推荐任务',advice.task);
+  if(advice.polyol)add('warn','优化与选帧','多供体柔性结构，建议多氢键方案，按 '+solvent+' 使用 CPCM 并补选不同氢键构象。');
+  add('low','N/O 供体',d.hbond_donors+' 个');
   add(d.has_macrocycle?'warn':'low','刚柔性',d.rotatable_bonds+' 根可旋转键 · '+d.ring_count+' 环 · 最大 '+d.max_ring_size+' 元'+
     (d.has_bridgehead?' · 桥头':'')+(d.has_spiro?' · 螺环':'')+(d.has_macrocycle?' · 大环':''));
   add(strong?'stop':d.heavy_atoms_hala.length?'warn':'low','HALA / 其他杂原子',d.heavy_atoms_hala.map(function(a){
@@ -1575,6 +1588,26 @@ function renderChemicalAdvice(){
   add(d.total_atoms>=86?'warn':'low','显式原子数',d.total_atoms+'（DP5 上限 < 86）');
   add(['flexible','very_flexible'].includes(d.recommended_budget)?'warn':'low','推荐构象档位',d.recommended_budget+' · '+d.budget_reason);
   box.append(list);
+}
+function structureAdvice(d,candidateCount,solvent){
+  var polyol=d.hbond_donors>=2&&(d.rotatable_bonds>0||d.has_macrocycle||polarHbondSolvents.has(solvent));
+  if(candidateCount>1)return {polyol:polyol,preset:'standard_nmr',button:'采用多候选核磁方案',
+    task:'多候选比较 · 方法 02 DP4+、03 STS、04 ANN-PRA。'};
+  if(d.total_atoms>=86)return {polyol:polyol,preset:'ann_check',button:'采用 04 ANN-PRA 质检',
+    task:'单结构质检 · 当前显式原子数达到 DP5 后端上限，建议使用 04 ANN-PRA。'};
+  return {polyol:polyol,preset:'ann_check',dp5:true,button:'采用 ANN-PRA 快速质检',
+    task:'单结构初筛可选 04 ANN-PRA。需要独立 DP5 体检时，可单选方法 02，并提供独立 ¹³C 归属。'};
+}
+function applyTaskAdvice(preset){
+  var d=state.structureDescriptors;
+  if(!d)return;
+  var advice=structureAdvice(d,selectedVariants().length,el('solvent').value);
+  if(preset==='dp5_check'&&!advice.dp5)return;
+  var chosen=preset||advice.preset;
+  el('task_preset').value=chosen;
+  applyTaskPreset(taskPresets[chosen]);
+  updateTaskControls();
+  showToast('已应用推荐任务，可在第 4 步核对。','success');
 }
 function applyBudgetAdvice(){
   if(!state.structureDescriptors)return;
@@ -2082,13 +2115,14 @@ function updateTaskControls(){
   moduleIds.forEach(function(id){if(el('mod_'+id).checked)components.push(extraLabels[id])});
   var lines=['当前将运行 '+components.join(' · ')+
     '。已完成项目可在复用的底座支持下无损追加计算。'];
-  if(config.task_preset==='ann_check')lines.push('仅 04 气相与 ANN-PRA 质检，核磁耗时约为全套的 10–15%。');
+  if(config.task_preset==='ann_check')lines.push('用方法 04 进行 ANN-PRA 快速质检。');
+  if(config.task_preset==='dp5_check')lines.push('单独计算较高成本的方法 02。DP5 使用其 ¹³C 屏蔽和独立实验归属。');
   if(config.task_preset==='economy_nmr')lines.push('用 01 DP4+ 和 03 STS 初筛，可节省高耗的 02。');
   if(config.task_preset==='standard_nmr')lines.push('02 DP4+ 和 03 STS 比较候选，04 ANN-PRA 辅助识别候选中可能缺少正确结构的情况。');
   if(config.task_preset==='full_nmr')lines.push('运行 01–04 四套位移、ANN-PRA 质检和 J 耦合；比较后自动尝试 DP5。');
   if(config.task_preset==='conformers_only'&&!fast)lines.push('保留 DFT 精修时，可按需单独加选 J 或 ECD。');
   var count=selectedVariants().length;
-  if(count===1)lines.push('当前仅 1 个候选，推荐 ann_check（ANN-PRA 单结构快速排雷），可按需加选 J/ECD。');
+  if(count===1)lines.push('当前仅 1 个候选，可选 ANN-PRA 快速质检，或单独选择使用方法 02 的 DP5 质检。');
   if(count>=6)lines.push('候选较多（≥6 个），算力有限时可先用 economy_nmr（01+03）初筛，后续可在同一项目内无损追加 02 / J / ECD。');
   updatePrepareSummary();
   el('taskHint').textContent=lines.join('\\n');
