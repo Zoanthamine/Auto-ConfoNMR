@@ -15,7 +15,7 @@
 
 ## 从工作台到诊断报告
 
-在安装 RDKit 的 Python 环境中运行 `python web_studio.py`。工作台可从 SMILES 或结构文件识别立体中心，枚举候选、核对统一的计算原子号、整理实验峰与归属，并导出可在集群导入的建项包。渲染后，建议卡会结合供氢基团、刚柔性、候选数量和所选溶剂推荐任务与构象预算。用户可以在提交前采纳或调整。
+工作台把候选结构、计算原子编号和实验归属放在同一个建项流程中。渲染后可按分子刚柔性、氢键供体、候选数和溶剂查看任务与预算建议。具体启动和导出步骤见 [建立项目](#建立项目)。
 
 所有候选完成后，程序自动生成离线 `诊断报告.html`。报告可查看候选排名、逐信号残差、2D 标号与 3D 构象、J/NOE 对照及模拟谱。模拟 ¹H 谱可使用已有 J 耦合生成一级裂分。实验峰表或归属未齐时，报告先展示已完成的计算结果，如模拟谱，并标出待补项。补齐实验数据后，可用已有产物更新比较。
 
@@ -54,12 +54,28 @@ flowchart LR
 
 Studio 和 CLI 支持自定义 DFT 上限与 GFN2 窗口。DFT 上限 `0` 表示不限。GFN-FF 超帧粗聚类使用固定阈值，`coarse` 和 `fine` 控制后续 GFN2 及 DFT 聚类。计算原理及所用默认值见 [THEORY.md](https://github.com/Zoanthamine/Auto-ConfoNMR/blob/codex/v4.3.2/docs/THEORY.md)。
 
+### 多氢键方案（专项模式）
+
+多氢键方案适用于希望保留多种分子内氢键拓扑的柔性体系。常规路线和专项模式分别使用各自的参数。
+
+| 参数 | 专项模式默认值 |
+|---|---|
+| 分层构象预算 | 每候选 15 帧，10 帧按低能保留，5 帧补足不同氢键拓扑或骨架构象 |
+| GFN2 能量窗 | 5.0 kcal/mol |
+| 优化与频率 | ORCA B97-3c／CPCM |
+| 单点能 | ORCA ωB97M-V／def2-TZVP／CPCM |
+| 热化学与布居 | Shermo qRRHO，298.15 K，低频截断 100 cm⁻¹ |
+| 单点能筛选 | 优化并去重后先算单点。以通过频率验真的最低单点能构象为基准，超过 4.0 kcal/mol 的后续构象跳过频率与 NMR |
+| 排序稳健性 | 复用已算屏蔽，对比 Gibbs 布居、纯电子能布居及 ΔG 扰动下的候选排序 |
+
+见 [多氢键方案与参数详情](https://github.com/Zoanthamine/Auto-ConfoNMR/blob/V4.3.2/docs/POLYOL_V432.md)。
+
 ## 迁移配置
 
-本地使用 Web Studio 时，先获取当前发布版并安装 Python 环境。
+本地使用 Web Studio 时，先从正式标签 `V4.3.2` 获取源码并安装 Python 环境。见 [V4.3.2 发布页](https://github.com/Zoanthamine/Auto-ConfoNMR/releases/tag/V4.3.2)。
 
 ```sh
-git clone --branch codex/v4.3.2 https://github.com/Zoanthamine/Auto-ConfoNMR.git
+git clone --branch V4.3.2 https://github.com/Zoanthamine/Auto-ConfoNMR.git
 cd Auto-ConfoNMR
 conda env create -f environment.yml
 conda activate confonmr_v4
@@ -67,6 +83,8 @@ python web_studio.py
 ```
 
 新项目的 `software` 映射需要七项：`g16`、`formchk`、`orca`、`openmpi`、`crest`、`shermo`、`obabel`。另需 Python 环境、PBS 工具与资源包内的 isostat。NMR 项目还需 DP4+ 和 STS 工作簿。以 `environment.yml` 安装包含 RDKit 和 OpenConf 的环境，按 `config/cluster.example.json` 填写实际安装路径和队列。推荐使用独立安装的 CREST 3.0.2，随包保留的 CREST 2.12 用于历史复现。详见 [配置字段](https://github.com/Zoanthamine/Auto-ConfoNMR/blob/codex/v4.3.2/config/README.md)和[迁移说明](https://github.com/Zoanthamine/Auto-ConfoNMR/blob/codex/v4.3.2/docs/MIGRATION.md)。
+
+如需启用 DP5，还需配置独立校验的 `qml` 后端与官方统计资源。见 [DP5 配置文档](https://github.com/Zoanthamine/Auto-ConfoNMR/blob/V4.3.2/docs/DP5_SINGLE_PREVIEW.md)。
 
 维护者可从干净 Git 快照构建 `Auto_ConfoNMR_V4.3.2_source.zip`、`Auto_ConfoNMR_V4.3.2_runtime.zip` 和 `Auto_ConfoNMR_V4.3.2_linux_resources.tar.gz`。运行包适合新建项目，包含现行脚本和资源。源码包保留 Git 跟踪的历史参考内容及测试。旧项目使用建项时冻结的 `workflow/`。历次版本记录见 [CHANGELOG.md](https://github.com/Zoanthamine/Auto-ConfoNMR/blob/codex/v4.3.2/CHANGELOG.md)。
 
@@ -126,11 +144,11 @@ PBS 总日志位于 `运行日志/run_*.log`，Gaussian 和 ORCA 原始输入输
 | 方法 | 默认 GIAO 屏蔽和统计 |
 |---|---|
 | 01 | B3LYP/6-31G(d)，DP4+ |
-| 02 | mPW1PW91/6-311+G(d,p)，DP4+ |
+| 02 | mPW1PW91/6-311+G(d,p)，DP4+（后处理可启用 DP5） |
 | 03 | wB97X-D/6-31G(d)，STS，仅 ¹³C |
 | 04，随 ANN-PRA 开启 | 气相 mPW1PW91/6-31G(d)，ANN-PRA 与 DP4+ |
 
-前三套默认 IEFPCM + G09Defaults。可用 DP4+ 核种需至少三条信号。¹³C 不足三条时 STS 显示跳过，¹H 数据充足时仍可做 ¹H DP4+。单候选输出可用误差及启用后的 ANN-PRA 检查，两个及以上候选才有相对概率。实验数据可在计算完成后补齐，已算方法 04 时可用 `bash 03_compare.sh --annpra-only`。详见 [后期比较说明](https://github.com/Zoanthamine/Auto-ConfoNMR/blob/codex/v4.3.2/docs/POSTPROCESS.md)。
+前三套默认 IEFPCM + G09Defaults。可用 DP4+ 核种需至少三条信号。¹³C 不足三条时 STS 显示跳过，¹H 数据充足时仍可做 ¹H DP4+。单候选输出可用误差，以及按配置启用的 ANN-PRA 和 DP5 检查。DP4+ 和 STS 的相对概率需要两个及以上候选。实验数据可在计算完成后补齐，已算方法 04 时可用 `bash 03_compare.sh --annpra-only`。详见 [后期比较说明](https://github.com/Zoanthamine/Auto-ConfoNMR/blob/codex/v4.3.2/docs/POSTPROCESS.md)。
 
 ### J 耦合与 ECD
 
@@ -147,6 +165,7 @@ ECD 默认用 SMD 甲醇、30 态，按独立配置输出跃迁、加权曲线�
 ## 参考与许可
 
 - 候选统计和谱学方法：[DP4+](https://doi.org/10.1021/acs.joc.5b02396)、[STS](https://doi.org/10.1021/acs.joc.0c01451)、[Bally–Rablen](https://doi.org/10.1021/jo200513q)、[DU4](https://doi.org/10.1021/jo501781b)、[ECD 展宽](https://doi.org/10.1007/s11418-013-0768-x)。
+- 单候选结构质检方法见 Howarth 与 Goodman 的 [DP5 原始论文](https://doi.org/10.1039/d1sc04406k)和 Sarotti 的 [ANN-PRA 原始论文](https://doi.org/10.1039/c3ob40843d)。
 - 校准与上游工作簿：[EasyCalcNMR](https://github.com/chemicalchange/EasyCalcNMR_for_OrgSynLab/tree/095dbc16db04b40371edfaa61a03aa581e5c7d93)。更多参考见 [REFERENCES.md](https://github.com/Zoanthamine/Auto-ConfoNMR/blob/codex/v4.3.2/docs/REFERENCES.md)。
 - 自编程序、文档和模板采用 [MIT License](https://github.com/Zoanthamine/Auto-ConfoNMR/blob/codex/v4.3.2/LICENSE)。随附第三方程序、参数和工作簿的来源见 [资源清单](https://github.com/Zoanthamine/Auto-ConfoNMR/blob/codex/v4.3.2/confonmr-resources/README.md)和 [LICENSE_NOTICE.md](https://github.com/Zoanthamine/Auto-ConfoNMR/blob/codex/v4.3.2/LICENSE_NOTICE.md)。旧版流程和实算记录保留在 [历史验证](https://github.com/Zoanthamine/Auto-ConfoNMR/blob/codex/v4.3.2/docs/VALIDATION_V2.md)。
 
