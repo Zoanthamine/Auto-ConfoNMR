@@ -5,6 +5,7 @@ import csv
 import errno
 import hashlib
 import json
+import calibration_profiles
 import math
 import os
 from pathlib import Path
@@ -26,6 +27,71 @@ ELEMENTS = ('X H He Li Be B C N O F Ne Na Mg Al Si P S Cl Ar K Ca Sc Ti V Cr Mn 
             'In Sn Sb Te I Xe Cs Ba La Ce Pr Nd Pm Sm Eu Gd Tb Dy Ho Er Tm Yb Lu '
             'Hf Ta W Re Os Ir Pt Au Hg Tl Pb Bi Po At Rn').split()
 NUMBER = r'[-+]?\d+(?:\.\d*)?(?:[DEde][-+]?\d+)?'
+CH2_PAIRING_MODES = ('shift_rank', 'strict_assigned', 'min_mae_legacy')
+CH2_SHIFT_CONFIDENCE_PPM = 0.20
+
+
+def select_primary_method(methods):
+    """Pick Method 02 as the common numbering/audit method when present, else the first sorted method."""
+    ordered = sorted(str(m) for m in methods)
+    if not ordered:
+        raise ValueError('No NMR methods available')
+    return '02' if '02' in ordered else ordered[0]
+
+
+def parse_locked_ch2_carbons(spec):
+    """Parse locked CH2 reference carbon labels (e.g. 'C3, C7' or ['C3', 7]) into sorted 1-based ints."""
+    if spec is None or spec == '':
+        return set()
+    if isinstance(spec, str):
+        tokens = [tok for tok in re.split(r'[,\s;，；]+', spec.strip()) if tok]
+    elif isinstance(spec, (list, tuple, set)):
+        tokens = list(spec)
+    else:
+        raise ValueError('locked_ch2_sites must be a string or list of carbon labels like C3')
+    carbons = set()
+    for raw in tokens:
+        if isinstance(raw, bool):
+            raise ValueError('locked_ch2_sites entries cannot be booleans')
+        if isinstance(raw, int):
+            idx = raw
+        elif isinstance(raw, str):
+            text = raw.strip().upper()
+            match = re.fullmatch(r'C?([1-9][0-9]*)', text)
+            if not match:
+                raise ValueError(f'Invalid locked_ch2_sites token: {raw!r}; expected C<id> or <id>')
+            idx = int(match.group(1))
+        else:
+            raise ValueError(f'Invalid locked_ch2_sites token: {raw!r}')
+        if idx < 1:
+            raise ValueError(f'locked_ch2_sites carbon index must be >= 1: {raw!r}')
+        carbons.add(idx)
+    return carbons
+
+
+def format_locked_ch2_sites(spec):
+    """Normalize locked CH2 site spec into canonical ['C3', ...] list."""
+    return [f'C{idx}' for idx in sorted(parse_locked_ch2_carbons(spec))]
+
+
+def resolve_ch2_pairing(cfg):
+    """Resolve effective CH2 pairing mode with backward compatibility for legacy auto_swap_diastereotopic."""
+    mode = cfg.get('ch2_pairing')
+    if mode is not None:
+        return str(mode).strip().lower()
+    if bool(cfg.get('auto_swap_diastereotopic', False)):
+        return 'min_mae_legacy'
+    return 'shift_rank'
+
+
+def is_truthy_ch2_lock(value):
+    """Validate and interpret optional assignments.csv ch2_lock cell values."""
+    text = str(value or '').strip().lower()
+    if text in ('', 'false', '0', 'no'):
+        return False
+    if text in ('true', '1', 'yes', 'locked'):
+        return True
+    raise ValueError(f'ch2_lock 列只允许留空或 true/false/1/0/yes/no/locked，当前为 {value!r}')
 
 
 def require(ok, message):
@@ -258,6 +324,7 @@ def calculation_config(cfg):
     modules = options(cfg)
     modules.pop('spectra')  # Plotting uses existing shieldings.
     modules.pop('noe')  # Distances use existing geometries and populations.
+    modules.pop('dp5')  # Report-time score uses existing method 02 artifacts.
     if not modules['ecd']:
         for key in ('ecd_methods', 'ecd_states', 'ecd_solvent'):
             modules.pop(key)
@@ -274,7 +341,8 @@ def base_calculation_config(cfg):
             if key not in ('methods', 'modules', 'task_preset', 'nmr_methods',
                            'postprocessing', 'experiment', 'assignments', 'module_analysis',
                            'allow_cross_class_candidates', 'auto_swap_diastereotopic',
-                           'exclude_exchangeable_h', 'auto_assign_unassigned')}
+                           'ch2_pairing', 'locked_ch2_sites',
+                           'calibration', 'exclude_exchangeable_h', 'auto_assign_unassigned')}
 
 
 def is_additive_config_extension(old_cfg, new_cfg):
@@ -314,7 +382,8 @@ def save(path, obj):
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(path.suffix + '.tmp')
     tmp.write_text(json.dumps(obj, indent=2, ensure_ascii=False) + '\n', encoding='utf-8')
-    tmp.replace(path)
+    from project_views import publish_directory
+    publish_directory(tmp, path, replace=True)
 
 
 def candidate_complete(run, expected_identity=None):
@@ -706,7 +775,7 @@ def _cleanup_orca_scratch(directory):
 
 
 def orca_opt_freq_input(template, cfg, geom=None):
-    from solvent_options import canonical_solvent, SOLVENTS
+    from solvent_options import orca_text
     text = Path(template).read_text(encoding='utf-8').replace('\r\n', '\n')
     engine = cfg.get('opt_engine', 'orca_r2scan3c')
     routes = re.findall(r'(?m)^![^\n]*', text)
@@ -714,14 +783,10 @@ def orca_opt_freq_input(template, cfg, geom=None):
     method_line = routes[0]
     if engine in ORCA_OPT_ENGINES and ORCA_OPT_ENGINES[engine] != 'r2SCAN-3c':
         method_line = method_line.replace('r2SCAN-3c', ORCA_OPT_ENGINES[engine], 1)
-    opt_solv = cfg.get('opt_solvation', 'none')
-    if opt_solv == 'cpcm':
-        sname = canonical_solvent(cfg.get('solvent', 'chloroform'))
-        keyword = ' CPCM(' + SOLVENTS[sname][2] + ')'
-        if not re.search(r'(?i)\bCPCM\(', method_line):
-            method_line = method_line.rstrip() + keyword
     if method_line != routes[0]:
         text = text.replace(routes[0], method_line, 1)
+    opt_model = {'model': 'CPCM'} if cfg.get('opt_solvation', 'none') == 'cpcm' else None
+    text = orca_text(text, dict(cfg, orca_solvation=opt_model))
     text = re.sub(r'%maxcore\s+\d+', '%maxcore {}'.format(cfg['orca_maxcore_mb']), text, flags=re.I)
     text = re.sub(r'nprocs\s+\d+', 'nprocs {}'.format(cfg['cores']), text, flags=re.I)
     text = re.sub(r'\* xyz\s+0\s+1', '* xyz {} {}'.format(cfg['charge'], cfg['multiplicity']), text)
@@ -985,6 +1050,20 @@ def run_candidate(candidate, cfg, run, config_dir=None):
     if not direct_xyz:
         mol2_path = sampling_dir/'molecule.mol2'
         ref_info = _load_rdkit_ref_mol(source, mol2_path, selected[0][2], cfg['charge'])
+    selection_audit = {}
+    if cfg.get('hbond_profile') == 'polyol':
+        from polyol import stratified_selection
+        require(not direct_xyz or cfg.get('input_energy_model') == 'gfn2',
+                'polyol XYZ ensembles require input_energy_model=gfn2')
+        pool = select_ensemble(blocks, 0, cfg['gfn2_energy_window_kcal'])
+        selected, selection_audit = stratified_selection(pool, limit, ref_info['mol'] if ref_info else None, rms,
+                                                         cfg.get('hbond_reserve_slots'))
+        selection_audit['gfn2_window_kcal'] = cfg['gfn2_energy_window_kcal']
+        if selection_audit.get('selected'):
+            low = ensemble_energy(pool[0][1])
+            for row, (_, comment, _) in zip(selection_audit['selected'], selected):
+                row['relative_gfn2_kcal'] = (ensemble_energy(comment)-low)*627.509474
+        save(sampling_dir/'hbond_selection.json', selection_audit)
     opt_engine = cfg.get('opt_engine', 'gaussian')
     opt_templates = (('03_orca_opt_tem1.inp', '03_orca_opt_tem2.inp')
                      if opt_engine in ORCA_OPT_ENGINES
@@ -1043,6 +1122,7 @@ def run_candidate(candidate, cfg, run, config_dir=None):
     sp_before_freq = bool(cfg.get('sp_before_freq', False))
     sp_window = cfg.get('sp_freq_window_kcal') if sp_before_freq else None
     anchor_sp = None
+    sp_exclusions = []
     if sp_before_freq:
         for row in kept:
             work = run/'conformers'/row['id']
@@ -1057,6 +1137,7 @@ def run_candidate(candidate, cfg, run, config_dir=None):
             if rel_sp > sp_window + 1e-12:
                 exclusions.append({'id': row['id'], 'delta_sp_kcal': rel_sp,
                                    'reason': 'SP energy window exclusion (ΔE_SP = {:.2f} kcal/mol > {:.2f})'.format(rel_sp, sp_window)})
+                sp_exclusions.append({'id': row['id'], 'delta_sp_kcal': rel_sp})
                 continue
         work = run/'conformers'/row['id']
         try:
@@ -1078,6 +1159,13 @@ def run_candidate(candidate, cfg, run, config_dir=None):
             anchor_sp = row['sp_energy']
         records.append(row)
     require(bool(records), 'No frequency-qualified conformers')
+    if selection_audit:
+        selection_audit['sp_frequency_gate'] = {
+            'window_kcal': sp_window, 'anchor': records[0]['id'], 'anchor_sp_hartree': anchor_sp,
+            'sp_count': len(kept), 'frequency_attempted': len(kept)-len(sp_exclusions),
+            'excluded_before_frequency': sp_exclusions,
+        }
+        save(sampling_dir/'hbond_selection.json', selection_audit)
     records = populations(records, cfg, run/'shermo', previous)
     low_g = records[0]['gibbs_hartree']
     min_w = cfg.get('nmr_min_weight')
@@ -1134,7 +1222,8 @@ def run_candidate(candidate, cfg, run, config_dir=None):
          'target_population_coverage': cfg['population_coverage'], 'actual_nmr_coverage': covered,
          'coverage_shortfall': covered < cfg['population_coverage'] - 1e-9,
          'records': records, 'nmr_ids': [r['id'] for r in chosen], 'exclusions': exclusions,
-         'weight_model':'orca_shermo_free_energy'})
+         'weight_model':'orca_shermo_free_energy',
+         **({'hbond_selection': selection_audit} if selection_audit else {})})
     complete_candidate(run, identity)
 
 
@@ -1237,6 +1326,8 @@ def validate_optimization(cfg):
 
 
 def validate_config(cfg):
+    from polyol import validate as validate_polyol
+    validate_polyol(cfg)
     from module_options import validate
     validate(cfg)
     require(cfg.get('output_layout') in (None,'direct_v1'), 'Unknown output layout')
@@ -1310,6 +1401,11 @@ def validate_config(cfg):
                  'auto_assign_unassigned'):
         if flag in cfg:
             require(isinstance(cfg[flag], bool), flag + ' must be boolean')
+    if 'ch2_pairing' in cfg and cfg['ch2_pairing'] is not None:
+        require(isinstance(cfg['ch2_pairing'], str) and cfg['ch2_pairing'].strip().lower() in CH2_PAIRING_MODES,
+                'ch2_pairing must be one of ' + ', '.join(CH2_PAIRING_MODES))
+    if 'locked_ch2_sites' in cfg and cfg['locked_ch2_sites'] is not None:
+        parse_locked_ch2_carbons(cfg['locked_ch2_sites'])
     if 'openconf' in cfg and cfg['openconf'] is not None:
         oc = cfg['openconf']
         require(isinstance(oc, dict), 'openconf must be a mapping')
@@ -1321,7 +1417,7 @@ def validate_config(cfg):
         require(isinstance(oc.get('preset', 'ensemble'), str) and bool(oc.get('preset', 'ensemble').strip()),
                 'openconf.preset must be a non-empty string')
     validate_choices(cfg)
-    parameters = json.loads((ROOT/'calibration.json').read_text(encoding='utf-8'))
+    parameters = calibration_profiles.parameters(cfg, ROOT)
     branches = set()
     for branch in cfg['postprocessing']:
         kind, method = branch['kind'], branch['method']
@@ -1395,9 +1491,12 @@ def main():
     parser.add_argument('--candidates', help='run: comma- or colon-separated candidate subset (skips postprocessing)')
     parser.add_argument('--force', action='store_true',
                         help='unlock: release the gate even when its owner still looks alive')
+    parser.add_argument('--calibration', choices=calibration_profiles.PROFILES)
     args = parser.parse_args()
     config_path = Path(args.config).resolve()
     cfg = json.loads(config_path.read_text(encoding='utf-8'))
+    if args.calibration:
+        cfg['calibration'] = args.calibration
     for c in cfg['candidates']:
         c['input'] = str((config_path.parent/c['input']).resolve())
     cfg['output'] = str((config_path.parent/cfg['output']).resolve())
@@ -1491,8 +1590,8 @@ def main():
                     c['id'], ','.join(heavy_halogens)), flush=True)
             if c['input'].lower().endswith('.xyz'):
                 blocks=xyz_read(c['input'])
-                if quick:
-                    require(cfg.get('input_energy_model')=='gfn2','Fast XYZ input requires explicit input_energy_model=gfn2')
+                if quick or cfg.get('hbond_profile') == 'polyol':
+                    require(cfg.get('input_energy_model')=='gfn2','Fast or polyol XYZ input requires explicit input_energy_model=gfn2')
                     for comment,_ in blocks:ensemble_energy(comment)
                 select_ensemble(blocks, cfg['max_conformers'], cfg.get('gfn2_energy_window_kcal'))
             else:
@@ -1503,11 +1602,18 @@ def main():
                     crest_alpb_solvent(cfg)
         print('Configuration and input checks passed; no computation submitted')
         return
-    execute(args.action, cfg, Path(cfg['output']), config_path.parent,
-            candidate_id=args.candidate, candidate_ids=batch or None)
+    project = config_path.parent
+    auto_post = (args.action == 'run' and not args.candidate and bool(os.environ.get('PBS_JOBID'))
+                 and config_path.name == 'job.json' and (project/'project.ini').is_file())
+    output = Path(cfg['output'])
+    execute(args.action, cfg, output, project, candidate_id=args.candidate,
+            candidate_ids=batch or None, project_post=auto_post)
+    if auto_post:
+        from project_console import automatic_post
+        automatic_post(project, cfg, output)
 
 
-def execute(action,cfg,output,config_dir,candidate_id=None,candidate_ids=None):
+def execute(action,cfg,output,config_dir,candidate_id=None,candidate_ids=None,*,project_post=False):
     if action == 'run':
         require(bool(os.environ.get('PBS_JOBID')) or cfg.get('allow_local_compute') is True,
                 'Computations require a PBS allocation')
@@ -1526,7 +1632,7 @@ def execute(action,cfg,output,config_dir,candidate_id=None,candidate_ids=None):
         with candidate_locks(output, [candidate['id'] for candidate in targets]):
             for candidate in targets:
                 run_candidate(candidate, cfg, output/candidate['id'], config_dir)
-            if not selected:
+            if not selected and not project_post:
                 with _project_post_guard(output, cfg['candidates']):
                     _export_results(cfg, output, config_dir)
         if selected:
@@ -1534,15 +1640,15 @@ def execute(action,cfg,output,config_dir,candidate_id=None,candidate_ids=None):
                 ','.join(c['id'] for c in targets)), flush=True)
         return
     with postprocess_lock(output, cfg['candidates']):
-        _export_results(cfg, output, config_dir)
+        _export_results(cfg, output, config_dir, run_dp5=action == 'post')
 
 
-def _export_results(cfg, output, config_dir):
+def _export_results(cfg, output, config_dir, *, run_dp5=False):
     from module_options import options
     modules = options(cfg)
     if modules['base']=='nmr':
         from postprocess import export
-        export(cfg, output, config_dir)
+        export(cfg, output, config_dir, run_dp5=run_dp5)
     from conformer_exports import export_all
     export_all(cfg,output)
     if modules['coupling']:

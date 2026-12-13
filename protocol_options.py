@@ -7,9 +7,9 @@ LAYOUT='dp4_dp4_sts_v4'
 DEFAULT_NMR_METHODS = ('01', '02', '03')
 
 
-def _nmr_preset(methods, *, ann_pra=False, coupling=False, ecd=False):
+def _nmr_preset(methods, *, ann_pra=False, coupling=False, ecd=False, dp5=False):
     preset = dict(base='nmr', conformer_weight='free_energy', methods=methods,
-                  ann_pra=ann_pra, coupling=coupling, ecd=ecd, spectra=True)
+                  ann_pra=ann_pra, coupling=coupling, ecd=ecd, spectra=True, dp5=dp5)
     if ann_pra:
         preset.update(annpra_level='training', annpra_method='04')
     return preset
@@ -17,12 +17,13 @@ def _nmr_preset(methods, *, ann_pra=False, coupling=False, ecd=False):
 
 TASK_PRESETS = {
     'ann_check': _nmr_preset(['04'], ann_pra=True),
+    'dp5_check': _nmr_preset(['02'], dp5=True),
     'economy_nmr': _nmr_preset(['01', '03']),
     'standard_nmr': _nmr_preset(['02', '03', '04'], ann_pra=True),
-    'full_nmr': _nmr_preset(['01', '02', '03', '04'], ann_pra=True, coupling=True),
-    'full_evidence': _nmr_preset(['01', '02', '03', '04'], ann_pra=True, coupling=True, ecd=True),
+    'full_nmr': _nmr_preset(['01', '02', '03', '04'], ann_pra=True, coupling=True, dp5=True),
+    'full_evidence': _nmr_preset(['01', '02', '03', '04'], ann_pra=True, coupling=True, ecd=True, dp5=True),
     'conformers_only': dict(base='conformers', conformer_weight='free_energy', methods=[],
-                            ann_pra=False, coupling=False, ecd=False, spectra=False),
+                            ann_pra=False, coupling=False, ecd=False, spectra=False, dp5=False),
 }
 
 
@@ -135,10 +136,58 @@ def template_method(method,cfg):
     return method if cfg.get('method_layout')==LAYOUT else {'01':'01','02':'03','03':'02','04':'04'}[method]
 
 
+def conformer_risk_warnings(cfg, config_dir):
+    """Flag flexible structures with multiple OH/NH donors in polar solvents."""
+    from pathlib import Path
+    from solvent_options import POLAR_HBOND_SOLVENTS, canonical_solvent
+
+    solvent = canonical_solvent(cfg.get('solvent', 'chloroform'))
+    gas_phase = cfg.get('opt_solvation', 'none') == 'none'
+    cap = cfg.get('max_conformers', 0)
+    low_cap = 0 < cap < 25 and cfg.get('hbond_profile') != 'polyol'  # Energy-only selection risk.
+    if solvent not in POLAR_HBOND_SOLVENTS or not (gas_phase or low_cap):
+        return []
+
+    try:
+        from rdkit import Chem
+        from rdkit.Chem import Lipinski, rdMolDescriptors
+    except ImportError:
+        return []
+    from nmr_assignment import read_rdkit_mol
+
+    flexible_profile = cfg.get('budget_profile') in ('flexible', 'very_flexible')
+    affected = []
+    for candidate in cfg.get('candidates', ()):
+        try:
+            mol = read_rdkit_mol(Path(config_dir) / candidate['input'])
+            if mol is None:
+                continue
+            mol = Chem.RemoveHs(mol)
+            donors = sum(mol.GetAtomWithIdx(i).GetAtomicNum() in (7, 8)
+                         for (i,) in mol.GetSubstructMatches(Lipinski.HDonorSmarts))
+            if donors >= 2 and (flexible_profile or rdMolDescriptors.CalcNumRotatableBonds(mol)):
+                affected.append(candidate['id'])
+        except (OSError, ValueError, RuntimeError):
+            continue  # Structure validation is handled by the main workflow.
+    if not affected:
+        return []
+
+    risks = []
+    if gas_phase:
+        risks.append('气相优化可能过度稳定分子内氢键，使柔性构象塌缩')
+    if low_cap:
+        risks.append(f'max_conformers={cap} 可能过早截断低能构象')
+    opt_hint = ('使用 ORCA 并设 opt_solvation=cpcm' if cfg.get('opt_engine', 'gaussian') == 'gaussian'
+                else '使用 opt_solvation=cpcm')
+    return [f'柔性多氢键给体提示（{solvent}，候选 {", ".join(affected)}）'
+            f'：{"；".join(risks)}。建议{opt_hint}，'
+            '可启用多氢键分层选帧；采用纯能量排序时可检查更宽预算的敏感性。']
+
+
 def apply_choices(cfg,nmr_profile='legacy_pcm_g09',clustering_profile='coarse'):
     if nmr_profile not in NMR_PROFILES:raise ValueError('未知NMR方案：'+nmr_profile)
     if clustering_profile not in CLUSTERS:raise ValueError('未知聚类档位：'+clustering_profile)
-    cfg['protocol']='Auto_ConfoNMR_V4.2'
+    cfg['protocol']='Auto_ConfoNMR_V4.5'
     from solvent_options import canonical_solvent, orca_model, sts_parameter_key, STS_SOLVENTS
     cfg['solvent']=canonical_solvent(cfg.get('solvent','chloroform'))
     cfg['method_layout']=LAYOUT
@@ -156,8 +205,11 @@ def apply_choices(cfg,nmr_profile='legacy_pcm_g09',clustering_profile='coarse'):
     common=[opt_note,
             'Weights use gas ORCA energies + Shermo quasi-RRHO; DP4+ originally uses corresponding NMR single-point energies at 298 K; STS uses solvent B3LYP-D3BJ/TZVP Gibbs energies',
             'Fixed DFT budget and sampling protocol limit conformer coverage']
+    thermal = frequency_solvation_label(cfg)
     if orca_model(cfg)=='CPCM':
-        common[1]='Weights use ORCA CPCM '+cfg['solvent']+' single-point energies + gas-phase Shermo thermal corrections; original DP4+/STS weighting protocols differ'
+        common[1]=f'Weights use ORCA CPCM {cfg["solvent"]} single-point energies + Shermo thermal corrections from {thermal} frequencies; original DP4+/STS weighting protocols differ'
+    elif thermal != 'gas-phase':
+        common[1]=f'Weights use gas ORCA single-point energies + Shermo thermal corrections from {thermal} frequencies; original DP4+/STS weighting protocols differ'
     sts_key=sts_parameter_key(cfg['solvent'])
     dp4_diff=list(common)
     sts_diff=list(common)
@@ -197,6 +249,13 @@ FOURTH_SET = {'kind':'dp4plus','method':'04',
                              'the geometry still differs from the MM/AM1/HF/3-21G training sets']}
 
 
+def frequency_solvation_label(cfg):
+    from solvent_options import canonical_solvent
+    if cfg.get('opt_solvation', 'none') == 'cpcm':
+        return 'CPCM '+canonical_solvent(cfg.get('solvent', 'chloroform'))
+    return 'gas-phase'
+
+
 def add_ann_pra_branch(cfg):
     """One switch: ANN-PRA, its fourth NMR set and the extra DP4+ branch."""
     if 'methods' in cfg and FOURTH_SET['method'] not in cfg['methods']:
@@ -206,7 +265,8 @@ def add_ann_pra_branch(cfg):
     from solvent_options import metadata
     weighting=metadata(cfg)
     if weighting['model']=='CPCM':
-        note='Shared conformer weights use ORCA CPCM '+weighting['solvent']+' energies with gas-phase thermal corrections; method 04 shielding stays gas phase'
+        note=(f'Shared conformer weights use ORCA CPCM {weighting["solvent"]} energies with Shermo '
+              f'thermal corrections from {frequency_solvation_label(cfg)} frequencies; method 04 shielding stays gas phase')
         branch=next(b for b in cfg['postprocessing'] if b['method']=='04')
         # Reconcile the note when an unstarted project changes solvent.
         branch['differences']=[s for s in branch['differences'] if not s.startswith('Shared conformer weights use ORCA CPCM ')]+[note]
@@ -266,9 +326,10 @@ def validate_choices(cfg):
         raise ValueError('旧聚类阈值无效')
 
 
-def overview(cfg):
+def overview(cfg, warnings=()):
     modern = cfg.get('method_layout') == LAYOUT
     lines=['# 本项目计算方案','', '编号版本：'+('V4.2 / '+LAYOUT if modern else '历史 v2/v3 编号'),
+           '后处理标定档：'+cfg.get('calibration', 'official'),
            'NMR方案：'+NMR_PROFILES.get(cfg.get('nmr_profile'),('','','历史SMD方案'))[2],
            '聚类档位：'+cfg.get('clustering_profile','历史固定阈值'),'',
            '|编号|NMR泛函/基组|后处理|','|---|---|---|']
@@ -311,6 +372,8 @@ def overview(cfg):
     solvation=metadata(cfg)
     lines+=['','共用溶剂：'+canonical_solvent(cfg.get('solvent','chloroform'))+'（用于NMR 01–03）；方法04始终气相。',
             'ORCA单点：'+solvation['model']+(' / '+solvation['solvent'] if solvation['solvent'] else '')+'；泛函和基组保持wB97M-V/def2-TZVP。']
+    if warnings:
+        lines += ['', '## 构象风险提示', '', *('- '+warning for warning in warnings)]
     from module_options import options,analysis
     m,a=options(cfg),analysis(cfg)
     j_note = ('J 模块用独立的 Bally–Rablen 与 DU4 FC 输入。一般 H–H 使用 Bally–Rablen，'
@@ -324,12 +387,13 @@ def overview(cfg):
             j_note,
             'ECD：SMD '+m['ecd_solvent']+'，'+str(m['ecd_states'])+'态；方法 '+','.join(m['ecd_methods'])+'。',
             'ECD方法编号与NMR编号属于不同表：01 PBE0/TZVP；02 CAM-B3LYP/6-311G*；03 B3LYP/6-311G*。',
-            'ECD不注入NMR溶剂或G09Defaults；仍使用共用气相几何和Shermo布居。']
+            'ECD使用独立的溶剂设置，以及共用优化几何和Shermo布居。']
     lines+=['ANN-PRA：'+str(m['ann_pra'])+'；方法编号 '+task['annpra_method']+'，级别 '+a['annpra_level']
             +'（training=用第4套核磁的屏蔽、与网络训练级别一致；nmr=沿用该分支、属外推），权重文件 '
             +a['annpra_network']+'，严格模式 '+str(a['annpra_requires_network'])+'。',
             '第4套核磁：随 ann_pra 一起开关，不单独配置；气相 GIAO mPW1PW91/6-31G(d) 单点（模板 resources/09_annpra_nmr.gjf），'
-            +'登记为方法 04 并作为一组 DP4+ 分支参与比较；TMS 参考取 calibration.json 的 mPW1PW91|Gas Phase|6-31G(d) 条目。',
+            +'登记为方法 04 并作为一组 DP4+ 分支参与比较；TMS 参考取所选标定档的 mPW1PW91|Gas Phase|6-31G(d) 条目。',
+            'DP5：'+('启用，比较后复用方法 02 自动评分' if m['dp5'] else '未启用')+'。',
             '模拟谱：'+str(m['spectra'])+'（默认开，每个计算级别各一套图）；分支 '+a['spectrum_method']+'，'+str(a['spectrum_field_mhz'])+' MHz，线宽 '+str(a['spectrum_linewidth_hz'])+' Hz，忽略 <'+str(a['spectrum_j_cutoff_hz'])+' Hz 的耦合。STS 分支只有¹³C、且需归属表分类。',
             '外部谱迹线：'+('、'.join(x for x in a['anmr_files'].split(',') if x) or '未设置')
             +'（读 anmr -plain 写出的两列采样谱，抽峰后与本流程迹线同轴叠加；外部级别不校验）。',

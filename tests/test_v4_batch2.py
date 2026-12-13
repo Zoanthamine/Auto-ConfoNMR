@@ -282,7 +282,7 @@ def test_formal_export_winners_sts_residuals_and_diagnostic_status(tmp_path, mod
     if mode != 'ranked':
         assert absolute['status'] == 'not_evaluated'
         assert all(branch['status'] == 'not_evaluated' for branch in absolute['branches'].values())
-        assert 'LIT-02 全局怀疑灯：尚未评估' in report
+        assert '整体可靠性提示（LIT-02）：尚未评估' in report
         assert '赢家候选的绝对偏差均在阈值内' not in report
         return
     stats = result['statistics']
@@ -341,8 +341,9 @@ def test_comparison_report_uses_module_summaries_from_its_own_batch(tmp_path):
     old.parent.mkdir(parents=True)
     old.write_text('candidate,error_hz\ncand_A,99\n', encoding='utf-8')
 
-    def export_j(*args, destination, evidence):
+    def export_j(*args, destination, evidence, shift_data):
         assert (out/'.workflow.guard_post').is_dir()
+        assert shift_data is not None
         destination.mkdir(parents=True)
         (destination/'J_comparison_bally.csv').write_text('candidate,error_hz\ncand_A,1.50\n', encoding='utf-8')
         (destination/'DU4_comparison.csv').write_text('candidate,error_hz\ncand_A,-0.25\n', encoding='utf-8')
@@ -508,7 +509,7 @@ def test_self03_hala_skip_precedence_with_two_h_signals(tmp_path):
 
 def test_self04_job_example_aligned_with_v4():
     example = json.loads((ROOT / 'job.example.json').read_text(encoding='utf-8'))
-    assert example['protocol'] == 'Auto_ConfoNMR_V4.2'
+    assert example['protocol'] == 'Auto_ConfoNMR_V4.5'
     assert example['opt_engine'] == 'orca_b97_3c'
     assert example['opt_solvation'] == 'none'
     assert example['sampling_engine'] == 'crest_gff_gfn2'
@@ -556,13 +557,13 @@ def test_lit03_exchangeable_protons_warning_and_exclusion(tmp_path):
     assert any('[可交换质子预警]' in w and 'H12' in w for w in report['warnings'])
 
     dest_warn = out / 'exports_exch_warn'
-    postprocess.export(cfg_abs, out, proj, destination=dest_warn)
+    postprocess.export(dict(cfg_abs, exclude_exchangeable_h=False), out, proj, destination=dest_warn)
     res_warn = json.loads((dest_warn / 'comparison_results.json').read_text(encoding='utf-8'))
     assert res_warn['exchangeable_protons']['exclude_enabled'] is False
     assert res_warn['exchangeable_protons']['flagged_signals'] == ['H12']
     assert res_warn['exchangeable_protons']['excluded_signals'] == []
 
-    cfg_excl = dict(cfg_abs, exclude_exchangeable_h=True)
+    cfg_excl = dict(cfg_abs)  # New default must exclude without an explicit option.
     dest_excl = out / 'exports_exch_excl'
     postprocess.export(cfg_excl, out, proj, destination=dest_excl)
     res_excl = json.loads((dest_excl / 'comparison_results.json').read_text(encoding='utf-8'))
@@ -601,7 +602,76 @@ def test_self01_diastereotopic_swap_records_pre_swap_and_rank_change_warning(tmp
     assert snapshot['03', 'cand_A', 'H5'] == '5'
     html = diagnostic_report.build(dest).read_text(encoding='utf-8')
     for method, atom in [('01', 'H6'), ('03', 'H5')]:
-        panel = html.split(f'id="p_cand_A_{method}"', 1)[1].split('</table>', 1)[0]
-        row = panel.split('<td>H5</td>', 1)[1].split('</tr>', 1)[0]
-        assert '<td>'+atom in row
+        panel = html.split(f'id="p_cand_A_{method}"', 1)[1].split('</section>', 1)[0]
+        row = next(fragment.split('</tr>', 1)[0] for fragment in panel.split('<tr')
+                   if 'data-signal="H5"' in fragment)
+        assert '<td>'+atom+'</td>' in row
+
+
+def test_ch2_pairing_per_method_and_ch2_lock_csv_end_to_end(tmp_path):
+    """End-to-end verification of per-method CH2 ranking, ch2_lock CSV column, and config/cache invariants."""
+    import project_console as pc
+
+    proj, out, cfg_abs = _setup_two_candidate_project(tmp_path, cfg_overrides={
+        'methods': ['01', '03'],
+        'ch2_pairing': 'shift_rank',
+    })
+    # Make method 01 and 03 assign opposite H5/H6 ranks in cand_A so per-method ranking differs!
+    geom_a = _clean_4c_geometry()
+    s01_a = {1: 150.0, 2: 140.0, 3: 60.0, 4: 55.0, 5: 27.4, 6: 29.0, 7: 26.8, 8: 0.0, 9: 24.5, 10: 24.0, 11: 0.0}
+    s03_a = {1: 148.0, 2: 138.0, 3: 58.0, 4: 53.0, 5: 29.0, 6: 27.4, 7: 26.8, 8: 0.0, 9: 24.5, 10: 24.0, 11: 0.0}
+    _write_nmr_log(out / 'cand_A' / 'conformers' / 'c001' / 'nmr01' / 'nmr_01.log', geom_a, s01_a)
+    _write_nmr_log(out / 'cand_A' / 'conformers' / 'c001' / 'nmr03' / 'nmr_03.log', geom_a, s03_a)
+
+    # First check validate_sample accepts optional ch2_lock column and rejects invalid values.
+    assign_text = (proj / 'assignments.csv').read_text(encoding='utf-8').splitlines()
+    locked_lines = [assign_text[0] + ',ch2_lock']
+    for line in assign_text[1:]:
+        locked_lines.append(line + (',true' if line.startswith('cand_A,H5,') else ','))
+    (proj / 'assignments.csv').write_text('\n'.join(locked_lines) + '\n', encoding='utf-8')
+    cfg_abs['methods'] = ['01', '03']
+    item = {'sample': 's', 'experiment': proj / 'experiment.csv', 'assignments': proj / 'assignments.csv'}
+    report = eb.validate_sample(item, cfg_abs, out)
+    assert report['signals'] == 9
+
+    dest_locked = out / 'exports_locked_csv'
+    postprocess.export(cfg_abs, out, proj, destination=dest_locked)
+    snap_locked = {(r['method'], r['candidate'], r['signal']): r['atoms']
+                   for r in postprocess.table(dest_locked / 'assignment_snapshot.csv')}
+    # C1 is locked via ch2_lock=true, so cand_A H6 (exp=4.1 -> Ha) stays atom 6 across both methods!
+    assert snap_locked['01', 'cand_A', 'C1-Ha'] == '6'
+    assert snap_locked['03', 'cand_A', 'C1-Ha'] == '6'
+
+    # Now remove lock and test per-method shift_rank: 01 uses atom 5 (shield 27.4), 03 uses atom 6 (shield 27.4)!
+    (proj / 'assignments.csv').write_text('\n'.join(assign_text) + '\n', encoding='utf-8')
+    dest_per_method = out / 'exports_per_method'
+    postprocess.export(cfg_abs, out, proj, destination=dest_per_method)
+    snap = {(r['method'], r['candidate'], r['signal']): r['atoms']
+            for r in postprocess.table(dest_per_method / 'assignment_snapshot.csv')}
+    assert snap['01', 'cand_A', 'C1-Ha'] == '5'
+    assert snap['03', 'cand_A', 'C1-Ha'] == '6'
+    numbering = json.loads((dest_per_method / 'model_numbering.json').read_text(encoding='utf-8'))
+    assert numbering['per_method_shift_rank'] is True
+    assert numbering['ch2_site_meta']['C1']['cross_method_disagreement'] is True
+    assert numbering['ch2_site_meta']['C1']['confidence'] == 'low'
+    # Audit still preserves original physical assignment MAE != ranked MAE.
+    audit_rows = [r for r in postprocess.table(dest_per_method / 'ch2_shift_audit.csv')
+                  if r['method'] == '01' and r['candidate'] == 'cand_A']
+    assert audit_rows and audit_rows[0]['assigned_high_atom'] == '6' and audit_rows[0]['ranked_high_atom'] == '5'
+
+    # Invalid ch2_lock value must fail loudly.
+    bad_lines = [assign_text[0] + ',ch2_lock'] + [line + ',maybe' for line in assign_text[1:]]
+    (proj / 'assignments.csv').write_text('\n'.join(bad_lines) + '\n', encoding='utf-8')
+    with pytest.raises(ValueError, match='ch2_lock'):
+        eb.validate_sample(item, cfg_abs, out)
+
+    # settings_text + base_calculation_config invariance for ch2_pairing / locked_ch2_sites.
+    cfg_a = dict(cfg_abs, nmr_profile='legacy_pcm_g09', clustering_profile='coarse',
+                 sampling_engine='crest_gff_gfn2', sampling_solvation='alpb',
+                 ch2_pairing='shift_rank', locked_ch2_sites=[])
+    cfg_b = dict(cfg_a, ch2_pairing='strict_assigned', locked_ch2_sites=['C1', 'C3'])
+    assert nmrflow.base_calculation_config(cfg_a) == nmrflow.base_calculation_config(cfg_b)
+    ini_text = pc.settings_text(cfg_b)
+    assert 'ch2_pairing = strict_assigned' in ini_text
+    assert 'locked_ch2_sites = C1, C3' in ini_text
 

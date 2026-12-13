@@ -247,7 +247,7 @@ class AutoAssignBatchTests(unittest.TestCase):
         self.completed_fixture()
         (self.root/'job.json').write_text(json.dumps(self.cfg), encoding='utf-8')
         (self.root/'project.ini').write_text(pc.settings_text(self.cfg), encoding='utf-8')
-        (self.root/'experiment_hjx.csv').write_text(
+        (self.root/'experiment_example.csv').write_text(
             'signal,nucleus,ppm\nC1,C,15.2\nC2,C,2.3\nC3,C,-1.2\n'
             'H1,H,3.4\nH2,H,2.2\nH3,H,1.1\n', encoding='utf-8')
 

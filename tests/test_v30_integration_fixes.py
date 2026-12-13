@@ -152,11 +152,14 @@ class IntegratedModuleChecks(unittest.TestCase):
 
     def test_raw_single_without_experiment_keeps_calculation_successful(self):
         cfg,out=self.completed()
+        cfg['auto_assign_unassigned'] = True
         nf.execute('post',cfg,out,self.root)
         status=json.loads((out/'module_exports/ann_pra/annpra_status.json').read_text(encoding='utf-8'))
         self.assertEqual(status['status'],'awaiting_experimental_data')
         self.assertTrue((out/'exports/weighted_shielding.csv').exists())
         self.assertTrue((out/'module_exports/spectra/A_04_13C_simulated.svg').exists())
+        from diagnostic_report import collect
+        self.assertEqual([item['candidate'] for item in collect(out/'exports')['structures_3d']], ['A'])
 
     def test_single_candidate_with_experiment_outputs_ann_without_probabilities(self):
         cfg,out=self.completed();self.experiment()
@@ -185,7 +188,8 @@ class IntegratedModuleChecks(unittest.TestCase):
             assets=nf.ROOT/'upstream'
         self.assertTrue(all((assets/name).is_file() for name in ('DP4plus.xlsx','STS.xlsx')))
         resources=self.root/'workbook_resources';(resources/'upstream').mkdir(parents=True)
-        shutil.copy2(nf.ROOT/'calibration.json',resources/'calibration.json')
+        for name in ('calibration.json', 'b97_3c_stx150.json'):
+            shutil.copy2(nf.ROOT/name, resources/name)
         for name in ('DP4plus.xlsx','STS.xlsx'):
             shutil.copy2(assets/name,resources/'upstream'/name)
         with patch.object(pp,'ROOT',resources):
@@ -193,6 +197,7 @@ class IntegratedModuleChecks(unittest.TestCase):
         self.assertEqual(len(list((out/'exports').glob('*.xlsx'))),4)
         import openpyxl
         book=openpyxl.load_workbook(out/'exports/dp4plus_method04_exploratory.xlsx')
+        self.assertIn('STX150_input', book.sheetnames)
         self.assertIn('Gas Phase',str(list(book['Protocol_metadata'].values)))
         book.close()
 

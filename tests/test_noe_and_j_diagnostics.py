@@ -20,6 +20,7 @@ import nmrflow
 import noe
 import project_console
 import project_views
+import isomer_align
 from isomer_align import align_candidates
 from postprocess import table
 from protocol_options import LAYOUT, infer_task_preset
@@ -123,7 +124,7 @@ def test_noe_export_without_rdkit(tmp_path, monkeypatch):
     export = runpy.run_path(noe.__file__)['export_all']
     summary = export({}, tmp_path/'out', tmp_path)
     assert summary['status'] == 'rdkit_unavailable'
-    assert json.loads((tmp_path/'out/module_exports/noe/noe_summary.json').read_text()) == summary
+    assert json.loads((tmp_path/'out/module_exports/noe/noe_summary.json').read_text(encoding='utf-8')) == summary
 
 
 def test_discover_recognizes_module_headers_and_legacy_shift_names(tmp_path):
@@ -338,7 +339,7 @@ def test_regioisomer_noe_and_j_diagnostics_use_distinct_candidate_numbering(tmp_
     assert all(float(row['r_eff_angstrom']) <= 3.8 and (row['atoms_a'] in unaligned[row['candidate']]
                or row['atoms_b'] in unaligned[row['candidate']]) for row in short)
     html = diagnostic_report.build(output).read_text(encoding='utf-8')
-    assert '区域/骨架异构体拓扑对齐' in html and 'r_eff (Å) / I_rel' in html
+    assert '不同连接方式异构体的原子对应' in html and 'r_eff (Å) / I_rel' in html
     assert 'J 耦合诊断对' in html and '³J_HH' in html and '5.49' in html
 
 
@@ -392,3 +393,98 @@ def test_noe_switch_preserves_finished_calculation_identity_and_old_ini(project_
         assert nmrflow.base_calculation_config(resolved) == nmrflow.base_calculation_config(initial)
     assert (project/'experiment_noe.template.csv').read_text().splitlines() == [','.join(noe.EXPERIMENT)]
     assert (project/'assignments_noe.template.csv').read_text().splitlines() == [','.join(noe.ASSIGNMENTS)]
+
+
+def test_option_a_j_and_noe_demote_low_confidence_ch2_and_report_spatial_truth(tmp_path, monkeypatch):
+    """Option A keeps Ha/Hb peak comparisons, demotes low-|Δδ| / discordant CH2 flips, and reports spatial Δ."""
+    mol2 = molecule('CC[C@H](Cl)CC(F)C')
+    assert AllChem.EmbedMolecule(mol2, randomSeed=2026) == 0
+    mols2 = {'A': Chem.Mol(mol2), 'B': Chem.Mol(mol2)}
+    output2 = tmp_path / 'out2'
+    cfg2 = coupling_fixture(tmp_path, output2, mols2, monkeypatch)
+    g2 = isomer_align.hydrogen_groups(mol2)
+    ch2_list = sorted({g['carbon'] for g in g2 if g['carbon'] is not None
+                       and sum(1 for x in g2 if x['carbon'] == g['carbon'] and x['kind'] == 'H') == 2})
+    # Center methine CH(Cl) is 3 bonds away from protons on both C2 (CH2) and C4 (CH2).
+    ch_single = next(g for g in g2 if g['kind'] == 'H' and g['carbon'] is not None
+                     and sum(1 for x in g2 if x['carbon'] == g['carbon'] and x['kind'] == 'H') == 1
+                     and isomer_align.bond_distance(mol2, g['atoms'], [next(x['atoms'][0] for x in g2 if x['carbon'] == ch2_list[0])]) == 3
+                     and isomer_align.bond_distance(mol2, g['atoms'], [next(x['atoms'][0] for x in g2 if x['carbon'] == ch2_list[1])]) == 3)
+    c_hi, c_lo = ch2_list[0], ch2_list[1]
+    hi_1, hi_2 = [g['atoms'][0] for g in g2 if g['carbon'] == c_hi and g['kind'] == 'H']
+    lo_1, lo_2 = [g['atoms'][0] for g in g2 if g['carbon'] == c_lo and g['kind'] == 'H']
+    anchor_h = ch_single['atoms'][0]
+
+    # Set identical spatial FC couplings in A and B so spatial ΔJ == 0 Hz!
+    parsed_override = {}
+    hids2 = [a.GetIdx() + 1 for a in mol2.GetAtoms() if a.GetAtomicNum() == 1]
+    for cid in ('A', 'B'):
+        fc_map = {coupling.pair_key(a, b): 4.0 for a, b in combinations(hids2, 2)}
+        fc_map[coupling.pair_key(anchor_h, hi_1)] = 12.0
+        fc_map[coupling.pair_key(anchor_h, hi_2)] = 2.0
+        fc_map[coupling.pair_key(anchor_h, lo_1)] = 13.0
+        fc_map[coupling.pair_key(anchor_h, lo_2)] = 1.0
+        geom2 = json.loads((output2 / cid / 'conformers.json').read_text(encoding='utf-8'))['records'][0]['geometry']
+        for stage in ('coupling', 'coupling_du4'):
+            parsed_override[output2 / cid / stage / 'fixture.log'] = {'geometry': geom2, 'fc_hz': fc_map}
+    monkeypatch.setattr(nmrflow, 'gaussian_read', lambda path, stage: parsed_override[Path(path)])
+
+    assignments_meta = [
+        {'candidate': 'A', 'signal': 'C_hi', 'nucleus': 'C', 'atoms': str(c_hi)},
+        {'candidate': 'B', 'signal': 'C_hi', 'nucleus': 'C', 'atoms': str(c_hi)},
+        {'candidate': 'A', 'signal': 'C_lo', 'nucleus': 'C', 'atoms': str(c_lo)},
+        {'candidate': 'B', 'signal': 'C_lo', 'nucleus': 'C', 'atoms': str(c_lo)},
+    ]
+    # c_hi: Δσ = 0.80 ppm (high); c_lo: Δσ = 0.05 ppm (low); both flip between A and B.
+    shield_m02 = {
+        ('A', hi_1): 29.0, ('A', hi_2): 29.8,
+        ('B', hi_1): 29.8, ('B', hi_2): 29.0,
+        ('A', lo_1): 29.00, ('A', lo_2): 29.05,
+        ('B', lo_1): 29.05, ('B', lo_2): 29.00,
+    }
+    shift_data = (assignments_meta, shield_m02, {'method': '02', 'shieldings_by_method': {'02': shield_m02}})
+
+    noe.export_all(cfg2, output2, tmp_path, shift_data=shift_data)
+    coupling.export_all(cfg2, output2, tmp_path, shift_data=shift_data)
+
+    j_rows = table(output2 / 'module_exports/coupling/J_diagnostic_pairs.csv')
+    j_3 = [r for r in j_rows if r['track'] == '³J_HH']
+    hi_rows = [r for r in j_3 if f'C{c_hi}-H' in r['signal'] and f'H{ch_single["carbon"]}' in r['signal']]
+    lo_rows = [r for r in j_3 if f'C{c_lo}-H' in r['signal'] and f'H{ch_single["carbon"]}' in r['signal']]
+    assert hi_rows and lo_rows
+    assert all(r['ch2_order_confidence'] == 'high' for r in hi_rows)
+    assert all(r['ch2_order_confidence'] == 'low' for r in lo_rows)
+    assert all(r['ch2_spatial_flipped'] == 'True' for r in hi_rows + lo_rows)
+    assert all(float(r['spatial_delta_j_max_hz']) == pytest.approx(0.0, abs=1e-6) for r in hi_rows + lo_rows)
+    # Even though c_lo has bigger peak ΔJ (~11 Hz > ~9 Hz), it must rank AFTER all high-confidence 3J pairs!
+    first_low_idx = next(i for i, r in enumerate(j_3) if r['ch2_order_confidence'] == 'low')
+    last_non_low_idx = max(i for i, r in enumerate(j_3) if r['ch2_order_confidence'] != 'low')
+    assert last_non_low_idx < first_low_idx
+
+    noe_rows = table(output2 / 'module_exports/noe/noe_diagnostic_pairs.csv')
+    noe_low_indices = [i for i, r in enumerate(noe_rows) if r.get('ch2_order_confidence') == 'low']
+    noe_non_low_indices = [i for i, r in enumerate(noe_rows) if r.get('ch2_order_confidence') != 'low']
+    if noe_low_indices and noe_non_low_indices:
+        assert max(noe_non_low_indices) < min(noe_low_indices)
+
+    # Also verify cross-method disagreement demotes c_hi to 'low' even when |Δσ|=0.80 ppm!
+    shield_m01 = {**shield_m02, ('A', hi_1): 29.8, ('A', hi_2): 29.0}
+    aligned_discord = isomer_align.with_shift_labels(
+        mols2, isomer_align.align_candidates(mols2),
+        (assignments_meta, shield_m02, {'method': '02', 'shieldings_by_method': {'01': shield_m01, '02': shield_m02}}),
+    )
+    assert aligned_discord['ch2_site_meta'][f'C{c_hi}']['cross_method_disagreement'] is True
+    assert aligned_discord['ch2_site_meta'][f'C{c_hi}']['confidence'] == 'low'
+
+    # Check HTML rendering includes Option A columns and low-conf-row CSS class.
+    (output2 / 'ch2_shift_audit.csv').write_text(
+        'method,candidate,carbon_atom,exp_low_signal,exp_high_signal,exp_low_ppm,exp_high_ppm,'
+        'assigned_low_atom,assigned_high_atom,ranked_low_atom,ranked_high_atom,ranked_low_ppm,ranked_high_ppm,'
+        'assigned_mae_ppm,ranked_mae_ppm,center_error_ppm,gap_error_ppm,rank_tie\n'
+        f'02,A,{c_hi},H2b,H2a,1.2,1.8,{hi_2},{hi_1},{hi_2},{hi_1},1.25,1.85,0.05,0.05,0.05,0.00,False\n',
+        encoding='utf-8-sig',
+    )
+    html = diagnostic_report.build(output2).read_text(encoding='utf-8')
+    assert 'CH₂ 交换不变审计' in html
+    assert 'CH₂ 位移差置信度' in html and '空间物理对照' in html
+    assert 'class="low-conf-row"' in html

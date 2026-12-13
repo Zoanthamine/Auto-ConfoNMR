@@ -117,16 +117,16 @@ class DiagnosticReportTests(unittest.TestCase):
         self.tmp.cleanup()
 
     def test_report_is_offline_and_has_three_steps(self):
-        path = diagnostic_report.build(self.root, {'sample': 'hjx'})
+        path = diagnostic_report.build(self.root, {'sample': 'example'})
         text = path.read_text(encoding='utf-8')
         self.assertTrue(path.is_file())
-        for token in ('第 1 步', '第 2 步', '第 3 步', '[绝对红线预警]', 'candidate_A'):
+        for token in ('结果概览与预警', '2D 位点误差', '多候选排序', '展开逐峰残差', '[绝对红线预警]', 'candidate_A'):
             self.assertIn(token, text)
         self.assertNotIn('http://', text)
         self.assertNotIn('https://', text)
         self.assertNotIn('//cdn', text)
         self.assertIn('<svg', text)
-        self.assertIn('病灶提示', text)
+        self.assertIn('可疑位置提示', text)
         self.assertIn('综合残差', text)
         self.assertIn('原子与氢标号', text)
         self.assertIn('legend-bar', text)
@@ -206,8 +206,10 @@ class DiagnosticReportTests(unittest.TestCase):
                       'experimental_ppm': 3.0, 'fitted_ppm': 3.6, 'residual_ppm': diagnostic_report.HEAT_H}]
         report = diagnostic_report.build(self.root, residuals=residuals).read_text(encoding='utf-8')
         self.assertIn('¹H 残差', report)
-        self.assertNotIn('¹³C MAE', report)
-        self.assertIn('<tr class="hot-row"><td>H1</td>', report)
+        self.assertNotIn('¹³C MAE', report.split('<section id="step2">', 1)[1])
+        self.assertIn('仅计算残差', report)
+        self.assertIn('data-signal="H1"', report)
+        self.assertIn('data-hot="true"', report)
         self.assertIn('1.25', report)
         self.assertIn('平均 |ΔJ| = 0.00 Hz（1 条）', report)
         self.assertIn('已配对实验（1 个候选）', report)
@@ -225,6 +227,7 @@ class ReportFromBatchTests(unittest.TestCase):
             import configparser
             import project_console
             settings = configparser.ConfigParser(interpolation=None)
+            case.cfg['modules'] = {'dp5': True}
             settings.read_string(project_console.settings_text(case.cfg))
             import postprocess as pp
             with patch.object(pp, 'dp4plus', return_value=fake), \
@@ -235,7 +238,9 @@ class ReportFromBatchTests(unittest.TestCase):
             folder = case.root/result['samples'][0]['result']
             self.assertTrue((folder/'诊断报告.html').is_file())
             body = (folder/'诊断报告.html').read_text(encoding='utf-8')
-            self.assertIn('第 2 步', body)
+            self.assertIn('2D 位点误差', body)
+            self.assertIn('仅有 SELF-02 模型自动归属，缺少独立实验归属', body)
+            self.assertEqual(body.count('id="dp5"'), 1)
             self.assertNotIn('https://', body)
         finally:
             case.tearDown()
@@ -274,7 +279,7 @@ class WebStudioTests(unittest.TestCase):
         self.assertIn('报告查看器', page)
         self.assertNotIn('http://', page)
         self.assertNotIn('https://', page)
-        self.assertIn('id="reportFrame" sandbox="allow-scripts"', page)
+        self.assertIn('id="reportFrame" sandbox="allow-scripts allow-downloads"', page)
         self.assertIn('id="reportFile"', page)
         self.assertIn('id="multiplicity"', page)
         self.assertIn('id="opt_engine"', page)
@@ -391,18 +396,31 @@ class WebStudioTests(unittest.TestCase):
 
         web_studio._DEMO_REPORT_CACHE = None
         demo = self._get('/demo-report')
-        self.assertIn('第 2 步', demo)
+        self.assertIn('2D 位点误差', demo)
         self.assertIn('<svg', demo)
         self.assertIn('ch-strip', demo)
-        self.assertIn('3H兼并', demo)
+        self.assertIn('展开逐峰残差', demo)
+        self.assertIn('executive-summary', demo)
+        self.assertIn('data-filter="hot"', demo)
+        self.assertIn('data-model-atom', demo)
+        self.assertIn('导出高清 PNG', demo)
+        self.assertIn('@media print', demo)
+        self.assertIn('position:sticky', demo)
         self.assertNotIn('http://', demo)
         self.assertNotIn('https://', demo)
 
         sample_html = self.root/'诊断报告.html'
-        sample_html.write_text('<!DOCTYPE html><html><body>OK_REPORT</body></html>', encoding='utf-8')
+        sample_html.write_text('<!DOCTYPE html><html><body>OK_REPORT<a href="model_experiment.csv">CSV</a></body></html>',
+                               encoding='utf-8')
+        (self.root/'model_experiment.csv').write_text('signal,nucleus,ppm\nH2,H,1.9\n', encoding='utf-8')
         import urllib.parse
         served = self._get('/report?path='+urllib.parse.quote(str(sample_html)))
         self.assertIn('OK_REPORT', served)
+        self.assertIn('/report-artifact?', served)
+        query = urllib.parse.urlencode({'path': str(sample_html), 'file': 'model_experiment.csv'})
+        with urllib.request.urlopen(self.url+'/report-artifact?'+query, timeout=10) as response:
+            self.assertIn('attachment', response.headers['Content-Disposition'])
+            self.assertIn(b'H2,H,1.9', response.read())
 
         import urllib.request
         other_html = self.root/'sample.html'
@@ -412,17 +430,17 @@ class WebStudioTests(unittest.TestCase):
                 urllib.request.urlopen(self.url+'/report?path='+urllib.parse.quote(bad_path), timeout=10)
 
     def test_linked_groups_and_custom_regioisomer_3d_candidate(self):
-        hjx_smiles = 'COCO[C@@H]1C[C@H]2[C@H]3[C@@H]1C(C)=C[C@@]3(CO[Si](C)(C)C(C)(C)C)O[C@@]2(C)CO'
+        example_smiles = 'C[C@H](O)[C@H](O)[C@H](O)CC'
         res = self._post('/api/enumerate', {
-            'structure': hjx_smiles,
-            'centers': [5],
-            'linked_groups': [[7, 8, 9, 13]],
+            'structure': example_smiles,
+            'centers': [2],
+            'linked_groups': [[4, 6]],
         })
         self.assertTrue(res['ok'], res)
         self.assertEqual(len(res['variants']), 4)
 
         with self.assertRaises(ValueError):
-            stereo_enum.enumerate_diastereomers(hjx_smiles, [7], linked_groups=[[7, 8, 9, 13]])
+            stereo_enum.enumerate_diastereomers(example_smiles, [4], linked_groups=[[4, 6]])
 
         custom_smi = self._post('/api/custom-candidate', {
             'name': 'regio_iso',

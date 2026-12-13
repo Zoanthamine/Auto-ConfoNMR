@@ -30,7 +30,10 @@ class SolventSelectionChecks(unittest.TestCase):
         for name,(_,gaussian_name,orca_name,_) in so.SOLVENTS.items():
             for profile in po.NMR_PROFILES:
                 with self.subTest(solvent=name,profile=profile):
-                    cfg=self.cfg();cfg['solvent']=name;po.apply_choices(cfg,profile)
+                    cfg=self.cfg();cfg['solvent']=name
+                    if name not in so.CREST_ALPB_SOLVENTS:
+                        cfg['sampling_solvation']='none'
+                    po.apply_choices(cfg,profile)
                     nf.validate_config(cfg)
                     self.assertEqual(nf.orca_input(cfg).count('CPCM('+orca_name+')'),1)
                     for method in ('01','02','03'):
@@ -49,17 +52,19 @@ class SolventSelectionChecks(unittest.TestCase):
         for value in ['dmso) opt','water\n! HF',None,'not-a-solvent']:
             with self.assertRaises(ValueError):so.canonical_solvent(value)
 
-    def test_studio_and_crest_share_the_nine_supported_solvents(self):
+    def test_studio_solvents_and_crest_alpb_capability(self):
         expected = {'chloroform': 'chcl3', 'dmso': 'dmso', 'methanol': 'methanol',
                     'acetone': 'acetone', 'water': 'water', 'acetonitrile': 'acetonitrile',
-                    'benzene': 'benzene', 'thf': 'thf', 'dichloromethane': 'ch2cl2'}
-        self.assertEqual(set(so.SOLVENTS), set(expected))
+                    'benzene': 'benzene', 'thf': 'thf', 'dichloromethane': 'ch2cl2', 'dmf': 'dmf'}
+        self.assertEqual(set(so.SOLVENTS), set(expected) | {'pyridine'})
         self.assertEqual(so.CREST_ALPB_SOLVENTS, expected)
         dropdown = web_studio.PAGE.split('<select id="solvent">', 1)[1].split('</select>', 1)[0]
-        self.assertEqual(set(re.findall(r'<option value="([^"]+)"', dropdown)), set(expected))
+        self.assertEqual(set(re.findall(r'<option value="([^"]+)"', dropdown)), set(so.SOLVENTS))
         for value in ('pyridine', 'C5D5N', '吡啶'):
-            with self.subTest(solvent=value), self.assertRaisesRegex(ValueError, '不支持的溶剂'):
-                so.canonical_solvent(value)
+            with self.subTest(solvent=value):
+                self.assertEqual(so.canonical_solvent(value), 'pyridine')
+                with self.assertRaisesRegex(ValueError, 'sampling_solvation = none'):
+                    nf.validate_config(dict(self.cfg(), solvent=value, sampling_solvation='alpb'))
 
     def test_legacy_config_without_marker_still_renders_gas_orca(self):
         cfg=self.cfg();cfg.pop('orca_solvation')

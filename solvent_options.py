@@ -1,4 +1,4 @@
-"""Shared solvent selection for ORCA single points, CREST ALPB sampling and NMR methods 01–03."""
+"""Shared solvent selection for ORCA, CREST ALPB sampling and NMR methods 01–03."""
 import re
 
 # name: (Chinese label, Gaussian SCRF spelling, ORCA CPCM spelling, aliases)
@@ -9,11 +9,14 @@ SOLVENTS = {
     'acetone': ('丙酮','Acetone','acetone',('acetone-d6','丙酮')),
     'water': ('水','Water','water',('h2o','d2o','水')),
     'acetonitrile': ('乙腈','Acetonitrile','acetonitrile',('mecn','acn','cd3cn','乙腈')),
+    'pyridine': ('吡啶','Pyridine','pyridine',('c5d5n','pyridine-d5','吡啶')),
+    'dmf': ('DMF','n,n-DiMethylFormamide','dmf',('dimethylformamide','n,n-dimethylformamide','dmf-d7','二甲基甲酰胺')),
     'benzene': ('苯','Benzene','benzene',('c6d6','苯')),
     'thf': ('THF / 四氢呋喃','TetraHydroFuran','thf',('tetrahydrofuran','thf-d8','四氢呋喃')),
     'dichloromethane': ('二氯甲烷','DiChloroMethane','dichloromethane',('dcm','ch2cl2','cd2cl2','二氯甲烷')),
 }
 STS_SOLVENTS = {'chloroform': 'CDCl3', 'dmso': 'DMSO', 'methanol': 'CD3OD'}
+POLAR_HBOND_SOLVENTS = frozenset({'acetone', 'dmso', 'methanol', 'water', 'pyridine', 'acetonitrile', 'dmf'})
 CREST_ALPB_SOLVENTS = {
     'chloroform': 'chcl3',
     'dmso': 'dmso',
@@ -21,6 +24,7 @@ CREST_ALPB_SOLVENTS = {
     'acetone': 'acetone',
     'water': 'water',
     'acetonitrile': 'acetonitrile',
+    'dmf': 'dmf',
     'benzene': 'benzene',
     'thf': 'thf',
     'dichloromethane': 'ch2cl2',
@@ -32,7 +36,10 @@ def sts_parameter_key(solvent='chloroform'):
 
 
 def crest_alpb_solvent(cfg):
-    return CREST_ALPB_SOLVENTS[canonical_solvent(cfg.get('solvent', 'chloroform'))]
+    name = canonical_solvent(cfg.get('solvent', 'chloroform'))
+    if name not in CREST_ALPB_SOLVENTS:
+        raise ValueError(f'CREST/xTB ALPB 不支持 {name}，请显式设置 sampling_solvation = none。')
+    return CREST_ALPB_SOLVENTS[name]
 
 
 def canonical_solvent(value='chloroform'):
@@ -66,11 +73,11 @@ def orca_text(text,cfg):
     name=canonical_solvent(cfg.get('solvent','chloroform'))
     model=orca_model(cfg)
     if re.search(r'(?im)^\s*%cpcm\b|\bSMD\s*\(',text):
-        raise ValueError('ORCA单点模板含另一套溶剂设置，请使用标准CPCM模板')
-    pattern=r'(?i) CPCM\([^\n)]*\)'
+        raise ValueError('ORCA模板含另一套溶剂设置，请使用标准CPCM模板')
+    pattern=r'(?i)[ \t]+CPCM\([^\n)]*\)'
     matches=re.findall(pattern,text)
     if len(matches)>1:
-        raise ValueError('ORCA单点模板有重复CPCM设置')
+        raise ValueError('ORCA模板有重复CPCM设置')
     # The historical default route ended in one space; retain its exact bytes
     # when a legacy job is rendered against the new default template.
     keyword=' CPCM('+SOLVENTS[name][2]+')' if model=='CPCM' else ' '
@@ -80,7 +87,7 @@ def orca_text(text,cfg):
         return text
     routes=re.findall(r'(?m)^![^\n]*',text)
     if len(routes)!=1:
-        raise ValueError('ORCA单点模板应包含一行简单输入')
+        raise ValueError('ORCA模板应包含一行简单输入')
     return text.replace(routes[0],routes[0].rstrip()+keyword,1)
 
 

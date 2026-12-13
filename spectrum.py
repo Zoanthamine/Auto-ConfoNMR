@@ -23,6 +23,7 @@ Model and its limits
 """
 import csv
 import json
+import calibration_profiles
 import math
 import tempfile
 import time
@@ -39,7 +40,7 @@ class UnavailableCalibration(ValueError):
     """An optional branch cannot be drawn without classification inputs."""
 
 LIMITATIONS = [
-    'delta uses the DP4+ unscaled TMS reference of this branch; no experimental fit',
+    'delta uses experimental linear fit when available; otherwise standalone linear scaling (spectrum_scaling.json / STS) or TMS fallback',
     '1H multiplets are first order with binomial intensities; second-order patterns are not modelled',
     '13C peaks are singlets of equal intensity; NOE and long-range C-H splitting are not modelled',
     'Lorentzian FWHM is the configured physical width; adaptive samples retain narrow peaks',
@@ -57,7 +58,7 @@ def reference(cfg, method):
     """TMS reference and calibration key of the NMR branch feeding the plot."""
     require(method in branches(cfg), 'Spectrum method is not a postprocessing branch: '+method)
     branch = branches(cfg)[method]
-    parameters = json.loads((ROOT/'calibration.json').read_text())
+    parameters = calibration_profiles.parameters(cfg, ROOT)
     group = {'dp4':'dp4_classic','dp4plus':'dp4','sts':'sts'}[branch['kind']]
     params = parameters[group].get(branch['parameter_key'])
     require(params is not None, 'Unknown calibration key '+branch['parameter_key'])
@@ -110,22 +111,24 @@ def weighted_coupling(cfg, output):
     matrices = {}
     for candidate in cfg['candidates']:
         cid = candidate['id']
-        state = json.loads((output/cid/'conformers.json').read_text())
+        state = json.loads((output/cid/'conformers.json').read_text(encoding='utf-8'))
         require(manifest_matches_config(state, cfg),
                 'J manifest/config mismatch for '+cid+'; finish pending calculations')
         chosen = [row for row in state['records'] if row['id'] in state['nmr_ids']]
         require(chosen and all(math.isfinite(row['nmr_weight']) and row['nmr_weight']>=0 for row in chosen)
                 and abs(sum(row['nmr_weight'] for row in chosen)-1.)<1e-8,'Invalid J ensemble weights')
         geminal = set()
-        if coupling_mode(cfg) == 'bally_du4':
-            geometry = chosen[0]['geometry']
-            mol2 = output/cid/'sampling/molecule.mol2'
-            graph = graph_from_mol2(mol2) if mol2.is_file() else bonded_neighbors(geometry)
-            for i, atom in enumerate(geometry, 1):
-                if atom[0] == 'C':
-                    hydrogens = [j for j in graph.get(i, ()) if geometry[j-1][0] == 'H']
-                    if len(hydrogens) == 2:
-                        geminal.add(pair_key(*hydrogens))
+        geometry = chosen[0]['geometry']
+        mol2 = output/cid/'sampling/molecule.mol2'
+        graph = graph_from_mol2(mol2) if mol2.is_file() else bonded_neighbors(geometry)
+        is_bally = coupling_mode(cfg) == 'bally_du4'
+        from itertools import combinations
+        for i, atom in enumerate(geometry, 1):
+            if atom[0] == 'C':
+                hydrogens = [j for j in graph.get(i, ()) if geometry[j-1][0] == 'H']
+                if len(hydrogens) == 3 or (is_bally and len(hydrogens) == 2):
+                    for h1, h2 in combinations(hydrogens, 2):
+                        geminal.add(pair_key(h1, h2))
         matrix = {}
         for row in chosen:
             log = (row.get('coupling') or {}).get('coupling')
@@ -394,6 +397,11 @@ def _trace(builders, field_mhz, cutoff, fwhm, nucleus):
                 samples.add(point)
     require(len(samples)<=250000, 'Too many spectrum samples; increase the J cutoff or use a spin simulator')
     grid = sorted(samples)
+    if len(grid) * len(lines) > 100000000:
+        max_grid = max(500, 100000000 // max(1, len(lines)))
+        if len(grid) > max_grid:
+            step_idx = (len(grid) - 1) / (max_grid - 1)
+            grid = [grid[int(round(i * step_idx))] for i in range(max_grid)]
     values = lorentzian(grid, lines, width_ppm)
     peak = max(values) or 1.0
     return grid, [value/peak for value in values], low, high, lines
@@ -474,7 +482,48 @@ def _carbon_types(cfg, config_dir):
     return kinds
 
 
-def _delta_table(cfg, output, method, carbon_types=None):
+def _load_literature_scaling():
+    """Load optional standalone linear scaling factors for experiment-free spectra."""
+    path = ROOT / 'spectrum_scaling.json'
+    if not path.is_file():
+        return {}
+    try:
+        data = json.loads(path.read_text(encoding='utf-8-sig'))
+        methods = data.get('methods')
+        return methods if isinstance(methods, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def _apply_literature_scaling(entry, sigma, element):
+    """Apply delta = (intercept - sigma) / divisor if configured."""
+    params = (entry or {}).get(element)
+    if not isinstance(params, dict):
+        return None
+    intercept = params.get('intercept')
+    divisor = params.get('divisor')
+    if (isinstance(intercept, (int, float)) and isinstance(divisor, (int, float))
+            and math.isfinite(intercept) and math.isfinite(divisor) and divisor != 0):
+        return (float(intercept) - sigma) / float(divisor)
+    return None
+
+
+def _load_descriptive_fits(output, final):
+    """Load per-(method, candidate, element) linear regression fits if exported."""
+    for candidate_path in (final.parent.parent / 'comparison_results.json',
+                           Path(output) / 'exports' / 'comparison_results.json'):
+        if candidate_path.is_file():
+            try:
+                data = json.loads(candidate_path.read_text(encoding='utf-8-sig'))
+                fits = data.get('descriptive_fits')
+                if isinstance(fits, dict):
+                    return fits
+            except (OSError, ValueError):
+                continue
+    return {}
+
+
+def _delta_table(cfg, output, method, carbon_types=None, fits=None, literature_scaling=None):
     """Shifts per atom for one branch, plus its reference label and nuclei.
 
     DP4+/DP4 branches carry a TMS reference for both nuclei, so delta is the
@@ -484,8 +533,10 @@ def _delta_table(cfg, output, method, carbon_types=None):
     """
     branch = branches(cfg)[method]
     shifts = weighted_shielding(cfg, output, method)
+    method_fits = (fits or {}).get(method) or {}
+    lit_entry = (literature_scaling or {}).get(method) or {}
     if branch['kind'] == 'sts':
-        parameters = json.loads((ROOT/'calibration.json').read_text())
+        parameters = calibration_profiles.parameters(cfg, ROOT)
         params = parameters['sts'][branch['parameter_key']]
         if not carbon_types:
             raise UnavailableCalibration('The STS branch '+method+' needs an assignments table to classify carbons')
@@ -509,7 +560,11 @@ def _delta_table(cfg, output, method, carbon_types=None):
                     first, second = params['heavy'][pair]
                     value = first*value+second
                 first, second = params['scale'][kind]
-                entry[atom] = ('C', first*value+second)
+                fit = (method_fits.get(cid) or {}).get('C') or {}
+                if isinstance(fit.get('slope'), (int, float)) and isinstance(fit.get('intercept'), (int, float)):
+                    entry[atom] = ('C', float(fit['slope']) * sigma + float(fit['intercept']))
+                else:
+                    entry[atom] = ('C', first*value+second)
             table_out[cid] = entry
         if not any(table_out.values()):
             raise UnavailableCalibration('The STS branch '+method+' has no classified carbons in the assignments table')
@@ -519,9 +574,20 @@ def _delta_table(cfg, output, method, carbon_types=None):
     ref = reference(cfg, method)
     # Gaussian reports every element; this exporter only draws 1H and 13C.
     # Keep heteroatom shieldings in the source data, without inventing references.
-    table_out = {cid: {atom: (element, ref['TMS'][element]-sigma)
-                       for atom, (element, sigma) in atoms.items() if element in ('H', 'C')}
-                 for cid, atoms in shifts.items()}
+    table_out = {}
+    for cid, atoms in shifts.items():
+        cand_fits = method_fits.get(cid) or {}
+        entry = {}
+        for atom, (element, sigma) in atoms.items():
+            if element not in ('H', 'C'):
+                continue
+            fit = cand_fits.get(element) or {}
+            if isinstance(fit.get('slope'), (int, float)) and isinstance(fit.get('intercept'), (int, float)):
+                entry[atom] = (element, float(fit['slope']) * sigma + float(fit['intercept']))
+            else:
+                scaled = _apply_literature_scaling(lit_entry, sigma, element)
+                entry[atom] = (element, scaled if scaled is not None else ref['TMS'][element] - sigma)
+        table_out[cid] = entry
     return table_out, ref['parameter_key'], ('1H', '13C')
 
 
@@ -606,14 +672,28 @@ def export_all(cfg, output, config_dir, destination=None, *, evidence=None):
     matrices = weighted_coupling(cfg, output)
     carbon_types = _carbon_types(cfg, config_dir)
     final = Path(destination) if destination is not None else output/'module_exports/spectra'
+    descriptive_fits = _load_descriptive_fits(output, final)
+    literature_scaling = _load_literature_scaling()
     parent = final.parent
     parent.mkdir(parents=True,exist_ok=True)
     pending = Path(tempfile.mkdtemp(prefix='.spectra_pending_', dir=str(parent)))
     peaks, traces_meta, drawn, skipped, simulated, warnings = [], [], [], [], {}, []
     colours = ['#1f5fa8', '#b03a2e', '#117a65', '#7d3c98', '#b9770e', '#4d5656']
+    exp_data = {}
+    # An explicitly unpaired multi-sample bundle must not borrow shared traces.
+    # A standalone shift file is usable without any J experiment.
+    batch_unpaired = theory_trace_only and evidence.get('origin') in ('sample', 'shared')
+    for nucleus in (() if batch_unpaired else ('1H', '13C')):
+        measured = []
+        for candidate in cfg['candidates'][:1]:
+            for center, couplings in experimental_lines(cfg, config_dir, candidate['id'], nucleus, evidence=evidence):
+                measured.append((center, couplings))
+        if measured:
+            exp_data[nucleus] = _trace(measured, field_mhz, cutoff, fwhm, nucleus)
     for method in wanted:
         try:
-            deltas, label, nuclei = _delta_table(cfg, output, method, carbon_types)
+            deltas, label, nuclei = _delta_table(
+                cfg, output, method, carbon_types, fits=descriptive_fits, literature_scaling=literature_scaling)
         except UnavailableCalibration as problem:
             if explicit:
                 raise
@@ -625,7 +705,13 @@ def export_all(cfg, output, config_dir, destination=None, *, evidence=None):
             wanted_element = 'H' if nucleus == '1H' else 'C'
             require(any(element == wanted_element for atoms in deltas.values() for element, _ in atoms.values()),
                     'No '+nucleus+' atom to plot for branch '+method)
-            stacked, positions = [], []
+            has_exp = nucleus in exp_data
+            if has_exp:
+                exp_grid, exp_values, exp_low, exp_high, _ = exp_data[nucleus]
+                stacked = [('experimental (first order)', exp_grid, exp_values, '#111111', 0.0)]
+                positions = [(exp_low, exp_high)]
+            else:
+                stacked, positions = [], []
             for index, candidate in enumerate(cfg['candidates']):
                 cid = candidate['id']
                 atoms = deltas[cid]
@@ -659,28 +745,23 @@ def export_all(cfg, output, config_dir, destination=None, *, evidence=None):
                        low, high, field_mhz,
                        '{} simulated {} NMR (branch {} / {}){}'.format(cid, nucleus, method, label,
                            (' ['+(j_model if matrices else 'shift-only; J disabled')+']') if nucleus=='1H' else ''))
-                stacked.append((cid, grid, values, colours[index % len(colours)], index*1.15))
+                offset = (index + 1) * 1.15 if has_exp else index * 1.15
+                stacked.append((cid, grid, values, colours[index % len(colours)], offset))
                 traces_meta.append({'candidate': cid, 'nucleus': nucleus, 'method': method,
                                     'reference': label, 'image': image})
                 positions.append((low, high))
             low = min(item[0] for item in positions)
             high = max(item[1] for item in positions)
             comparison = '{}_{}_comparison.svg'.format(method, nucleus)
+            title_prefix = 'Simulated {} NMR comparison vs experiment'.format(nucleus) if has_exp else 'Simulated {} NMR comparison'.format(nucleus)
             render(pending/comparison, nucleus, stacked, low, high, field_mhz,
-                   'Simulated {} NMR comparison (branch {} / {})'.format(nucleus, method, label))
+                   '{} (branch {} / {})'.format(title_prefix, method, label))
             widths[nucleus] = drawn_width(high-low, fwhm, nucleus_field(field_mhz,nucleus))
             drawn.append({'method': method, 'reference': label, 'nucleus': nucleus,
                           'drawn_width_ppm': widths[nucleus], 'comparison': comparison})
     require(bool(drawn), 'No spectrum could be drawn for the selected branches')
     experimental = []
-    for nucleus in (() if theory_trace_only else ('1H', '13C')):
-        measured = []
-        for candidate in cfg['candidates'][:1]:
-            for center, couplings in experimental_lines(cfg, config_dir, candidate['id'], nucleus, evidence=evidence):
-                measured.append((center, couplings))
-        if not measured:
-            continue
-        grid, values, low, high, lines = _trace(measured, field_mhz, cutoff, fwhm, nucleus)
+    for nucleus, (grid, values, low, high, lines) in exp_data.items():
         image = '{}_experimental.svg'.format(nucleus)
         render(pending/image, nucleus,
                [('experimental (first order)', grid, values, '#111111', 0.0)], low, high, field_mhz,
@@ -691,7 +772,7 @@ def export_all(cfg, output, config_dir, destination=None, *, evidence=None):
         experimental.append({'nucleus': nucleus, 'image': image})
     external = [] if theory_trace_only else _external_traces(cfg, config_dir, pending, peaks, simulated, field_mhz)
     write_csv(pending/'spectrum_peaks.csv', list(peaks[0]), peaks)
-    metadata = {'protocol': 'simulated_spectra', 'field_mhz': field_mhz,
+    metadata = {'protocol': 'simulated_spectra', 'calibration': cfg.get('calibration', 'official'), 'field_mhz': field_mhz,
                 'status': 'unpaired_for_sample' if unpaired else 'spectra_exports_complete',
                 'j_experiment_status': evidence['status'], 'j_model': j_model,
                 'nmr_solvent_01_03':cfg.get('solvent','chloroform'),'method04_solvent':'gas phase',
@@ -706,6 +787,7 @@ def export_all(cfg, output, config_dir, destination=None, *, evidence=None):
         json.dump(metadata, handle, indent=2, ensure_ascii=False)
     if final.exists():
         final.rename(parent/(final.name+'_previous_'+time.strftime('%Y%m%d_%H%M%S')+'_'+pending.name[-6:]))
-    pending.rename(final)
+    from project_views import publish_directory
+    publish_directory(pending, final)
     print('Simulated spectra written: '+str(final))
 

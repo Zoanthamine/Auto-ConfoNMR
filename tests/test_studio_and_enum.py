@@ -107,24 +107,34 @@ def test_studio_redraw_and_prepare_keep_candidate_state_consistent(tmp_path):
 const assert = require('node:assert/strict');
 function element() {
   return {
-    value: '', dataset: {}, style: {}, children: [], classList: {toggle() {}},
+    value: '', dataset: {}, style: {}, children: [], className: '',
+    get options() { return this.children; },
+    classList: {toggle() {}, add() {}, remove() {}},
     set innerHTML(value) { this.children = []; },
     append(...children) { this.children.push(...children); },
+    replaceChildren(...children) { this.children = children; },
     appendChild(child) { this.children.push(child); },
-    querySelector() { return this.control ??= {addEventListener() {}}; }
+    addEventListener() {}, setAttribute() {}, removeAttribute() {},
+    setAttributeNS() {},
+    querySelector() { return this.control ??= {addEventListener() {}, setAttribute() {}, removeAttribute() {}}; }
   };
 }
 const elements = new Map();
+const progressItems = [1,2,3,4].map(step => Object.assign(element(), {dataset:{step:String(step)}}));
 const document = {
   getElementById(id) {
     if (!elements.has(id)) elements.set(id, element());
     return elements.get(id);
   },
   createElement: element,
-  querySelectorAll() { return elements.get('centers').children; }
+  addEventListener() {},
+  querySelectorAll(selector) {
+    if (selector === '#centers .card') return elements.get('centers').children;
+    if (selector === '#studioProgress li') return progressItems;
+    return [];
+  }
 };
-const alerts = [];
-function alert(message) { alerts.push(message); }
+const window = {setTimeout() {}, addEventListener() {}, fullscreenElement: null};
 """
     scenario = """
 async function checkStudio() {
@@ -132,6 +142,7 @@ async function checkStudio() {
   post = async (route, body) => {
     if (route === '/api/inspect') return {
       centers: [2, 5, 8].map(index => ({index, cip: 'R'})),
+      ch_table: [], atom_sites: {},
       double_bonds: [{atoms: [9, 10], is_stereogenic: true, stereo: 'E'}]
     };
     assert.equal(route, '/api/prepare');
@@ -139,6 +150,7 @@ async function checkStudio() {
     return {};
   };
   taskChoices = () => ({});
+  renderMethodsPlan = () => {};
   renderVariants = () => {};
   el('smiles').value = state.structure = 'original';
   state.picked = [2];
@@ -157,7 +169,7 @@ async function checkStudio() {
   }
   el('smiles').value = 'edited';
   await prepare();
-  assert.match(alerts[0], /结构文本已修改/);
+  assert.match(elements.get('toastRegion').children[0].textContent, /结构文本已修改/);
   assert.deepEqual(prepared, []);
   state.enumVariants = [];
   state.customVariants = [{id: 'custom', is_custom: true}];
@@ -228,7 +240,8 @@ def test_page_exposes_complete_task_controls(studio_url):
         assert f'id="{name}"' in page
     assert '重复，默认未选' in page
     assert '02 DP4+ + 03 STS + 04 ANN-PRA' in page
-    assert '01–04 + ANN-PRA + J</option>' in page
+    assert '01–04 + ANN-PRA + J + DP5</option>' in page
+    assert 'id="mod_dp5" type="checkbox" onchange=' in page
     assert 'Bally–Rablen' in page
     assert '查看原子编号与 C↔H 对照' in page
     script_presets = json.loads(page.split('var taskPresets=', 1)[1].split(';', 1)[0])
@@ -328,6 +341,7 @@ def test_import_bounds_both_geometry_paths(studio_url, tmp_path, key, suffix):
 
 @pytest.mark.parametrize('preset,methods,modules', [
     ('ann_check', ['04'], {}),
+    ('dp5_check', ['02'], {'dp5': True}),
     ('economy_nmr', ['01', '03'], {}),
     ('standard_nmr', ['02', '03', '04'], {}),
     ('full_nmr', ['01', '02', '03', '04'], {}),
@@ -345,6 +359,26 @@ def test_prepare_api_persists_effective_task(studio_url, studio_workflow, tmp_pa
     assert job['modules']['ann_pra'] is (preset in ('ann_check', 'standard_nmr', 'full_nmr'))
     assert job['modules']['coupling'] is (preset == 'full_nmr')
     assert (project/'experiment.csv').exists() is False
+
+
+def test_polyol_studio_export_freezes_independent_opt_and_frequency_budgets(studio_url, studio_workflow, tmp_path):
+    candidate = get_candidate(studio_url, 'OCCCO')
+    export = tmp_path/'export'
+    options = dict(hbond_profile='polyol', cap=17, hbond_reserve_slots=7,
+                   sp_freq_window_kcal=3.0, solvent='acetone')
+    status, result = post(studio_url, 'prepare', directory=str(export), candidates=[candidate], **options)
+    assert status == 200, result
+    assert result['cap'] == 17 and result['hbond_reserve_slots'] == 7
+    assert result['opt_solvation'] == 'cpcm' and result['modules']['dp5']
+    project = tmp_path/'project'
+    project_console.prepare_from_export(project, export/'studio_export.json')
+    _, cfg, _ = project_console.sync(project)
+    assert (cfg['max_conformers'], cfg['hbond_reserve_slots'], cfg['sp_freq_window_kcal']) == (17, 7, 3.0)
+    assert cfg['sp_before_freq'] and cfg['methods'] == ['02', '03']
+    assert cfg['shermo']['intpvib'] == 100 and cfg['modules']['dp5']
+    options['hbond_reserve_slots'] = 17
+    status, result = post(studio_url, 'prepare', directory=str(tmp_path/'invalid'), candidates=[candidate], **options)
+    assert status == 400 and '补充构象数' in result['error']
 
 
 @pytest.mark.parametrize('text', ['', '   ', 'NMR data with no shifts'])

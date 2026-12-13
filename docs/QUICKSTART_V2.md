@@ -1,6 +1,12 @@
-# Auto ConfoNMR V4.2 简明操作手册
+# Auto ConfoNMR V4.5 简明操作手册
 
-项目中的 `使用说明.md` 是此手册的副本。V4.2 当前使用 CREST `iMTD-GC`、OpenConf 补采、GFN2 精修和默认的 ORCA B97-3c 优化。每个项目带自己的固定程序和站点配置。
+工作台第 4 步选择标定档，新项目默认 B97-3c / STX150。使用 `bash 03_compare.sh --calibration official` 可临时按官方参数复核。非螯合可交换氢默认排除，规则见 `workflow/docs/POSTPROCESS.md`。
+
+项目中的 `使用说明.md` 是此手册的副本。V4.5 使用 CREST `iMTD-GC`、OpenConf 补采、GFN2 精修和默认的 ORCA B97-3c 优化。每个项目带自己的固定程序和站点配置。柔性多羟基体系可在 Studio 启用「多氢键分层选帧」，调节补充名额和频率前单点能窗。详见 [多氢键方案](POLYOL_V432.md)。
+
+PBS 项目最后一批候选完成后自动后处理。有实验峰表和归属时生成实验比较。实验输入待补时生成计算预测诊断报告，入口记录在 `最终结果/最新_预测报告位置.txt`，可查看已启用模块的可用数据。DP5 等待独立归属的 ¹³C 实验峰。补齐实验数据后运行 `03_compare.sh` 生成新比较，复用已有量化结果。
+
+已有方法 01 时，用 `bash 01_submit.sh --append-methods 02` 补算 02，另加 `--dp5` 可同时启用 DP5。已有方法 02 时，只需 `bash 03_compare.sh --dp5`。新建单候选时，`ann_check` 只用方法 04 做 ANN-PRA；`dp5_check` 独立计算方法 02。
 
 ## 1. 准备软件与候选结构
 

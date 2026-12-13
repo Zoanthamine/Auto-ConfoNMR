@@ -1,5 +1,7 @@
 {
-  "protocol": "Auto_ConfoNMR_V4.2",
+  "protocol": "Auto_ConfoNMR_V4.5",
+  "calibration": "b97_3c_stx150",
+  "exclude_exchangeable_h": true,
   "charge": 0,
   "multiplicity": 1,
   "solvent": "chloroform",

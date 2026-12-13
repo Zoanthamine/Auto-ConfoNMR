@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import csv
+import json
+import math
 from collections import defaultdict
 from collections.abc import Mapping
 from itertools import combinations
@@ -12,6 +14,7 @@ from rdkit import Chem
 from rdkit.Chem import rdFMCS
 
 from nmr_assignment import _is_methyl, rdkit_mol, read_rdkit_mol
+from nmrflow import CH2_SHIFT_CONFIDENCE_PPM, parse_locked_ch2_carbons, select_primary_method
 
 
 _MAX_MATCHES = 4096
@@ -382,6 +385,350 @@ def align_candidates(mols_by_cid, assignments=None, ch_assignments=None):
             'isomorphic': isomorphic, 'same_atom_order': same_order, 'aligned_groups': aligned,
             'unaligned_by_candidate': {cid: [g for g in gs if not used[cid].issuperset(g['atoms'])]
                                        for cid, gs in groups.items()}}
+
+
+def model_hydrogen_label(mol, atoms):
+    parents = {n.GetIdx()+1 for index in atoms for n in mol.GetAtomWithIdx(index-1).GetNeighbors()
+               if n.GetAtomicNum() == 6}
+    if len(parents) == 1:
+        carbon = next(iter(parents))
+        if len(atoms) == 3:
+            return f'C{carbon}-Me'
+        if len(atoms) == 1:
+            host = mol.GetAtomWithIdx(carbon-1)
+            if sum(n.GetAtomicNum() == 1 for n in host.GetNeighbors()) == 1:
+                return f'H{carbon}'
+    return '/'.join(f'H{index}' for index in sorted(atoms))
+
+
+def _locked_ch2_atoms(assignments, sites, mols, site_label):
+    """Resolve locked Ha/Hb physical atoms from explicit H assignments when available."""
+    rows_by_sig = defaultdict(dict)
+    signal_order = []
+    for row in assignments:
+        if row.get('nucleus', 'H') != 'H':
+            continue
+        atoms_str = str(row.get('atoms', ''))
+        if not atoms_str.isdecimal():
+            continue
+        cid = row.get('candidate')
+        if cid not in mols:
+            continue
+        allowed = {g['atoms'][0] for g in sites[cid]}
+        atom = int(atoms_str)
+        if atom in allowed:
+            sig = row['signal']
+            if sig not in rows_by_sig:
+                signal_order.append(sig)
+            rows_by_sig[sig][cid] = atom
+    matched = [sig for sig in signal_order if set(rows_by_sig[sig]) == set(mols)]
+    if len(matched) != 2:
+        return None
+    s1, s2 = matched
+    if not all({rows_by_sig[s1][cid], rows_by_sig[s2][cid]} == {g['atoms'][0] for g in sites[cid]} for cid in mols):
+        return None
+    if {s1, s2} == {f'{site_label}-Ha', f'{site_label}-Hb'}:
+        ha_sig, hb_sig = f'{site_label}-Ha', f'{site_label}-Hb'
+    else:
+        ha_sig, hb_sig = s1, s2
+    by_atom = {cid: {g['atoms'][0]: g for g in sites[cid]} for cid in mols}
+    return {
+        cid: (by_atom[cid][rows_by_sig[ha_sig][cid]], by_atom[cid][rows_by_sig[hb_sig][cid]])
+        for cid in mols
+    }
+
+
+def with_shift_labels(mols, alignment, shift_data, *, min_gap_ppm=CH2_SHIFT_CONFIDENCE_PPM):
+    """Match sites by assignment/rank and annotate CH2 shift confidence and spatial flips."""
+    if shift_data is None:
+        return alignment
+    if len(shift_data) == 3:
+        assignments, shieldings, meta = shift_data
+    else:
+        assignments, shieldings = shift_data
+        meta = {}
+    primary_method = meta.get('method', 'default')
+    shieldings_by_method = meta.get('shieldings_by_method') or {primary_method: shieldings}
+    slopes_by_method = meta.get('slopes_by_method') or {}
+    ch2_pairing = meta.get('ch2_pairing', 'shift_rank')
+    locked_carbons = parse_locked_ch2_carbons(meta.get('locked_carbons'))
+    reference = alignment['reference_candidate']
+    groups = {cid: hydrogen_groups(mol) for cid, mol in mols.items()}
+    positions = {cid: defaultdict(list) for cid in mols}
+    for cid, items in groups.items():
+        for group in items:
+            if group['carbon'] is not None:
+                positions[cid][group['carbon']].append(group)
+    carbon = {(row['candidate'], row['signal']): int(row['atoms'])
+              for row in assignments if row['nucleus'] == 'C' and row['atoms'].isdecimal()}
+    parent_maps = defaultdict(dict)
+    for row in alignment['aligned_groups']:
+        mapping = {cid: group['carbon'] for cid, group in row['by_candidate'].items()}
+        if all(atom is not None for atom in mapping.values()):
+            parent_maps[mapping[reference]].update(mapping)
+    if alignment['same_atom_order']:
+        for atom in positions[reference]:
+            parent_maps[atom] = {cid: atom for cid in mols}
+    for (cid, name), atom in carbon.items():
+        if cid == reference and all((other, name) in carbon for other in mols):
+            parent_maps[atom] = {other: carbon[other, name] for other in mols}
+
+    spatial_row_by_atom = {}
+    for row_idx, row in enumerate(alignment['aligned_groups']):
+        mapping = row['by_candidate']
+        if all(len(g['atoms']) == 1 for g in mapping.values()):
+            for cid, g in mapping.items():
+                spatial_row_by_atom[(cid, g['atoms'][0])] = row_idx
+
+    by_name = defaultdict(dict)
+    covered = defaultdict(set)
+    unresolved = []
+    ch2_site_meta = {}
+    effective_locked = set(locked_carbons)
+    for ref_atom, parent_map in sorted(parent_maps.items()):
+        site_label = f'C{ref_atom}'
+        sites = {cid: positions[cid].get(parent_map.get(cid), []) for cid in mols}
+        if not all(len(items) == 2 and all(g['kind'] == 'H' for g in items)
+                   for items in sites.values()):
+            continue
+        is_locked = (ch2_pairing == 'strict_assigned') or (ref_atom in locked_carbons)
+        if is_locked:
+            effective_locked.add(ref_atom)
+            locked_pair = _locked_ch2_atoms(assignments, sites, mols, site_label)
+            if locked_pair is None:
+                ch2_site_meta[site_label] = {
+                    'carbon': ref_atom, 'locked': True, 'confidence': 'locked',
+                    'spatial_flipped': False, 'cross_method_disagreement': False,
+                    'min_delta_ppm': None, 'delta_ppm_by_candidate': {},
+                }
+                continue
+            for cid, items in sites.items():
+                covered[cid].update(tuple(g['atoms']) for g in items)
+            by_name[f'{site_label}-Ha'] = {cid: locked_pair[cid][0] for cid in mols}
+            by_name[f'{site_label}-Hb'] = {cid: locked_pair[cid][1] for cid in mols}
+            ha_spatial_rows = {spatial_row_by_atom.get((cid, locked_pair[cid][0]['atoms'][0])) for cid in mols}
+            spatial_flipped = (None not in ha_spatial_rows) and (len(ha_spatial_rows) > 1)
+            ch2_site_meta[site_label] = {
+                'carbon': ref_atom, 'locked': True, 'confidence': 'locked',
+                'spatial_flipped': spatial_flipped, 'cross_method_disagreement': False,
+                'min_delta_ppm': None, 'delta_ppm_by_candidate': {},
+            }
+            continue
+
+        ranked = {}
+        delta_by_cid = {}
+        slopes = slopes_by_method.get(primary_method, {})
+        for cid, items in sites.items():
+            values = [shieldings.get((cid, g['atoms'][0]), math.nan) for g in items]
+            if all(map(math.isfinite, values)) and abs(values[0]-values[1]) > 1e-6:
+                ordered = sorted(zip(values, items), key=lambda entry: entry[0])
+                ranked[cid] = ordered
+                slope = slopes.get(cid, -1.0)
+                delta_by_cid[cid] = abs(float(slope) * (ordered[1][0] - ordered[0][0]))
+        if len(ranked) != len(mols):
+            unresolved.append(site_label)
+            continue
+
+        # Check whether other DFT methods reverse the Ha/Hb order for any candidate.
+        method_orders = {}
+        for m_name, m_shieldings in shieldings_by_method.items():
+            m_top = {}
+            for cid, items in sites.items():
+                vals = [m_shieldings.get((cid, g['atoms'][0]), math.nan) for g in items]
+                if all(map(math.isfinite, vals)) and abs(vals[0]-vals[1]) > 1e-6:
+                    ordered_m = sorted(zip(vals, items), key=lambda entry: entry[0])
+                    m_top[cid] = ordered_m[0][1]['atoms'][0]
+            if len(m_top) == len(mols):
+                method_orders[m_name] = m_top
+        cross_method_disagreement = len({tuple(sorted(order.items())) for order in method_orders.values()}) > 1
+
+        ha_spatial_rows = {spatial_row_by_atom.get((cid, ranked[cid][0][1]['atoms'][0])) for cid in mols}
+        spatial_flipped = (None not in ha_spatial_rows) and (len(ha_spatial_rows) > 1)
+        min_delta_ppm = min(delta_by_cid.values())
+        confidence = 'low' if (min_delta_ppm < min_gap_ppm or cross_method_disagreement) else 'high'
+        ch2_site_meta[site_label] = {
+            'carbon': ref_atom,
+            'locked': False,
+            'confidence': confidence,
+            'min_delta_ppm': round(min_delta_ppm, 4),
+            'delta_ppm_by_candidate': {cid: round(val, 4) for cid, val in delta_by_cid.items()},
+            'cross_method_disagreement': cross_method_disagreement,
+            'spatial_flipped': spatial_flipped,
+        }
+
+        # 仅在整组解析成功后才标记 covered；未解析（平局/缺屏蔽）的 CH2 氢保留在通用对齐表，
+        # 供 J/NOE 沿用原标号，不再被静默删除（A1）。
+        for cid, items in sites.items():
+            covered[cid].update(tuple(g['atoms']) for g in items)
+        for i, suffix in enumerate(('a', 'b')):
+            by_name[f'{site_label}-H{suffix}'] = {cid: items[i][1] for cid, items in ranked.items()}
+
+    aligned = []
+    for row in alignment['aligned_groups']:
+        mapping = row['by_candidate']
+        if any(tuple(g['atoms']) in covered[cid] for cid, g in mapping.items()):
+            continue
+        group = mapping[reference]
+        signal = model_hydrogen_label(mols[reference], group['atoms'])
+        aligned.append(dict(row, signal=signal))
+    aligned.extend({'signal': name, 'kind': 'H', 'by_candidate': mapping}
+                   for name, mapping in by_name.items())
+    return dict(alignment, aligned_groups=aligned, unresolved_ch2=unresolved, model_numbering=True,
+                spatial_aligned_groups=alignment['aligned_groups'],
+                ch2_site_meta=ch2_site_meta,
+                locked_ch2_carbons=sorted(effective_locked),
+                ch2_pairing=ch2_pairing,
+                model_hydrogen_labels={row['signal']: {cid: group['atoms'] for cid, group in row['by_candidate'].items()}
+                                       for row in aligned},
+                shift_labels={name: {cid: items['atoms'][0] for cid, items in mapping.items()}
+                              for name, mapping in by_name.items()})
+
+
+def read_shift_label_data(folder):
+    """Read primary + per-method H shieldings, locked CH2 sites, slopes, and confirmed shift assignments."""
+    folder = Path(folder)
+    snapshot, weighted = folder/'assignment_snapshot.csv', folder/'weighted_shielding.csv'
+    if not snapshot.is_file() or not weighted.is_file():
+        return None
+    with weighted.open(encoding='utf-8-sig', newline='') as stream:
+        rows = list(csv.DictReader(stream))
+    methods = sorted({r['method'] for r in rows})
+    if not methods:
+        return None
+    method = select_primary_method(methods)
+    shieldings_by_method = defaultdict(dict)
+    for r in rows:
+        if r['element'] == 'H':
+            shieldings_by_method[r['method']][(r['candidate'], int(r['atom']))] = float(r['shielding_ppm'])
+    with snapshot.open(encoding='utf-8-sig', newline='') as stream:
+        assignments = [r for r in csv.DictReader(stream) if r.get('method', method) == method]
+    locked_carbons = set()
+    ch2_pairing = 'shift_rank'
+    numbering_path = folder/'model_numbering.json'
+    if numbering_path.is_file():
+        try:
+            numbering = json.loads(numbering_path.read_text(encoding='utf-8'))
+            locked_carbons = parse_locked_ch2_carbons(numbering.get('locked_ch2_carbons'))
+            ch2_pairing = numbering.get('ch2_pairing', 'shift_rank')
+        except (OSError, ValueError):
+            pass
+    slopes_by_method = {}
+    results_path = folder/'comparison_results.json'
+    if results_path.is_file():
+        try:
+            results = json.loads(results_path.read_text(encoding='utf-8'))
+            for m_name, cand_fits in (results.get('descriptive_fits') or {}).items():
+                m_slopes = {}
+                for cid, nucs in cand_fits.items():
+                    h_fit = nucs.get('H') or {}
+                    if isinstance(h_fit.get('slope'), (int, float)) and h_fit['slope'] < 0:
+                        m_slopes[cid] = float(h_fit['slope'])
+                if m_slopes:
+                    slopes_by_method[m_name] = m_slopes
+        except (OSError, ValueError):
+            pass
+    meta = {
+        'method': method,
+        'shieldings_by_method': dict(shieldings_by_method),
+        'locked_carbons': sorted(locked_carbons),
+        'ch2_pairing': ch2_pairing,
+        'slopes_by_method': slopes_by_method,
+    }
+    return assignments, dict(shieldings_by_method.get(method, {})), meta
+
+
+def audit_input_hydrogens(project, candidates, charge=0):
+    """Record input hydrogen correspondence without rewriting structure files."""
+    from nmrflow import xyz_read
+
+    mols = {}
+    for candidate in candidates:
+        cid = candidate['id']
+        path = Path(project) / candidate['input']
+        try:
+            if path.suffix.lower() == '.xyz':
+                mol = rdkit_mol(xyz_read(path)[0][1], charge=charge)
+            else:
+                mol = read_rdkit_mol(path)
+        except (OSError, RuntimeError, ValueError) as exc:
+            return {'status': 'unavailable', 'candidate': cid, 'reason': str(exc)}
+        if mol is None or not mol.GetNumConformers() or not mol.GetConformer().Is3D():
+            return {'status': 'unavailable', 'candidate': cid, 'reason': '需要带键连的有效三维结构'}
+        mols[cid] = mol
+    audit = align_candidates(mols)
+    ref = audit['reference_candidate']
+    for row in audit['aligned_groups']:
+        groups = row['by_candidate']
+        row['different_atom_ids'] = any(groups[cid]['atoms'] != groups[ref]['atoms'] for cid in mols)
+    return {'status': 'checked', **audit}
+
+
+def ch2_pair_option_a_context(alignment, endpoints, signal):
+    """Return Option-A CH2 shift-confidence metadata and spatial-topology endpoint mapping."""
+    ch2_meta = (alignment or {}).get('ch2_site_meta') or {}
+    shift_labels = (alignment or {}).get('shift_labels') or {}
+    atom_to_site = {}
+    for label, per_cid in shift_labels.items():
+        site = label.rsplit('-', 1)[0] if '-' in label else label
+        for cid, atom in per_cid.items():
+            atom_to_site[(cid, atom)] = site
+
+    touched_sites = []
+    for part in str(signal or '').split(' ↔ '):
+        if part in shift_labels:
+            site = part.rsplit('-', 1)[0] if '-' in part else part
+            if site in ch2_meta and site not in touched_sites:
+                touched_sites.append(site)
+    if not touched_sites:
+        for cid, group in endpoints.items():
+            for field in ('atoms_a', 'atoms_b'):
+                atoms = group.get(field) or ()
+                if len(atoms) == 1:
+                    site = atom_to_site.get((cid, atoms[0]))
+                    if site and site in ch2_meta and site not in touched_sites:
+                        touched_sites.append(site)
+    if not touched_sites:
+        return {
+            'ch2_delta_ppm_min': '',
+            'ch2_order_confidence': '',
+            'ch2_spatial_flipped': '',
+            'spatial_endpoints': None,
+        }
+    metas = [ch2_meta[site] for site in touched_sites]
+    deltas = [m['min_delta_ppm'] for m in metas if m.get('min_delta_ppm') is not None]
+    min_delta = round(min(deltas), 4) if deltas else ''
+    if any(m.get('confidence') == 'low' for m in metas):
+        confidence = 'low'
+    elif any(m.get('confidence') == 'high' for m in metas):
+        confidence = 'high'
+    else:
+        confidence = 'locked'
+    flipped = any(bool(m.get('spatial_flipped')) for m in metas)
+    spatial_endpoints = None
+    if flipped:
+        spatial_rows = (alignment or {}).get('spatial_aligned_groups') or []
+        ref = (alignment or {}).get('reference_candidate')
+        if spatial_rows and ref in endpoints:
+            by_atom = {}
+            for row in spatial_rows:
+                by_cid = row.get('by_candidate') or {}
+                for cid, g in by_cid.items():
+                    by_atom[(cid, tuple(sorted(g.get('atoms') or ())))] = by_cid
+            ref_a = tuple(sorted(endpoints[ref].get('atoms_a') or ()))
+            ref_b = tuple(sorted(endpoints[ref].get('atoms_b') or ()))
+            row_a = by_atom.get((ref, ref_a))
+            row_b = by_atom.get((ref, ref_b))
+            if row_a and row_b and set(row_a) == set(endpoints) and set(row_b) == set(endpoints):
+                spatial_endpoints = {
+                    cid: {'atoms_a': row_a[cid]['atoms'], 'atoms_b': row_b[cid]['atoms']}
+                    for cid in endpoints
+                }
+    return {
+        'ch2_delta_ppm_min': min_delta,
+        'ch2_order_confidence': confidence,
+        'ch2_spatial_flipped': flipped,
+        'spatial_endpoints': spatial_endpoints,
+    }
 
 
 def aligned_pairs(alignment):

@@ -1,0 +1,18 @@
+{
+  "_comment": "Standalone linear scaling parameters for spectrum.py when no experimental descriptive_fits are available. Does NOT affect calibration.json or DP4+/STS statistical scoring.",
+  "formula": "delta = (intercept - sigma) / divisor",
+  "methods": {
+    "02": {
+      "source": "CHESHIRE / Lodewyk-Siebert-Tantillo (mPW1PW91/6-311+G(2d,p) chloroform, proxy for method 02)",
+      "exact_basis_match": false,
+      "C": {
+        "intercept": 186.5242,
+        "divisor": 1.0533
+      },
+      "H": {
+        "intercept": 31.8018,
+        "divisor": 1.0936
+      }
+    }
+  }
+}

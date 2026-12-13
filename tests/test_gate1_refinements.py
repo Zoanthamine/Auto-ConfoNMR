@@ -293,6 +293,11 @@ def test_multi_sample_exports_use_only_their_own_j_and_ecd(tmp_path, monkeypatch
         assert (root/'ecd/cand_A/method02/curves.csv').is_file()
         assert (root/'spectra/cand_A_01_1H_simulated.svg').is_file()
         report = (folder/'诊断报告.html').read_text(encoding='utf-8')
+        dp5_status = load_json(folder/'dp5_batch_status.json')
+        assert entry['dp5'] == dp5_status and set(dp5_status) == {'cand_A', 'cand_B'}
+        assert all(item['status'] == 'disabled' for item in dp5_status.values())
+        assert report.count('id="dp5"') == 1 and '本项目未启用 DP5' in report
+        assert not list(folder.glob('dp5_single_*.json'))
         if name == 'unpaired':
             assert j_status['status'] == ecd_status['status'] == spectra['status'] == 'unpaired_for_sample'
             assert postprocess.table(root/'coupling/DU4_comparison.csv') == [{'status': 'unpaired_for_sample'}]
@@ -326,6 +331,6 @@ def test_diagnostic_charge_graph_and_distance_components(tmp_path):
     nmrflow.save(tmp_path/'conformers.json', {'config': {'charge': -1}})
     assert diagnostic_report.collect(tmp_path)['charges'] == {'anion': -1}
     nmrflow.save(tmp_path/'comparison_results.json', {'charge': -1, 'hala_warnings': ['check onset']})
-    assert 'HALA 重原子邻位碳异常' in diagnostic_report.build(tmp_path).read_text(encoding='utf-8')
+    assert '卤素相邻碳偏差（HALA 效应）' in diagnostic_report.build(tmp_path).read_text(encoding='utf-8')
     chain = {i: [j for j in (i-1, i+1) if 0 <= j <= 8] for i in range(9)}
     assert diagnostic_report._clusters([8, 4, 0, 2, 1, 4], chain) == [[0, 1, 2, 4], [8]]

@@ -5,7 +5,7 @@ from pathlib import Path
 import re
 
 DEFAULT_MODULES = {'base':'nmr', 'conformer_weight':'free_energy', 'coupling':False, 'ecd':False,
-                   'ann_pra':False, 'spectra':True, 'noe':True,
+                   'ann_pra':False, 'spectra':True, 'noe':True, 'dp5':False,
                    'ecd_methods':['01','02','03'], 'ecd_states':30, 'ecd_solvent':'methanol'}
 DEFAULT_ANALYSIS = {'top_n':6, 'coupling_allow_exploratory':False,
                     'annpra_method':'02', 'annpra_level':'training',
@@ -75,13 +75,13 @@ def spectrum_methods(value, enabled):
 
 def validate(cfg):
     from nmrflow import require
-    from protocol_options import DEFAULT_NMR_METHODS, resolve_task_preset
+    from protocol_options import DEFAULT_NMR_METHODS, LAYOUT, resolve_task_preset
     m,a=options(cfg),analysis(cfg)
     resolve_task_preset(cfg)
     require(set(m)==set(DEFAULT_MODULES) and set(a)==set(DEFAULT_ANALYSIS),'Unknown V2 module setting')
     require(m['base'] in ('nmr','conformers'),'Base must be nmr or conformers')
     require(m['conformer_weight'] in ('gfn2_energy','free_energy'),'Unknown conformer population model')
-    require(all(isinstance(m[k],bool) for k in ('coupling','ecd','ann_pra','spectra','noe')),
+    require(all(isinstance(m[k],bool) for k in ('coupling','ecd','ann_pra','spectra','noe','dp5')),
             'Module switches must be boolean')
     require(not (m['ann_pra'] or m['spectra']) or m['base']=='nmr',
             'ANN-PRA and simulated spectra need the nmr base')
@@ -90,6 +90,9 @@ def validate(cfg):
     require(isinstance(enabled, list) and all(isinstance(mid, str) and mid in allowed for mid in enabled)
             and (enabled or m['base'] == 'conformers'),
             'Unknown method or empty NMR method list (04 requires ann_pra)')
+    if m['dp5']:
+        require(m['base'] == 'nmr' and '02' in enabled, 'DP5 需要核磁底座和方法 02')
+        require(cfg.get('method_layout') == LAYOUT, 'DP5 需要 V4 方法 02（mPW1PW91）')
     require(len(set(enabled)) == len(enabled), 'Duplicate NMR method')
     require('task_preset' not in cfg or m['base'] == 'nmr' or not enabled,
             'Conformers base needs an empty NMR method list')
@@ -181,6 +184,8 @@ ecd = {ecd}
 # ANN-PRA：13C模式识别质检（作者2013版权重已内置）。打开它同时会算第4套核磁
 # ——气相GIAO mPW1PW91/6-31G(d)（方法04），并给DP4+多加一组气相分支。
 ann_pra = {ann_pra}
+# DP5 复用方法 02，比较后自动评分，不重跑量化。
+dp5 = {dp5}
 # 模拟核磁谱图：纯Python输出SVG与峰表，不需要matplotlib。
 spectra = {spectra}
 # NOE 距离使用已有构象和权重，无需新增量化计算。
@@ -256,12 +261,13 @@ def read_settings(parser,cfg):
     module_fields = set(DEFAULT_MODULES)
     analysis_fields = set(DEFAULT_ANALYSIS) - {'annpra_reference_source', 'noe_top_pairs', *EVIDENCE_FILES['noe']}
     configured_analysis = {key for key in parser['模块后处理'] if not sample_evidence_option(key)}
-    if (not module_fields - {'noe'} <= set(parser['模块']) <= module_fields | {'task_preset', 'nmr_methods'} or
+    if (not module_fields - {'noe', 'dp5'} <= set(parser['模块']) <= module_fields | {'task_preset', 'nmr_methods'} or
             not analysis_fields <= configured_analysis <= set(DEFAULT_ANALYSIS)):
         raise ValueError('模块配置字段有遗漏/拼写错误')
-    m={k:parser.get('模块',k).strip() for k in DEFAULT_MODULES if k != 'noe'}
+    m={k:parser.get('模块',k).strip() for k in DEFAULT_MODULES if k not in ('noe', 'dp5')}
     for k in ('coupling','ecd','ann_pra','spectra'):m[k]=parser.getboolean('模块',k)
     m['noe'] = parser.getboolean('模块', 'noe', fallback=options(cfg)['noe'])
+    m['dp5'] = parser.getboolean('模块', 'dp5', fallback=options(cfg)['dp5'])
     m['ecd_methods']=[v.strip() for v in m['ecd_methods'].split(',')]
     m['ecd_states']=parser.getint('模块','ecd_states')
     a={k:parser.get('模块后处理',k).strip() if k in parser['模块后处理'] else default

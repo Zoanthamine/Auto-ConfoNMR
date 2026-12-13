@@ -11,6 +11,62 @@ import isomer_align
 import stereo_enum
 
 
+def test_ch2_suffix_follows_shielding_rank_in_each_candidate():
+    mol = Chem.AddHs(Chem.MolFromSmiles('CCC'))
+    mols = {'a': mol, 'b': mol}
+    groups = isomer_align.hydrogen_groups(mol)
+    left, right = (group['atoms'][0] for group in groups if group['carbon'] == 2)
+    assignments = [{'candidate': cid, 'signal': 'C8', 'nucleus': 'C', 'atoms': '2'} for cid in mols]
+    weighted = {('a', left): 24.0, ('a', right): 25.0, ('b', left): 25.0, ('b', right): 24.0}
+    base = isomer_align.align_candidates(mols)
+    aligned = isomer_align.with_shift_labels(mols, base, (assignments, weighted))
+    assert aligned['shift_labels'] == {'C2-Ha': {'a': left, 'b': right}, 'C2-Hb': {'a': right, 'b': left}}
+    assert sum('C2-' in name for name, _ in isomer_align.aligned_pairs(aligned)) == 5
+    assert {'C1-Me', 'C2-Ha', 'C2-Hb', 'C3-Me'} == set(aligned['model_hydrogen_labels'])
+
+    from model_numbering import normalize_shifts
+    experiment = [{'signal': 'paper-8a', 'nucleus': 'H', 'ppm': '1.2'},
+                  {'signal': 'paper-8b', 'nucleus': 'H', 'ppm': '1.8'}]
+    assignments = [{'candidate': cid, 'signal': peak['signal'], 'atoms': str(atom)}
+                   for cid in mols for peak, atom in zip(experiment, (left,right))]
+    normalized, mapped, _, layout = normalize_shifts(experiment, assignments, mols, weighted)
+    assert [row['signal'] for row in normalized] == ['C2-Hb','C2-Ha']
+    # 用户口径（m00751/m00765）：评分按位移高低对正（Ha↔Ha），mapped 原子＝位移秩原子（与 shift_labels 一致）。
+    assert {(r['candidate'],r['signal']):int(r['atoms']) for r in mapped} == {
+        ('a','C2-Ha'):left, ('a','C2-Hb'):right, ('b','C2-Ha'):right, ('b','C2-Hb'):left}
+    assert {(r['candidate'],r['signal']):int(r['atoms']) for r in mapped} == {
+        (cid,label):atom for label,per in aligned['shift_labels'].items() for cid,atom in per.items()}
+    # 候选 a 输入物理归属（8a→left、8b→right）与位移秩交叉：记录交叉，评分已按高低对正（非物理指认）。
+    assert {(c['candidate'],c['label']) for c in layout['ch2_crossings']} == {('a','C2-Ha'),('a','C2-Hb')}
+    # 原始物理归属另存供 ch2_shift_audit 对照，不被位移秩覆盖。
+    assert {(r['candidate'],r['signal']):int(r['atoms']) for r in layout['original_assignments']} == {
+        ('a','C2-Ha'):right, ('a','C2-Hb'):left, ('b','C2-Ha'):right, ('b','C2-Hb'):left}
+    assert layout['scoring_basis'] == 'shift_rank_high_low'
+
+
+def test_unresolved_ch2_hydrogens_stay_in_aligned_table():
+    """A1：平局/缺屏蔽的非对映异位 CH2 不得被静默移出 J/NOE 对齐表，应保留原标号并标记未解析。"""
+    from rdkit.Chem import AllChem
+    mol = Chem.AddHs(Chem.MolFromSmiles('CC[C@H](Cl)C'))
+    assert AllChem.EmbedMolecule(mol, randomSeed=0xf00d) == 0
+    mols = {'a': mol, 'b': mol}
+    groups = isomer_align.hydrogen_groups(mol)
+    base = isomer_align.align_candidates(mols)
+    generic = {tuple(g['atoms']) for row in base['aligned_groups'] for g in row['by_candidate'].values()}
+    # 选一个两氢确实进入通用对齐表的非对映异位 CH2（需要 3D 构象区分异侧）。
+    target = next(c for c in {g['carbon'] for g in groups if g['carbon'] is not None}
+                  if sum(1 for g in groups if g['carbon'] == c and g['kind'] == 'H') == 2
+                  and all((g['atoms'][0],) in generic for g in groups if g['carbon'] == c and g['kind'] == 'H'))
+    left, right = [g['atoms'][0] for g in groups if g['carbon'] == target and g['kind'] == 'H']
+    assignments = [{'candidate': cid, 'signal': 'C8', 'nucleus': 'C', 'atoms': str(target)} for cid in mols]
+    weighted = {('a', left): 24.0, ('a', right): 25.0, ('b', left): 25.0, ('b', right): 25.0}
+    aligned = isomer_align.with_shift_labels(mols, base, (assignments, weighted))
+    assert f'C{target}' in aligned['unresolved_ch2']
+    touched = [row for row in aligned['aligned_groups']
+               if any(set(g['atoms']) & {left, right} for g in row['by_candidate'].values())]
+    assert touched, '未解析 CH2 的氢被静默移出 J/NOE 对齐表'
+
+
 @pytest.mark.parametrize('smiles,stereogenic,ring_size', [
     ('CC=CC', True, None),
     ('C/C=C/C(Cl)Br', True, None),
@@ -314,6 +370,73 @@ def test_explicit_assignments_override_mcs_and_keep_pair_endpoints(tmp_path):
          'by_candidate': {'a': pairs[('a', 'J3')], 'b': pairs[('b', 'J3')]}}]
     assert all([g['kind'] for g in gs] == ['methyl_3H'] for gs in aligned['unaligned_by_candidate'].values())
     assert isomer_align.align_candidates({'a': mols['a'], 'b': mols['a']}, assignments)['isomorphic']
+
+
+def test_per_method_ch2_ranking_uses_each_methods_own_shieldings():
+    """ch2_pairing='shift_rank' ranks CH2 Ha/Hb independently per NMR method."""
+    from model_numbering import normalize_shifts
+
+    mol = Chem.AddHs(Chem.MolFromSmiles('CCC'))
+    mols = {'a': mol, 'b': mol}
+    groups = isomer_align.hydrogen_groups(mol)
+    left, right = (group['atoms'][0] for group in groups if group['carbon'] == 2)
+    experiment = [{'signal': 'H2a', 'nucleus': 'H', 'ppm': '1.8'},
+                  {'signal': 'H2b', 'nucleus': 'H', 'ppm': '1.2'}]
+    assignments = [{'candidate': cid, 'signal': peak['signal'], 'atoms': str(atom)}
+                   for cid in mols for peak, atom in zip(experiment, (left, right))]
+    w01 = {('a', left): 25.5, ('a', right): 24.0, ('b', left): 24.0, ('b', right): 25.0}
+    w02 = {('a', left): 24.0, ('a', right): 25.0, ('b', left): 25.0, ('b', right): 24.0}
+    normalized, mapped, _, layout = normalize_shifts(
+        experiment, assignments, mols, w02,
+        mode='shift_rank',
+        weighting_by_method={'01': w01, '02': w02},
+    )
+    assert [row['signal'] for row in normalized] == ['C2-Ha', 'C2-Hb']
+    m01_atoms = {(r['candidate'], r['signal']): int(r['atoms']) for r in layout['assignments_by_method']['01']}
+    m02_atoms = {(r['candidate'], r['signal']): int(r['atoms']) for r in layout['assignments_by_method']['02']}
+    assert m01_atoms == {('a', 'C2-Ha'): right, ('a', 'C2-Hb'): left, ('b', 'C2-Ha'): left, ('b', 'C2-Hb'): right}
+    assert m02_atoms == {('a', 'C2-Ha'): left, ('a', 'C2-Hb'): right, ('b', 'C2-Ha'): right, ('b', 'C2-Hb'): left}
+    assert {(r['candidate'], r['signal']): int(r['atoms']) for r in mapped} == m02_atoms
+    assert layout['per_method_shift_rank'] is True
+    assert layout['ch2_site_meta']['C2']['cross_method_disagreement'] is True
+    assert layout['ch2_site_meta']['C2']['confidence'] == 'low'
+
+
+def test_locked_ch2_sites_and_strict_assigned_preserve_physical_atoms():
+    """Both strict_assigned mode and site locks (locked_carbons / ch2_lock) prevent shift-rank swaps."""
+    from model_numbering import normalize_shifts
+
+    mol = Chem.AddHs(Chem.MolFromSmiles('CCC'))
+    mols = {'a': mol, 'b': mol}
+    groups = isomer_align.hydrogen_groups(mol)
+    left, right = (group['atoms'][0] for group in groups if group['carbon'] == 2)
+    experiment = [{'signal': 'H2a', 'nucleus': 'H', 'ppm': '1.8'},
+                  {'signal': 'H2b', 'nucleus': 'H', 'ppm': '1.2'}]
+    base_assign = [{'candidate': cid, 'signal': peak['signal'], 'atoms': str(atom)}
+                   for cid in mols for peak, atom in zip(experiment, (right, left))]
+    weighted = {('a', left): 24.0, ('a', right): 25.0, ('b', left): 24.0, ('b', right): 25.0}
+
+    # Global strict_assigned preserves physical assignment even when high ppm contradicts high shift.
+    _, mapped_strict, _, layout_strict = normalize_shifts(
+        experiment, base_assign, mols, weighted, mode='strict_assigned',
+        weighting_by_method={'01': weighted, '02': weighted},
+    )
+    assert layout_strict['scoring_basis'] == 'strict_assigned'
+    assert {(r['candidate'], r['signal']): int(r['atoms']) for r in mapped_strict} == {
+        ('a', 'C2-Ha'): right, ('a', 'C2-Hb'): left, ('b', 'C2-Ha'): right, ('b', 'C2-Hb'): left}
+    assert layout_strict['ch2_crossings'] == []
+
+    # Per-site lock via ch2_lock column in assignments also locks C2 under shift_rank mode.
+    csv_locked = [dict(r, ch2_lock='true' if (r['candidate'] == 'a' and r['signal'] == 'H2a') else '')
+                  for r in base_assign]
+    _, mapped_lock, _, layout_lock = normalize_shifts(
+        experiment, csv_locked, mols, weighted, mode='shift_rank',
+        weighting_by_method={'01': weighted, '02': weighted},
+    )
+    assert layout_lock['locked_ch2_carbons'] == [2]
+    assert {(r['candidate'], r['signal']): int(r['atoms']) for r in mapped_lock} == {
+        ('a', 'C2-Ha'): right, ('a', 'C2-Hb'): left, ('b', 'C2-Ha'): right, ('b', 'C2-Hb'): left}
+    assert layout_lock['ch2_site_meta']['C2']['confidence'] == 'locked'
 
 
 def test_load_candidate_mol_handles_non_ascii_directories(tmp_path):

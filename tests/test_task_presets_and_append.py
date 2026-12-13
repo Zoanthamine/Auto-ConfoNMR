@@ -23,6 +23,7 @@ from test_v4_rc3 import _orca_freq_log, _orca_opt_log
 GEOM = [['C', 1.5*i, 0., 0.] for i in range(4)] + [['H', 0., 1., 0.], ['H', 3., 1., 0.]]
 PRESETS = {
     'ann_check': (['04'], True, False, False),
+    'dp5_check': (['02'], False, False, False),
     'economy_nmr': (['01', '03'], False, False, False),
     'standard_nmr': (['02', '03', '04'], True, False, False),
     'full_nmr': (['01', '02', '03', '04'], True, True, False),
@@ -154,6 +155,7 @@ def test_prepared_preset_round_trip_and_exports(preset, choices, project_factory
     assert cfg['methods'] == methods
     assert {b['method'] for b in cfg['postprocessing']} == set(methods)
     assert [mo.options(cfg)[name] for name in ('ann_pra','coupling','ecd')] == [ann,coupling,ecd]
+    assert parser.getboolean('模块', 'dp5') == cfg['modules']['dp5'] == (preset in ('dp5_check', 'full_nmr', 'full_evidence'))
     assert set(po.method_map(cfg)) == {'01','02','03','04'}
     assert preset in (project/'计算方案.md').read_text(encoding='utf-8')
     assert read_json(project/'模块选择.json')['nmr_methods'] == methods
@@ -209,7 +211,7 @@ def test_append_reuses_all_base_and_existing_spectroscopy(project_factory, monke
     assert {'sampling','opt1','freq','shermo','isostat','sp','nmr01','nmr03','ecd02'} <= set(fake.calls)
     assert pc._pending_candidates(project, cfg, out) == []
 
-    configure_ini(project, '模块', nmr_methods='01,02,03', ann_pra=True, coupling=True, ecd_methods='01,02,03')
+    configure_ini(project, '模块', nmr_methods='01,02,03', ann_pra=True, coupling=True, ecd_methods='01,02,03', dp5=True)
     _, updated, _ = pc.sync(project)
     assert updated['task_preset'] == 'full_evidence'
     new_identity = dict(old_state['identity'], config=nf.resolve_calculation_paths(updated, project))
@@ -235,6 +237,22 @@ def test_append_reuses_all_base_and_existing_spectroscopy(project_factory, monke
         with pytest.raises(ValueError, match='已有计算记录，计算配置发生变化'):
             pc.sync(project)
         assert job.read_bytes() == original_job
+
+
+def test_append_command_adds_only_method_02_and_dp5(project_factory, monkeypatch):
+    project = project_factory('economy_nmr', nmr_methods=['01'])
+    fake = FakeSoftware(monkeypatch)
+    cfg, out = compute(project)
+    assert cfg['methods'] == ['01']
+    first = out/'A/conformers/c0001/nmr01/receipt.json'
+    old_receipt = first.read_bytes()
+    _, updated, _ = pc.sync(project, append_methods=('02',), dp5=True)
+    assert updated['methods'] == ['01', '02'] and updated['modules']['dp5']
+    assert pc._pending_candidates(project, updated, out) == ['A']
+    fake.calls.clear()
+    cfg, _ = compute(project)
+    assert set(fake.calls) == {'nmr02'} and first.read_bytes() == old_receipt
+    assert cfg['modules']['dp5'] and pc._pending_candidates(project, cfg, out) == []
 
 
 def test_conformer_foundation_adopts_legacy_receipts_when_adding_nmr(project_factory, monkeypatch):
@@ -418,7 +436,7 @@ def test_formal_charge_and_electron_count_are_checked_before_sampling(tmp_path, 
 
 @pytest.mark.parametrize('mode,has_tms', [('standards',True), ('standards',False), ('auto',True), ('network',True)])
 def test_annpra_reference_source_controls_published_descriptors(project_factory, monkeypatch, mode, has_tms):
-    project = project_factory('ann_check')
+    project = project_factory('ann_check', calibration='official')
     FakeSoftware(monkeypatch)
     cfg, out = compute(project)
     standards = dict(format='annpra_standards', version=1, source='synthetic reference values',
@@ -450,3 +468,27 @@ def test_annpra_reference_source_controls_published_descriptors(project_factory,
     cfg['module_analysis'].update(annpra_reference_source='network', annpra_network='no_references.json')
     with pytest.raises(ValueError, match='network with references'):
         ann_pra.export_all(cfg, out, project)
+
+
+def test_calibration_roundtrip_and_annpra(project_factory, monkeypatch):
+    project = project_factory('ann_check')
+    _, initial, ini = pc.sync(project)
+    assert ini.getboolean('对比', 'exclude_exchangeable_h')
+    assert initial['calibration'] == 'b97_3c_stx150'
+    configure_ini(project, '对比', calibration='official')
+    _, initial, _ = pc.sync(project)
+    assert initial['calibration'] == 'official'
+    configure_ini(project, '对比', calibration='b97_3c_stx150', exclude_exchangeable_h='false')
+    _, trial, _ = pc.sync(project)
+    assert trial['exclude_exchangeable_h'] is False
+    assert nf.calculation_config(initial) == nf.calculation_config(trial)
+    FakeSoftware(monkeypatch)
+    cfg, out = compute(project)
+    ann_pra.export_all(cfg, out, project)
+    final = out/'module_exports/ann_pra'
+    protocol = read_json(final/'annpra_protocol.json')
+    assert protocol['reference']['TMS']['C'] == 195.5464
+    assert protocol['descriptors']['references']['sp2'] == 72.8696
+    assert protocol['descriptors']['references']['sp3'] == 144.1481
+    assert protocol['two_point_scales'] == {'sp2': 0.955274, 'sp3': 1.019607}
+    assert 'delta_two_point_ppm' in (final/'annpra_shifts.csv').read_text(encoding='utf-8')

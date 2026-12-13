@@ -1,5 +1,6 @@
 # Local installations and unpublished validation records
 config/cluster.json
+config/dp5_runtime.json
 .site-resources/
 .venv/
 .pytest_cache/
@@ -12,6 +13,8 @@ __pycache__/
 cluster_runtime.sh
 submissions.tsv
 # Research data and generated results belong outside the source template
+/owner_only/
+/_preview_*/
 *.chk
 *.fchk
 *.gbw

@@ -1,4 +1,5 @@
 """Bally–Rablen and DU4 FC-only H–H comparisons, plus historical dJ-DP4."""
+from collections import defaultdict
 import csv
 import hashlib
 from itertools import product
@@ -396,56 +397,113 @@ def _compare_bally_du4(cfg, output, pending, book, ej, mj, matrices, geometries,
     return metrics, bool(details['du4'])
 
 
+def _evaluate_pair_j(mols, endpoints, matrices, inventory):
+    from isomer_align import bond_distance
+
+    count = None
+    values, classes, by_cid = [], set(), {}
+    for cid, mol in mols.items():
+        a, b = (endpoints[cid][field] for field in ('atoms_a', 'atoms_b'))
+        paths = {bond_distance(mol, [x], [y]) for x, y in product(a, b)}
+        if paths not in ({2}, {3}) or (count is not None and paths != {count}):
+            return None
+        count = next(iter(paths))
+        cls = ''
+        if count == 2:
+            entry = inventory.get((cid, pair_key(a[0], b[0])))
+            if len(a) != 1 or len(b) != 1 or entry is None:
+                return None
+            cls = entry['suggested_class']
+            classes.add(cls)
+            value = entry['chosen_J_hz'] if entry.get('chosen_class') else entry['J_'+cls+'_hz']
+        else:
+            if not all(pair_key(x, y) in matrices[cid] for x, y in product(a, b)):
+                return None
+            value = BALLY_REFERENCE['factor']*group_average(matrices[cid], a, b)
+        values.append(value)
+        by_cid[cid] = (a, b, value, cls)
+    if len(values) != len(mols):
+        return None
+    return count, values, classes, by_cid
+
+
 def _diagnostic_rows(mols, alignment, explicit, matrices, du4_rows, basis_matched):
-    from isomer_align import aligned_pairs, bond_distance
+    from isomer_align import aligned_pairs, ch2_pair_option_a_context, model_hydrogen_label
 
     inventory = {(row['candidate'], pair_key(row['H_a'], row['H_b'])): row for row in du4_rows}
     rows, seen = {2: [], 3: []}, set()
+    ranked = defaultdict(set)
+    for mapping in (alignment.get('shift_labels') or {}).values():
+        for cid, atom in mapping.items():
+            ranked[cid].add(atom)
     for source, mapping in [('explicit_signal', explicit), ('automatic', alignment)]:
         if mapping is None:
             continue
         for signal, endpoints in aligned_pairs(mapping):
+            if source == 'explicit_signal' and any(
+                    ranked[cid].intersection(group['atoms_a'] + group['atoms_b'])
+                    for cid, group in endpoints.items()):
+                continue
             key = tuple(tuple(sorted(tuple(sorted(group[field])) for field in ('atoms_a', 'atoms_b')))
                         for group in (endpoints[cid] for cid in mols))
             if key in seen:
                 continue
-            count = None
-            values, classes, flat = [], set(), {}
-            for cid, mol in mols.items():
-                a, b = (endpoints[cid][field] for field in ('atoms_a', 'atoms_b'))
-                paths = {bond_distance(mol, [x], [y]) for x, y in product(a, b)}
-                if paths not in ({2}, {3}) or (count is not None and paths != {count}):
-                    break
-                count = next(iter(paths))
-                cls = ''
-                if count == 2:
-                    entry = inventory.get((cid, pair_key(a[0], b[0])))
-                    if len(a) != 1 or len(b) != 1 or entry is None:
-                        break
-                    cls = entry['suggested_class']
-                    classes.add(cls)
-                    value = entry['chosen_J_hz'] if entry.get('chosen_class') else entry['J_'+cls+'_hz']
-                else:
-                    if not all(pair_key(x, y) in matrices[cid] for x, y in product(a, b)):
-                        break
-                    value = BALLY_REFERENCE['factor']*group_average(matrices[cid], a, b)
-                values.append(value)
+            if source == 'explicit_signal' and alignment.get('model_numbering'):
+                reference = alignment['reference_candidate']
+                ref = endpoints[reference]
+                signal = ' ↔ '.join(model_hydrogen_label(mols[reference], ref[field])
+                                    for field in ('atoms_a', 'atoms_b'))
+            evaluated = _evaluate_pair_j(mols, endpoints, matrices, inventory)
+            if evaluated is None:
+                continue
+            count, values, classes, by_cid = evaluated
+            flat = {}
+            for cid, (a, b, value, cls) in by_cid.items():
                 flat.update({cid+'_atoms_a': ';'.join(map(str, a)), cid+'_atoms_b': ';'.join(map(str, b)),
                              cid+'_J_hz': value, cid+'_suggested_class': cls})
-            if len(values) != len(mols):
-                continue
+            ctx = ch2_pair_option_a_context(alignment, endpoints, signal)
+            spatial_delta, spatial_summary = '', ''
+            if ctx['spatial_endpoints'] is not None:
+                sp_eval = _evaluate_pair_j(mols, ctx['spatial_endpoints'], matrices, inventory)
+                if sp_eval is not None and sp_eval[0] == count:
+                    sp_vals = sp_eval[1]
+                    sp_by_cid = sp_eval[3]
+                    sp_diff = max(sp_vals) - min(sp_vals)
+                    spatial_delta = round(sp_diff, 4)
+                    spatial_summary = ' / '.join(
+                        f'{cid}:{sp_by_cid[cid][2]:.2f}' for cid in mols
+                    ) + f' Hz (Δ{sp_diff:.2f})'
             seen.add(key)
             model = 'DU4' if count == 2 else 'Bally–Rablen' if basis_matched else 'Bally–Rablen cross-basis'
-            rows[count].append({'signal': signal, 'track': '²J_HH' if count == 2 else '³J_HH',
-                                'model': model, 'alignment_source': source, 'bond_distance': count,
-                                'delta_j_max_hz': max(values)-min(values),
-                                'needs_class_review': len(classes) > 1, **flat})
-    return [row for track in (3, 2)
-            for row in sorted(rows[track], key=lambda row: -row['delta_j_max_hz'])[:15]]
+            rows[count].append({
+                'signal': signal, 'track': '²J_HH' if count == 2 else '³J_HH',
+                'model': model, 'alignment_source': source, 'bond_distance': count,
+                'delta_j_max_hz': max(values)-min(values),
+                'needs_class_review': len(classes) > 1,
+                'ch2_delta_ppm_min': ctx['ch2_delta_ppm_min'],
+                'ch2_order_confidence': ctx['ch2_order_confidence'],
+                'ch2_spatial_flipped': ctx['ch2_spatial_flipped'],
+                'spatial_delta_j_max_hz': spatial_delta,
+                'spatial_j_summary': spatial_summary,
+                **flat,
+            })
+    result = []
+    for track in (3, 2):
+        # Keep low-confidence near-degenerate CH2 flips behind true conformational / high-confidence pairs.
+        ordered = sorted(
+            rows[track],
+            key=lambda row: (row.get('ch2_order_confidence') == 'low', -row['delta_j_max_hz'], row['signal']),
+        )
+        for i, row in enumerate(ordered):
+            if i < 15 or all(label in alignment.get('shift_labels', {})
+                             for label in row['signal'].split(' ↔ ')):
+                result.append(row)
+    return result
 
 
-def _export_diagnostics(cfg, output, config_dir, pending, matrices, geometries, du4_rows, assignments, basis_matched):
-    from isomer_align import align_candidates, load_candidate_mol
+def _export_diagnostics(cfg, output, config_dir, pending, matrices, geometries, du4_rows, assignments, basis_matched,
+                        shift_data=None):
+    from isomer_align import align_candidates, load_candidate_mol, with_shift_labels
     from postprocess import write_csv
 
     mols, unavailable = {}, {}
@@ -458,19 +516,28 @@ def _export_diagnostics(cfg, output, config_dir, pending, matrices, geometries, 
             unavailable[cid] = str(exc)
     alignment = align_candidates(mols) if not unavailable else None
     explicit = align_candidates(mols, assignments) if alignment and assignments else None
+    if alignment:
+        alignment = with_shift_labels(mols, alignment, shift_data)
     rows = _diagnostic_rows(mols, alignment, explicit, matrices, du4_rows, basis_matched) if alignment else []
     columns = ['signal', 'track', 'model', 'alignment_source', 'bond_distance',
-               'delta_j_max_hz', 'needs_class_review']
+               'delta_j_max_hz', 'needs_class_review',
+               'ch2_delta_ppm_min', 'ch2_order_confidence', 'ch2_spatial_flipped',
+               'spatial_delta_j_max_hz', 'spatial_j_summary']
     columns.extend(f'{cid}_{field}' for cid in matrices
                    for field in ('atoms_a', 'atoms_b', 'J_hz', 'suggested_class'))
     write_csv(pending/'J_diagnostic_pairs.csv', columns, rows)
     return {'isomer_relation': alignment['relation'] if alignment else None,
             'note': alignment['note'] if alignment else '候选缺少可用的分子连接图，无法比较 J 诊断对。',
             'explicit_signal_alignment': bool(explicit), 'unavailable_candidates': unavailable,
+            'shift_labels': alignment.get('shift_labels', {}) if alignment else {},
+            'ch2_site_meta': alignment.get('ch2_site_meta', {}) if alignment else {},
+            'model_hydrogen_labels': alignment.get('model_hydrogen_labels', {}) if alignment else {},
+            'model_numbering': bool(alignment and alignment.get('model_numbering')),
+            'unresolved_ch2': alignment.get('unresolved_ch2', []) if alignment else [],
             'candidates': list(matrices), 'pairs': rows}
 
 
-def export_all(cfg,output,config_dir,destination=None,*,evidence=None):
+def export_all(cfg,output,config_dir,destination=None,*,evidence=None,shift_data=None):
     from nmrflow import require,save,digest,gaussian_read,rms,manifest_matches_config
     from postprocess import write_csv,table
     import openpyxl
@@ -600,7 +667,7 @@ def export_all(cfg,output,config_dir,destination=None,*,evidence=None):
                 diagnostic_map = candidate_map
         status['j_diagnostic_pairs'] = _export_diagnostics(
             cfg, output, config_dir, pending, matrices, geometries, du4_rows,
-            table(diagnostic_map) if diagnostic_map is not None else [], bally_du4_mode)
+            table(diagnostic_map) if diagnostic_map is not None else [], bally_du4_mode, shift_data)
     if du4_rows:
         write_csv(pending/'CH2_scaling_worksheet.csv', list(du4_rows[0]), du4_rows)
     scaled_sheets=[]

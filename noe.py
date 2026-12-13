@@ -152,17 +152,52 @@ def _rate(row, reference):
                          '弱' if distance <= 4.2 else '极弱或无')}
 
 
-def _diagnostics(cross, reference, limit):
+def _diagnostics(cross, reference, limit, shift_labels=(), alignment=None, contacts=None):
+    from isomer_align import ch2_pair_option_a_context
+
     rows = []
     for signal, pairs in cross:
         distances = [row['r_eff_angstrom'] for row in pairs.values()]
         if min(distances) > 4.5 or any((row['bond_distance'] or 0) < 3 for row in pairs.values()):
             continue
-        rows.append({'signal': signal, 'by_candidate': {cid: _rate(row, reference) for cid, row in pairs.items()},
-                     'delta_r_angstrom': _spread(distances), 'shortest_angstrom': min(distances),
-                     'intensity_ratio': (max(distances)/min(distances))**6})
-    rows.sort(key=lambda row: (-row['delta_r_angstrom'], -row['intensity_ratio'], row['shortest_angstrom']))
-    return rows[:limit]
+        ctx = ch2_pair_option_a_context(alignment, pairs, signal) if alignment else {
+            'ch2_delta_ppm_min': '', 'ch2_order_confidence': '',
+            'ch2_spatial_flipped': '', 'spatial_endpoints': None,
+        }
+        spatial_delta, spatial_summary = '', ''
+        if ctx['spatial_endpoints'] is not None and contacts:
+            sp_vals = {}
+            for cid, ep in ctx['spatial_endpoints'].items():
+                contact = (contacts.get(cid) or {}).get(_pair_key(ep['atoms_a'], ep['atoms_b']))
+                if contact is not None:
+                    sp_vals[cid] = contact['r_eff_angstrom']
+            if len(sp_vals) == len(pairs):
+                sp_diff = _spread(list(sp_vals.values()))
+                spatial_delta = round(sp_diff, 4)
+                spatial_summary = ' / '.join(
+                    f'{cid}:{sp_vals[cid]:.2f}' for cid in pairs
+                ) + f' Å (Δ{sp_diff:.2f})'
+        rows.append({
+            'signal': signal,
+            'by_candidate': {cid: _rate(row, reference) for cid, row in pairs.items()},
+            'delta_r_angstrom': _spread(distances),
+            'shortest_angstrom': min(distances),
+            'intensity_ratio': (max(distances)/min(distances))**6,
+            'ch2_delta_ppm_min': ctx['ch2_delta_ppm_min'],
+            'ch2_order_confidence': ctx['ch2_order_confidence'],
+            'ch2_spatial_flipped': ctx['ch2_spatial_flipped'],
+            'spatial_delta_r_angstrom': spatial_delta,
+            'spatial_r_summary': spatial_summary,
+        })
+    rows.sort(key=lambda row: (
+        row.get('ch2_order_confidence') == 'low',
+        -row['delta_r_angstrom'],
+        -row['intensity_ratio'],
+        row['shortest_angstrom'],
+    ))
+    return [row for i, row in enumerate(rows) if i < limit or (
+        all(label in shift_labels for label in row['signal'].split(' ↔ '))
+        and all(pair['bond_distance'] == 3 for pair in row['by_candidate'].values()))]
 
 
 def _cross_csv(path, rows, columns, cids):
@@ -248,7 +283,7 @@ def _compare(mols, frames, evidence):
     return detail, metrics
 
 
-def _export(cfg, output, config_dir, destination, evidence):
+def _export(cfg, output, config_dir, destination, evidence, shift_data=None):
     if _RDKIT_IMPORT_ERROR is not None:
         summary = {'status': 'rdkit_unavailable', 'experiment_status': evidence['status'],
                    'experiment_origin': evidence.get('origin'),
@@ -273,16 +308,21 @@ def _export(cfg, output, config_dir, destination, evidence):
     cross = []
     alignment = None
     if not unavailable and mols:
-        alignment = align_candidates(mols)
+        from isomer_align import with_shift_labels
+        alignment = with_shift_labels(mols, align_candidates(mols), shift_data)
         cross = list(_cross_pairs(alignment, contacts))
     references = _references(cross, mols, frames)
     selected = references[0] if references else None
     distance = selected['r_std_angstrom'] if selected else None
-    diagnostics = _diagnostics(cross, distance, analysis(cfg)['noe_top_pairs'])
+    diagnostics = _diagnostics(cross, distance, analysis(cfg)['noe_top_pairs'],
+                               alignment.get('shift_labels', {}) if alignment else {},
+                               alignment=alignment, contacts=contacts)
     _cross_csv(destination/'noe_reference_candidates.csv', references,
                ('signal', 'reference_status', 'is_selected', 'r_std_angstrom', 'delta_r_angstrom'), mols)
     _cross_csv(destination/'noe_diagnostic_pairs.csv', diagnostics,
-               ('signal', 'delta_r_angstrom', 'intensity_ratio'), mols)
+               ('signal', 'delta_r_angstrom', 'intensity_ratio',
+                'ch2_delta_ppm_min', 'ch2_order_confidence', 'ch2_spatial_flipped',
+                'spatial_delta_r_angstrom', 'spatial_r_summary'), mols)
     regio = bool(alignment and alignment['relation'].startswith('regioisomer_'))
     local = []
     for cid, pairs in contacts.items():
@@ -311,6 +351,11 @@ def _export(cfg, output, config_dir, destination, evidence):
                'experimental_alignment': 'explicit_signal_aligned' if metrics else None, 'weight_model': models,
                'normalization': '1/(n_A * n_B)', 'methyl_model': 'static_geometry_r6_approximation',
                'isomer_relation': alignment['relation'] if alignment else None,
+               'shift_labels': alignment.get('shift_labels', {}) if alignment else {},
+               'ch2_site_meta': alignment.get('ch2_site_meta', {}) if alignment else {},
+               'model_hydrogen_labels': alignment.get('model_hydrogen_labels', {}) if alignment else {},
+               'model_numbering': bool(alignment and alignment.get('model_numbering')),
+               'unresolved_ch2': alignment.get('unresolved_ch2', []) if alignment else [],
                'alignment_note': alignment['note'] if alignment else '候选缺少可用构象，已保留可用的单候选数据。',
                'unavailable_candidates': unavailable, 'r_std_angstrom': distance,
                'reference': {k: v for k, v in selected.items() if k != 'by_candidate'} if selected else None,
@@ -320,7 +365,7 @@ def _export(cfg, output, config_dir, destination, evidence):
     return summary
 
 
-def export_all(cfg, output, config_dir, destination=None, *, evidence=None):
+def export_all(cfg, output, config_dir, destination=None, *, evidence=None, shift_data=None):
     """Publish NOE CSV and JSON outputs from the saved conformer ensembles."""
     output, config_dir = Path(output), Path(config_dir)
     final = Path(destination) if destination is not None else output/'module_exports'/'noe'
@@ -329,11 +374,12 @@ def export_all(cfg, output, config_dir, destination=None, *, evidence=None):
     with TemporaryDirectory(dir=final.parent, prefix='.noe_') as scratch:
         stage, previous = Path(scratch)/'export', Path(scratch)/'previous'
         stage.mkdir()
-        summary = _export(cfg, output, config_dir, stage, pairing)
+        summary = _export(cfg, output, config_dir, stage, pairing, shift_data)
         if final.exists():
             final.rename(previous)
         try:
-            stage.rename(final)
+            from project_views import publish_directory
+            publish_directory(stage, final)
         except OSError:
             if previous.exists():
                 previous.rename(final)

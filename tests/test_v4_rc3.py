@@ -128,7 +128,8 @@ def test_unfinished_opt1_raises_instead_of_silently_jumping_to_opt2(tmp_path):
 
 
 @pytest.mark.parametrize('lowest_sp_is_saddle', [False, True])
-def test_fast_orca_engines_render_and_two_stage_sp_nmr_screening(tmp_path, lowest_sp_is_saddle):
+@pytest.mark.parametrize('polyol_profile', [False, True])
+def test_fast_orca_engines_render_and_two_stage_sp_nmr_screening(tmp_path, lowest_sp_is_saddle, polyol_profile):
     cfg = json.loads((nf.ROOT / 'job.example.json').read_text(encoding='utf-8'))
     cfg.update(
         opt_engine='orca_b97_3c',
@@ -151,6 +152,12 @@ def test_fast_orca_engines_render_and_two_stage_sp_nmr_screening(tmp_path, lowes
     nf.validate_config(cfg_r2)
     rendered_r2 = nf.orca_opt_freq_input(nf.ROOT / 'resources/04_orca_freq_tem.inp', cfg_r2)
     assert '! r2SCAN def2-SVP def2/J D4 Freq miniprint nopop CPCM(dichloromethane)' in rendered_r2
+
+    if polyol_profile:
+        from polyol import configure
+        configure(cfg)
+        cfg.update(gfn2_energy_window_kcal=5.0, input_energy_model='gfn2')
+        nf.validate_config(cfg)
 
     geom = [['C', 0.0, 0.0, 0.0], ['H', 1.09, 0.0, 0.0], ['H', 0.0, 1.09, 0.0]]
     source = tmp_path / 'cand.xyz'
@@ -216,6 +223,11 @@ def test_fast_orca_engines_render_and_two_stage_sp_nmr_screening(tmp_path, lowes
     reasons = [ex['reason'] for ex in manifest['exclusions']]
     excluded = next(ex for ex in manifest['exclusions'] if ex['id'] == 'c0004')
     assert excluded['delta_sp_kcal'] == pytest.approx((sp_energies['c0004']-sp_energies[anchor])*627.509474)
+    if polyol_profile:
+        gate = manifest['hbond_selection']['sp_frequency_gate']
+        assert gate['anchor'] == anchor and gate['frequency_attempted'] == len(freq_order)
+        assert {row['id'] for row in gate['excluded_before_frequency']} == {
+            cid for cid, stage in stage_log if stage == 'sp' and cid not in freq_order}
     if lowest_sp_is_saddle:
         assert any('imaginary/zero frequencies' in r for r in reasons)
     assert any('Excluded from NMR by min weight' in r for r in reasons)
