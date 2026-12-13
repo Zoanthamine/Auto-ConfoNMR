@@ -1355,7 +1355,7 @@ input.shift-warn{border-color:var(--warn);background:var(--warn-soft)}
         <option value="b97_3c_stx150" selected>自标定 · B97-3c / STX150（默认）</option>
         <option value="official">官方参数 · Official</option>
       </select>
-      <p class="hint" id="calibrationHint" aria-live="polite">适用于方法 02、04 和 04 的 ANN-PRA 参考。切换无需重算构象。</p>
+      <p class="hint" id="calibrationHint" aria-live="polite">适用于方法 01、02、04 的 DP4+ 和方法 04 的 ANN-PRA 参考。切换无需重算构象。</p>
     </div>
     <label class="chk"><input id="polyolProfile" type="checkbox" onchange="if(this.checked)applySolvationRecommendation();else updatePrepareSummary()">多氢键分层选帧</label>
     <div id="polyolOptions" class="task-grid" hidden>
@@ -1651,7 +1651,7 @@ function updatePrepareSummary(){
     summary.push('标定档：'+(customScale?'自标定 B97-3c / STX150':'官方参数 Official'));
     el('calibrationHint').textContent=(customScale?
       (el('opt_engine').value==='orca_b97_3c'?'适用 B97-3c 优化。':'当前优化方法与自标定条件不同，请留意外推风险。')+
-      '更新方法 02、04 的 DP4+ 和 04 的 ANN-PRA 自动参考。':'使用官方位移参数与原有 ANN-PRA 参考规则。')+
+      '更新方法 01、02、04 的 DP4+ 和 04 的 ANN-PRA 自动参考。':'使用官方位移参数与原有 ANN-PRA 参考规则。')+
       '不改变 DP5 模型，切换无需重算构象。';
   }
   el('prepareSummary').querySelector('p').textContent=summary.join('\\n');

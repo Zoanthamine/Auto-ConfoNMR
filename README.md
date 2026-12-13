@@ -2,9 +2,9 @@
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
-**V4.5** 从三维候选结构出发，利用 `CREST 3` 与 `ORCA` 生成构象集合与自由能布居，结合实测核磁数据输出 DP4+、STS、DP5、ANN-PRA、J 耦合、NOE 和 ECD 等相应证据。Web Studio 支持本机建项与预览离线诊断报告，量化任务运行于 Linux/PBS 单节点。柔性多羟基体系可启用 [多氢键方案](docs/POLYOL_V432.md)，自定补充帧预算，先用单点能筛去高能帧，再进入频率和 NMR。
+**V4.5.1（本地与集群）** 从三维候选结构出发，利用 `CREST 3` 与 `ORCA` 生成构象集合与自由能布居，结合实测核磁数据输出 DP4+、STS、DP5、ANN-PRA、J 耦合、NOE 和 ECD 等相应证据。Web Studio 支持本机建项与预览离线诊断报告，量化任务运行于 Linux/PBS 单节点。柔性多羟基体系可启用 [多氢键方案](docs/POLYOL_V432.md)，自定补充帧预算，先用单点能筛去高能帧，再进入频率和 NMR。
 
-**获取 V4.5** [源码与配套文档](https://github.com/Zoanthamine/Auto-ConfoNMR/tree/V4.5)
+**公开版 V4.5（未含方法 01 自标定修复）** [源码与配套文档](https://github.com/Zoanthamine/Auto-ConfoNMR/tree/V4.5)
 
 - [工作台与诊断报告](#从工作台到诊断报告)
 - [计算原理、溶剂与构象选项](#计算流程)
@@ -25,9 +25,9 @@
 | DP5 单结构质检 | 独立预设 `dp5_check`，计算方法 02，并用已归属的实验 ¹³C 峰评估单候选的相容性。多候选项目也可逐个独立评分。 [DP5 说明](docs/DP5_SINGLE_PREVIEW.md) |
 | 多氢键优化 | 在低能构象之外补齐不同氢键拓扑，使用 CPCM 优化和单点能窗控制后续频率与 NMR 开销。 [多氢键方案](docs/POLYOL_V432.md) |
 
-### V4.5 标定与评分
+### V4.5.1 标定与评分
 
-在工作台第 4 步选择 **NMR 后处理标定档**。新项目默认 `b97_3c_stx150`，也可选 `official` 复核。自标定档针对 B97-3c 优化，调整方法 02、04 的 DP4+ 参考与未缩放误差分布，以及 04 的 ANN-PRA 自动参考。使用其他优化方案请留意外推风险。DP5 模型保持独立。
+在工作台第 4 步选择 **NMR 后处理标定档**。新项目默认 `b97_3c_stx150`，也可选 `official` 复核。自标定档针对 B97-3c 优化，调整方法 01、02、04 的 DP4+ 参考与未缩放误差分布，以及 04 的 ANN-PRA 自动参考。使用其他优化方案请留意外推风险。DP5 模型保持独立。
 
 默认从 ¹H 拟合、评分与绝对偏差红线中排除可交换氢，保留满足持续邻羰基螯合条件的酚羟基。报告可核对标定档和过滤记录。用 `bash 03_compare.sh --calibration official` 临时切回官方档，无需重新提交量化任务。详见[标定与筛选规则](docs/POSTPROCESS.md)。
 
@@ -78,7 +78,7 @@ Studio 和 CLI 支持自定义 DFT 上限与 GFN2 窗口。DFT 上限 `0` 表示
 
 ## 迁移配置
 
-本地使用 Web Studio 时，先从正式标签 `V4.5` 获取源码并安装 Python 环境。见 [V4.5 发布页](https://github.com/Zoanthamine/Auto-ConfoNMR/releases/tag/V4.5)。
+本地 V4.5.1 直接运行 `python web_studio.py`。以下命令仅用于复现公开版本，从正式标签 `V4.5` 获取源码并安装 Python 环境。见 [V4.5 发布页](https://github.com/Zoanthamine/Auto-ConfoNMR/releases/tag/V4.5)。
 
 ```sh
 git clone --branch V4.5 https://github.com/Zoanthamine/Auto-ConfoNMR.git
@@ -92,7 +92,7 @@ python web_studio.py
 
 如需启用 DP5，还需配置独立校验的 `qml` 后端与官方统计资源。见 [DP5 配置文档](docs/DP5_SINGLE_PREVIEW.md)。
 
-维护者可从干净 Git 快照构建 `Auto_ConfoNMR_V4.5_source.zip`、`Auto_ConfoNMR_V4.5_runtime.zip` 和 `Auto_ConfoNMR_V4.5_linux_resources.tar.gz`。运行包适合新建项目，包含现行脚本和资源。源码包保留 Git 跟踪的历史参考内容及测试。旧项目使用建项时冻结的 `workflow/`。历次版本记录见 [CHANGELOG.md](CHANGELOG.md)。
+维护者可从干净 Git 快照构建 `Auto_ConfoNMR_V4.5.1_source.zip`、`Auto_ConfoNMR_V4.5.1_runtime.zip` 和 `Auto_ConfoNMR_V4.5.1_linux_resources.tar.gz`。运行包适合新建项目，包含现行脚本和资源。源码包保留 Git 跟踪的历史参考内容及测试。旧项目使用建项时冻结的 `workflow/`。历次版本记录见 [CHANGELOG.md](CHANGELOG.md)。
 
 ## 建立项目
 
@@ -132,7 +132,7 @@ python web_studio.py
 
 若所需方法已有结果，只须补充或修改实验表、归属或报告选项，再运行 `bash 03_compare.sh`。方法 02 已完成时，`bash 03_compare.sh --dp5` 可为本次比较启用 DP5。结构、溶剂、优化和布居模型须与已有记录一致。
 
-PBS 总日志位于 `运行日志/run_*.log`，Gaussian 和 ORCA 原始输入输出位于 `过程文件/<候选>/conformers/`，采样记录位于对应的 `sampling/`。每份实验报告位于 `results/comparison_<时间>/<样品>/`，包含输入快照、比较工作簿、逐信号残差和离线 `诊断报告.html`。详细步骤见 [V4.5 简明操作手册](docs/QUICKSTART_V2.md)。
+PBS 总日志位于 `运行日志/run_*.log`，Gaussian 和 ORCA 原始输入输出位于 `过程文件/<候选>/conformers/`，采样记录位于对应的 `sampling/`。每份实验报告位于 `results/comparison_<时间>/<样品>/`，包含输入快照、比较工作簿、逐信号残差和离线 `诊断报告.html`。详细步骤见 [V4.5.1 简明操作手册](docs/QUICKSTART_V2.md)。
 
 ### NMR 实验数据
 

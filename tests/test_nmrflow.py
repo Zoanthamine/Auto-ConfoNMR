@@ -206,6 +206,8 @@ class PipelineTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             cfg = json.loads((nf.ROOT/'job.example.json').read_text())
+            # The upstream Main sheet belongs to the official profile only.
+            cfg['calibration'] = 'official'
             cfg.update(candidates=[{'id':'candidate_A','input':'unused.xyz'}, {'id':'candidate_B','input':'unused.xyz'}],
                        output=str(root/'runs'))
             for name in ['experiment','assignments']:
@@ -235,7 +237,10 @@ class PipelineTests(unittest.TestCase):
             row = next(r for r in rows if r['candidate']=='candidate_A' and r['method']=='02' and r['atom']=='1')
             self.assertAlmostEqual(float(row['shielding_ppm']),168.5)
             rows = pp.table(root/'runs/exports/method02_comparison_input.csv')
-            self.assertAlmostEqual(float(next(r for r in rows if r['signal']=='H1')['candidate_A']),32.5)
+            snapshot = pp.table(root/'runs/exports/assignment_snapshot.csv')
+            methyl = next(r['signal'] for r in snapshot if r['method'] == '02'
+                          and r['candidate'] == 'candidate_A' and set(r['atoms'].split(';')) == {'4','5','6'})
+            self.assertAlmostEqual(float(next(r for r in rows if r['signal']==methyl)['candidate_A']),32.5)
             w = openpyxl.load_workbook(root/'runs/exports/dp4plus_method02_exploratory.xlsx')
             self.assertAlmostEqual(w['Main']['D14'].value,168.5)
             self.assertEqual(w['Main']['E6'].value,'6-311+G(d,p)')
@@ -262,7 +267,7 @@ class PipelineTests(unittest.TestCase):
             previous = nf.digest(root/'runs/exports/comparison_results.json')
             text = (root/'assignments.csv').read_text().replace('H1,4;5;6','H1,2')
             (root/'assignments.csv').write_text(text)
-            with self.assertRaisesRegex(ValueError,'multiple|element'):
+            with self.assertRaisesRegex(ValueError,'multiple|element|不同实验信号映射到了同一个模型标签'):
                 pp.export(cfg,root/'runs',root)
             self.assertEqual(previous,nf.digest(root/'runs/exports/comparison_results.json'))
 

@@ -1,6 +1,6 @@
-# Auto ConfoNMR V4.5 简明操作手册
+# Auto ConfoNMR V4.5.1 简明操作手册
 
-工作台第 4 步选择标定档，新项目默认 B97-3c / STX150。使用 `bash 03_compare.sh --calibration official` 可临时按官方参数复核。非螯合可交换氢默认排除，规则见 `workflow/docs/POSTPROCESS.md`。
+工作台第 4 步选择标定档，新项目默认 B97-3c / STX150，覆盖方法 01、02、04 的 DP4+。使用 `bash 03_compare.sh --calibration official` 可临时按官方参数复核。非螯合可交换氢默认排除，规则见 `workflow/docs/POSTPROCESS.md`。
 
 项目中的 `使用说明.md` 是此手册的副本。V4.5 使用 CREST `iMTD-GC`、OpenConf 补采、GFN2 精修和默认的 ORCA B97-3c 优化。每个项目带自己的固定程序和站点配置。柔性多羟基体系可在 Studio 启用「多氢键分层选帧」，调节补充名额和频率前单点能窗。详见 [多氢键方案](POLYOL_V432.md)。
 
