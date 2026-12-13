@@ -176,6 +176,11 @@ class IntegratedModuleChecks(unittest.TestCase):
         self.assertEqual(protocol['method'],'04')
         self.assertEqual(len(protocol['network']['sha256']),64)
         import openpyxl
+        book=openpyxl.load_workbook(out/'exports/dp4plus_method01_exploratory.xlsx')
+        self.assertIn('Single_candidate_input', book.sheetnames)
+        self.assertEqual(json.loads(dict(book['Protocol_metadata'].values)['TMS']),
+                         {'C': 191.8565, 'H': 32.4212})
+        book.close()
         book=openpyxl.load_workbook(out/'exports/dp4plus_method04_exploratory.xlsx')
         self.assertIn('Single_candidate_input',book.sheetnames)
         self.assertFalse(any(cell.data_type=='f' for sheet in book for row in sheet for cell in row))
@@ -196,6 +201,11 @@ class IntegratedModuleChecks(unittest.TestCase):
             pp.export(cfg,out,self.root)
         self.assertEqual(len(list((out/'exports').glob('*.xlsx'))),4)
         import openpyxl
+        book=openpyxl.load_workbook(out/'exports/dp4plus_method01_exploratory.xlsx')
+        self.assertIn('STX150_input', book.sheetnames)
+        self.assertEqual(json.loads(dict(book['Protocol_metadata'].values)['TMS']),
+                         {'C': 191.8565, 'H': 32.4212})
+        book.close()
         book=openpyxl.load_workbook(out/'exports/dp4plus_method04_exploratory.xlsx')
         self.assertIn('STX150_input', book.sheetnames)
         self.assertIn('Gas Phase',str(list(book['Protocol_metadata'].values)))

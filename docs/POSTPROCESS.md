@@ -2,7 +2,7 @@
 
 DP4+、STS和ANN-PRA都可后期比较，不要求提交计算前拿到实验谱。原始屏蔽、构象与布居足够时，下面的操作不会提交或重跑量化。
 
-## V4.5 标定与可交换氢
+## V4.5.1 标定与可交换氢
 
 工作台第 4 步可选自标定或官方参数。新项目默认自标定，把以下两项写入 `project.ini` 的 `[对比]` 节。缺少标定字段的历史项目和旧导入包沿用官方档。旧项目显式填写的 `false` 仍有效。项目自带冻结的 workflow，旧版脚本需先升级才能识别新选项。
 
@@ -16,8 +16,8 @@ exclude_exchangeable_h = true
 
 ### 标定档影响哪些计算
 
-- `official` 沿用原始 `calibration.json`。独立的 `b97_3c_stx150.json` 只替换 02 的 mPW1PW91/PCM/6-311+G(d,p) 和 04 的 mPW1PW91/气相/6-31G(d) 两个匹配键在内存中的 TMS 与未缩放误差分布。按核和杂化类型使用有符号均值，Student t 尺度取 `sd × sqrt((df−2)/df)`，保留小数自由度。线性缩放误差参数、经典 DP4、STS 及 DP5 模型均不变。
-- 新档针对 B97-3c 优化的标定条件。程序不强制限制优化方法，其他条件要注明外推。独立档供对照，不能凭个别算例提高的概率确认普适性。结果 JSON 记录档名及官方表和所选档的 SHA256。新档 02/04 的多候选 Excel 仅导出输入与参数，评分以 `comparison_results.json` 为准。
+- `official` 沿用原始 `calibration.json`。独立的 `b97_3c_stx150.json` 只替换 01 的 B3LYP/PCM/6-31G(d)、02 的 mPW1PW91/PCM/6-311+G(d,p) 和 04 的 mPW1PW91/气相/6-31G(d) 三个匹配键在内存中的 TMS 与未缩放误差分布。按核和杂化类型使用有符号均值，Student t 尺度取 `sd × sqrt((df−2)/df)`，保留小数自由度。线性缩放误差参数、经典 DP4、STS 及 DP5 模型均不变。
+- 新档针对 B97-3c 优化的标定条件。程序不强制限制优化方法，其他条件要注明外推。独立档供对照，不能凭个别算例提高的概率确认普适性。结果 JSON 记录档名及官方表和所选档的 SHA256。新档 01/02/04 的多候选 Excel 仅导出输入与参数，评分以 `comparison_results.json` 为准。
 - 04 的 ANN-PRA 在 `annpra_reference_source = auto` 且使用新档时，采用随档提供的 TMS、苯、甲醇参考。显式 `network` 或 `standards` 仍优先。网络保持原有 TMS 与加法 MSTD 描述符，新档另在 `annpra_shifts.csv` 给出 `delta_two_point_ppm = (σTMS − σ样品) / a`，sp² 和 sp³ 分别使用 0.955274、1.019607。模拟谱仅在使用 TMS 参考时随档切换，已有拟合和独立标度仍按原优先级使用。
 
 ### 哪些氢参加评分

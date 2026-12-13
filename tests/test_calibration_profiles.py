@@ -12,18 +12,35 @@ def test_stx_profile_isolated():
     assert original == cp.parameters({'calibration': 'official'})
     assert original['sts'] == trial['sts']
     assert original['dp4_classic'] == trial['dp4_classic']
+    m01 = 'B3LYP|PCM|6-31G(d)'
     m02 = 'mPW1PW91|PCM|6-311+G(d,p)'
     m04 = 'mPW1PW91|Gas Phase|6-31G(d)'
-    assert {k for k, v in original['dp4'].items() if trial['dp4'][k] != v} == {m02, m04}
+    assert {k for k, v in original['dp4'].items() if trial['dp4'][k] != v} == {m01, m02, m04}
     assert trial['dp4'][m04]['TMS'] == {'C': 195.5464, 'H': 32.3626}
     assert trial['dp4'][m02]['TMS'] == {'C': 189.8797, 'H': 32.0297}
-    for key in (m02, m04):
+    for key in (m01, m02, m04):
         assert original['dp4'][key]['scaled'] == trial['dp4'][key]['scaled']
     mean, scale, df = trial['dp4'][m02]['unscaled']['H_sp3']
     assert (mean, df) == (0.0491, 2.89114)
     assert scale == pytest.approx(0.1209 * math.sqrt((df-2)/df))
     with pytest.raises(ValueError, match='Unknown calibration'):
         cp.parameters({'calibration': 'typo'})
+
+
+def test_method01_stx_reference_and_unscaled_distributions():
+    import spectrum
+    key = 'B3LYP|PCM|6-31G(d)'
+    cfg = {'calibration': cp.DEFAULT, 'postprocessing': [
+        {'method': '01', 'kind': 'dp4plus', 'parameter_key': key}]}
+    trial = cp.parameters(cfg)['dp4'][key]
+    assert trial['use_fractional_df']
+    assert spectrum.reference(cfg, '01')['TMS'] == {'C': 191.8565, 'H': 32.4212}
+    expected = {'C_sp2': (-5.582, 2.3245, 4.62479), 'C_sp3': (0.9933, 1.8351, 6.06483),
+                'H_sp2': (0.0046, 0.2069, 10.3365), 'H_sp3': (0.004, 0.1465, 7.44085)}
+    for group, (mean, sd, df) in expected.items():
+        assert trial['unscaled'][group] == pytest.approx([mean, sd*math.sqrt((df-2)/df), df])
+    cfg['calibration'] = 'official'
+    assert spectrum.reference(cfg, '01')['TMS']['C'] == 190.0717
 
 
 def test_nh_common_mask_preserves_carbon_when_h_is_sparse():
