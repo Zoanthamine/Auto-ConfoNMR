@@ -1,0 +1,75 @@
+{
+  "source_sha256": {
+    "m04_m02_summary.json": "15bac5275f419d3d08e610df68178a3bf5e3f160ca3102dd220622fdb7f6a47b",
+    "annpra_standards_b97_3c.json": "7800c5aeefdb6aad50d99a56b7e47b3922c2b7d697611c8bc05ed3d876603350"
+  },
+  "dp4": {
+    "mPW1PW91|PCM|6-311+G(d,p)": {
+      "TMS": {
+        "C": 189.8797,
+        "H": 32.0297
+      },
+      "stats": {
+        "C_sp2": {
+          "mean": 7.5719,
+          "sd": 2.5669,
+          "df": 46.5625
+        },
+        "C_sp3": {
+          "mean": 3.5452,
+          "sd": 2.1535,
+          "df": 11.1564
+        },
+        "H_sp2": {
+          "mean": 0.4584,
+          "sd": 0.2,
+          "df": 4.87978
+        },
+        "H_sp3": {
+          "mean": 0.0491,
+          "sd": 0.1209,
+          "df": 2.89114
+        }
+      }
+    },
+    "mPW1PW91|Gas Phase|6-31G(d)": {
+      "TMS": {
+        "C": 195.5464,
+        "H": 32.3626
+      },
+      "stats": {
+        "C_sp2": {
+          "mean": -4.9587,
+          "sd": 2.8048,
+          "df": 7.0255
+        },
+        "C_sp3": {
+          "mean": 0.313,
+          "sd": 1.8713,
+          "df": 5.69123
+        },
+        "H_sp2": {
+          "mean": 0.0414,
+          "sd": 0.2485,
+          "df": 13.0422
+        },
+        "H_sp3": {
+          "mean": -0.0478,
+          "sd": 0.1551,
+          "df": 6.12888
+        }
+      }
+    }
+  },
+  "annpra": {
+    "sigma_TMS_C": 195.5464,
+    "sigma_benzene_C": 72.8696,
+    "sigma_methanol_C": 144.1481,
+    "delta_benzene_C": 128.37,
+    "delta_methanol_C": 50.41,
+    "scales": {
+      "sp2": 0.955274,
+      "sp3": 1.019607
+    }
+  }
+}

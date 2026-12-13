@@ -7,6 +7,7 @@ from datetime import datetime
 import getpass
 import hashlib
 import json
+import calibration_profiles
 from pathlib import Path
 import re
 import shutil
@@ -126,7 +127,9 @@ ch2_pairing = {ch2_pairing_str}
 locked_ch2_sites = {locked_ch2_sites_str}
 # [历史兼容] 旧版 CH2 穷举交换开关，仅当 ch2_pairing 未设置或为 min_mae_legacy 时生效；通常保持 false。
 auto_swap_diastereotopic = {auto_swap}
-# 自动剔除连于 O/N/S 的可交换质子（OH/NH/SH）；false=仅在检查和报告中标红预警。
+# 后处理标定档 official 或 b97_3c_stx150
+calibration = {calibration_name}
+# 排除可交换氢，保留持续螯合的酚羟基。false 仅预警。
 exclude_exchangeable_h = {exclude_exch}
 # 缺 assignments.csv 时按 SELF-02 单调排序自动归属（DP4+/STS 免归属）；true 才启用。
 auto_assign_unassigned = {auto_assign}
@@ -164,7 +167,8 @@ experiment = {experiment_path}
             ch2_pairing_str=resolve_ch2_pairing(cfg),
             locked_ch2_sites_str=', '.join(format_locked_ch2_sites(cfg.get('locked_ch2_sites'))),
             auto_swap='true' if cfg.get('auto_swap_diastereotopic', False) else 'false',
-            exclude_exch='true' if cfg.get('exclude_exchangeable_h', False) else 'false',
+            calibration_name=cfg.get('calibration', 'official'),
+            exclude_exch='true' if cfg.get('exclude_exchangeable_h', True) else 'false',
             auto_assign='true' if cfg.get('auto_assign_unassigned', False) else 'false',
             experiment_path=cfg.get('experiment', 'experiment.csv'),
             assignments_path=cfg.get('assignments', 'assignments.csv'),
@@ -197,7 +201,7 @@ def manifest(project,workflow):
     atomic_text(project/'程序版本SHA256.json',json.dumps({str(p.relative_to(workflow)):hashlib.sha256(p.read_bytes()).hexdigest() for p in sorted(files)},ensure_ascii=False,indent=2)+'\n')
 
 
-def prepare(project,structures,charge=0,multiplicity=1,cap=None,nmr_profile='legacy_pcm_g09',clustering_profile='coarse',modules=None,module_analysis=None,solvent='chloroform',budget_profile='rigid',opt_engine='orca_b97_3c',opt_solvation='none',sampling_engine='crest_gff_gfn2',sampling_solvation='alpb',openconf_enabled=True,gfn2_energy_window_kcal=None,experiment=None,task_preset=None,nmr_methods=None,*,pdb_companions=(),hbond_profile='off',hbond_reserve_slots=None,sp_freq_window_kcal=None):
+def prepare(project,structures,charge=0,multiplicity=1,cap=None,nmr_profile='legacy_pcm_g09',clustering_profile='coarse',modules=None,module_analysis=None,solvent='chloroform',budget_profile='rigid',opt_engine='orca_b97_3c',opt_solvation='none',sampling_engine='crest_gff_gfn2',sampling_solvation='alpb',openconf_enabled=True,gfn2_energy_window_kcal=None,experiment=None,task_preset=None,nmr_methods=None,*,pdb_companions=(),hbond_profile='off',hbond_reserve_slots=None,sp_freq_window_kcal=None,calibration=calibration_profiles.DEFAULT):
     if nmr_profile not in NMR_PROFILES or clustering_profile not in CLUSTERS:raise ValueError('无效方案，尚未建立项目')
     project=Path(project).resolve()
     if project==ROOT.resolve() or ROOT.resolve() in project.parents:
@@ -229,7 +233,10 @@ def prepare(project,structures,charge=0,multiplicity=1,cap=None,nmr_profile='leg
         for pdb in pdb_companions:
             shutil.copy2(pdb, project/'inputs'/(candidate_id(pdb.stem)+'.pdb'))
         wf=project/'workflow'
-        shutil.copytree(ROOT,wf,ignore=shutil.ignore_patterns('__pycache__','*.pyc','legacy_original','submissions.tsv','.git','.site-resources','.history','.venv','.validation-wheels','confonmr-resources','VALIDATION_*.json','VALIDATION_*.log'))
+        shutil.copytree(ROOT,wf,ignore=shutil.ignore_patterns(
+            '__pycache__', '*.pyc', 'legacy_original', 'submissions.tsv', '.git', '.site-resources',
+            '.history', '.venv', '.validation-wheels', 'confonmr-resources', '.pytest_cache',
+            'pytest-cache-files-*', 'owner_only', '_preview_*', 'VALIDATION_*.json', 'VALIDATION_*.log'))
         install_resources(site,wf,needs_workbooks)
         atomic_text(wf/'config/cluster.json',json.dumps(site,ensure_ascii=False,indent=2)+'\n')
         atomic_text(wf/'cluster_runtime.sh',runtime_text(site))
@@ -266,7 +273,8 @@ def prepare(project,structures,charge=0,multiplicity=1,cap=None,nmr_profile='leg
         cfg['ch2_pairing']='shift_rank'
         cfg['locked_ch2_sites']=[]
         cfg['auto_swap_diastereotopic']=False
-        cfg['exclude_exchangeable_h']=False
+        cfg['exclude_exchangeable_h']=True
+        cfg['calibration']=calibration
         cfg['auto_assign_unassigned']=False
         cfg.update(task)
         cfg['solvent']=canonical_solvent(solvent)
@@ -332,7 +340,7 @@ def _studio_candidate_path(folder, value, cid, suffix):
     return path
 
 
-def prepare_from_export(project, export_path):
+def prepare_from_export(project, export_path, *, calibration=None):
     from stereo_enum import MAX_STRUCTURE_BYTES, validate_candidate_blocks
 
     export_path = Path(export_path).expanduser().resolve()
@@ -368,7 +376,7 @@ def prepare_from_export(project, export_path):
     if data.get('experiment') and not experiment.is_file():
         raise ValueError('Studio 导出缺少 experiment.csv')
     return prepare(project, structures, experiment=experiment if experiment.is_file() else None,
-                   pdb_companions=pdb_companions,
+                   pdb_companions=pdb_companions, calibration=calibration or data.get('calibration', 'official'),
                    **{key: data[key] for key in STUDIO_EXPORT_OPTIONS if key in data})
 
 
@@ -447,7 +455,7 @@ def _sync(project,write,append_methods=(),dp5=None):
     known_calc={'charge','multiplicity','max_conformers','population_coverage','output','cores','memory_gb','orca_maxcore_mb','temperature','pressure'}
     optional_calc={'budget_profile','gfn2_energy_window_kcal','sampling_tier','sampling_gfn2_max_frames','openconf_enabled','sampling_auto_fallback','sampling_ewin','sampling_crest_quick','sp_freq_window_kcal','nmr_min_weight','nmr_energy_window_kcal','hbond_reserve_slots'}
     known_post={'allow_exploratory','assignments','experiment','experiment_pattern','upper_experiment','lower_experiment','upper_assignments','lower_assignments'}
-    optional_post={'allow_cross_class_candidates','auto_swap_diastereotopic','ch2_pairing','locked_ch2_sites','exclude_exchangeable_h','auto_assign_unassigned'}
+    optional_post={'calibration','allow_cross_class_candidates','auto_swap_diastereotopic','ch2_pairing','locked_ch2_sites','exclude_exchangeable_h','auto_assign_unassigned'}
     if p.has_section('对比'):
         optional_post.update(key for key in p['对比'] if mo.sample_evidence_option(key))
     required_post={'allow_exploratory','assignments','experiment'}
@@ -537,6 +545,9 @@ def _sync(project,write,append_methods=(),dp5=None):
         cfg['auto_swap_diastereotopic'] = (mode_raw == 'min_mae_legacy')
     if 'locked_ch2_sites' in p['对比']:
         cfg['locked_ch2_sites'] = format_locked_ch2_sites(p.get('对比', 'locked_ch2_sites'))
+    cfg['calibration']=p.get('对比','calibration',fallback=cfg.get('calibration','official'))
+    calibration_profiles.profile_path(cfg)
+    cfg.setdefault('exclude_exchangeable_h', True)
     if 'exclude_exchangeable_h' in p['对比']:
         cfg['exclude_exchangeable_h']=p.getboolean('对比','exclude_exchangeable_h')
     if 'auto_assign_unassigned' in p['对比']:
@@ -778,36 +789,46 @@ def publish_dp5_input_status(project, reason):
     return path
 
 
-def compare(project,check_only=False,annpra_only=False,experiment=None,assignments=None,annpra_method='04',auto_assign=False,*,dp5=None):
+def compare(project,check_only=False,annpra_only=False,experiment=None,assignments=None,annpra_method='04',auto_assign=False,*,dp5=None,calibration=None):
     if not check_only:queue_guard(project)
     if annpra_only:
         path,cfg,_=load_config(project)
         settings=configparser.ConfigParser(interpolation=None)
         settings.read(Path(project)/'project.ini',encoding='utf-8-sig')
+        cfg['calibration']=calibration or settings.get('对比','calibration',fallback=cfg.get('calibration','official'))
+        calibration_profiles.profile_path(cfg)
         from annpra_posthoc import run,collect as collect_annpra
         result=run(project,cfg,settings,check_only,experiment,assignments,annpra_method)
         if not check_only:collect_annpra(project)
         return result
     if experiment or assignments or annpra_method!='04':
         raise ValueError('单独指定实验表/ANN-PRA方法时，请同时使用--annpra-only')
-    path,cfg,p=sync(project,write=False) if check_only else sync(project)
+    _,cfg,p=sync(project,write=False) if check_only else sync(project)
+    if calibration:
+        cfg['calibration']=calibration
     if dp5 is not None:
         if dp5 and ('02' not in cfg['methods'] or mo.options(cfg)['base'] != 'nmr'):
             raise ValueError('DP5 需要已有方法 02。缺少 02 时请用 01_submit.sh --append-methods 02 --dp5。')
         cfg['modules'] = dict(mo.options(cfg), dp5=dp5)
-    return compare_ready(project, path, cfg, p, check_only=check_only, auto_assign=auto_assign)
+    return compare_ready(project, cfg, p, check_only=check_only, auto_assign=auto_assign)
 
 
-def compare_ready(project, path, cfg, p, *, check_only=False, auto_assign=False, automatic=False):
+def compare_ready(project, cfg, p, *, check_only=False, auto_assign=False, automatic=False):
     project = Path(project)
     if auto_assign:cfg['auto_assign_unassigned']=True
     from experiment_batch import MissingAssignments, discover, run_batch
     auto_mode=bool(cfg.get('auto_assign_unassigned',False))
     modules = mo.options(cfg)
+    if modules['base'] == 'conformers':
+        if check_only:
+            print('纯构象任务无需实验峰表或原子归属。')
+            return {'status': 'no_nmr_experiment', 'samples': []}
+        result = export_unpaired_report(project, cfg)
+        collect(project, True)
+        return result
     waiting = '未找到实验核磁位移表。'
     try:
-        samples = (discover(project,p,allow_empty=True,require_assignments=not auto_mode)
-                   if modules['base'] == 'nmr' else [])
+        samples = discover(project,p,allow_empty=True,require_assignments=not auto_mode)
     except MissingAssignments as exc:
         if not automatic:
             if modules['dp5'] and not check_only:
@@ -829,84 +850,115 @@ def compare_ready(project, path, cfg, p, *, check_only=False, auto_assign=False,
     if check_only:
         print('没有核磁位移实验表；未执行比较或模块重新导出。')
         return {'status':'no_nmr_experiment','samples':[]}
-    if automatic:
-        result = export_prediction(project, cfg, waiting)
-        collect(project, True)
-        return result
-    if modules['dp5']:
+    if modules['dp5'] and not automatic:
         publish_dp5_input_status(project, '未找到实验核磁位移表，缺少已归属的 ¹³C 峰。')
-    # Standalone conformers and raw-only NMR remain usable without experiment CSVs.
-    r=subprocess.run([sys.executable,str(ROOT/'nmrflow.py'),'post',str(path)],check=True)
-    output = (project/cfg.get('output', '过程文件')).resolve()
-    if (output/'exports/comparison_status.json').is_file():
-        publish_prediction(project, output, waiting)
-    collect(project,True)
-    print('已刷新脚本原始输出；未进行核磁位移实验比较，也没有重跑量化。')
-    return r
+    result = export_unpaired_report(project, cfg, waiting)
+    collect(project, True)
+    return result
 
 
-def publish_prediction(project, output, waiting):
+def publish_unpaired_report(project, output, cfg, waiting):
     from diagnostic_report import build
+    modules = mo.options(cfg)
+    conformers_only = modules['base'] == 'conformers'
+    kind = 'conformers' if conformers_only else 'prediction'
+    title = '构象分析' if conformers_only else '计算结果预览'
     results = project/'results'
     results.mkdir(exist_ok=True)
-    destination = results/('prediction_'+datetime.now().strftime('%Y%m%d_%H%M%S_%f'))
-    with tempfile.TemporaryDirectory(prefix='.prediction_', dir=results) as tmp:
+    destination = results/(kind+'_'+datetime.now().strftime('%Y%m%d_%H%M%S_%f'))
+    with tempfile.TemporaryDirectory(prefix='.'+kind+'_', dir=results) as tmp:
         stage = Path(tmp)/'report'
-        shutil.copytree(output/'exports', stage)
-        if (output/'module_exports').is_dir():
-            shutil.copytree(output/'module_exports', stage/'module_exports')
-        atomic_text(stage/'prediction_status.json', json.dumps({'waiting': waiting}, ensure_ascii=False)+'\n')
-        build(stage, report={'sample': project.name+' · 计算预测'}, warnings=[waiting])
+        if conformers_only:
+            from isomer_align import load_candidate_mol
+
+            stage.mkdir()
+            ensembles = {}
+            for candidate in cfg['candidates']:
+                cid = candidate['id']
+                manifest = json.loads((output/cid/'conformers.json').read_text(encoding='utf-8'))
+                records = [{key: row[key] for key in ('id', 'weight', 'geometry')} for row in manifest['records']]
+                representative = max(records, key=lambda row: row['weight'])
+                try:
+                    mol = load_candidate_mol(output, cid, representative['geometry'],
+                                             Path(candidate['input']), cfg.get('charge', 0))
+                except (ImportError, ValueError):
+                    bonds = []
+                else:
+                    bonds = [[b.GetBeginAtomIdx()+1, b.GetEndAtomIdx()+1] for b in mol.GetBonds()]
+                ensembles[cid] = {'conformers': records, 'bonds': bonds}
+            atomic_text(stage/'structure_ensembles.json', json.dumps({
+                'mode': 'conformers_only', 'charge': cfg.get('charge', 0), 'candidates': ensembles},
+                ensure_ascii=False)+'\n')
+        else:
+            shutil.copytree(output/'exports', stage)
+            atomic_text(stage/'prediction_status.json', json.dumps({'waiting': waiting}, ensure_ascii=False)+'\n')
+        for name in ('conformers', 'noe', 'spectra', 'coupling', 'ecd', 'ann_pra'):
+            source = output/'module_exports'/name
+            if (name == 'conformers' or modules[name]) and source.is_dir():
+                shutil.copytree(source, stage/'module_exports'/name,
+                                ignore=shutil.ignore_patterns('.*', '*_previous_*', '*.tmp'))
+        build(stage, report={'sample': project.name+' · '+title, 'source': str(destination)})
         stage.rename(destination)
     report = destination/'诊断报告.html'
-    atomic_text(project/'最终结果'/'最新_预测报告位置.txt', str(report)+'\n')
-    print('计算预测诊断报告：'+str(report), flush=True)
-    return {'status': 'prediction', 'report': str(report)}
+    pointer = '最新_构象报告位置.txt' if conformers_only else '最新_预测报告位置.txt'
+    atomic_text(project/'最终结果'/pointer, str(report)+'\n')
+    print(title+'诊断报告：'+str(report), flush=True)
+    return {'status': 'conformers_only' if conformers_only else 'prediction', 'report': str(report)}
 
 
-def export_prediction(project, cfg, waiting):
-    from nmrflow import _export_results, postprocess_lock
-    config = json.loads(json.dumps(cfg))
-    output = (project/config['output']).resolve()
-    for candidate in config['candidates']:
-        candidate['input'] = str((project/candidate['input']).resolve())
+def export_unpaired_report(project, cfg, waiting=None):
+    from nmrflow import _export_results, postprocess_lock, resolve_calculation_paths
+    config = resolve_calculation_paths(cfg, project)
+    output = Path(config['output'])
     with postprocess_lock(output, config['candidates']):
-        if mo.options(config)['base'] != 'nmr':
+        if mo.options(config)['base'] == 'conformers':
             _export_results(config, output, project, run_dp5=False)
-            return {'status': 'conformers_only'}
+            return publish_unpaired_report(project, output, config, waiting)
         with tempfile.TemporaryDirectory(prefix='.pending_experiment_', dir=project) as empty:
+            needed = [str((project/config[key]).resolve()) for key in ('assignments', 'experiment')]
             config.update(experiment=str(Path(empty)/'experiment.csv'), assignments=str(Path(empty)/'assignments.csv'),
                           auto_assign_unassigned=False)
             _export_results(config, output, project, run_dp5=False)
-        return publish_prediction(project, output, waiting)
+        status_path = output/'exports/comparison_status.json'
+        status = json.loads(status_path.read_text(encoding='utf-8'))
+        status['needed'] = needed
+        atomic_text(status_path, json.dumps(status, ensure_ascii=False, indent=2)+'\n')
+        return publish_unpaired_report(project, output, config, waiting)
 
 
 def automatic_post(project, cfg, output):
     """The final successful PBS batch publishes one report from recorded artifacts."""
-    from nmrflow import candidate_complete, digest, output_lock
-    if not all(candidate_complete(output/c['id']) for c in cfg['candidates']):
+    from nmrflow import candidate_complete, digest, output_lock, resolve_calculation_paths
+    expected = {'config': resolve_calculation_paths(cfg, project)}
+    if not all(candidate_complete(output/c['id'], expected) for c in cfg['candidates']):
         return
     marker = output/'automatic_postprocess.json'
     guard_name = '.workflow.guard_auto_post'
     try:
         with output_lock(output, guard_name=guard_name):
-            if not all(candidate_complete(output/c['id']) for c in cfg['candidates']):
+            if not all(candidate_complete(output/c['id'], expected) for c in cfg['candidates']):
                 return
             fingerprints = {c['id']: digest(output/c['id']/'conformers.json') for c in cfg['candidates']}
+            _, ready, settings = sync(project, write=False)
+            scoring = {'calibration': ready.get('calibration', 'official'),
+                       'profile_sha256': digest(calibration_profiles.profile_path(ready)),
+                       'exclude_exchangeable_h': ready.get('exclude_exchangeable_h', True)}
             if marker.is_file():
                 old = json.loads(marker.read_text(encoding='utf-8'))
-                if old.get('status') == 'complete' and old.get('manifests') == fingerprints:
+                legacy_conformers = old.get('result', {}).get('status') == 'conformers_only'
+                if (old.get('status') == 'complete' and old.get('manifests') == fingerprints
+                        and old.get('scoring') == scoring
+                        and (not legacy_conformers or Path(old['result'].get('report') or '.').is_file())):
                     return
-            path, ready, settings = sync(project, write=False)
             for attempt in range(40):
                 try:
-                    result = compare_ready(project, path, ready, settings, automatic=True)
+                    result = compare_ready(project, ready, settings, automatic=True)
                     break
                 except ValueError as exc:
                     if '.workflow.guard_cand_' not in str(exc) or attempt == 39:
                         raise
                     time.sleep(.25)
-            atomic_text(marker, json.dumps({'status':'complete', 'manifests':fingerprints, 'result':result},
+            atomic_text(marker, json.dumps({'status':'complete', 'manifests':fingerprints, 'scoring':scoring, 'result':result},
                                            ensure_ascii=False, indent=2)+'\n')
     except (ValueError, OSError, subprocess.SubprocessError) as exc:
         if guard_name not in str(exc):
@@ -955,20 +1007,23 @@ def main():
     p.add_argument('--annpra-method',choices=['01','02','04'],default='04',help='ANN-PRA已有屏蔽分支，默认04；01/02为显式外推')
     p.add_argument('--auto-assign',action='store_true',dest='auto_assign',help='缺assignments.csv时按SELF-02单调排序自动归属后比较')
     p.add_argument('--batch-size',type=int,default=4,dest='batch_size',help='提交时每批候选数，默认4；候选更多时拆成多作业并发')
+    p.add_argument('--calibration', choices=calibration_profiles.PROFILES, help='建项标定档，或本次比较临时覆盖 INI')
     a=p.parse_args()
+    if a.calibration and a.action not in ('prepare', 'compare'):
+        p.error('--calibration 仅用于 prepare / compare')
     if a.append_methods is not None and (a.action != 'submit' or not a.append_methods.strip()):
         p.error('--append-methods 仅用于 submit，需指定至少一个方法编号')
     if a.from_export:
         if a.action != 'prepare' or not a.project or a.inputs:
             p.error('--from-export 需要 prepare 和新项目目录，且与 --inputs 互斥')
-        return prepare_from_export(a.project, a.from_export)
+        return prepare_from_export(a.project, a.from_export, calibration=a.calibration)
     if a.action=='prepare':
         if a.project and a.inputs:
             m = {key: getattr(a, key) for key in ('base','conformer_weight','coupling','ecd','ann_pra','dp5')
                  if getattr(a, key) is not None}
             methods = ([mid.strip() for mid in a.nmr_methods.split(',')] if a.nmr_methods else []
                        ) if a.nmr_methods is not None else None
-            return prepare(a.project,a.inputs,a.charge,a.multiplicity,a.cap,a.nmr_profile,a.clustering_profile,m,{'top_n':a.top_n},solvent=a.solvent,budget_profile=a.budget_profile,opt_engine=a.opt_engine,opt_solvation=a.opt_solvation,sampling_engine=a.sampling_engine,sampling_solvation=a.sampling_solvation,openconf_enabled=(not a.no_openconf),gfn2_energy_window_kcal=a.gfn2_window,task_preset=a.task_preset,nmr_methods=methods,hbond_profile=a.hbond_profile,hbond_reserve_slots=a.hbond_slots,sp_freq_window_kcal=a.sp_freq_window)
+            return prepare(a.project,a.inputs,a.charge,a.multiplicity,a.cap,a.nmr_profile,a.clustering_profile,m,{'top_n':a.top_n},solvent=a.solvent,budget_profile=a.budget_profile,opt_engine=a.opt_engine,opt_solvation=a.opt_solvation,sampling_engine=a.sampling_engine,sampling_solvation=a.sampling_solvation,openconf_enabled=(not a.no_openconf),gfn2_energy_window_kcal=a.gfn2_window,task_preset=a.task_preset,nmr_methods=methods,hbond_profile=a.hbond_profile,hbond_reserve_slots=a.hbond_slots,sp_freq_window_kcal=a.sp_freq_window,calibration=a.calibration or calibration_profiles.DEFAULT)
         project=input('新项目英文名称（例如NMR_Molecule_20261013）：').strip()
         if not re.fullmatch(r'[A-Za-z0-9_-]+',project):raise ValueError('项目名称只能含英文、数字、下划线或短横线')
         folder=Path(input('已上传PDB所在目录：').strip()).expanduser();files=sorted(folder.glob('*.pdb'))
@@ -1032,7 +1087,7 @@ def main():
         nmr=input('NMR方案：1旧PCM+G09兼容（默认）；2 PCM+G16；3 SMD+G16探索：').strip() or '1'
         if nmr not in ('1','2','3'):raise ValueError('NMR选项应为1、2或3')
         modules=dict(mo.DEFAULT_MODULES,base={'0':'nmr','1':'conformers'}[base],conformer_weight=weight,coupling=coupling,ecd=ecd,ann_pra=ann_pra,dp5=dp5)
-        prepare(Path(load_site()['projects_root'])/project,files,charge,multi,cap,{'1':'legacy_pcm_g09','2':'pcm_g16','3':'smd_g16'}[nmr],{'1':'coarse','2':'fine'}[choice],modules,dict(mo.DEFAULT_ANALYSIS,top_n=top_n),solvent=solvent,budget_profile=budget_profile,opt_engine=opt_engine,opt_solvation=opt_solvation,sampling_engine=sampling_engine,sampling_solvation=sampling_solvation,openconf_enabled=openconf_enabled)
+        prepare(Path(load_site()['projects_root'])/project,files,charge,multi,cap,{'1':'legacy_pcm_g09','2':'pcm_g16','3':'smd_g16'}[nmr],{'1':'coarse','2':'fine'}[choice],modules,dict(mo.DEFAULT_ANALYSIS,top_n=top_n),solvent=solvent,budget_profile=budget_profile,opt_engine=opt_engine,opt_solvation=opt_solvation,sampling_engine=sampling_engine,sampling_solvation=sampling_solvation,openconf_enabled=openconf_enabled,calibration=a.calibration or calibration_profiles.DEFAULT)
     else:
         if not a.project:p.error('需要项目目录')
         project=Path(a.project).resolve()
@@ -1043,7 +1098,7 @@ def main():
             else:
                 submit(project,a.batch_size)
         elif a.action=='status':status(project)
-        elif a.action=='compare':compare(project,a.check_only,a.annpra_only,a.experiment,a.assignments,a.annpra_method,a.auto_assign,dp5=a.dp5)
+        elif a.action=='compare':compare(project,a.check_only,a.annpra_only,a.experiment,a.assignments,a.annpra_method,a.auto_assign,dp5=a.dp5,calibration=a.calibration)
         else:print(json.dumps(collect(project,True),ensure_ascii=False))
 
 

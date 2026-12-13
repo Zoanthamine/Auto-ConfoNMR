@@ -14,6 +14,7 @@ DP4+ table a gas-phase column and the simulated spectra a fourth panel.
 """
 from __future__ import annotations
 import json
+import calibration_profiles
 from pathlib import Path
 
 NUMBER = '04'
@@ -36,11 +37,11 @@ def parameter_key():
     return '|'.join([LEVEL['functional'], LEVEL['solvation'], LEVEL['basis']])
 
 
-def reference():
+def reference(cfg=None):
     """TMS reference shieldings of this level, from calibration.json."""
     from nmrflow import ROOT, require
     key = parameter_key()
-    parameters = json.loads((ROOT/'calibration.json').read_text(encoding='utf-8'))
+    parameters = calibration_profiles.parameters(cfg or {}, ROOT)
     params = parameters['dp4'].get(key)
     require(params is not None, 'calibration.json has no entry for '+key)
     tms = params.get('TMS') or {}

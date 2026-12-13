@@ -436,7 +436,7 @@ def test_formal_charge_and_electron_count_are_checked_before_sampling(tmp_path, 
 
 @pytest.mark.parametrize('mode,has_tms', [('standards',True), ('standards',False), ('auto',True), ('network',True)])
 def test_annpra_reference_source_controls_published_descriptors(project_factory, monkeypatch, mode, has_tms):
-    project = project_factory('ann_check')
+    project = project_factory('ann_check', calibration='official')
     FakeSoftware(monkeypatch)
     cfg, out = compute(project)
     standards = dict(format='annpra_standards', version=1, source='synthetic reference values',
@@ -468,3 +468,27 @@ def test_annpra_reference_source_controls_published_descriptors(project_factory,
     cfg['module_analysis'].update(annpra_reference_source='network', annpra_network='no_references.json')
     with pytest.raises(ValueError, match='network with references'):
         ann_pra.export_all(cfg, out, project)
+
+
+def test_calibration_roundtrip_and_annpra(project_factory, monkeypatch):
+    project = project_factory('ann_check')
+    _, initial, ini = pc.sync(project)
+    assert ini.getboolean('对比', 'exclude_exchangeable_h')
+    assert initial['calibration'] == 'b97_3c_stx150'
+    configure_ini(project, '对比', calibration='official')
+    _, initial, _ = pc.sync(project)
+    assert initial['calibration'] == 'official'
+    configure_ini(project, '对比', calibration='b97_3c_stx150', exclude_exchangeable_h='false')
+    _, trial, _ = pc.sync(project)
+    assert trial['exclude_exchangeable_h'] is False
+    assert nf.calculation_config(initial) == nf.calculation_config(trial)
+    FakeSoftware(monkeypatch)
+    cfg, out = compute(project)
+    ann_pra.export_all(cfg, out, project)
+    final = out/'module_exports/ann_pra'
+    protocol = read_json(final/'annpra_protocol.json')
+    assert protocol['reference']['TMS']['C'] == 195.5464
+    assert protocol['descriptors']['references']['sp2'] == 72.8696
+    assert protocol['descriptors']['references']['sp3'] == 144.1481
+    assert protocol['two_point_scales'] == {'sp2': 0.955274, 'sp3': 1.019607}
+    assert 'delta_two_point_ppm' in (final/'annpra_shifts.csv').read_text(encoding='utf-8')

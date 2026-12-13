@@ -1,6 +1,6 @@
-# 在自己的集群配置 Auto ConfoNMR V4.2
+# 在自己的集群配置 Auto ConfoNMR V4.5
 
-V4.2 以 CREST `iMTD-GC` 为采样入口，默认加入 OpenConf 补采，后接 GFN2 精修、ORCA B97-3c 优化和 Shermo 布居。新项目从当前程序和站点配置创建固定快照。旧项目及早期采样链路按原版本运行。历史版本的安装和实算记录见 [CHANGELOG](../CHANGELOG.md)和 [V2.3 指南](INTRO_V2.3.md)。
+V4.5 以 CREST `iMTD-GC` 为采样入口，默认加入 OpenConf 补采，后接 GFN2 精修、ORCA B97-3c 优化和 Shermo 布居。新项目从当前程序和站点配置创建固定快照。旧项目及早期采样链路按原版本运行。历史版本的安装和实算记录见 [CHANGELOG](../CHANGELOG.md)和 [V2.3 指南](INTRO_V2.3.md)。
 
 ## 1. 准备后端和 Python
 

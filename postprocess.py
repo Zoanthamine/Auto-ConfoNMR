@@ -1,6 +1,7 @@
 """Identity-preserving exports and audited DP4+/STS formula implementations."""
 import csv
 import json
+import calibration_profiles
 import math
 from pathlib import Path
 import tempfile
@@ -212,7 +213,7 @@ def dp4plus(data, params, *, assessment=None):
                 error_u = u-row['experimental_ppm']
                 error_s = (u-intercept)/slope-row['experimental_ppm']
                 # Excel's legacy TDIST truncates degrees of freedom to integers.
-                lpu, u_clamped = log_student_tail((error_u-mu)/sigma,int(df))
+                lpu, u_clamped = log_student_tail((error_u-mu)/sigma, df if params.get('use_fractional_df') else int(df))
                 lps, s_clamped = log_student_tail(error_s/s_sigma,int(s_df))
                 underflow_count += int(u_clamped) + int(s_clamped)
                 scores[element+'_unscaled'] += lpu
@@ -428,46 +429,69 @@ def detect_exchangeable_protons(geometry):
     return result
 
 
-def handle_exchangeable_protons(cfg, assembled, geometries):
-    """Warn on OH/NH/SH protons and optionally exclude them before fitting/DP4+."""
-    exch_by_cid = {cid: detect_exchangeable_protons(geom) for cid, geom in geometries.items() if geom}
-    flagged_signals = set()
-    warnings = []
-    seen = set()
-    first_method = cfg['methods'][0] if cfg.get('methods') else None
-    if first_method and first_method in assembled:
-        for cid, rows in assembled[first_method].items():
-            exch_map = exch_by_cid.get(cid, {})
-            if not exch_map:
+def phenol_contacts(mol, frames):
+    """Weighted occupancy of an ortho phenolic O-H...O=C six-membered contact."""
+    if mol is None:
+        return {}
+    from rdkit import Chem
+    query = Chem.MolFromSmarts('[#1]-[O]-[c]:[c]-[C,c]=[O]')
+    result = {}
+    for h, donor, _, _, _, acceptor in mol.GetSubstructMatches(query):
+        occupancy = 0.0
+        for frame in frames:
+            xyz = frame['geometry']
+            d, p, a = (xyz[i][1:] for i in (donor, h, acceptor))
+            dh, ha, da = math.dist(d, p), math.dist(p, a), math.dist(d, a)
+            if not (0.75 <= dh <= 1.25 and 1.2 <= ha <= 2.3 and da <= 3.1):
                 continue
-            for row in rows:
+            cosine = (dh*dh + ha*ha - da*da) / (2*dh*ha)
+            if cosine <= math.cos(math.radians(130)):
+                occupancy += frame['weight']
+        if h+1 not in result or occupancy > result[h+1]['occupancy']:
+            result[h+1] = {'acceptor': acceptor+1, 'occupancy': occupancy}
+    return result
+
+
+def handle_exchangeable_protons(cfg, assembled, geometries, mols=None, ensembles=None):
+    """Use a common experimental mask across candidates, methods and red lines."""
+    flagged, rejected, audit = set(), set(), {}
+    for cid, geom in geometries.items():
+        if not geom:
+            continue
+        exch = detect_exchangeable_protons(geom)
+        frames = (ensembles or {}).get(cid) or [{'geometry': geom, 'weight': 1.0}]
+        contacts = phenol_contacts((mols or {}).get(cid), frames) if exch else {}
+        for data in assembled.values():
+            for row in data.get(cid, []):
                 if row['nucleus'] != 'H':
                     continue
                 for atom in _parse_atoms(row['atoms']):
-                    heteros = exch_map.get(atom)
-                    if not heteros:
+                    if atom not in exch:
                         continue
-                    flagged_signals.add(row['signal'])
-                    msg = (f"[可交换质子预警] {cid}:{row['signal']} (H{atom} 连于 {','.join(heteros)})："
-                           f"OH/NH/SH 质子受氢键与溶剂交换影响大，隐式溶剂 GIAO 偏差常达数 ppm；"
-                           f"建议从实验表剔除或开启 exclude_exchangeable_h = true")
-                    if msg not in seen:
-                        seen.add(msg)
-                        warnings.append(msg)
-    exclude = bool(cfg.get('exclude_exchangeable_h', False))
-    excluded_signals = sorted(flagged_signals) if (exclude and flagged_signals) else []
-    if excluded_signals:
-        ex_set = set(excluded_signals)
+                    signal = row['signal']
+                    flagged.add(signal)
+                    contact = contacts.get(atom, {})
+                    retained = contact.get('occupancy', 0) >= 0.8
+                    if not retained:
+                        rejected.add(signal)
+                    audit[cid, signal, atom] = dict(candidate=cid, signal=signal, atom=atom,
+                        elements=exch[atom], chelated_phenol=retained, **contact)
+    exclude = cfg.get('exclude_exchangeable_h', True)
+    removed = rejected if exclude else set()
+    warnings = []
+    for (cid, signal, atom), item in audit.items():
+        reason = ('螯合酚羟基，接触布居 {:.1%}'.format(item['occupancy'])
+                  if item['chelated_phenol'] else '未确认持续螯合的可交换质子')
+        action = '所有候选同步排除' if signal in removed else '保留评分'
+        warnings.append(f"[可交换质子预警] {cid}:{signal} (H{atom}) {reason}，{action}")
+    if removed:
         for data in assembled.values():
             for cid, rows in data.items():
-                kept = [r for r in rows if r['signal'] not in ex_set]
+                kept = [r for r in rows if r['signal'] not in removed]
                 require(bool(kept), cid + ': 排除可交换质子后无剩余比较信号')
-                h_rem = sum(1 for r in kept if r['nucleus'] == 'H')
-                require(h_rem == 0 or h_rem >= 3,
-                        cid + ': 排除可交换质子后剩余 1H 信号不足 3 条，无法进行 1H 回归；请补充非交换质子或改为仅碳比较')
                 data[cid] = kept
-    return {'exclude_enabled': exclude, 'flagged_signals': sorted(flagged_signals),
-            'excluded_signals': excluded_signals, 'warnings': warnings}
+    return {'exclude_enabled': exclude, 'flagged_signals': sorted(flagged),
+            'excluded_signals': sorted(removed), 'audit': list(audit.values()), 'warnings': warnings}
 
 
 def _compute_dp4_probabilities(cfg, assembled, parameters):
@@ -653,7 +677,7 @@ def evaluate_halogen_hala(cfg, assembled, geometries, parameters):
 def _auto_assignment(cfg, averaged, geometries, exp, output):
     """SELF-02 sorted assignment used when a project carries no assignments.csv."""
     from nmr_assignment import build_auto_assignments
-    parameters = json.loads((ROOT/'calibration.json').read_text(encoding='utf-8'))
+    parameters = calibration_profiles.parameters(cfg, ROOT)
     method = (cfg.get('methods') or ['01'])[0]
     selected = {}
     for cid, per_method in averaged.items():
@@ -733,6 +757,25 @@ def evaluate_absolute_quality(cfg, assembled, statistics, parameters):
                                        'error_ppm': error,
                                        'threshold_ppm': limits[nucleus][2]})
         record['suspicious_signals'] = suspicious
+        suspected_swaps = []
+        c_errors = errors_by_nucleus.get('C') or {}
+        if c_errors:
+            c_items = sorted(c_errors.items())
+            for idx_a in range(len(c_items)):
+                s1, e1 = c_items[idx_a]
+                if abs(e1) < limits['C'][2]:
+                    continue
+                for idx_b in range(idx_a + 1, len(c_items)):
+                    s2, e2 = c_items[idx_b]
+                    if abs(e2) < limits['C'][2]:
+                        continue
+                    if e1 * e2 < 0 and abs(e1 + e2) <= 0.35 * max(abs(e1), abs(e2)):
+                        suspected_swaps.append({'signals': [s1, s2], 'errors_ppm': [e1, e2]})
+                        warnings.append(
+                            '[疑似归属/映射互换] {} 候选 {} 存在成对反向大残差（{} {:+.2f} ppm 与 {} {:+.2f} ppm），'
+                            '请优先核查 crosswalk 位号映射或偕二甲基/相邻碳标签是否互换'.format(key, winner, s1, e1, s2, e2))
+        if suspected_swaps:
+            record['suspected_swaps'] = suspected_swaps
         triggered = []
         for nucleus in ('C', 'H'):
             cmae = record.get(nucleus+'_CMAE')
@@ -822,18 +865,34 @@ def export(cfg, output, config_dir, destination=None, *, run_dp5=True):
     average_rows = [{'candidate':c,'method':m,'atom':a,'element':el,'shielding_ppm':s}
                     for c,methods in averaged.items() for m,atoms in methods.items() for a,(el,s) in atoms.items()]
     write_csv(exports/'weighted_shielding.csv',list(average_rows[0]),average_rows)
+    mols = {}
+    try:
+        from isomer_align import load_candidate_mol
+    except ImportError:
+        pass
+    else:
+        for candidate in cfg['candidates']:
+            cid = candidate['id']
+            source = config_dir/candidate['input'] if candidate.get('input') else None
+            try:
+                mols[cid] = load_candidate_mol(output, cid, geometries[cid], source, cfg.get('charge', 0))
+            except ValueError:
+                continue
+    save(exports/'structure_ensembles.json', {
+        'candidates': {cid: {'conformers': records,
+                            'bonds': [[b.GetBeginAtomIdx()+1,b.GetEndAtomIdx()+1] for b in mols[cid].GetBonds()]
+                            if cid in mols else []} for cid, records in ensembles.items()}})
     assignments = config_dir/cfg['assignments']
     experiments = config_dir/cfg['experiment']
     auto = None
-    if not assignments.exists() and bool(cfg.get('auto_assign_unassigned', False)):
-        require(experiments.exists(), 'Auto assignment needs the experimental shift table')
+    if experiments.exists() and not assignments.exists() and bool(cfg.get('auto_assign_unassigned', False)):
         experiments_table = table(experiments)
         require(bool(experiments_table), 'Empty experimental table')
         auto = _auto_assignment(cfg, averaged, geometries, experiments_table, output)
         write_csv(exports/'auto_assignments.csv', list(auto['rows'][0]), auto['rows'])
     if auto is None and (not assignments.exists() or not experiments.exists()):
         save(exports/'comparison_status.json', {'status':'raw_exports_complete_assignment_required',
-             'needed':[str(assignments),str(experiments)],'provenance':provenance,
+             'needed':[str(assignments),str(experiments)],'provenance':provenance,'charge':cfg.get('charge', 0),
              'coverage_warnings':coverage_warnings, 'conformer_risk_warnings':conformer_warnings})
         print('Raw exports complete. Experimental assignments required for DP4+/STS.')
         if modules['dp5']:
@@ -853,19 +912,6 @@ def export(cfg, output, config_dir, destination=None, *, run_dp5=True):
         assignments_source = exports/'auto_assignments.csv'
         assignment_mode = auto['assignment_mode']
     require(len(set((r['candidate'],r['signal']) for r in mapping)) == len(mapping), 'Duplicate atom assignment')
-    try:
-        from isomer_align import load_candidate_mol
-    except ImportError:
-        mols = {}
-    else:
-        mols = {}
-        for candidate in cfg['candidates']:
-            cid = candidate['id']
-            source = config_dir/candidate['input'] if candidate.get('input') else None
-            try:
-                mols[cid] = load_candidate_mol(output, cid, geometries[cid], source, cfg.get('charge', 0))
-            except ValueError:
-                continue
     ch2_mode = resolve_ch2_pairing(cfg)
     locked_carbons = parse_locked_ch2_carbons(cfg.get('locked_ch2_sites'))
     scoring_basis = 'strict_assigned' if ch2_mode == 'strict_assigned' else 'original'
@@ -901,10 +947,6 @@ def export(cfg, output, config_dir, destination=None, *, run_dp5=True):
             'shift_labels_by_method': layout.get('shift_labels_by_method', {}),
             'model_hydrogen_labels': layout['model_hydrogen_labels'],
             'ch2_crossings': crossings, 'scoring_assignment': scoring_basis})
-    save(exports/'structure_ensembles.json', {
-        'candidates': {cid: {'conformers': records,
-                            'bonds': [[b.GetBeginAtomIdx()+1,b.GetEndAtomIdx()+1] for b in mols[cid].GetBonds()]
-                            if cid in mols else []} for cid, records in ensembles.items()}})
     scoring_mapping = layout['assignments_by_method'] if (layout and layout.get('assignments_by_method')) else mapping
     assembled = assemble_shifts(exp, scoring_mapping, averaged, cfg)
     # 审计跑「原始物理归属」，保留 assigned_mae vs ranked_mae 的判别力；评分用上面各方法各自配对结果。
@@ -912,7 +954,7 @@ def export(cfg, output, config_dir, destination=None, *, run_dp5=True):
         assembled_for_audit = assemble_shifts(exp, layout['original_assignments'], averaged, cfg)
     else:
         assembled_for_audit = assembled
-    exchangeable_report = handle_exchangeable_protons(cfg, assembled, geometries)
+    exchangeable_report = handle_exchangeable_protons(cfg, assembled, geometries, mols, ensembles)
     ch2_audit = ch2_shift_audit(assembled_for_audit, geometries)
     if ch2_audit:
         write_csv(exports/'ch2_shift_audit.csv', list(ch2_audit[0]), ch2_audit)
@@ -920,7 +962,7 @@ def export(cfg, output, config_dir, destination=None, *, run_dp5=True):
         (exports/'ch2_shift_audit.csv').unlink(missing_ok=True)
     excluded_exch = set(exchangeable_report['excluded_signals'])
     exp_active = [e for e in exp if e['signal'] not in excluded_exch]
-    parameters = json.loads((ROOT/'calibration.json').read_text(encoding='utf-8'))
+    parameters = calibration_profiles.parameters(cfg, ROOT)
     pre_swap_probs = _compute_dp4_probabilities(cfg, assembled, parameters) if ch2_mode == 'min_mae_legacy' else {}
     swap_report = apply_diastereotopic_swaps(cfg, assembled, geometries)
     for method, data in assembled.items():
@@ -1037,6 +1079,8 @@ def export(cfg, output, config_dir, destination=None, *, run_dp5=True):
          'dp4plus_sensitivity_excluding_alpha_Br':dp4plus_sensitivity,
          'descriptive_fits':descriptive,
          'provenance':provenance,'calibration_sha256':digest(ROOT/'calibration.json'),
+         'calibration':cfg.get('calibration', 'official'),
+         'calibration_profile_sha256':digest(calibration_profiles.profile_path(cfg, ROOT)),
          'assignments_sha256':digest(assignments_source),'experiment_sha256':digest(experiments),
          'interpretation':'Relative comparisons within the supplied candidates; custom protocol is not a validated standard probability.'})
     workbook_exports(cfg,assembled,exports,statistics)
@@ -1051,7 +1095,8 @@ def publish(staging, output, destination=None):
     final = Path(destination) if destination is not None else output/'exports'
     if final.exists():
         final.rename(output/('exports_previous_'+time.strftime('%Y%m%d_%H%M%S')+'_'+staging.name[-6:]))
-    staging.rename(final)
+    from project_views import publish_directory
+    publish_directory(staging, final)
 
 
 def comparison_rows(kind, data):
@@ -1116,6 +1161,8 @@ def workbook_exports(cfg, assembled, exports, statistics=None):
                 data = {cid: [row for row in rows if row['nucleus'] in scored] for cid, rows in data.items()}
         candidates = list(data)
         first = data[candidates[0]]
+        custom = (branch['kind'] == 'dp4plus' and cfg.get('calibration', 'official') != 'official'
+                  and calibration_profiles.parameters(cfg, ROOT)['dp4'][branch['parameter_key']].get('use_fractional_df'))
         if len(candidates) == 1:
             book = openpyxl.Workbook()
             sheet = book.active
@@ -1124,10 +1171,10 @@ def workbook_exports(cfg, assembled, exports, statistics=None):
             for row in first:
                 sheet.append([row['signal'],row['nucleus'],row['experimental_ppm'],row['shielding']])
             sheet.cell(1,6,'Single candidate: no relative probability calculated')
-        elif branch['kind'] in ('sts', 'dp4plus') and allow_cross and _has_cross_class(data, branch['kind'], candidates):
+        elif custom or (branch['kind'] in ('sts', 'dp4plus') and allow_cross and _has_cross_class(data, branch['kind'], candidates)):
             book = openpyxl.Workbook()
             sheet = book.active
-            sheet.title = 'Cross_class_input'
+            sheet.title = 'STX150_input' if custom else 'Cross_class_input'
             header = ['Signal', 'Nucleus', 'Experimental ppm']
             for c in candidates:
                 header.extend([c + '_shielding_ppm', c + '_hybridization'])
@@ -1143,7 +1190,7 @@ def workbook_exports(cfg, assembled, exports, statistics=None):
                     if branch['kind'] == 'sts':
                         out_row.extend([other['carbon_type'] or '', other['heavy_atom'] or 'None'])
                 sheet.append(out_row)
-            sheet.cell(1, len(header) + 2, 'Cross-class candidates: upstream shared-class template bypassed; inspect comparison_results.json')
+            sheet.cell(1, len(header) + 2, 'STX150: see comparison_results.json' if custom else 'Cross-class candidates: upstream shared-class template bypassed; inspect comparison_results.json')
         elif branch['kind'] == 'sts':
             book = openpyxl.load_workbook(ROOT/'upstream/STS.xlsx')
             sheet = book[branch['parameter_key']]
@@ -1162,7 +1209,7 @@ def workbook_exports(cfg, assembled, exports, statistics=None):
         elif branch['kind'] == 'dp4plus':
             book = openpyxl.load_workbook(ROOT/'upstream/DP4plus.xlsx')
             sheet = book['Main']
-            params = json.loads((ROOT/'calibration.json').read_text(encoding='utf-8'))['dp4'][branch['parameter_key']]
+            params = calibration_profiles.parameters(cfg, ROOT)['dp4'][branch['parameter_key']]
             sheet['A6'],sheet['C6'],sheet['E6'] = params['functional'],params['solvation'],params['basis']
             sheet['A2'],sheet['D2'] = 'Default','Shielding tensors'
             # The source workbook contains one hardcoded J6; restore table-based value.
@@ -1193,6 +1240,11 @@ def workbook_exports(cfg, assembled, exports, statistics=None):
         notes = book.create_sheet('Protocol_metadata')
         notes.append(['Status','exploratory_custom_protocol'])
         notes.append(['Method',branch['method']])
+        notes.append(['Calibration profile', cfg.get('calibration', 'official')])
+        if custom:
+            params = calibration_profiles.parameters(cfg, ROOT)['dp4'][branch['parameter_key']]
+            notes.append(['TMS', json.dumps(params['TMS'])])
+            notes.append(['Unscaled mean, scale, df', json.dumps(params['unscaled'])])
         from protocol_options import method_map
         functional,basis,kind=method_map(cfg)[branch['method']]
         notes.append(['NMR level',functional+'/'+basis])
@@ -1204,6 +1256,6 @@ def workbook_exports(cfg, assembled, exports, statistics=None):
         notes.append(['ORCA solvation',json.dumps(metadata(cfg))])
         notes.append(['Clustering',json.dumps(cfg['clustering'])])
         notes.append(['Differences','; '.join(branch['differences'])])
-        notes.append(['Note','Open in Excel to recalculate workbook formulas; JSON results are computed independently.'])
+        notes.append(['Note','STX150 input only. See comparison_results.json for scores.' if custom else 'Open in Excel to recalculate workbook formulas; JSON results are computed independently.'])
         book.calculation.fullCalcOnLoad = True
         book.save(exports/(branch['kind']+'_method'+branch['method']+'_exploratory.xlsx'))

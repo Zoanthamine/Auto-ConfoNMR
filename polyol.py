@@ -6,7 +6,7 @@ import math
 PROFILE = 'polyol'
 DEFAULT_CAP = 15
 DEFAULT_WINDOW = 5.0
-DEFAULT_SP_WINDOW = 4.0
+DEFAULT_SP_WINDOW = 4.5
 HEAVY_RMSD = 0.25
 
 
@@ -226,17 +226,26 @@ def assess_weights(assembled, states, raw, statistics, parameters, rerank_pairs,
         flags.append('改用电子能布居后头名变化')
     if min(*base_mass.values(), *electronic_mass.values()) < .90 or assessable/draws < .80:
         flags.append('已算屏蔽的构象布居覆盖不足以验证权重稳健性')
-    if min(dp_wins, st_wins)/draws < .80:
+    dp_win_rate = dp_wins / assessable if assessable else 0.0
+    st_win_rate = st_wins / assessable if assessable else 0.0
+    if assessable == 0 or min(dp_win_rate, st_win_rate) < .80:
         flags.append('至少一个评分分支的扰动胜率低于 80%')
     if relative_gap is not None and relative_gap < .25:
         notes.append('方法 02 线性拟合碳 MAE 的相对领先幅度低于 25%，可核对已归属 ¹H、J 与 NOE')
+    c_scaled_top = leader(probabilities.get('C_scaled', {}))
+    c_combined_top = leader(probabilities.get('C_combined', {}))
+    scaled_combined_conflict = bool(c_scaled_top and c_combined_top and c_scaled_top != c_combined_top)
+    if scaled_combined_conflict:
+        notes.append('方法 02 碳谱标定项（C_scaled）与含未标定项（C_combined）头名不一致，强极性溶剂下系统偏移可能影响未标定分数，请结合线性拟合 MAE、STS 及 ¹H/J/NOE 复核')
     h_counts = dp['nuclei'].get('H', {}).get('candidates', {})
     return {'status': 'warning' if flags else 'pass', 'flags': flags, 'notes': notes,
             'dp4_metric': metric, 'h_signal_count': {c: row['signal_count'] for c, row in h_counts.items()},
+            'carbon_scaled_top': c_scaled_top, 'carbon_combined_top': c_combined_top,
+            'scaled_combined_conflict': scaled_combined_conflict,
             'gibbs': {'dp4_top': dp_top, 'sts_top': st_top, 'dp4_percent': base_dp, 'sts_percent': base_st,
                       'shielding_coverage': base_mass},
             'electronic': {'dp4_top': leader(elec_dp), 'sts_top': leader(elec_st), 'dp4_percent': elec_dp,
                            'sts_percent': elec_st, 'shielding_coverage': electronic_mass},
             'perturbation': {'draws': draws, 'usable_draws': assessable, 'sigma_kcal': sigma, 'seed': seed,
-                             'dp4_win_rate': dp_wins/draws, 'sts_win_rate': st_wins/draws},
+                             'dp4_win_rate': dp_win_rate, 'sts_win_rate': st_win_rate},
             'method02_fitted_carbon_mae_ppm': mae, 'relative_mae_gap': relative_gap}

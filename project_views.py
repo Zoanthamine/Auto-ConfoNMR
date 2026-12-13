@@ -15,12 +15,23 @@ from module_options import options
 from progress_status import snapshot, read_json
 
 
+def publish_directory(source, target, *, replace=False):
+    """Retry Windows sharing conflicts. Only atomic file writes allow replacement."""
+    for attempt in range(6):
+        try:
+            return source.replace(target) if replace else source.rename(target)
+        except PermissionError:
+            if os.name != 'nt' or attempt == 5 or (not replace and target.exists()):
+                raise
+            time.sleep(0.05 * 2**attempt)
+
+
 def atomic_text(path, text):
     path=Path(path);path.parent.mkdir(parents=True,exist_ok=True)
     fd,name=tempfile.mkstemp(prefix='.'+path.name+'.',dir=str(path.parent))
     try:
         with os.fdopen(fd,'w',encoding='utf-8') as f:f.write(text)
-        os.replace(name,path)
+        publish_directory(Path(name), path, replace=True)
     finally:
         if os.path.exists(name):os.unlink(name)
 

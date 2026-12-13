@@ -378,7 +378,8 @@ def export_all(cfg, output, config_dir, destination=None, *, evidence=None, shif
         if final.exists():
             final.rename(previous)
         try:
-            stage.rename(final)
+            from project_views import publish_directory
+            publish_directory(stage, final)
         except OSError:
             if previous.exists():
                 previous.rename(final)

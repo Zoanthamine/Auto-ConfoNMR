@@ -545,6 +545,7 @@ STUDIO_PDB = 'ATOM      1  C1  MOL     1       0.000   0.000   0.000  1.00  0.00
 def test_studio_prepare_and_export_cli_restore_same_project(tmp_path, studio_workflow):
     rows = [{'signal': 'C1', 'nucleus': 'C', 'ppm': 47.5}]
     options = {
+        'calibration': 'official',
         'solvent': 'dichloromethane', 'charge': -1, 'multiplicity': 2,
         'budget_profile': 'ultra_rigid', 'cap': 8, 'gfn2_energy_window_kcal': 4.5,
         'sampling_engine': 'crest_gfn2_quick', 'sampling_solvation': 'none',
@@ -607,7 +608,7 @@ def test_studio_prepare_cleans_project_after_failure(tmp_path, studio_workflow):
 
 
 @pytest.mark.parametrize('field,value', [
-    ('cap', -1), ('cap', '1.5'), ('cap', 1.25), ('cap', True),
+    ('calibration', 'typo'), ('cap', -1), ('cap', '1.5'), ('cap', 1.25), ('cap', True),
     ('gfn2_energy_window_kcal', '-1'), ('gfn2_energy_window_kcal', 0),
     ('gfn2_energy_window_kcal', 'NaN'), ('gfn2_energy_window_kcal', 'inf'),
     ('modules', {'ecd_states': True}), ('module_analysis', {'spectrum_field_mhz': '500'}),
@@ -628,6 +629,7 @@ def test_studio_preserves_unlimited_cap_and_typed_module_values(tmp_path):
         'modules': {'base': 'conformers', 'conformer_weight': 'gfn2_energy', 'ecd_states': 41},
         'module_analysis': {'top_n': 5, 'spectrum_field_mhz': 700.0},
     })
+    assert config['calibration'] == 'b97_3c_stx150'
     assert config['cap'] == 0 and config['gfn2_energy_window_kcal'] == 4.25 and config['multiplicity'] == 2
     assert config['modules']['base'] == 'conformers' and config['modules']['conformer_weight'] == 'gfn2_energy'
     assert config['modules']['ecd_states'] == 41

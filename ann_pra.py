@@ -48,6 +48,7 @@ descriptor this module produces, otherwise the run fails instead of reordering
 columns silently.
 """
 import json
+import calibration_profiles
 import math
 import tempfile
 import time
@@ -179,10 +180,10 @@ def level_status(cfg, method, level='nmr'):
 TRAINING_LEVEL = {'functional': 'mPW1PW91', 'solvent': 'Gas Phase', 'basis': '6-31G(d)'}
 
 
-def training_reference():
+def training_reference(cfg=None):
     """TMS reference of the ANN-PRA training level, via the fourth-set module."""
     from annpra_nmr import reference
-    entry = reference()
+    entry = reference(cfg)
     return {'kind': 'training_level', 'parameter_key': entry['parameter_key'],
             'TMS': dict(entry['TMS'])}
 
@@ -209,7 +210,7 @@ def input_rows(cfg, output, config_dir, method, standards=None, level='nmr'):
     require(len({(row['candidate'],row['signal']) for row in mapping}) == len(mapping),
             'Duplicate assignment row')
     if level == 'training':
-        reference = training_reference()
+        reference = training_reference(cfg)
         shifts = training_shielding(cfg, output)
     else:
         reference = spectrum.reference(cfg, method)
@@ -341,7 +342,7 @@ def assignment_free_input_rows(cfg, output, config_dir, method, standards=None, 
         exp_carbon.append((row['signal'], ppm))
     exp_carbon.sort(key=lambda item: item[1], reverse=True)
     if level == 'training':
-        reference = training_reference()
+        reference = training_reference(cfg)
         shifts = training_shielding(cfg, output)
     else:
         reference = spectrum.reference(cfg, method)
@@ -544,7 +545,7 @@ def residual_gate(rows, calibration):
             logs = []
             for row, error in zip(signal_rows, errors):
                 mu, sigma, df = calibration['unscaled']['C_'+row['hybridization']]
-                tail = student_tail((error-mu)/sigma, int(df))
+                tail = student_tail((error-mu)/sigma, df if calibration.get('use_fractional_df') else int(df))
                 if tail <= 0:
                     logs = []
                     break
@@ -691,7 +692,8 @@ def network_scores(network, table):
 def _publish_export(pending, final):
     if final.exists():
         final.rename(final.parent/(final.name+'_previous_'+time.strftime('%Y%m%d_%H%M%S')+'_'+pending.name[-6:]))
-    pending.rename(final)
+    from project_views import publish_directory
+    publish_directory(pending, final)
 
 
 def _fallback_calibration(cfg, method, parameters):
@@ -772,8 +774,11 @@ def export_all(cfg, output, config_dir, destination=None):
         _publish_export(pending,final)
         print('ANN-PRA: '+status['note'])
         return status
+    parameters = calibration_profiles.parameters(cfg, ROOT)
     if reference_mode == 'auto':
-        standards = load_standards(standards_path(cfg, config_dir))
+        standards = parameters.get('annpra') if method == '04' else None
+        if standards is None:
+            standards = load_standards(standards_path(cfg, config_dir))
     assignment_warnings = []
     if assignments.is_file():
         assignment_mode = 'explicit_assignments'
@@ -781,7 +786,6 @@ def export_all(cfg, output, config_dir, destination=None):
     else:
         assignment_mode = 'assignment_free_ranked'
         rows, reference, assignment_warnings = assignment_free_input_rows(cfg, output, config_dir, method, standards, level)
-    parameters = json.loads((ROOT/'calibration.json').read_text(encoding='utf-8'))
     branch = next((item for item in cfg['postprocessing'] if item['method'] == method), None)
     if branch is not None:
         group = {'dp4': 'dp4_classic', 'dp4plus': 'dp4', 'sts': 'sts'}[branch['kind']]
@@ -826,6 +830,12 @@ def export_all(cfg, output, config_dir, destination=None):
                                    -row['shielding_ppm']+references['delta_benzene_C' if row['hybridization']=='sp2' else 'delta_methanol_C']) if references else None,
                                'delta_exp_ppm': row['delta_exp_ppm'],
                                'delta_diff_ppm': row['delta_calc_ppm']-row['delta_exp_ppm']})
+    # Preserve the trained network's additive MSTD descriptors. Two-point
+    # scaling is a separate, directly inspectable shift for the same level.
+    if standards and standards.get('scales'):
+        for row in shift_rows:
+            scale = standards['scales'][row['hybridization']]
+            row['delta_two_point_ppm'] = (standards['sigma_TMS_C'] - row['shielding_ppm']) / scale
     write_csv(pending/'annpra_shifts.csv', list(shift_rows[0]), shift_rows)
     descriptor_rows = []
     if published:
@@ -856,6 +866,8 @@ def export_all(cfg, output, config_dir, destination=None):
     protocol = {'protocol': 'ANN_PRA_quality_gate', 'method': method,
                 'population_orca_solvation': cfg.get('orca_solvation',{'model':'gas'}),
                 'population_solvent': cfg.get('solvent','chloroform') if cfg.get('orca_solvation') else None,
+                'calibration': cfg.get('calibration', 'official'),
+                'two_point_scales': (standards or {}).get('scales'),
                 'reference': reference, 'level': level_status(cfg, method, level),
                 'input_kind': ('the 18 published 13C shift-error statistics'
                                if published else 'C-only shift-error statistics (reproducible subset)'),

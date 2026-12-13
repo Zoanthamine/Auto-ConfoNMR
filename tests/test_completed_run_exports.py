@@ -47,7 +47,7 @@ class CompletedRunExportChecks(unittest.TestCase):
         before = {str(f):nf.digest(f) for f in out.rglob('*.log')}
         spectrum.export_all(self.cfg,out,self.root)
         final = out/'module_exports/spectra'
-        meta = json.loads((final/'spectrum_protocol.json').read_text())
+        meta = json.loads((final/'spectrum_protocol.json').read_text(encoding='utf-8'))
         self.assertEqual({(x['method'],x['nucleus']) for x in meta['drawn']},
                          {(m,n) for m in ['01','02','04'] for n in ['1H','13C']} | {('03','13C')})
         self.assertEqual(meta['skipped'],[])

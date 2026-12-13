@@ -5,6 +5,7 @@ import csv
 import errno
 import hashlib
 import json
+import calibration_profiles
 import math
 import os
 from pathlib import Path
@@ -341,7 +342,7 @@ def base_calculation_config(cfg):
                            'postprocessing', 'experiment', 'assignments', 'module_analysis',
                            'allow_cross_class_candidates', 'auto_swap_diastereotopic',
                            'ch2_pairing', 'locked_ch2_sites',
-                           'exclude_exchangeable_h', 'auto_assign_unassigned')}
+                           'calibration', 'exclude_exchangeable_h', 'auto_assign_unassigned')}
 
 
 def is_additive_config_extension(old_cfg, new_cfg):
@@ -381,7 +382,8 @@ def save(path, obj):
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(path.suffix + '.tmp')
     tmp.write_text(json.dumps(obj, indent=2, ensure_ascii=False) + '\n', encoding='utf-8')
-    tmp.replace(path)
+    from project_views import publish_directory
+    publish_directory(tmp, path, replace=True)
 
 
 def candidate_complete(run, expected_identity=None):
@@ -1415,7 +1417,7 @@ def validate_config(cfg):
         require(isinstance(oc.get('preset', 'ensemble'), str) and bool(oc.get('preset', 'ensemble').strip()),
                 'openconf.preset must be a non-empty string')
     validate_choices(cfg)
-    parameters = json.loads((ROOT/'calibration.json').read_text(encoding='utf-8'))
+    parameters = calibration_profiles.parameters(cfg, ROOT)
     branches = set()
     for branch in cfg['postprocessing']:
         kind, method = branch['kind'], branch['method']
@@ -1489,9 +1491,12 @@ def main():
     parser.add_argument('--candidates', help='run: comma- or colon-separated candidate subset (skips postprocessing)')
     parser.add_argument('--force', action='store_true',
                         help='unlock: release the gate even when its owner still looks alive')
+    parser.add_argument('--calibration', choices=calibration_profiles.PROFILES)
     args = parser.parse_args()
     config_path = Path(args.config).resolve()
     cfg = json.loads(config_path.read_text(encoding='utf-8'))
+    if args.calibration:
+        cfg['calibration'] = args.calibration
     for c in cfg['candidates']:
         c['input'] = str((config_path.parent/c['input']).resolve())
     cfg['output'] = str((config_path.parent/cfg['output']).resolve())

@@ -542,3 +542,234 @@ def test_studio_serves_spectrum_peaks_from_the_report_link(tmp_path):
         server.shutdown()
         server.server_close()
         thread.join(5)
+
+
+def test_studio_portable_zip_export_and_import_round_trip():
+    import base64
+    import io
+    import zipfile
+    from urllib.request import Request, urlopen
+
+    variant = web_studio.api_custom_candidate({'name': 'ethanol', 'structure': 'CCO'})['variant']
+    payload = {
+        'package_name': 'portable_test_01',
+        'candidates': [variant],
+        'experiment_rows': [{'signal': 'C1', 'nucleus': 'C', 'ppm': '58.1'},
+                            {'signal': 'Me', 'nucleus': 'H', 'ppm': '1.22'}],
+        'assignment_rows': [{'candidate': 'ethanol', 'signal': 'C1', 'atoms': '2', 'ch2_lock': False},
+                            {'candidate': 'ethanol', 'signal': 'Me', 'atoms': ';'.join(map(str, variant['atom_sites'][1]['hs']))}],
+        'solvent': 'methanol', 'opt_engine': 'orca_b97_3c', 'opt_solvation': 'cpcm', 'budget_profile': 'flexible',
+    }
+    server, thread, url = web_studio.start_server()
+    try:
+        req = Request(url+'/api/export-zip', method='POST',
+                      headers={'Content-Type': 'application/json'}, data=json.dumps(payload).encode('utf-8'))
+        with urlopen(req, timeout=15) as resp:
+            assert resp.status == 200
+            assert resp.headers.get_content_type() == 'application/zip'
+            zip_bytes = resp.read()
+        with zipfile.ZipFile(io.BytesIO(zip_bytes)) as zf:
+            names = set(zf.namelist())
+            assert 'portable_test_01/studio_export.json' in names
+            assert 'portable_test_01/cluster_bootstrap.sh' in names
+            assert 'portable_test_01/assignments.csv' in names
+            assert 'portable_test_01/experiment.csv' in names
+            assert 'portable_test_01/inputs/ethanol.pdb' in names
+            bootstrap = zf.read('portable_test_01/cluster_bootstrap.sh').decode('utf-8')
+            assert 'SCRIPT_DIR=' in bootstrap and '--from-export "$SCRIPT_DIR/studio_export.json"' in bootstrap
+            assert 'C:\\' not in bootstrap and 'E:\\' not in bootstrap
+
+        imp_req = Request(url+'/api/import-export', method='POST', headers={'Content-Type': 'application/json'},
+                          data=json.dumps({'zip_base64': base64.b64encode(zip_bytes).decode('ascii')}).encode('utf-8'))
+        with urlopen(imp_req, timeout=15) as resp:
+            restored = json.load(resp)
+        assert restored['ok'] is True and restored['has_structures'] is True
+        assert restored['manifest']['calibration'] == 'b97_3c_stx150'
+        assert restored['manifest']['solvent'] == 'methanol'
+        assert restored['manifest']['opt_solvation'] == 'cpcm'
+        assert len(restored['candidates']) == 1 and restored['candidates'][0]['id'] == 'ethanol'
+        assert len(restored['assignment_rows']) == 2
+
+        bad_buf = io.BytesIO()
+        with zipfile.ZipFile(bad_buf, 'w') as bad_zf:
+            bad_zf.writestr('../evil.txt', 'bad')
+        with pytest.raises(ValueError, match='非法路径'):
+            web_studio.api_import_export({'zip_base64': base64.b64encode(bad_buf.getvalue()).decode('ascii')})
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(5)
+
+
+def test_report_includes_portable_csv_exports_side_by_side_and_consensus():
+    demo = web_studio._demo_report_html()
+    for marker in ('id="copy-summary"', 'id="compare-toggle"', 'id="residual-panel-compare"',
+                   'id="compare-slot"', 'data-export-table="residuals"', 'data-export-table="rankings"',
+                   '双范式共识对照（DP4+ vs STS）', '100% 离线单文件'):
+        assert marker in demo
+    page = web_studio.PAGE
+    for marker in ('id="exportZipBtn"', 'id="importExportFile"', 'id="subtabGrid"',
+                   'id="subtabImport"', 'id="reportDropzone"', 'shiftSanityWarning'):
+        assert marker in page
+
+
+def test_collapsible_warnings_and_j_noe_ch2_ordering():
+    summary = diagnostic_report._executive_summary({
+        'statistics': {}, 'absolute': {}, 'ann_pra': {}, 'dp5_scores': {},
+        'conformer_risk_warnings': ['构象覆盖不足'],
+    }, html.escape)
+    assert '<details class="report-details risk-details"><summary>高优先级风险提示（1 条，点击展开）</summary>' in summary
+    assert '<details class="report-details risk-details" open' not in summary
+
+    mol = Chem.MolFromSmiles('CCO')
+    lesion = diagnostic_report._lesion_hint(mol, {'C1': '1'}, {0}, html.escape)
+    assert '<details class="report-details warn-details lesion-details"><summary>可疑位置提示（1 处相邻热点，点击展开）</summary>' in lesion
+
+    aux = diagnostic_report._auxiliary({
+        'noe': {'status': 'ok', 'weight_model': {'A': 'gibbs'}},
+        'noe_pairs': [{'signal': 'H1-H2', 'delta_r_angstrom': 0.2, 'A_r_eff_angstrom': 2.4, 'A_relative_intensity': 0.5}],
+        'noe_comparison': [],
+        'coupling': {'j_diagnostic_pairs': {'candidates': ['A']}},
+        'j_pairs': [{'signal': 'H1-H2', 'track': '³J_HH', 'delta_j_max_hz': 1.2, 'A_J_hz': 7.5}],
+        'ch2_pairing': 'shift_rank',
+        'ch2_audit': [{'method': '02', 'candidate': 'A', 'carbon_atom': '2', 'exp_high_signal': 'H2a',
+                       'exp_low_signal': 'H2b', 'center_error_ppm': 0.01, 'gap_error_ppm': 0.02,
+                       'assigned_mae_ppm': 0.03, 'ranked_mae_ppm': 0.02}],
+        'ch2_crossings': [{'method': '02', 'candidate': 'A', 'label': 'C2', 'assigned_atom': 5, 'shift_ranked_atom': 6}],
+    }, html.escape)
+    idx_j = aux.index('J 耦合诊断对')
+    idx_noe = aux.index('NOE 空间距离')
+    idx_ch2 = aux.index('<details class="report-details ch2-details">')
+    idx_cross = aux.index('<details class="report-details warn-details crossing-details">')
+    assert idx_j < idx_noe < idx_ch2 < idx_cross
+    assert '同碳两氢编号交叉与翻转提示（1 条，点击展开）</summary>' in aux
+
+
+def test_spectra_comparison_includes_experiment_and_candidate_vs_exp_view(tmp_path):
+    import spectrum
+
+    exp_svg = tmp_path / '13C_experimental.svg'
+    sim_a_svg = tmp_path / 'A_01_13C_simulated.svg'
+    sim_b_svg = tmp_path / 'B_01_13C_simulated.svg'
+    comp_svg = tmp_path / '01_13C_comparison.svg'
+    spectrum.render(exp_svg, '13C', [('experimental (first order)', [10.0, 20.0, 50.0, 120.0], [0.0, 1.0, 0.2, 0.8], '#111111', 0.0)],
+                    4.0, 126.0, 600.0, 'Measured 13C shifts')
+    spectrum.render(sim_a_svg, '13C', [('A', [12.0, 22.0, 52.0, 122.0], [0.0, 0.9, 0.4, 1.0], '#1f5fa8', 0.0)],
+                    6.0, 128.0, 600.0, 'A simulated 13C NMR')
+    spectrum.render(sim_b_svg, '13C', [('B', [15.0, 25.0, 55.0, 125.0], [0.0, 1.0, 0.5, 0.7], '#b03a2e', 0.0)],
+                    9.0, 131.0, 600.0, 'B simulated 13C NMR')
+    spectrum.render(comp_svg, '13C', [
+        ('A', [12.0, 22.0, 52.0, 122.0], [0.0, 0.9, 0.4, 1.0], '#1f5fa8', 0.0),
+        ('B', [15.0, 25.0, 55.0, 125.0], [0.0, 1.0, 0.5, 0.7], '#b03a2e', 1.15),
+    ], 6.0, 131.0, 600.0, 'Simulated 13C NMR comparison (branch 01)')
+
+    spectra_dir = tmp_path / 'module_exports/spectra'
+    spectra_dir.mkdir(parents=True)
+    for src in (exp_svg, sim_a_svg, sim_b_svg, comp_svg):
+        (spectra_dir / src.name).write_text(src.read_text(encoding='utf-8'), encoding='utf-8')
+    data = diagnostic_report.collect(tmp_path)
+    rendered = diagnostic_report.render(data)
+    section = rendered.split('<section id="spectra"', 1)[1].split('</section>', 1)[0]
+    assert '对比图（全部候选 + 实验谱）' in section
+    assert '实验谱 Experiment (first order)' in section
+    assert 'data-kind="vs_exp"' in section
+    assert 'data-candidate="A"' in section and 'data-candidate="B"' in section
+    assert 'data-spectra-overlay' in section and 'nmr-overlay-shift' in section
+    assert 'http://' not in rendered and 'https://' not in rendered
+
+
+def test_spectrum_still_draws_experimental_shifts_when_j_is_unpaired(tmp_path, monkeypatch):
+    import spectrum
+    from rdkit import Chem
+    from rdkit.Chem import AllChem
+
+    monkeypatch.setattr(spectrum, 'weighted_coupling', lambda cfg, out: {})
+    mol = Chem.AddHs(Chem.MolFromSmiles('CCO'))
+    monkeypatch.setattr(spectrum, 'weighted_shielding', lambda cfg, out, method: {
+        'A': {i + 1: (a.GetSymbol(), 100.0 if a.GetSymbol() == 'C' else 28.0) for i, a in enumerate(mol.GetAtoms())}
+    })
+    AllChem.EmbedMolecule(mol, randomSeed=42)
+    geom = [(a.GetSymbol(), *mol.GetConformer().GetAtomPosition(a.GetIdx())) for a in mol.GetAtoms()]
+    (tmp_path / 'experiment.csv').write_text('signal,nucleus,ppm\nC1,C,58.1\nH1,H,3.65\n', encoding='utf-8')
+    (tmp_path / 'assignments.csv').write_text('candidate,signal,atoms,carbon_type,heavy_atom\nA,C1,2,CH2,O\nA,H1,7,,\n', encoding='utf-8')
+    out = tmp_path / 'output'
+    (out / 'A').mkdir(parents=True)
+    cfg = {
+        'candidates': [{'id': 'A'}], 'methods': ['01'],
+        'postprocessing': [{'method': '01', 'kind': 'dp4plus', 'parameter_key': 'B3LYP|PCM|6-31G(d)'}],
+        'modules': {'coupling': True, 'spectra': True},
+        'experiment': 'experiment.csv', 'assignments': 'assignments.csv',
+    }
+    (out / 'A/conformers.json').write_text(json.dumps({
+        'config': cfg,
+        'records': [{'id': 'c0', 'weight': 1.0, 'nmr_weight': 1.0, 'geometry': geom,
+                     'nmr': {'01': {'shieldings': {str(i + 1): (a.GetSymbol(), 100.0 if a.GetSymbol() == 'C' else 28.0)
+                                                   for i, a in enumerate(mol.GetAtoms())}}}}],
+        'nmr_ids': ['c0'],
+    }), encoding='utf-8')
+    spectrum.export_all(cfg, out, tmp_path, evidence={'status': 'unpaired_for_sample', 'files': {}})
+    spectra_dir = out / 'module_exports/spectra'
+    assert (spectra_dir / '13C_experimental.svg').is_file()
+    assert (spectra_dir / '1H_experimental.svg').is_file()
+    assert 'experimental (first order)' in (spectra_dir / '01_13C_comparison.svg').read_text(encoding='utf-8')
+
+
+def test_spectrum_uses_linear_regression_fits_when_available(tmp_path, monkeypatch):
+    import csv
+    import spectrum
+    from rdkit import Chem
+    from rdkit.Chem import AllChem
+
+    monkeypatch.setattr(spectrum, 'weighted_coupling', lambda cfg, out: {})
+    mol = Chem.AddHs(Chem.MolFromSmiles('CCO'))
+    monkeypatch.setattr(spectrum, 'weighted_shielding', lambda cfg, out, method: {
+        'A': {i + 1: (a.GetSymbol(), 100.0 if a.GetSymbol() == 'C' else 28.0) for i, a in enumerate(mol.GetAtoms())}
+    })
+    AllChem.EmbedMolecule(mol, randomSeed=42)
+    (tmp_path / 'experiment.csv').write_text('signal,nucleus,ppm\nC1,C,58.1\n', encoding='utf-8')
+    (tmp_path / 'assignments.csv').write_text('candidate,signal,atoms,carbon_type,heavy_atom\nA,C1,2,CH2,O\n', encoding='utf-8')
+    out = tmp_path / 'output'
+    (out / 'exports').mkdir(parents=True)
+    (out / 'exports/comparison_results.json').write_text(json.dumps({
+        'descriptive_fits': {'01': {'A': {'C': {'slope': -1.0, 'intercept': 158.1}}}}
+    }), encoding='utf-8')
+    cfg = {
+        'candidates': [{'id': 'A'}], 'methods': ['01'],
+        'postprocessing': [{'method': '01', 'kind': 'dp4plus', 'parameter_key': 'B3LYP|PCM|6-31G(d)'}],
+        'modules': {'coupling': False, 'spectra': True},
+        'experiment': 'experiment.csv', 'assignments': 'assignments.csv',
+    }
+    spectrum.export_all(cfg, out, tmp_path, evidence={'status': 'theory_only', 'files': {}})
+    with (out / 'module_exports/spectra/spectrum_peaks.csv').open(encoding='utf-8-sig', newline='') as f:
+        c_rows = [r for r in csv.DictReader(f) if r['source'] == 'computed' and r['nucleus'] == '13C']
+    assert all(float(r['delta_ppm']) == pytest.approx(58.1, abs=1e-4) for r in c_rows)
+    proto = json.loads((out / 'module_exports/spectra/spectrum_protocol.json').read_text(encoding='utf-8'))
+    assert any('experimental linear fit when available' in item for item in proto['limitations'])
+
+
+def test_spectrum_uses_cheshire_linear_scaling_without_experiment(tmp_path, monkeypatch):
+    import csv
+    import spectrum
+    from rdkit import Chem
+    from rdkit.Chem import AllChem
+
+    monkeypatch.setattr(spectrum, 'weighted_coupling', lambda cfg, out: {})
+    mol = Chem.AddHs(Chem.MolFromSmiles('CCO'))
+    monkeypatch.setattr(spectrum, 'weighted_shielding', lambda cfg, out, method: {
+        'A': {i + 1: (a.GetSymbol(), 100.0 if a.GetSymbol() == 'C' else 28.0) for i, a in enumerate(mol.GetAtoms())}
+    })
+    AllChem.EmbedMolecule(mol, randomSeed=42)
+    out = tmp_path / 'output'
+    cfg = {
+        'candidates': [{'id': 'A'}], 'methods': ['02'],
+        'postprocessing': [{'method': '02', 'kind': 'dp4plus', 'parameter_key': 'mPW1PW91|PCM|6-311+G(d,p)'}],
+        'modules': {'coupling': False, 'spectra': True},
+        'experiment': 'experiment.csv', 'assignments': 'assignments.csv',
+    }
+    spectrum.export_all(cfg, out, tmp_path, evidence={'status': 'theory_only', 'files': {}})
+    with (out / 'module_exports/spectra/spectrum_peaks.csv').open(encoding='utf-8-sig', newline='') as f:
+        rows = [r for r in csv.DictReader(f) if r['source'] == 'computed']
+    c_ppm = float(next(r for r in rows if r['nucleus'] == '13C')['delta_ppm'])
+    h_ppm = float(next(r for r in rows if r['nucleus'] == '1H')['delta_ppm'])
+    assert c_ppm == pytest.approx((186.5242 - 100.0) / 1.0533, abs=1e-3)
+    assert h_ppm == pytest.approx((31.8018 - 28.0) / 1.0936, abs=1e-3)

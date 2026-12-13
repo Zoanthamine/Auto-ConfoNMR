@@ -82,7 +82,6 @@ def test_dp5_preset_and_cache_are_independent():
 
 def test_missing_input_status_page_escapes_reason(tmp_path, monkeypatch):
     import configparser
-    from types import SimpleNamespace
     import project_console as pc
 
     settings = configparser.ConfigParser()
@@ -90,7 +89,7 @@ def test_missing_input_status_page_escapes_reason(tmp_path, monkeypatch):
     monkeypatch.setattr(pc, 'queue_guard', lambda path: None)
     monkeypatch.setattr(pc, 'sync', lambda path: (tmp_path/'job.json', {'modules': {'dp5': True}}, settings))
     monkeypatch.setattr(pc, 'collect', lambda *args: None)
-    monkeypatch.setattr(pc.subprocess, 'run', lambda *args, **kwargs: SimpleNamespace(returncode=0))
+    monkeypatch.setattr(pc, 'export_unpaired_report', lambda *args: {'status': 'prediction'})
     pc.compare(tmp_path)
     pages = tmp_path/'最终结果'
     first, = pages.glob('DP5_输入待补_*.html')
@@ -113,8 +112,23 @@ def test_compare_dp5_switch_uses_existing_method_02(tmp_path, monkeypatch):
     cfg = {'methods': ['01'], 'modules': {'dp5': False}}
     monkeypatch.setattr(pc, 'queue_guard', lambda path: None)
     monkeypatch.setattr(pc, 'sync', lambda path: (tmp_path/'job.json', cfg, None))
-    monkeypatch.setattr(pc, 'compare_ready', lambda path, job, config, ini, **kw: config['modules']['dp5'])
+    monkeypatch.setattr(pc, 'compare_ready', lambda path, config, ini, **kw: config['modules']['dp5'])
     with pytest.raises(ValueError, match='--append-methods 02'):
         pc.compare(tmp_path, dp5=True)
     cfg['methods'].append('02')
     assert pc.compare(tmp_path, dp5=True)
+
+
+def test_compare_without_experiment_preserves_temporary_dp5_override(tmp_path, monkeypatch):
+    import configparser
+    import project_console as pc
+
+    settings = configparser.ConfigParser()
+    settings.read_dict({'对比': {'experiment': 'experiment.csv', 'assignments': 'assignments.csv'}})
+    cfg = {'methods': ['02'], 'modules': {'dp5': False}, 'auto_assign_unassigned': True}
+    monkeypatch.setattr(pc, 'queue_guard', lambda path: None)
+    monkeypatch.setattr(pc, 'sync', lambda path: (tmp_path/'job.json', cfg, settings))
+    monkeypatch.setattr(pc, 'collect', lambda *args: None)
+    monkeypatch.setattr(pc, 'export_unpaired_report', lambda project, ready, waiting: ready['modules']['dp5'])
+    assert pc.compare(tmp_path, dp5=True)
+    assert not pc.compare(tmp_path, dp5=False)

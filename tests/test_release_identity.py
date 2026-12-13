@@ -9,7 +9,7 @@ import module_options as mo
 
 def test_release_and_example_default_use_crest_imtd():
     version=(pc.ROOT/'VERSION').read_text().strip()
-    assert version == 'V4.3.2'
+    assert version == 'V4.5'
     site=json.loads((pc.ROOT/'config/cluster.example.json').read_text())
     assert site['software']['crest']=='/CHANGE_ME/software/crest3/crest'
     assert set(site['software']) == set(cc.SOFTWARE)
@@ -24,7 +24,10 @@ def test_release_and_example_default_use_crest_imtd():
 @pytest.mark.parametrize('ann_enabled',[False,True])
 def test_new_project_freezes_version_and_all_site_software(tmp_path,ann_enabled):
     template=tmp_path/'template'
-    shutil.copytree(pc.ROOT,template,ignore=shutil.ignore_patterns('.git','__pycache__','.pytest_cache','.venv','.ai-memory','confonmr-resources','upstream'))
+    shutil.copytree(pc.ROOT,template,ignore=shutil.ignore_patterns('.git','__pycache__','.pytest_cache','.venv','.ai-memory','confonmr-resources','upstream','owner_only','_preview_*'))
+    for private in ('owner_only','_preview_fixture'):
+        (template/private).mkdir()
+        (template/private/'fixture.txt').write_text('private example', encoding='utf-8')
     site=json.loads((template/'config/cluster.example.json').read_text())
     site.update(python=sys.executable,projects_root=str(tmp_path/'projects'),scratch_root=str(tmp_path/'scratch'),resource_bundle=str(tmp_path/'bundle'),gaussian_profile='')
     site['software']={name:str(tmp_path/'software'/name) for name in cc.SOFTWARE}
@@ -54,6 +57,8 @@ def test_new_project_freezes_version_and_all_site_software(tmp_path,ann_enabled)
     assert json.loads((project/'job.json').read_text())['software']==expected['software']
     assert json.loads((project/'workflow/config/cluster.json').read_text())==expected
     manifest=json.loads((project/'程序版本SHA256.json').read_text())
+    assert all(not (project/'workflow'/name).exists() for name in ('owner_only','_preview_fixture'))
+    assert all(not name.startswith(('owner_only','_preview_')) for name in manifest)
     assert manifest['VERSION']==hashlib.sha256((project/'workflow/VERSION').read_bytes()).hexdigest()
     assert manifest['sampling.py']==hashlib.sha256((template/'sampling.py').read_bytes()).hexdigest()
     before={name:(project/name).read_bytes() for name in ('job.json','workflow/VERSION','workflow/config/cluster.json','程序版本SHA256.json')}

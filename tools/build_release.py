@@ -16,6 +16,7 @@ RETIRED_RESOURCES = {
     'LJ_param.dat', 'bondcrit.dat',
 }
 REQUIRED_FILES = {
+    'calibration_profiles.py', 'calibration.json', 'b97_3c_stx150.json',
     'ann_pra.py', 'annpra_posthoc.py', 'annpra_tables.py', 'docs/POSTPROCESS.md',
     'sampling.py', 'web_studio.py', 'stereo_enum.py', 'diagnostic_report.py',
     'nmr_assignment.py', 'coupling_methods.py', 'solvent_options.py', 'protocol_options.py',

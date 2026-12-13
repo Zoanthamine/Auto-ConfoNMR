@@ -187,7 +187,7 @@ def conformer_risk_warnings(cfg, config_dir):
 def apply_choices(cfg,nmr_profile='legacy_pcm_g09',clustering_profile='coarse'):
     if nmr_profile not in NMR_PROFILES:raise ValueError('未知NMR方案：'+nmr_profile)
     if clustering_profile not in CLUSTERS:raise ValueError('未知聚类档位：'+clustering_profile)
-    cfg['protocol']='Auto_ConfoNMR_V4.2'
+    cfg['protocol']='Auto_ConfoNMR_V4.5'
     from solvent_options import canonical_solvent, orca_model, sts_parameter_key, STS_SOLVENTS
     cfg['solvent']=canonical_solvent(cfg.get('solvent','chloroform'))
     cfg['method_layout']=LAYOUT
@@ -329,6 +329,7 @@ def validate_choices(cfg):
 def overview(cfg, warnings=()):
     modern = cfg.get('method_layout') == LAYOUT
     lines=['# 本项目计算方案','', '编号版本：'+('V4.2 / '+LAYOUT if modern else '历史 v2/v3 编号'),
+           '后处理标定档：'+cfg.get('calibration', 'official'),
            'NMR方案：'+NMR_PROFILES.get(cfg.get('nmr_profile'),('','','历史SMD方案'))[2],
            '聚类档位：'+cfg.get('clustering_profile','历史固定阈值'),'',
            '|编号|NMR泛函/基组|后处理|','|---|---|---|']
@@ -391,7 +392,7 @@ def overview(cfg, warnings=()):
             +'（training=用第4套核磁的屏蔽、与网络训练级别一致；nmr=沿用该分支、属外推），权重文件 '
             +a['annpra_network']+'，严格模式 '+str(a['annpra_requires_network'])+'。',
             '第4套核磁：随 ann_pra 一起开关，不单独配置；气相 GIAO mPW1PW91/6-31G(d) 单点（模板 resources/09_annpra_nmr.gjf），'
-            +'登记为方法 04 并作为一组 DP4+ 分支参与比较；TMS 参考取 calibration.json 的 mPW1PW91|Gas Phase|6-31G(d) 条目。',
+            +'登记为方法 04 并作为一组 DP4+ 分支参与比较；TMS 参考取所选标定档的 mPW1PW91|Gas Phase|6-31G(d) 条目。',
             'DP5：'+('启用，比较后复用方法 02 自动评分' if m['dp5'] else '未启用')+'。',
             '模拟谱：'+str(m['spectra'])+'（默认开，每个计算级别各一套图）；分支 '+a['spectrum_method']+'，'+str(a['spectrum_field_mhz'])+' MHz，线宽 '+str(a['spectrum_linewidth_hz'])+' Hz，忽略 <'+str(a['spectrum_j_cutoff_hz'])+' Hz 的耦合。STS 分支只有¹³C、且需归属表分类。',
             '外部谱迹线：'+('、'.join(x for x in a['anmr_files'].split(',') if x) or '未设置')

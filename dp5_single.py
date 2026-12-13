@@ -129,20 +129,51 @@ def score(data, upstream, pins):
             model.AtomReps[0].append([mol.representation[row['atom']-1] for row in data['signals']])
     isomers = [SimpleNamespace(Populations=[c['weight'] for c in data['conformers']])]
     model = dp5.kde_probs(isomers, model, 0.025)
+    saturated_indices = set()
+    if getattr(model, 'ScaledAtomProbs', None):
+        clamped_confs = []
+        for conf_probs in model.ScaledAtomProbs:
+            clamped_row = []
+            for idx, prob in enumerate(conf_probs):
+                val = float(prob)
+                if val > 1.0:
+                    saturated_indices.add(idx)
+                    val = 1.0
+                elif val < 0.0:
+                    val = 0.0
+                clamped_row.append(val)
+            clamped_confs.append(clamped_row)
+        model.ScaledAtomProbs = clamped_confs
     model = dp5.BoltzmannWeight_DP5(isomers, model)
     model = dp5.Calculate_DP5(model)
     model = dp5.Rescale_DP5(model, SimpleNamespace(ScriptDir=upstream))
     value = float(model.DP5scaledprobs[0])
     site_values = np.asarray(model.BScaledAtomProbs[0], dtype=float)
-    require(math.isfinite(value) and np.isfinite(site_values).all()
-            and len(site_values) == len(data['signals']), 'Invalid DP5 output')
-    return {'schema_version': 1, 'candidate': data['candidate'], 'method': data['method'],
-            'calibration_status': 'exploratory_custom_protocol', 'dp5_score': value,
-            'signals': [dict(row, compatibility=float(v)) for row, v in zip(data['signals'], site_values)],
-            'shielding_table_sha256': data['shielding_table_sha256'],
-            'assignment_sha256': data['assignment_sha256'],
-            'upstream_commit': pins['commit'], 'resource_sha256': fingerprints,
-            **{key: data[key] for key in ('method_input_sha256', 'manifest_sha256') if key in data}}
+    base_meta = {'schema_version': 1, 'candidate': data['candidate'], 'method': data['method'],
+                 'shielding_table_sha256': data['shielding_table_sha256'],
+                 'assignment_sha256': data['assignment_sha256'],
+                 'upstream_commit': pins['commit'], 'resource_sha256': fingerprints,
+                 **{key: data[key] for key in ('method_input_sha256', 'manifest_sha256') if key in data}}
+    if len(site_values) != len(data['signals']):
+        return {**base_meta, 'calibration_status': 'degraded_length_mismatch',
+                'degraded_reason': 'length_mismatch', 'dp5_score': None,
+                'signals': [dict(row, compatibility=None) for row in data['signals']]}
+    if not np.isfinite(site_values).all():
+        clean_sites = [float(v) if math.isfinite(float(v)) else 0.0 for v in site_values]
+        return {**base_meta, 'calibration_status': 'degraded_site_nan_or_underflow',
+                'degraded_reason': 'site_nan_or_underflow', 'dp5_score': 0.0,
+                'signals': [dict(row, compatibility=v) for row, v in zip(data['signals'], clean_sites)]}
+    if not math.isfinite(value):
+        return {**base_meta, 'calibration_status': 'degraded_saturated_total_nan',
+                'degraded_reason': 'saturated_total_nan', 'dp5_score': 0.0,
+                'signals': [dict(row, compatibility=float(v)) for row, v in zip(data['signals'], site_values)]}
+    if saturated_indices:
+        return {**base_meta, 'calibration_status': 'degraded_saturated',
+                'degraded_reason': 'saturated_probability_clamped', 'dp5_score': value,
+                'saturated_sites': [data['signals'][i]['signal'] for i in sorted(saturated_indices)],
+                'signals': [dict(row, compatibility=float(v)) for row, v in zip(data['signals'], site_values)]}
+    return {**base_meta, 'calibration_status': 'exploratory_custom_protocol', 'dp5_score': value,
+            'signals': [dict(row, compatibility=float(v)) for row, v in zip(data['signals'], site_values)]}
 
 
 def score_comparison(comparison, process_dir, upstream, pins):

@@ -1,4 +1,4 @@
-# V4.2 共用溶剂设置
+# V4.5 共用溶剂设置
 
 建项时按提示选溶剂，直接回车默认氯仿。也可在计算开始前编辑 `project.ini`：
 
@@ -19,9 +19,11 @@ solvent = chloroform
 |4|丙酮|`acetone`|`acetone-d6`|
 |5|水|`water`|`D2O`|
 |6|乙腈|`acetonitrile`|`MeCN`、`CD3CN`|
-|7|苯|`benzene`|`C6D6`|
-|8|四氢呋喃|`thf`|`THF-d8`|
-|9|二氯甲烷|`dichloromethane`|`DCM`、`CD2Cl2`|
+|7|吡啶|`pyridine`|`C5D5N`，需将 `sampling_solvation` 设为 `none`|
+|8|二甲基甲酰胺|`dmf`|`DMF-d7`|
+|9|苯|`benzene`|`C6D6`|
+|10|四氢呋喃|`thf`|`THF-d8`|
+|11|二氯甲烷|`dichloromethane`|`DCM`、`CD2Cl2`|
 
 氘代名称会映射到对应非氘代溶剂的连续介质参数，不额外模拟氘代同位素效应。未知名称会报错，不会静默回退。
 

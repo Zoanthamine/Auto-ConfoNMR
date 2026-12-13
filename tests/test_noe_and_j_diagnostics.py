@@ -124,7 +124,7 @@ def test_noe_export_without_rdkit(tmp_path, monkeypatch):
     export = runpy.run_path(noe.__file__)['export_all']
     summary = export({}, tmp_path/'out', tmp_path)
     assert summary['status'] == 'rdkit_unavailable'
-    assert json.loads((tmp_path/'out/module_exports/noe/noe_summary.json').read_text()) == summary
+    assert json.loads((tmp_path/'out/module_exports/noe/noe_summary.json').read_text(encoding='utf-8')) == summary
 
 
 def test_discover_recognizes_module_headers_and_legacy_shift_names(tmp_path):

@@ -40,6 +40,8 @@ def export_candidate(manifest,destination,top_n):
     summary={'candidate':manifest['candidate'],'weight_model':key,'requested_top_n':top_n,'exported':len(selected),'ensemble_size':len(records),'selected_coverage':coverage,
              'orca_solvation':manifest['config'].get('orca_solvation',{'model':'gas'}) if key!='electronic_energy_hartree' else None,
              'orca_solvent':manifest['config'].get('solvent','chloroform') if key!='electronic_energy_hartree' and manifest['config'].get('orca_solvation') else None,
+             'optimization_solvation':manifest['config'].get('opt_solvation','none') if key!='electronic_energy_hartree' else None,
+             'optimization_solvent':manifest['config'].get('solvent','chloroform') if key!='electronic_energy_hartree' and manifest['config'].get('opt_solvation')=='cpcm' else None,
              'ids':[r['id'] for r in selected],'temperature_K':manifest['config']['shermo']['T'],
              'scope':'GFN2 sampled cluster only' if key=='electronic_energy_hartree' else 'frequency-qualified computed DFT subset only',
              'warning':'Electronic-energy estimates omit thermal/entropy corrections' if key=='electronic_energy_hartree' else 'Finite sampling and DFT budget; not total conformational-space coverage'}

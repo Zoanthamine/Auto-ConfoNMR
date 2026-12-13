@@ -536,7 +536,7 @@ def collect(destination, residuals=None, report=None, warnings=None):
     result = _read_json(destination/'comparison_results.json')
     data = {'title': (report or {}).get('sample') or destination.name,
             'generated': datetime.now().strftime('%Y-%m-%d %H:%M:%S'),
-            'source': str(destination),
+            'source': (report or {}).get('source') or str(destination),
             'assignment_mode': result.get('assignment_mode', 'unknown'),
             'warnings': list(warnings or []),
             'red_lines': list((result.get('absolute_quality') or {}).get('warnings') or []),
@@ -545,6 +545,7 @@ def collect(destination, residuals=None, report=None, warnings=None):
             'polyol': result.get('polyol') or {},
             'descriptive': result.get('descriptive_fits') or {},
             'hala': result.get('hala_warnings') or [],
+            'calibration': result.get('calibration', 'official'),
             'exchangeable': result.get('exchangeable_protons') or {},
             'swaps': result.get('diastereotopic_swaps') or {},
             'candidates': [], 'methods': [], 'residuals': residuals or [], 'sts_residuals': {},
@@ -665,6 +666,14 @@ def collect(destination, residuals=None, report=None, warnings=None):
     ensembles = _read_json(destination/'structure_ensembles.json')
     if not isinstance(ensembles, dict) or not isinstance(ensembles.get('candidates'), dict):
         ensembles = {'candidates': {}}
+    data['conformers_only'] = ensembles.get('mode') == 'conformers_only'
+    if data['conformers_only']:
+        root = modules/'conformers'
+        summaries = _read_json(root/'summary.json')
+        data['conformer_populations'] = {
+            cid: (summaries.get(cid, {}), _read_csv(root/cid/'populations.csv'))
+            for cid in ensembles['candidates']}
+        status = ensembles
     geometries = data['geometries'] = {}
     for path in sorted((destination/'geometries').glob('*.xyz')):
         atoms = _geometry(path)
@@ -675,7 +684,7 @@ def collect(destination, residuals=None, report=None, warnings=None):
             top = max(weighted_geometries(entry), key=lambda item: item[1], default=None)
             if top is not None:
                 geometries[cid] = top[2]
-    data['charges'] = {cid: _candidate_charge(destination, result, cid) for cid in geometries}
+    data['charges'] = {cid: _candidate_charge(destination, status, cid) for cid in geometries}
 
     def infer_bonds(geometry, cid):
         mol = _mol_from_geometry(geometry, data['charges'].get(cid, 0))
@@ -1021,6 +1030,31 @@ def _compact_table(headers, rows, escape, limit=6, row_classes=None):
     return overview+_details(f'展开其余 {len(cells)-limit} 条', draw(cells[limit:]), escape)
 
 
+def _conformer_section(data, escape):
+    from urllib.parse import quote
+
+    panels = ['<section id="conformers"><h2>构象能量与布居</h2>'
+              '<p>各候选独立计算相对能量与布居。百分比以该候选已计算的构象系综为基准。</p>']
+    for cid, (summary, population) in data['conformer_populations'].items():
+        electronic = summary['weight_model'] == 'electronic_energy_hartree'
+        model = 'GFN2 电子能（未含热校正）' if electronic else 'DFT 自由能'
+        if not electronic:
+            if summary.get('optimization_solvation') == 'cpcm':
+                model += ' · CPCM 优化 / '+str(summary['optimization_solvent'])
+            elif summary.get('optimization_solvation') == 'none':
+                model += ' · 气相优化'
+        rows = [[row['conformer'], f"{float(row['relative_energy_kcal_mol']):.2f}",
+                 f"{float(row['full_ensemble_percent']):.2f}"] for row in population]
+        root = 'module_exports/conformers/'+quote(cid, safe='')+'/'
+        panels.append(f'<h3>{escape(cid)}</h3><p>{escape(model)} · {summary["temperature_K"]:.2f} K · '
+                      f'{summary["ensemble_size"]} 个构象 · 已导出 {summary["exported"]} 个 XYZ，'
+                      f'覆盖已计算系综布居 {100*summary["selected_coverage"]:.1f}%</p>'
+                      +_compact_table(['构象', '相对能量（kcal/mol）', '系综布居（%）'], rows, escape)
+                      +f'<p><a href="{root}populations.csv">下载完整布居表</a> · '
+                      f'<a href="{root}top_conformers.xyz">下载已导出构象的 XYZ</a></p>')
+    return ''.join(panels)+'</section>'
+
+
 def _ann_section(data, escape):
     ann = data['ann_pra']
     if not ann:
@@ -1136,19 +1170,28 @@ def _executive_summary(data, escape):
 
     ann = data.get('ann_pra') or {}
     ann_rows = ann.get('summary') or []
-    ann_entry = next((item for item in ann_rows if lead and item.get('candidate') == lead[0]), None)
     ann_text = '未评估'
-    if ann_entry:
-        score = _fmt(ann_entry.get('annpra_correct_class_score'))
-        classification = ann_entry.get('annpra_classification')
-        label = f'{classification} · 得分 {score}' if classification and score != '–' else '仅计算残差'
-        ann_text = f'{label} · MAE {_fmt(ann_entry.get("MAE_ppm"))} ppm'
+    if ann_rows:
+        ann_parts = []
+        for item in ann_rows:
+            cid = item.get('candidate') or ''
+            score = _fmt(item.get('annpra_correct_class_score'))
+            classification = item.get('annpra_classification')
+            prefix = f'{cid}: ' if cid and len(ann_rows) > 1 else ''
+            if classification and score != '–':
+                ann_parts.append(f'{prefix}{classification} · 得分 {score} · MAE {_fmt(item.get("MAE_ppm"))} ppm')
+            else:
+                ann_parts.append(f'{prefix}仅计算残差 · MAE {_fmt(item.get("MAE_ppm"))} ppm')
+        ann_text = ' ｜ '.join(ann_parts)
     dp5 = data.get('dp5_scores') or {}
-    dp5_count = sum(isinstance(item.get('score'), (int, float)) and math.isfinite(item['score'])
-                    for item in dp5.values())
+    dp5_scored = sorted(
+        ((cid, item['score']) for cid, item in dp5.items()
+         if isinstance(item.get('score'), (int, float)) and math.isfinite(item['score'])),
+        key=lambda pair: -pair[1],
+    )
     dp5_status = data.get('dp5_status') or {}
     dp5_disabled = bool(dp5_status) and all(item.get('status') == 'disabled' for item in dp5_status.values())
-    dp5_text = ('{} / {} 个候选已评分'.format(dp5_count, max(len(dp5_status), len(dp5))) if dp5_count else
+    dp5_text = (' ｜ '.join(f'{cid}: {score:.3f}' for cid, score in dp5_scored) if dp5_scored else
                 '未启用' if dp5_disabled else '无得分 · 见原因' if dp5_status else '历史报告未记录')
 
     red_lines = data.get('red_lines') or []
@@ -1162,20 +1205,24 @@ def _executive_summary(data, escape):
         ('可交换质子', (data.get('exchangeable') or {}).get('warnings') or []),
         ('CH₂ 翻转', (data.get('swaps') or {}).get('warnings') or []),
     ]
+    risk_count = sum(len(items) for _, items in risk_groups)
     risk_badges = ''.join('<li><b>{}</b><span>{}</span></li>'.format(
         escape(label), escape(str(message))) for label, items in risk_groups for message in items)
-    risk_html = ('<div class="priority-risks"><h3>高优先级风险提示</h3><ul>'+risk_badges+'</ul></div>'
-                 if risk_badges else '<div class="priority-risks clear"><b>高优先级风险提示</b><span>当前未发现置顶风险记录。</span></div>')
+    risk_html = (
+        f'<details class="report-details risk-details"><summary>高优先级风险提示（{risk_count} 条，点击展开）</summary>'
+        '<div class="priority-risks"><ul>'+risk_badges+'</ul></div></details>'
+        if risk_badges else '<div class="priority-risks clear"><b>高优先级风险提示</b><span>当前未发现置顶风险记录。</span></div>'
+    )
     lead_name = escape(lead[0]) if lead else '尚无领跑候选'
     dp5_anchor = '' if dp5 or data.get('dp5_status') else ' id="dp5"'
     return ('<div class="executive-summary"><div class="executive-heading"><div><span class="eyebrow">EXECUTIVE SUMMARY</span>'
-            '<h3>核心结论总览</h3><p>当前位移与质量门槛结果；只汇总已生成的评分与诊断数据。</p></div>'
+            '<h3>核心结论总览</h3><p>标定档 {} · 仅汇总已生成的评分与诊断数据。</p></div>'
             '<span class="lead-pill">领跑候选：{}</span></div>'
             '<div class="prob-grid">{}</div><div class="executive-grid">{}'
             '<div class="executive-metric lit-summary"><span class="lamp {}">整体可靠性提示（LIT-02）：{}</span></div>'
             '<div class="executive-metric"><b>ANN-PRA</b><p>{}</p></div>'
             '<div class="executive-metric"{}><b>DP5</b><p>{}</p></div></div>{}</div>').format(
-                lead_name, ''.join(probability_cards), ''.join(errors), lit_class, escape(lit_status),
+                escape(data.get('calibration', 'official')), lead_name, ''.join(probability_cards), ''.join(errors), lit_class, escape(lit_status),
                 escape(ann_text), dp5_anchor, escape(dp5_text), risk_html)
 
 
@@ -1413,21 +1460,30 @@ def _step2(data, escape):
                        '<button type="button" data-filter="focus">关注峰</button>'
                        '<label>搜索 <input type="search" data-peak-search placeholder="信号名或原子号"></label>'
                        '<span class="filter-count" aria-live="polite">{1} 条</span>'
+                       '<button type="button" class="export-csv-btn" data-export-table="residuals">导出残差 CSV</button>'
                        '<span class="residual-link-status" aria-live="polite"></span></div>').format(
                            escape(key), len(rows))
             peak_details = ('<details class="report-details peak-details" open><summary>展开逐峰残差（{} 条）</summary>'
                             .format(len(rows))+filters+'<div class="peak-scroll">'+''.join(table)+'</div></details>')
-            panels.append(('<div class="panel" id="{}" data-candidate="{}"{}>'
+            panels.append(('<div class="panel" id="{}" data-candidate="{}" data-label="{}"{}>'
                            '<p class="si-only panel-caption">{} / {}</p>'
                            '<div class="flex">{}<div class="diag-evidence">{}{}</div></div></div>').format(
-                escape(key), escape(candidate), ' style="display:none"' if panels else '',
+                escape(key), escape(candidate), escape(label), ' style="display:none"' if panels else '',
                 escape(candidate), escape(label), svg_card, side, peak_details))
     if not panels:
         return '<section id="step2"><h2>第 2 步 · 2D 原子残差热力图</h2><p>没有可用的比较结果。</p></section>'
+    compare_ctrl = (
+        '<label class="chk compare-toggle"><input type="checkbox" id="compare-toggle"> 并排对比（双候选 / 双方法）</label>'
+        '<label class="report-picker compare-picker" id="compare-picker" hidden>对比面板 '
+        '<select id="residual-panel-compare">{0}</select></label>'
+    ).format(''.join(buttons)) if len(buttons) > 1 else ''
     return ('<section id="step2"><h2>2D 位点误差</h2>'
-            '<p class="note">可切换综合、¹³C、¹H 和结构标号视图。'
-            '热力图用于定位误差。</p><label class="report-picker">候选与方法 <select id="residual-panel">{0}</select></label>{1}</section>').format(
-                ''.join(buttons), ''.join(panels))
+            '<p class="note">可切换综合、¹³C、¹H 和结构标号视图；开启「并排对比」可同屏对照两个候选或方法。'
+            '热力图用于定位误差。</p><div class="step2-controls"><label class="report-picker">候选与方法 '
+            '<select id="residual-panel">{0}</select></label>{1}</div>'
+            '<div class="panel-stage" id="panel-stage"><div class="panel-primary">{2}</div>'
+            '<div class="panel-compare" id="compare-slot" hidden></div></div></section>').format(
+                ''.join(buttons), compare_ctrl, ''.join(panels))
 
 
 def _lesion_hint(mol, atoms_by_signal, hot, escape, site_labels=None):
@@ -1442,8 +1498,79 @@ def _lesion_hint(mol, atoms_by_signal, hot, escape, site_labels=None):
                           '?')
             labels.append(site_labels.get(index+1, signal) if site_labels else '原子 {}({})'.format(index+1, signal))
         texts.append('、'.join(labels)+'（相邻热点间隔 ≤2 键，可能属于同一处归属/构象异常）')
-    return '<div class="note warn"><b>可疑位置提示</b><ul>'+''.join(
-        '<li>'+escape(text)+'</li>' for text in texts)+'</ul></div>'
+    return (
+        f'<details class="report-details warn-details lesion-details">'
+        f'<summary>可疑位置提示（{len(texts)} 处相邻热点，点击展开）</summary>'
+        '<div class="note warn"><ul>'+''.join('<li>'+escape(text)+'</li>' for text in texts)+'</ul></div></details>'
+    )
+
+
+def _consensus_svg(data, escape):
+    """Render an inline 2D consensus plot comparing DP4+ and STS candidate probabilities."""
+    def pick(methods, priorities):
+        for method in methods:
+            scores = _rankings(data.get('statistics', {}).get(method) or {})
+            for metric in dict.fromkeys((*priorities, *scores)):
+                ranked = scores.get(metric)
+                if not isinstance(ranked, dict):
+                    continue
+                vals = {}
+                for cid, val in ranked.items():
+                    try:
+                        num = float(val)
+                    except (TypeError, ValueError, OverflowError):
+                        continue
+                    if math.isfinite(num):
+                        vals[cid] = num
+                if vals:
+                    return method.rsplit('_', 1)[-1], metric, vals
+        return '', '', {}
+
+    dp_m, dp_k, dp_vals = pick(('dp4plus_02', 'dp4plus_01'), ('all_combined', 'C_combined', 'H_combined'))
+    st_m, st_k, st_vals = pick(('sts_03', 'sts_02'), ('combined', 'C', 'C_combined'))
+    shared = [cid for cid in data.get('candidates', []) if cid in dp_vals and cid in st_vals]
+    if len(shared) < 2:
+        return ''
+    w, h, pad_l, pad_r, pad_t, pad_b = 380, 220, 44, 24, 18, 34
+    pw, ph = w-pad_l-pad_r, h-pad_t-pad_b
+    px = lambda val: pad_l + min(100.0, max(0.0, val))/100.0*pw
+    py = lambda val: pad_t + ph - min(100.0, max(0.0, val))/100.0*ph
+    grid = []
+    for tick in (0, 25, 50, 75, 100):
+        x, y = px(tick), py(tick)
+        grid.append(f'<line x1="{x:.1f}" y1="{pad_t}" x2="{x:.1f}" y2="{pad_t+ph}" stroke="#e2e8f0" stroke-width="1"/>')
+        grid.append(f'<line x1="{pad_l}" y1="{y:.1f}" x2="{pad_l+pw}" y2="{y:.1f}" stroke="#e2e8f0" stroke-width="1"/>')
+        grid.append(f'<text x="{x:.1f}" y="{pad_t+ph+13}" font-size="9" fill="#64748b" text-anchor="middle">{tick}</text>')
+        grid.append(f'<text x="{pad_l-6}" y="{y+3:.1f}" font-size="9" fill="#64748b" text-anchor="end">{tick}</text>')
+    top_x, top_y = px(70), py(100)
+    dots = []
+    winner = max(shared, key=lambda cid: dp_vals[cid]+st_vals[cid])
+    for cid in shared:
+        cx, cy = px(dp_vals[cid]), py(st_vals[cid])
+        is_top = cid == winner
+        fill = '#3b5bdb' if is_top else '#64748b'
+        r = 5.5 if is_top else 4.0
+        dx = -8 if dp_vals[cid] > 78 else 8
+        anchor = 'end' if dp_vals[cid] > 78 else 'start'
+        dy = 13 if st_vals[cid] > 88 else -6
+        dots.append(
+            f'<circle cx="{cx:.1f}" cy="{cy:.1f}" r="{r}" fill="{fill}" stroke="#fff" stroke-width="1.4">'
+            f'<title>{escape(cid)}: DP4+ {dp_vals[cid]:.1f}% / STS {st_vals[cid]:.1f}%</title></circle>'
+            f'<text x="{cx+dx:.1f}" y="{cy+dy:.1f}" font-size="10" font-weight="{"700" if is_top else "500"}" '
+            f'fill="{fill}" text-anchor="{anchor}">{escape(cid)}</text>'
+        )
+    svg = (
+        f'<svg viewBox="0 0 {w} {h}" width="{w}" height="{h}" role="img" aria-label="DP4+ 与 STS 概率一致性对照">'
+        f'<rect x="{top_x:.1f}" y="{top_y:.1f}" width="{px(100)-top_x:.1f}" height="{py(70)-top_y:.1f}" fill="#eef2ff" opacity=".7"/>'
+        f'{"".join(grid)}'
+        f'<line x1="{px(0):.1f}" y1="{py(0):.1f}" x2="{px(100):.1f}" y2="{py(100):.1f}" stroke="#94a3b8" stroke-dasharray="4 3"/>'
+        f'{"".join(dots)}'
+        f'<text x="{pad_l+pw/2:.1f}" y="{h-4}" font-size="10" fill="#334155" text-anchor="middle">DP4+ (方法 {escape(dp_m)} · {escape(dp_k)}) %</text>'
+        f'<text x="12" y="{pad_t+ph/2:.1f}" font-size="10" fill="#334155" text-anchor="middle" transform="rotate(-90 12 {pad_t+ph/2:.1f})">STS (方法 {escape(st_m)} · {escape(st_k)}) %</text>'
+        f'</svg>'
+    )
+    return ('<div class="consensus-box"><h4>双范式共识对照（DP4+ vs STS）</h4>'
+            '<p class="hint">虚线为两套概率完全一致；右上浅蓝区表示双重高支持区间。</p>'+svg+'</div>')
 
 
 def _step3(data, escape):
@@ -1501,9 +1628,12 @@ def _step3(data, escape):
             leaders.append([name,winner,_fmt(ranked[winner])])
     summary = ('<ul><li>Bally / DU4 耦合：{0}</li><li>ECD：{1}</li></ul>'.format(
         escape(coupling_text), escape(ecd_text)))
-    return ('<section id="step3"><h2>多候选排序</h2>'
-            +_compact_table(['方法','首选候选','概率／得分'],leaders,escape)+summary
-            +'<details class="report-details" id="ranking-details"><summary>展开各分支和核种的完整排名</summary>'
+    consensus = _consensus_svg(data, escape)
+    export_btn = ('<div class="toolbar-inline"><button type="button" class="export-csv-btn" data-export-table="rankings">'
+                  '导出排序 CSV</button></div>') if rows else ''
+    return ('<section id="step3"><h2>多候选排序</h2><div class="step3-grid"><div>'
+            +_compact_table(['方法','首选候选','概率／得分'],leaders,escape)+summary+export_btn+'</div>'
+            +consensus+'</div><details class="report-details" id="ranking-details"><summary>展开各分支和核种的完整排名</summary>'
             +table+'</details></section>')
 
 
@@ -1550,53 +1680,30 @@ def _auxiliary(data, escape):
             return '已锁定物理归属'
         return f'高（{delta_txt}）' if delta_txt else '高'
 
-    pairing_mode = data.get('ch2_pairing') or ('shift_rank' if shift_labels else '')
-    if shift_labels or pairing_mode:
-        mode_desc = {
-            'strict_assigned': '严守输入物理归属（strict_assigned，不按计算位移重排）',
-            'min_mae_legacy': '兼容旧版几何最小 MAE 交换（min_mae_legacy）',
-            'shift_rank': '按各方法自身计算位移高低独立配对（shift_rank）',
-        }.get(pairing_mode, '按位移排序配对')
-        locked_txt = '、'.join(f'C{c}' for c in (data.get('locked_ch2_carbons') or []))
-        lock_note = f'已锁定物理归属位点：{escape(locked_txt)}。' if locked_txt else ''
-        parts.append(f'<p>CH₂ 配对策略：{escape(mode_desc)}。{lock_note}'
-                     '位移、J 与 NOE 共用基准模型碳号标签（C3-Ha 较高、C3-Hb 较低）；'
-                     '两氢计算位移差 &lt; 0.20 ppm 或跨方法高低序相反时标为「低·降权」并排在真差异之后。</p>')
-        if data.get('ch2_experimental_peaks'):
-            parts.append('<p><a href="ch2_experimental_peaks.csv">同编号实验位移及来源</a></p>')
-    unresolved = set(noe.get('unresolved_ch2', ())) | set(j.get('unresolved_ch2', ()))
-    if unresolved:
-        parts.append('<p>无法区分高低位移：'+escape('、'.join(sorted(unresolved)))+'。</p>')
-    audit_rows = data.get('ch2_audit') or []
-    if audit_rows:
-        audit_methods = sorted({r.get('method', '') for r in audit_rows if r.get('method')})
-        primary_audit_method = select_primary_method(audit_methods) if audit_methods else ''
-        shown_audit = [r for r in audit_rows if not primary_audit_method or r.get('method') == primary_audit_method]
-        parts.append('<h3>CH₂ 交换不变审计（中心位移与裂分间隔）</h3>')
-        parts.append(_compact_table(
-            ['方法', '候选', '碳', '高低信号', '中心误差 ppm', '间隔误差 ppm', '原始 MAE', '高低配对 MAE'],
-            [[r.get('method', ''), r.get('candidate', ''), 'C'+str(r.get('carbon_atom', '')),
-              f"{r.get('exp_high_signal', '')} / {r.get('exp_low_signal', '')}",
-              _fmt(r.get('center_error_ppm'), 3), _fmt(r.get('gap_error_ppm'), 3),
-              _fmt(r.get('assigned_mae_ppm'), 3), _fmt(r.get('ranked_mae_ppm'), 3)]
-             for r in shown_audit],
-            escape, limit=8))
-    crossings = data.get('ch2_crossings') or []
-    if crossings:
-        items = []
-        for c in crossings:
-            tag = '【低置信度】' if c.get('low_confidence_order') else ('【候选间空间翻转·宜用J/NOE复核】' if c.get('cross_candidate_flip') else '')
-            m_tag = f"[{c.get('method')}] " if c.get('method') else ''
-            items.append(f"{m_tag}{c.get('candidate')} {c.get('label')}：输入原子 {c.get('assigned_atom')} ≠ 位移秩原子 {c.get('shift_ranked_atom')}{' ' + tag if tag else ''}")
-        parts.append('<div class="note warn"><strong>同碳两氢编号交叉与翻转提示</strong>：下列位点输入的初始原子顺序与计算位移高低顺序不一致。'
-                     '在 shift_rank 模式下评分已按各方法自身高低对正（Ha↔Ha），原始物理归属保留在 ch2_shift_audit.csv。'
-                     '若某位点已有明确 J / NOESY 立体证据，请在 project.ini 设置 locked_ch2_sites（或在归属表 ch2_lock 列填 true）锁定物理原子，详见 docs/CH2_PAIRING_AND_DIAGNOSTICS.md。'
-                     '<ul>'+''.join('<li>'+escape(t)+'</li>' for t in items)+'</ul></div>')
     notes = {note for relation, note in [(noe.get('isomer_relation'), noe.get('alignment_note')),
                                          (j.get('isomer_relation'), j.get('note'))]
              if relation and relation.startswith('regioisomer_') and note}
     for note in sorted(notes):
         parts.append('<p class="note warn"><strong>不同连接方式异构体的原子对应</strong> '+escape(note)+'</p>')
+    if j_pairs:
+        parts.append('<h3>J 耦合诊断对（带符号预测值）</h3>')
+        cids = j.get('candidates') or [key[:-5] for key in j_pairs[0] if key.endswith('_J_hz')]
+        top = j_pairs if shift_labels else [row for track in ('³J_HH', '²J_HH') for row in
+                                           [r for r in j_pairs if r.get('track') == track][:5]]
+        has_j_opt_a = any(r.get('ch2_order_confidence') for r in top)
+        j_headers = ['J 氢对', '键程', 'ΔJ (Hz)', *[cid+' J (Hz)' for cid in cids], '类别复核']
+        if has_j_opt_a:
+            j_headers.extend(['CH₂ 位移差置信度', '空间物理对照'])
+        j_rows, j_cls = [], []
+        for r in top:
+            row_cells = [signal_label(r['signal']), r['track'], _fmt(r['delta_j_max_hz']),
+                         *[_fmt(r.get(cid+'_J_hz')) for cid in cids],
+                         '核对 DU4 类别' if r.get('needs_class_review') == 'True' else '–']
+            if has_j_opt_a:
+                row_cells.extend([_conf_text(r), r.get('spatial_j_summary') or '–'])
+            j_rows.append(row_cells)
+            j_cls.append('low-conf-row' if r.get('ch2_order_confidence') == 'low' else '')
+        parts.append(_compact_table(j_headers, j_rows, escape, row_classes=j_cls))
     if noe:
         parts.append('<h3>NOE 空间距离</h3>')
         ref = next((row for row in data.get('noe_references', []) if row.get('is_selected') == 'True'),
@@ -1631,32 +1738,271 @@ def _auxiliary(data, escape):
         parts.append(table(['候选', '过零拟合 R²', '距离平均相对误差 (%)'],
                            [[cid, _fmt(r.get('R2'), 3), _fmt(r.get('mean_rel_error_percent'))]
                             for cid, r in comparisons.items()]))
-    if j_pairs:
-        parts.append('<h3>J 耦合诊断对（带符号预测值）</h3>')
-        cids = j.get('candidates') or [key[:-5] for key in j_pairs[0] if key.endswith('_J_hz')]
-        top = j_pairs if shift_labels else [row for track in ('³J_HH', '²J_HH') for row in
-                                           [r for r in j_pairs if r.get('track') == track][:5]]
-        has_j_opt_a = any(r.get('ch2_order_confidence') for r in top)
-        j_headers = ['J 氢对', '键程', 'ΔJ (Hz)', *[cid+' J (Hz)' for cid in cids], '类别复核']
-        if has_j_opt_a:
-            j_headers.extend(['CH₂ 位移差置信度', '空间物理对照'])
-        j_rows, j_cls = [], []
-        for r in top:
-            row_cells = [signal_label(r['signal']), r['track'], _fmt(r['delta_j_max_hz']),
-                         *[_fmt(r.get(cid+'_J_hz')) for cid in cids],
-                         '核对 DU4 类别' if r.get('needs_class_review') == 'True' else '–']
-            if has_j_opt_a:
-                row_cells.extend([_conf_text(r), r.get('spatial_j_summary') or '–'])
-            j_rows.append(row_cells)
-            j_cls.append('low-conf-row' if r.get('ch2_order_confidence') == 'low' else '')
-        parts.append(_compact_table(j_headers, j_rows, escape, row_classes=j_cls))
+    ch2_inner, shown_audit = [], []
+    pairing_mode = data.get('ch2_pairing') or ('shift_rank' if shift_labels else '')
+    if shift_labels or pairing_mode:
+        mode_desc = {
+            'strict_assigned': '严守输入物理归属（strict_assigned，不按计算位移重排）',
+            'min_mae_legacy': '兼容旧版几何最小 MAE 交换（min_mae_legacy）',
+            'shift_rank': '按各方法自身计算位移高低独立配对（shift_rank）',
+        }.get(pairing_mode, '按位移排序配对')
+        locked_txt = '、'.join(f'C{c}' for c in (data.get('locked_ch2_carbons') or []))
+        lock_note = f'已锁定物理归属位点：{escape(locked_txt)}。' if locked_txt else ''
+        ch2_inner.append(f'<p>CH₂ 配对策略：{escape(mode_desc)}。{lock_note}'
+                         '位移、J 与 NOE 共用基准模型碳号标签（C3-Ha 较高、C3-Hb 较低）；'
+                         '两氢计算位移差 &lt; 0.20 ppm 或跨方法高低序相反时标为「低·降权」并排在真差异之后。</p>')
+        if data.get('ch2_experimental_peaks'):
+            ch2_inner.append('<p><a href="ch2_experimental_peaks.csv">同编号实验位移及来源</a></p>')
+    unresolved = set(noe.get('unresolved_ch2', ())) | set(j.get('unresolved_ch2', ()))
+    if unresolved:
+        ch2_inner.append('<p>无法区分高低位移：'+escape('、'.join(sorted(unresolved)))+'。</p>')
+    audit_rows = data.get('ch2_audit') or []
+    if audit_rows:
+        audit_methods = sorted({r.get('method', '') for r in audit_rows if r.get('method')})
+        primary_audit_method = select_primary_method(audit_methods) if audit_methods else ''
+        shown_audit = [r for r in audit_rows if not primary_audit_method or r.get('method') == primary_audit_method]
+        ch2_inner.append('<h3>CH₂ 交换不变审计（中心位移与裂分间隔）</h3>')
+        ch2_inner.append(_compact_table(
+            ['方法', '候选', '碳', '高低信号', '中心误差 ppm', '间隔误差 ppm', '原始 MAE', '高低配对 MAE'],
+            [[r.get('method', ''), r.get('candidate', ''), 'C'+str(r.get('carbon_atom', '')),
+              f"{r.get('exp_high_signal', '')} / {r.get('exp_low_signal', '')}",
+              _fmt(r.get('center_error_ppm'), 3), _fmt(r.get('gap_error_ppm'), 3),
+              _fmt(r.get('assigned_mae_ppm'), 3), _fmt(r.get('ranked_mae_ppm'), 3)]
+             for r in shown_audit],
+            escape, limit=8))
+    if ch2_inner:
+        ch2_summary = (f'CH₂ 归属配对策略与交换不变审计（{len(shown_audit)} 条，点击展开）'
+                       if shown_audit else 'CH₂ 归属与配对策略（点击展开）')
+        parts.append(f'<details class="report-details ch2-details"><summary>{escape(ch2_summary)}</summary>'
+                     f'<div class="ch2-details-body">{"".join(ch2_inner)}</div></details>')
+    crossings = data.get('ch2_crossings') or []
+    if crossings:
+        items = []
+        for c in crossings:
+            tag = '【低置信度】' if c.get('low_confidence_order') else ('【候选间空间翻转·宜用J/NOE复核】' if c.get('cross_candidate_flip') else '')
+            m_tag = f"[{c.get('method')}] " if c.get('method') else ''
+            items.append(f"{m_tag}{c.get('candidate')} {c.get('label')}：输入原子 {c.get('assigned_atom')} ≠ 位移秩原子 {c.get('shift_ranked_atom')}{' ' + tag if tag else ''}")
+        parts.append(
+            f'<details class="report-details warn-details crossing-details">'
+            f'<summary>同碳两氢编号交叉与翻转提示（{len(crossings)} 条，点击展开）</summary>'
+            '<div class="note warn"><strong>同碳两氢编号交叉与翻转提示</strong>：下列位点输入的初始原子顺序与计算位移高低顺序不一致。'
+            '在 shift_rank 模式下评分已按各方法自身高低对正（Ha↔Ha），原始物理归属保留在 ch2_shift_audit.csv。'
+            '若某位点已有明确 J / NOESY 立体证据，请在 project.ini 设置 locked_ch2_sites（或在归属表 ch2_lock 列填 true）锁定物理原子，详见 docs/CH2_PAIRING_AND_DIAGNOSTICS.md。'
+            '<ul>'+''.join('<li>'+escape(t)+'</li>' for t in items)+'</ul></div></details>')
     parts.append('</section>')
     return ''.join(parts)
+
+
+def _parse_spectrum_svg(svg_text):
+    """Extract (xmin, xmax, field_label, colour, points) from a single-trace spectrum.py SVG."""
+    try:
+        root = ET.fromstring(svg_text)
+    except ET.ParseError:
+        return None
+    frame = None
+    for node in root.iter('rect'):
+        if node.get('fill') == 'none' and node.get('stroke') in ('#333333', '#333'):
+            frame = node
+            break
+    if frame is None:
+        return None
+    try:
+        left = float(frame.get('x', ''))
+        top = float(frame.get('y', ''))
+        width = float(frame.get('width', ''))
+        plot_height = float(frame.get('height', ''))
+    except ValueError:
+        return None
+    if width <= 100 or plot_height <= 50:
+        return None
+    ticks = []
+    for node in root.iter('text'):
+        if node.get('text-anchor') != 'middle':
+            continue
+        try:
+            tx = float(node.get('x', ''))
+            ty = float(node.get('y', ''))
+            ppm = float((node.text or '').strip())
+        except ValueError:
+            continue
+        if top + plot_height < ty < top + plot_height + 36:
+            ticks.append((ppm, tx))
+    if len(ticks) < 2:
+        return None
+    ticks.sort(key=lambda item: item[0])
+    ppm1, px1 = ticks[0]
+    ppm2, px2 = ticks[-1]
+    if ppm1 == ppm2 or abs(px1 - px2) < 1e-6:
+        return None
+    span = (ppm2 - ppm1) * width / (px1 - px2)
+    if not (math.isfinite(span) and span > 0):
+        return None
+    xmax = ppm1 + (px1 - left) / width * span
+    xmin = xmax - span
+    field_label = ''
+    for node in root.iter('text'):
+        text = ''.join(node.itertext())
+        match = re.search(r'\(([^)]*MHz)\)', text)
+        if match:
+            field_label = match.group(1)
+            break
+    polylines = list(root.iter('polyline'))
+    if len(polylines) != 1:
+        return None
+    raw_pts = []
+    for pair in (polylines[0].get('points') or '').split():
+        xs, _, ys = pair.partition(',')
+        if not ys:
+            continue
+        try:
+            px, py = float(xs), float(ys)
+        except ValueError:
+            continue
+        ppm = xmax - (px - left) / width * span
+        y_norm = max(0.0, min(1.15, (top + plot_height - py) / plot_height * 1.05))
+        raw_pts.append((ppm, y_norm))
+    if len(raw_pts) < 3:
+        return None
+    # Compress collinear flat baseline runs while keeping every peak detail exact.
+    compact = []
+    last_idx = len(raw_pts) - 1
+    for i, pt in enumerate(raw_pts):
+        if (i == 0 or i == last_idx or pt[1] > 0.0005
+                or raw_pts[i - 1][1] > 0.0005 or raw_pts[i + 1][1] > 0.0005):
+            compact.append(pt)
+    return {
+        'xmin': xmin, 'xmax': xmax, 'field_label': field_label,
+        'colour': polylines[0].get('stroke') or '#1f5fa8', 'points': compact,
+    }
+
+
+def _render_nmr_comparison_svg(nucleus, traces, xmin, xmax, field_label, title, escape, interactive_overlay=False):
+    """Render an aligned SVG comparing multiple NMR traces on one shared ppm scale."""
+    svg_width = 1240
+    top_offset = max(offset for _, _, _, offset, _ in traces)
+    height = 430 + int(round(150.0 / 1.15 * top_offset)) if top_offset else 430
+    left, right, top, bottom = 78, 28, 42, 52
+    width = svg_width - left - right
+    plot_height = height - top - bottom
+    span = xmax - xmin
+    if span <= 0:
+        return ''
+    ymax = max(1.0 + offset for _, _, _, offset, _ in traces) * 1.05
+    step = 0.5 if nucleus == '1H' else 20.0
+    while span / step < 3 and step > 0.05:
+        step /= 2.0
+    ticks = []
+    cur = math.floor(xmin / step) * step
+    while cur <= xmax + 1e-9:
+        if cur >= xmin:
+            ticks.append(round(cur, 6))
+        cur += step
+
+    def fmt_tick(val):
+        text = f'{val:.2f}'.rstrip('0').rstrip('.')
+        return '0' if text == '-0' else text
+
+    parts = [
+        f'<svg width="{svg_width}" height="{height}" viewBox="0 0 {svg_width} {height}" role="img">',
+        '<rect width="100%" height="100%" fill="#ffffff"/>',
+        f'<text x="{left}" y="24" font-family="Arial" font-size="17" fill="#111111">{escape(title)}</text>',
+        f'<rect x="{left}" y="{top}" width="{width}" height="{plot_height}" fill="none" stroke="#333333" stroke-width="1.2"/>',
+    ]
+    for tick in ticks:
+        px = left + (xmax - tick) / span * width
+        parts.append(f'<line x1="{px:.2f}" y1="{top}" x2="{px:.2f}" y2="{top+plot_height}" stroke="#cccccc" stroke-width="0.8"/>')
+        parts.append(f'<text x="{px:.2f}" y="{top+plot_height+22}" font-family="Arial" font-size="12" fill="#333333" text-anchor="middle">{fmt_tick(tick)}</text>')
+    for label, pts, colour, offset, is_calc in traces:
+        poly_pts = ' '.join(
+            f'{left + (xmax - ppm) / span * width:.2f},{top + plot_height - ((y + offset) / ymax * plot_height):.2f}'
+            for ppm, y in pts
+        )
+        line = f'<polyline points="{poly_pts}" fill="none" stroke="{escape(colour)}" stroke-width="1.7" stroke-linejoin="round"/>'
+        if interactive_overlay and is_calc and offset > 0:
+            shift_px = offset / ymax * plot_height
+            parts.append(f'<g class="nmr-overlay-shift" data-shift-y="{shift_px:.2f}">{line}</g>')
+        else:
+            parts.append(line)
+    for index, (label, _, colour, _, _) in enumerate(traces):
+        y = top + 18 + index * 17
+        parts.append(f'<rect x="{left+12}" y="{y-4}" width="12" height="3" fill="{escape(colour)}"/>')
+        parts.append(f'<text x="{left+30}" y="{y}" font-family="Arial" font-size="13" fill="{escape(colour)}">{escape(label)}</text>')
+    axis_unit = f'δ / ppm ({field_label})' if field_label else 'δ / ppm'
+    parts.append(f'<text x="{left+width/2}" y="{height-12}" font-family="Arial" font-size="14" fill="#111111" text-anchor="middle">{escape(axis_unit)}</text>')
+    parts.append(f'<text x="18" y="{top+plot_height/2}" font-family="Arial" font-size="14" fill="#111111" transform="rotate(-90 18 {top+plot_height/2})">intensity (a.u.)</text>')
+    parts.append('</svg>')
+    return ''.join(parts)
+
+
+def _enhance_spectra_plots(plots, escape):
+    """Ensure comparisons include experimental spectra and add candidate-vs-experiment views."""
+    exp_parsed = {}
+    for plot in plots:
+        if plot['kind'] == 'experiment':
+            parsed = _parse_spectrum_svg(plot['svg'])
+            if parsed:
+                exp_parsed[plot['nucleus']] = parsed
+    if not exp_parsed:
+        return plots
+    sim_parsed = {}
+    for plot in plots:
+        if plot['kind'] == 'simulation':
+            parsed = _parse_spectrum_svg(plot['svg'])
+            if parsed:
+                sim_parsed[(plot['method'], plot['nucleus'], plot['candidate'])] = parsed
+    if not sim_parsed:
+        return plots
+    enhanced = []
+    for plot in plots:
+        item = dict(plot)
+        if item['kind'] == 'comparison':
+            exp = exp_parsed.get(item['nucleus'])
+            cands = [(cand, parsed) for (method, nucleus, cand), parsed in sorted(sim_parsed.items())
+                     if method == item['method'] and nucleus == item['nucleus']]
+            if exp and cands:
+                if 'experimental' not in item['svg'].lower():
+                    xmin = min(exp['xmin'], *(p['xmin'] for _, p in cands))
+                    xmax = max(exp['xmax'], *(p['xmax'] for _, p in cands))
+                    field = exp['field_label'] or cands[0][1]['field_label']
+                    traces = [('实验谱 Experiment (first order)', exp['points'], '#111111', 0.0, False)]
+                    for idx, (cid, parsed) in enumerate(cands, 1):
+                        traces.append((cid, parsed['points'], parsed['colour'], idx * 1.12, True))
+                    rebuilt = _render_nmr_comparison_svg(
+                        item['nucleus'], traces, xmin, xmax, field,
+                        f'Simulated {item["nucleus"]} NMR vs Experiment (branch {item["method"]})', escape)
+                    if rebuilt:
+                        item['svg'] = rebuilt
+                item['label'] = '对比图（全部候选 + 实验谱）'
+        enhanced.append(item)
+    for (method, nucleus, candidate), parsed in sorted(sim_parsed.items()):
+        exp = exp_parsed.get(nucleus)
+        if not exp:
+            continue
+        xmin = min(exp['xmin'], parsed['xmin'])
+        xmax = max(exp['xmax'], parsed['xmax'])
+        field = exp['field_label'] or parsed['field_label']
+        traces = [
+            ('实验谱 Experiment (first order)', exp['points'], '#111111', 0.0, False),
+            (f'{candidate} (branch {method})', parsed['points'], parsed['colour'], 1.08, True),
+        ]
+        svg = _render_nmr_comparison_svg(
+            nucleus, traces, xmin, xmax, field,
+            f'{candidate} vs Experiment {nucleus} NMR (branch {method})', escape, interactive_overlay=True)
+        if svg:
+            enhanced.append(dict(
+                kind='vs_exp', label='单候选 vs 实验谱', method=method, nucleus=nucleus,
+                candidate=candidate, name=f'{candidate}_{method}_{nucleus}_vs_exp', svg=svg,
+            ))
+    order = {'comparison': 0, 'vs_exp': 1, 'experiment': 2, 'simulation': 3, 'other': 4}
+    return sorted(enhanced, key=lambda plot: (order.get(plot['kind'], 4), plot['method'],
+                                              plot['nucleus'] != '13C', plot['candidate'], plot['name']))
 
 
 def _plot_section(anchor, title, plots, escape, detail=''):
     if not plots:
         return ''
+    if anchor == 'spectra':
+        plots = _enhance_spectra_plots(plots, escape)
     filters = [('kind', '视图'), ('method', '方法'), ('nucleus', '核种'), ('candidate', '候选')]
     controls = []
     for key, label in filters:
@@ -1666,6 +2012,9 @@ def _plot_section(anchor, title, plots, escape, detail=''):
         text = plots[0]['label'] if key == 'kind' else initial or '不适用'
         controls.append(f'<label>{label} <select data-plot-filter="{key}">'
                         f'<option value="{escape(initial)}">{escape(text)}</option></select></label>')
+    overlay_ctrl = ('<label class="chk spectra-overlay-toggle" hidden>'
+                    '<input type="checkbox" data-spectra-overlay> 同基线叠合（实验谱 vs 候选）</label>'
+                    ) if anchor == 'spectra' and any(p.get('kind') == 'vs_exp' for p in plots) else ''
     figures = []
     for i, plot in enumerate(plots):
         attributes = ' '.join(f'data-{key}="{escape(plot[key])}"' for key in ('kind', 'method', 'nucleus', 'candidate', 'name', 'label'))
@@ -1675,7 +2024,7 @@ def _plot_section(anchor, title, plots, escape, detail=''):
         figures.append(f'<figure class="spectrum-figure" {attributes}{" hidden" if i else ""}>'
                        f'{graph}<figcaption>{escape(caption)}</figcaption></figure>')
     return (f'<section id="{anchor}" class="spectrum-section"><h2>{title}</h2>{detail}'
-            '<div class="spectrum-controls">'+''.join(controls)
+            '<div class="spectrum-controls">'+''.join(controls)+overlay_ctrl
             +'<span class="svg-export-tools"><button type="button" data-export="svg">导出 SVG</button>'
             '<button type="button" data-export="png">导出高清 PNG</button></span></div>'
             +''.join(figures)+'</section>')
@@ -1814,11 +2163,26 @@ tr.low-conf-row{background:#f8fafc;color:#64748b}
 .report-nav a{color:var(--accent-ink);text-decoration:none;font-weight:600;padding:3px 0}
 .report-nav a.active{color:var(--ink);border-bottom:2px solid var(--accent)}
 section[id],#dp5{scroll-margin-top:72px}
-.report-toolbar{display:flex;justify-content:flex-end;gap:var(--space-2);padding-top:var(--space-3)}
-.report-toolbar button,.svg-export-tools button{
+.report-toolbar{display:flex;justify-content:flex-end;gap:var(--space-2);padding-top:var(--space-3);flex-wrap:wrap}
+.report-toolbar button,.svg-export-tools button,.export-csv-btn,.toolbar-inline button{
   border:1px solid var(--border);background:var(--accent-soft);color:var(--accent-ink);
   border-radius:var(--radius-sm);padding:6px 10px;font:inherit;font-size:12px;cursor:pointer
 }
+.step2-controls{display:flex;flex-wrap:wrap;gap:12px;align-items:center;margin-bottom:12px}
+.step2-controls .report-picker{margin:0}
+.compare-toggle{display:inline-flex;align-items:center;gap:6px;font-size:12px;color:var(--ink);cursor:pointer;user-select:none}
+.panel-stage.comparing{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;align-items:start}
+.panel-stage.comparing .flex{grid-template-columns:minmax(0,1fr)}
+.panel-compare{border:1px dashed var(--border-strong);border-radius:var(--radius-card);padding:12px;background:var(--surface-muted)}
+.panel-compare .peak-details{display:none}
+.compare-head{font-size:13px;font-weight:700;color:var(--accent-ink);margin:0 0 10px}
+.step3-grid{display:grid;grid-template-columns:minmax(0,1.25fr) minmax(260px,auto);gap:16px;align-items:start}
+.consensus-box{border:1px solid var(--border);border-radius:var(--radius-card);padding:10px 12px;background:var(--surface-muted);text-align:center}
+.consensus-box h4{margin:0 0 4px;font-size:13px;color:var(--ink)}.consensus-box p{margin:0 0 6px;font-size:11px;color:var(--muted)}
+.consensus-box svg{max-width:100%;height:auto;display:block;margin:0 auto}
+.toolbar-inline{display:flex;gap:8px;flex-wrap:wrap;margin:8px 0}
+.portable-note{font-size:12px;color:var(--muted);background:var(--surface-muted);border-radius:var(--radius-sm);padding:8px 12px;border:1px solid var(--border)}
+@media(max-width:960px){.panel-stage.comparing,.step3-grid{grid-template-columns:minmax(0,1fr)}}
 .priority-risks{
   margin-top:var(--space-3);border-left:4px solid var(--warn);border-radius:var(--radius-sm);
   padding:var(--space-2) var(--space-3);background:var(--warn-soft);color:var(--warn);font-size:12px
@@ -1830,6 +2194,11 @@ section[id],#dp5{scroll-margin-top:72px}
 .report-details{border:1px solid #e6e9f0;border-radius:7px;margin:8px 0;padding:8px 10px}
 .report-details summary{cursor:pointer;font-weight:600;color:#324c75}
 .report-details[open] summary{margin-bottom:6px}
+.report-details.warn-details,.report-details.risk-details{border-color:#fed7aa;background:#fffbf5}
+.report-details.warn-details>summary,.report-details.risk-details>summary{color:#9a3412}
+.report-details.ch2-details{background:#f8fafc}
+.ch2-details-body{margin-top:8px}
+.spectra-overlay-toggle{display:inline-flex;align-items:center;gap:5px;font-size:12px;color:var(--ink);cursor:pointer;user-select:none}
 .report-picker{display:block;margin:0 0 12px}.report-picker select{font:inherit;max-width:100%}
 /* Executive summary and comparable 0–100% bars */
 .executive-summary{
@@ -1919,7 +2288,7 @@ pre{white-space:pre-wrap;font-size:12px}
   h2{font-size:12pt;margin-bottom:5pt}
   main>section:not(:is(#step1,#step2,#step3,#structure3d)),header>p:last-of-type,
   #step1>details,#step3>ul,#structure3d>:not(.conformer-distribution),
-  #step2>.note,.report-nav,.report-toolbar,.report-picker,.residual-tools,.view-bar,
+  #step2>.note,.report-nav,.report-toolbar,.report-picker,.step2-controls,.compare-toggle,.panel-compare,.export-csv-btn,.toolbar-inline,.residual-tools,.view-bar,
   .report-details>summary,.ch-strip,.diag-side,.focus-toggle,.atom-halo{display:none!important}
   .si-only.panel-caption{display:block;margin:0 0 4pt;font-weight:700}
   .svg-view::before{content:attr(data-view-label);display:block;text-align:center;font-weight:600}
@@ -1943,24 +2312,55 @@ pre{white-space:pre-wrap;font-size:12px}
 """
     script = """
 var residualPanel=document.getElementById('residual-panel');
+var compareToggle=document.getElementById('compare-toggle'), comparePicker=document.getElementById('compare-picker');
+var compareSelect=document.getElementById('residual-panel-compare'), compareSlot=document.getElementById('compare-slot'), panelStage=document.getElementById('panel-stage');
+function renderComparePanel(){
+  if(!panelStage||!compareSlot||!compareToggle)return;
+  var active=compareToggle.checked&&compareSelect&&compareSelect.value;
+  panelStage.classList.toggle('comparing',Boolean(active));
+  compareSlot.hidden=!active;
+  if(comparePicker)comparePicker.hidden=!compareToggle.checked;
+  if(!active){compareSlot.innerHTML='';return}
+  var src=document.getElementById(compareSelect.value);
+  if(!src){compareSlot.innerHTML='';return}
+  var clone=src.cloneNode(true);
+  clone.removeAttribute('id');clone.style.display='block';
+  clone.querySelectorAll('[id]').forEach(function(n){n.removeAttribute('id')});
+  var head=document.createElement('div');head.className='compare-head';
+  head.textContent='对照：'+(compareSelect.options[compareSelect.selectedIndex]?.textContent||src.dataset.label||src.dataset.candidate||'');
+  compareSlot.innerHTML='';compareSlot.appendChild(head);compareSlot.appendChild(clone);
+  var primaryView=document.getElementById(residualPanel.value)?.querySelector('.vbtn.on')?.dataset.view;
+  if(primaryView){
+    var targetBtn=clone.querySelector('.vbtn[data-view="'+primaryView+'"]');
+    if(targetBtn)targetBtn.click();
+  }
+}
 if(residualPanel){
   var showResiduals=function(){
-    document.querySelectorAll('.panel').forEach(function(panel){
+    document.querySelectorAll('#panel-stage .panel-primary .panel').forEach(function(panel){
       panel.style.display=panel.id===residualPanel.value?'block':'none';
     });
+    renderComparePanel();
   };
   residualPanel.addEventListener('change',showResiduals);
+  if(compareToggle)compareToggle.addEventListener('change',function(){
+    if(compareToggle.checked&&compareSelect&&compareSelect.value===residualPanel.value&&compareSelect.options.length>1){
+      compareSelect.selectedIndex=(residualPanel.selectedIndex+1)%compareSelect.options.length;
+    }
+    renderComparePanel();
+  });
+  if(compareSelect)compareSelect.addEventListener('change',renderComparePanel);
   showResiduals();
 }
-document.querySelectorAll('.vbtn').forEach(function(btn){
-  btn.addEventListener('click',function(){
-    var card=btn.closest('.svg-card'); if(!card)return;
-    card.querySelectorAll('.vbtn').forEach(function(o){o.classList.remove('on')});
-    card.querySelectorAll('.svg-view').forEach(function(v){
-      v.style.display=(v.dataset.view===btn.dataset.view)?'block':'none';
-    });
-    btn.classList.add('on');
+document.addEventListener('click',function(event){
+  var btn=event.target.closest&&event.target.closest('.vbtn');
+  if(!btn)return;
+  var card=btn.closest('.svg-card'); if(!card)return;
+  card.querySelectorAll('.vbtn').forEach(function(o){o.classList.remove('on')});
+  card.querySelectorAll('.svg-view').forEach(function(v){
+    v.style.display=(v.dataset.view===btn.dataset.view)?'block':'none';
   });
+  btn.classList.add('on');
 });
 document.querySelectorAll('table.sortable th').forEach(function(head){
   head.addEventListener('click',function(){
@@ -2078,6 +2478,56 @@ window.addEventListener('afterprint',function(){
 });
 document.getElementById('print-report').addEventListener('click',function(){window.print()});
 function downloadReportBlob(blob,name){var link=document.createElement('a');link.href=URL.createObjectURL(blob);link.download=name;link.click();setTimeout(function(){URL.revokeObjectURL(link.href)},1000)}
+function tableToCsv(table){
+  if(!table)return '';
+  var rows=Array.from(table.querySelectorAll('tr')).filter(function(tr){return tr.style.display!=='none'});
+  return rows.map(function(tr){
+    return Array.from(tr.cells).map(function(cell){
+      var t=cell.innerText.replace(/\\r?\\n+/g,' ').trim();
+      return /[",\\n]/.test(t)?'"'+t.replace(/"/g,'""')+'"':t;
+    }).join(',');
+  }).join('\\r\\n')+'\\r\\n';
+}
+document.addEventListener('click',function(event){
+  var csvBtn=event.target.closest&&event.target.closest('[data-export-table]');
+  if(!csvBtn)return;
+  var kind=csvBtn.dataset.exportTable;
+  if(kind==='residuals'){
+    var panel=(residualPanel&&document.getElementById(residualPanel.value))||document.querySelector('#step2 .panel');
+    var tbl=panel&&panel.querySelector('table.residual-table');
+    var csvText=tableToCsv(tbl);
+    if(csvText)downloadReportBlob(new Blob(['\\ufeff'+csvText],{type:'text/csv;charset=utf-8'}),((panel&&panel.id)||'residuals')+'.csv');
+  }else if(kind==='rankings'){
+    var rankTbl=document.querySelector('#ranking-details table')||document.querySelector('#step3 table');
+    var csvText=tableToCsv(rankTbl);
+    if(csvText)downloadReportBlob(new Blob(['\\ufeff'+csvText],{type:'text/csv;charset=utf-8'}),'candidate_rankings.csv');
+  }
+});
+var copyBtn=document.getElementById('copy-summary');
+if(copyBtn){
+  copyBtn.addEventListener('click',function(){
+    var title=(document.querySelector('header h1')||{}).textContent||'Auto-ConfoNMR 诊断报告';
+    var lead=(document.querySelector('.lead-pill')||{}).textContent||'';
+    var probs=Array.from(document.querySelectorAll('.probability-card')).map(function(card){
+      var b=(card.querySelector('b')||{}).textContent||'';
+      var first=(card.querySelector('.prob-row')||{}).innerText||'';
+      return b+': '+first.replace(/\\s+/g,' ').trim();
+    }).filter(Boolean);
+    var metrics=Array.from(document.querySelectorAll('.executive-grid .executive-metric')).map(function(m){
+      return m.innerText.replace(/\\s+/g,' ').trim();
+    }).filter(Boolean);
+    var risks=Array.from(document.querySelectorAll('.priority-risks li')).map(function(li){
+      return '- '+li.innerText.replace(/\\s+/g,' ').trim();
+    });
+    var md=['# '+title,lead,probs.join(' | '),metrics.join(' | ')].concat(risks.length?['','### 风险提示'].concat(risks):[]).filter(function(x){return x!==''}).join('\\n');
+    if(navigator.clipboard&&navigator.clipboard.writeText){
+      navigator.clipboard.writeText(md).then(function(){
+        var old=copyBtn.textContent;copyBtn.textContent='已复制摘要 ✓';
+        setTimeout(function(){copyBtn.textContent=old},2000);
+      }).catch(function(){window.prompt('复制科研摘要：',md)});
+    }else{window.prompt('复制科研摘要：',md)}
+  });
+}
 document.querySelectorAll('[data-export]').forEach(function(button){
   button.addEventListener('click',function(){
     var spectrum=button.closest('.spectrum-section'),card=button.closest('.svg-card');
@@ -2101,7 +2551,22 @@ document.querySelectorAll('[data-export]').forEach(function(button){
 document.querySelectorAll('.spectrum-section').forEach(function(section){
   var figures=Array.from(section.querySelectorAll('.spectrum-figure'));
   var controls=Array.from(section.querySelectorAll('[data-plot-filter]'));
+  var overlayInput=section.querySelector('[data-spectra-overlay]');
+  var overlayLabel=overlayInput&&overlayInput.closest('.spectra-overlay-toggle');
   var active=figures[0];
+  function applyOverlayState(){
+    if(!active||!overlayInput)return;
+    var group=active.querySelector('.nmr-overlay-shift');
+    if(overlayLabel)overlayLabel.hidden=!group;
+    if(!group)return;
+    if(overlayInput.checked){
+      group.setAttribute('transform','translate(0,'+group.dataset.shiftY+')');
+      group.querySelectorAll('polyline').forEach(function(pl){pl.setAttribute('stroke-opacity','0.78')});
+    }else{
+      group.removeAttribute('transform');
+      group.querySelectorAll('polyline').forEach(function(pl){pl.removeAttribute('stroke-opacity')});
+    }
+  }
   function selectPlot(){
     var matches=figures;
     controls.forEach(function(select){
@@ -2117,7 +2582,7 @@ document.querySelectorAll('.spectrum-section').forEach(function(section){
       matches=matches.filter(function(figure){return figure.dataset[key]===select.value});
     });
     var next=matches[0];
-    if(!next||next===active)return;
+    if(!next||next===active){applyOverlayState();return}
     var retired=active.querySelector('template');
     if(!retired){retired=document.createElement('template');active.prepend(retired)}
     retired.content.append(active.querySelector('svg'));
@@ -2125,8 +2590,10 @@ document.querySelectorAll('.spectrum-section').forEach(function(section){
     var template=next.querySelector('template');
     next.insertBefore(template.content,template);
     next.hidden=false;active=next;
+    applyOverlayState();
   }
   controls.forEach(function(select){select.addEventListener('change',selectPlot)});
+  if(overlayInput)overlayInput.addEventListener('change',applyOverlayState);
   selectPlot();
 });
 var reportSections=document.querySelectorAll('main > section[id]'),navLinks=document.querySelectorAll('.report-nav a');
@@ -2140,20 +2607,25 @@ window.addEventListener('load',reportFrameHeight);window.addEventListener('resiz
 if('ResizeObserver' in window)new ResizeObserver(reportFrameHeight).observe(document.body);
 setTimeout(reportFrameHeight,100);setTimeout(reportFrameHeight,700);
 """
-    sections = [('step1','概览'), ('dp5','DP5')]
+    conformers_only = data.get('conformers_only', False)
+    sections = [('conformers','构象能量与布居')] if conformers_only else [('step1','概览'), ('dp5','DP5')]
     if data['ann_pra']:
         sections.append(('ann-pra','ANN-PRA'))
-    sections.append(('step3','候选排序'))
+    if not conformers_only:
+        sections.append(('step3','候选排序'))
     if data.get('structures_3d'):
         sections.append(('structure3d','3D 结构'))
-    sections.extend([('step2','位点误差'), ('downloads','下载与核对')])
+    if not conformers_only:
+        sections.append(('step2','位点误差'))
+    sections.append(('downloads','下载与核对'))
     if data.get('noe') or data.get('j_pairs') or data['coupling'].get('j_diagnostic_pairs'):
         sections.insert(-1, ('couplings','J／NOE'))
     elif data.get('ch2_audit') or data.get('ch2_crossings'):
         sections.insert(-1, ('couplings','CH₂ 审计'))
     spectra = _plot_section('spectra', '模拟核磁谱图', data.get('spectra_plots', []), escape,
-                            f'<p><a href="{_SPECTRUM_PEAKS}">下载 spectrum_peaks.csv</a></p>'
-                            if data.get('has_spectrum_peaks') else '')
+                            ('<p class="note">可查看「全部候选 + 实验谱」对比，或在「视图」中选择「单候选 vs 实验谱」指定任意候选与实验谱逐一对标（支持同基线叠合）。'
+                             + (f' <a href="{_SPECTRUM_PEAKS}">下载 spectrum_peaks.csv</a>' if data.get('has_spectrum_peaks') else '')
+                             + '</p>'))
     ecd = _plot_section('ecd', 'TDDFT ECD 光谱', data.get('ecd_plots', []), escape,
                         _ecd_report_detail(data.get('ecd') or {}, escape))
     if spectra:
@@ -2164,12 +2636,26 @@ setTimeout(reportFrameHeight,100);setTimeout(reportFrameHeight,700);
         f'<a href="#{anchor}">{label}</a>' for anchor,label in sections)+'</nav>'
     if data.get('prediction_status'):
         waiting = escape(data['prediction_status']['waiting'])
-        body += ('<section><h2>计算预测</h2><p>'+waiting+'</p>'
+        body += ('<section><h2>实验数据未齐时的计算结果预览</h2><p>'+waiting+'</p>'
                  '<p>补齐实验峰表与原子归属后，运行 <code>03_compare.sh</code> 更新实验比较和 DP5。</p></section>')
-    body += (_step1(data, escape)+_dp5_section(data, escape)+_polyol_section(data, escape)+_ann_section(data, escape)
-             +_step3(data, escape)+render_structures(data.get('structures_3d', []), escape)
-             +_step2(data, escape)+_auxiliary(data, escape)+spectra+ecd)
+    if conformers_only:
+        body += _conformer_section(data, escape)
+    else:
+        body += (_step1(data, escape)+_dp5_section(data, escape)+_polyol_section(data, escape)
+                 +_ann_section(data, escape)+_step3(data, escape))
+    body += render_structures(data.get('structures_3d', []), escape, conformers_only=conformers_only)
+    if not conformers_only:
+        body += _step2(data, escape)
+    body += _auxiliary(data, escape)+spectra+ecd
     body += '<section id="downloads"><h2>下载与核对</h2>'
+    body += '<p class="portable-note">跨机便携提示：本报告为 100% 离线单文件；即使脱离原结果文件夹，仍可直接从当前页面导出表格。</p>'
+    body += '<div class="toolbar-inline">'
+    if not conformers_only:
+        body += ('<button type="button" class="export-csv-btn" data-export-table="residuals">从本页导出当前残差 CSV</button>'
+                 '<button type="button" class="export-csv-btn" data-export-table="rankings">从本页导出排序 CSV</button>')
+    body += '</div>'
+    if conformers_only:
+        body += '<p><a href="module_exports/conformers/summary.json">构象汇总 JSON</a></p>'
     if data.get('model_shift_rows'):
         body += '<p><a href="model_shift_results.csv">下载按计算模型编号的位移结果</a></p>'
     if data.get('has_model_inputs'):
@@ -2205,9 +2691,12 @@ setTimeout(reportFrameHeight,100);setTimeout(reportFrameHeight,700);
             '<meta name="viewport" content="width=device-width,initial-scale=1">'
             '<title>诊断报告 · '+escape(data['title'])+'</title><style>'+css+structure_style+'</style></head><body>'
             '<header><h1>Auto-ConfoNMR 诊断报告 · '+escape(data['title'])+'</h1>'
-            '<p>生成时间：'+escape(data['generated'])+' ｜ 归属模式：'+escape(data['assignment_mode'])+'</p>'
+            '<p>生成时间：'+escape(data['generated'])+
+            (' ｜ 纯构象任务' if conformers_only else ' ｜ 归属模式：'+escape(data['assignment_mode']))+
+            ' ｜ 100% 离线单文件（可跨机独立打开）</p>'
             '<p>结果目录：'+escape(data['source'])+'</p>'
-            '<div class="report-toolbar"><button type="button" id="print-report">打印 / 导出 SI PDF</button></div></header><main>'
+            '<div class="report-toolbar"><button type="button" id="copy-summary">复制科研摘要</button>'
+            '<button type="button" id="print-report">打印 / 导出 SI PDF</button></div></header><main>'
             +body+extra+'</main><script>'+script+structure_script+'</script></body></html>')
 
 

@@ -4,6 +4,7 @@ import csv
 from datetime import datetime
 import io
 import json
+import calibration_profiles
 import math
 from pathlib import Path
 import re
@@ -260,12 +261,12 @@ def validate_sample(item, cfg, out):
                         for atom in atoms:
                             heteros = exch_map.get(atom)
                             if heteros:
-                                action = '将在导出前自动排除' if cfg.get('exclude_exchangeable_h', False) else '建议从实验表剔除或开启 exclude_exchangeable_h = true'
+                                action = '默认排除，持续螯合酚羟基例外，以导出审计为准' if cfg.get('exclude_exchangeable_h', True) else '建议从实验表剔除或开启 exclude_exchangeable_h = true'
                                 warnings.append(
                                     f"[可交换质子预警] {candidate}:{row['signal']} (H{atom} 连于 {','.join(heteros)})："
                                     f"OH/NH/SH 质子隐式溶剂 GIAO 偏差常达数 ppm（{action}）"
                                 )
-    parameters = json.loads((Path(__file__).parent/'calibration.json').read_text(encoding='utf-8'))
+    parameters = calibration_profiles.parameters(cfg, Path(__file__).parent)
     compared_signals = set()
     for branch in cfg['postprocessing']:
         kind = branch['kind']

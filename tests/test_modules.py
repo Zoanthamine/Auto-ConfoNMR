@@ -43,12 +43,13 @@ class ModuleChecks(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             root=Path(folder);job=root/'job.json'
             with patch.object(pc,'sync',return_value=(job,cfg,p)), \
-                 patch.object(pc,'load_config',return_value=(job,cfg,root/'过程文件')), \
                  patch.object(pc.subprocess,'run') as run, \
+                 patch.object(pc,'export_unpaired_report') as export, \
                  patch.object(pc,'queue_guard'), \
                  patch.object(pc,'collect') as collect, contextlib.redirect_stdout(io.StringIO()):
                 pc.compare(root)
-            run.assert_called_once_with([pc.sys.executable,str(pc.ROOT/'nmrflow.py'),'post',str(job)],check=True)
+            export.assert_called_once_with(root,cfg,'未找到实验核磁位移表。')
+            run.assert_not_called()
             collect.assert_called_once_with(root,True)
 
     def test_defaults_keep_nmr_and_no_extra_quantum(self):

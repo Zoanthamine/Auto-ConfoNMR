@@ -129,7 +129,7 @@ def collect(ensembles, geometries, labels, carbons, candidates, infer_bonds):
     return output
 
 
-def render(items, escape):
+def render(items, escape, *, conformers_only=False):
     if not items:
         return ''
     data = json.dumps(items, ensure_ascii=False, allow_nan=False).replace('<', '\\u003c')
@@ -153,6 +153,9 @@ def render(items, escape):
     chart = ('<div class="conformer-distribution"><h3>构象系综分布</h3>'
              '<p>展示有效构象数量及按 Boltzmann 权重排序的 Top-5；权重沿用结构系综数据。</p>'
              '<div class="conf-grid">'+''.join(distribution)+'</div></div>')
+    ch2_legend = ('' if conformers_only else
+                  '<span><i class="mol-dot ha"></i>Ha</span><span><i class="mol-dot hb"></i>Hb</span>')
+    selection_hint = '点击结构原子以高亮。' if conformers_only else '点击峰表或结构原子以联动高亮。'
     return ('<section id="structure3d"><h2>全分子 3D 结构</h2>'
             '<p>拖动旋转，滚轮缩放。可切换加权平均或真实主力构象；左右使用同一视角。</p>'
             +chart+'<div class="mol-controls"><label>左侧 <select id="mol-left">'+options+'</select></label>'+second+
@@ -160,10 +163,9 @@ def render(items, escape):
             '<label><input id="mol-hydrogens" type="checkbox">全部氢</label>'
             '<label><input id="mol-labels" type="checkbox" checked>标号</label>'
             '<button type="button" id="mol-reset">重置视角</button></div>'
-            '<div class="mol-legend" aria-label="原子颜色图例">'
-            '<span><i class="mol-dot ha"></i>Ha</span><span><i class="mol-dot hb"></i>Hb</span>'
+            '<div class="mol-legend" aria-label="原子颜色图例">'+ch2_legend+
             '<span><i class="mol-dot hetero"></i>杂原子</span><span><i class="mol-dot carbon"></i>碳</span></div>'
-            '<p id="mol-selection-status" class="mol-selection-status" aria-live="polite">点击峰表或结构原子以联动高亮。</p>'
+            '<p id="mol-selection-status" class="mol-selection-status" aria-live="polite">'+selection_hint+'</p>'
             '<div class="mol-panels" id="mol-panels"></div>'
             '<script type="application/json" id="mol-data">'+data+'</script></section>')
 

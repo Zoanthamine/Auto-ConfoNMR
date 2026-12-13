@@ -509,7 +509,7 @@ def test_self03_hala_skip_precedence_with_two_h_signals(tmp_path):
 
 def test_self04_job_example_aligned_with_v4():
     example = json.loads((ROOT / 'job.example.json').read_text(encoding='utf-8'))
-    assert example['protocol'] == 'Auto_ConfoNMR_V4.2'
+    assert example['protocol'] == 'Auto_ConfoNMR_V4.5'
     assert example['opt_engine'] == 'orca_b97_3c'
     assert example['opt_solvation'] == 'none'
     assert example['sampling_engine'] == 'crest_gff_gfn2'
@@ -557,13 +557,13 @@ def test_lit03_exchangeable_protons_warning_and_exclusion(tmp_path):
     assert any('[可交换质子预警]' in w and 'H12' in w for w in report['warnings'])
 
     dest_warn = out / 'exports_exch_warn'
-    postprocess.export(cfg_abs, out, proj, destination=dest_warn)
+    postprocess.export(dict(cfg_abs, exclude_exchangeable_h=False), out, proj, destination=dest_warn)
     res_warn = json.loads((dest_warn / 'comparison_results.json').read_text(encoding='utf-8'))
     assert res_warn['exchangeable_protons']['exclude_enabled'] is False
     assert res_warn['exchangeable_protons']['flagged_signals'] == ['H12']
     assert res_warn['exchangeable_protons']['excluded_signals'] == []
 
-    cfg_excl = dict(cfg_abs, exclude_exchangeable_h=True)
+    cfg_excl = dict(cfg_abs)  # New default must exclude without an explicit option.
     dest_excl = out / 'exports_exch_excl'
     postprocess.export(cfg_excl, out, proj, destination=dest_excl)
     res_excl = json.loads((dest_excl / 'comparison_results.json').read_text(encoding='utf-8'))

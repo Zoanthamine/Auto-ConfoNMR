@@ -9,6 +9,7 @@ network asset is used.
 from __future__ import annotations
 
 import argparse
+import base64
 import csv
 import io
 import ipaddress
@@ -22,6 +23,7 @@ import tempfile
 import threading
 import urllib.parse
 import webbrowser
+import zipfile
 from contextlib import nullcontext
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -520,16 +522,36 @@ def _cluster_commands(mode, *, assigned, unassigned, dp5):
     return '\n'.join(lines)+'\n'
 
 
-def api_prepare(payload):
-    from nmrflow import validate_optimization
-    from project_console import STUDIO_EXPORT_FORMAT, prepare
+_BOOTSTRAP_SH = """#!/usr/bin/env bash
+set -Eeuo pipefail
+if [ "$#" -lt 1 ] || [ "$#" -gt 2 ]; then
+  echo "用法: bash cluster_bootstrap.sh <Auto-ConfoNMR程序目录> [新建项目目录]" >&2
+  exit 2
+fi
+SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+REPO_DIR="$(cd -- "$1" && pwd)"
+PROJECT_DIR="${2:-${SCRIPT_DIR}_project}"
+bash "$REPO_DIR/00_new_project.sh" "$PROJECT_DIR" --from-export "$SCRIPT_DIR/studio_export.json"
+if [ -f "$SCRIPT_DIR/assignments.csv" ]; then
+  cp -- "$SCRIPT_DIR/assignments.csv" "$PROJECT_DIR/assignments.csv"
+fi
+echo "建项完成: $PROJECT_DIR"
+echo "下一步: cd -- \\"$PROJECT_DIR\\" && bash 01_submit.sh"
+"""
 
-    directory = _local_path(payload.get('directory')).resolve()
+
+def _validate_and_build_bundle(payload, *, require_directory=True):
+    from nmrflow import validate_optimization
+    from project_console import STUDIO_EXPORT_FORMAT
+
     mode = (payload.get('mode') or 'export').lower()
-    if mode not in ('prepare', 'export'):
+    if mode not in ('prepare', 'export', 'zip'):
         raise ValueError('未知建项模式：'+mode)
-    if directory.exists() and (mode == 'prepare' or not directory.is_dir() or any(directory.iterdir())):
-        raise ValueError('建项目录必须是新目录，导出也可使用空目录：'+str(directory))
+    directory = None
+    if require_directory:
+        directory = _local_path(payload.get('directory')).resolve()
+        if directory.exists() and (mode == 'prepare' or not directory.is_dir() or any(directory.iterdir())):
+            raise ValueError('建项目录必须是新目录，导出也可使用空目录：'+str(directory))
 
     candidates = payload.get('candidates')
     if not isinstance(candidates, list) or not candidates or not all(isinstance(item, dict) for item in candidates):
@@ -586,6 +608,10 @@ def api_prepare(payload):
     multiplicity = _integer(payload.get('multiplicity', 1), 'multiplicity')
     if multiplicity < 1:
         raise ValueError('multiplicity 必须大于或等于 1')
+    import calibration_profiles
+    calibration = payload.get('calibration', calibration_profiles.DEFAULT)
+    if calibration not in calibration_profiles.PROFILES:
+        raise ValueError('未知标定档 calibration')
     profile = payload.get('hbond_profile', 'off')
     if profile == 'polyol' and not any(key in payload for key in ('task_preset', 'nmr_methods')):
         choices = payload.get('modules') or {}
@@ -607,6 +633,7 @@ def api_prepare(payload):
         'opt_solvation': payload.get('opt_solvation') or 'none',
         'modules': modules,
         'module_analysis': analysis,
+        'calibration': calibration,
         'nmr_profile': payload.get('nmr_profile') or 'legacy_pcm_g09',
         'clustering_profile': payload.get('clustering_profile') or 'coarse',
     }
@@ -634,14 +661,42 @@ def api_prepare(payload):
         raise ValueError('无效多氢键方案')
     validate_optimization(options)
     experiment = {'input': 'experiment.csv', 'rows': rows} if rows else None
+    commands = _cluster_commands('export' if mode == 'zip' else mode,
+                                 assigned=bool(assignments_text), dp5=modules['dp5'],
+                                 unassigned=bool(rows and not assignments_text and modules['base'] == 'nmr'))
+    export_manifest = {
+        'format': STUDIO_EXPORT_FORMAT, 'version': 1, **options,
+        'candidates': candidate_records, 'experiment': experiment,
+        **({'assignments': 'assignments.csv'} if assignments_text else {}),
+    }
+    return {
+        'mode': mode, 'directory': directory, 'structures_by_file': structures_by_file,
+        'candidate_records': candidate_records, 'experiment': experiment,
+        'experiment_text': experiment_text, 'assignments_text': assignments_text,
+        'options': options, 'commands': commands, 'export_manifest': export_manifest,
+    }
+
+
+def api_prepare(payload):
+    from project_console import prepare
+
+    bundle = _validate_and_build_bundle(payload, require_directory=True)
+    mode = bundle['mode']
+    if mode not in ('prepare', 'export'):
+        raise ValueError('未知建项模式：'+mode)
+    directory = bundle['directory']
+    structures_by_file = bundle['structures_by_file']
+    candidate_records = bundle['candidate_records']
+    experiment = bundle['experiment']
+    experiment_text = bundle['experiment_text']
+    assignments_text = bundle['assignments_text']
+    options = bundle['options']
+    commands = bundle['commands']
     written = [str(directory/path) for path in structures_by_file]
     if experiment:
         written.append(str(directory/experiment['input']))
-    result = {'ok': True, 'mode': mode, 'directory': str(directory), 'inputs': written, **options}
-
-    commands = _cluster_commands(mode, assigned=bool(assignments_text), dp5=modules['dp5'],
-                                 unassigned=bool(rows and not assignments_text and modules['base'] == 'nmr'))
-    result['cluster_commands'] = commands
+    result = {'ok': True, 'mode': mode, 'directory': str(directory), 'inputs': written, **options,
+              'cluster_commands': commands}
     if assignments_text:
         result.update(assignments='assignments.csv')
         written.append(str(directory/'assignments.csv'))
@@ -672,11 +727,8 @@ def api_prepare(payload):
                           command='bash 01_submit.sh')
         else:
             export_path = directory/'studio_export.json'
-            export_path.write_text(json.dumps({
-                'format': STUDIO_EXPORT_FORMAT, 'version': 1, **options,
-                'candidates': candidate_records, 'experiment': experiment,
-                **({'assignments': 'assignments.csv'} if assignments_text else {}),
-            }, ensure_ascii=False, indent=2)+'\n', encoding='utf-8')
+            export_path.write_text(json.dumps(bundle['export_manifest'], ensure_ascii=False, indent=2)+'\n',
+                                   encoding='utf-8')
             new_project = directory.with_name(directory.name+'_project')
             result['inputs'].append(str(export_path))
             result['command'] = shlex.join([
@@ -688,9 +740,109 @@ def api_prepare(payload):
         written.append(str(guide))
     return result
 
+
+def api_export_zip(payload):
+    """Build a portable, path-independent ZIP bundle ready for any cluster or workstation."""
+    bundle = _validate_and_build_bundle({**payload, 'mode': 'zip'}, require_directory=False)
+    raw_name = str(payload.get('package_name') or '').strip()
+    if not raw_name and payload.get('directory'):
+        raw_name = Path(str(payload['directory']).strip()).name
+    slug = re.sub(r'[^A-Za-z0-9_-]+', '_', raw_name).strip('_') or 'confonmr_portable'
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, 'w', compression=zipfile.ZIP_DEFLATED) as zf:
+        def write_entry(rel_path, text):
+            info = zipfile.ZipInfo(f'{slug}/{rel_path}')
+            info.external_attr = (0o755 if rel_path.endswith('.sh') else 0o644) << 16
+            zf.writestr(info, (text if text.endswith('\n') else text+'\n').encode('utf-8'))
+
+        for name, content in bundle['structures_by_file'].items():
+            write_entry(name, content)
+        if bundle['experiment_text']:
+            write_entry('experiment.csv', bundle['experiment_text'])
+        if bundle['assignments_text']:
+            write_entry('assignments.csv', bundle['assignments_text'])
+        write_entry('studio_export.json', json.dumps(bundle['export_manifest'], ensure_ascii=False, indent=2))
+        write_entry('studio_cluster_steps.txt', bundle['commands'])
+        write_entry('cluster_bootstrap.sh', _BOOTSTRAP_SH)
+    return {'ok': True, 'filename': f'{slug}.zip', 'bytes': buf.getvalue()}
+
+
+def api_import_export(payload):
+    """Load an exported studio_export.json or portable .zip back into the Web Studio."""
+    from project_console import STUDIO_EXPORT_FORMAT
+
+    files = {}
+    if payload.get('zip_base64'):
+        try:
+            raw_zip = base64.b64decode(str(payload['zip_base64']), validate=True)
+        except Exception as exc:
+            raise ValueError('无效的 ZIP 编码数据') from exc
+        if len(raw_zip) > MAX_BODY:
+            raise ValueError('ZIP 文件过大')
+        with zipfile.ZipFile(io.BytesIO(raw_zip)) as zf:
+            total = 0
+            entries = [info for info in zf.infolist() if not info.is_dir()]
+            for info in entries:
+                parts = Path(info.filename).parts
+                if '..' in parts or info.filename.startswith(('/', '\\')):
+                    raise ValueError('ZIP 包含非法路径')
+                total += info.file_size
+                if total > MAX_REPORT:
+                    raise ValueError('ZIP 解压内容超出安全上限')
+            prefixes = {Path(info.filename).parts[0] for info in entries if len(Path(info.filename).parts) > 1}
+            strip_prefix = (next(iter(prefixes))+'/' if len(prefixes) == 1
+                            and any(info.filename == f'{next(iter(prefixes))}/studio_export.json' for info in entries)
+                            else '')
+            for info in entries:
+                rel = info.filename[len(strip_prefix):] if strip_prefix and info.filename.startswith(strip_prefix) else info.filename
+                rel = rel.replace('\\', '/')
+                if rel == 'studio_export.json' or rel in ('experiment.csv', 'assignments.csv') or rel.startswith('inputs/'):
+                    files[rel] = zf.read(info).decode('utf-8-sig')
+        if 'studio_export.json' not in files:
+            raise ValueError('ZIP 包中未找到 studio_export.json')
+        manifest_text = files['studio_export.json']
+    elif payload.get('json_text'):
+        manifest_text = str(payload['json_text'])
+    else:
+        raise ValueError('请提供 studio_export.json 或便携迁移 .zip 文件')
+
+    try:
+        manifest = json.loads(manifest_text)
+    except ValueError as exc:
+        raise ValueError('studio_export.json 解析失败：'+str(exc)) from exc
+    if not isinstance(manifest, dict) or manifest.get('format') != STUDIO_EXPORT_FORMAT or manifest.get('version') != 1:
+        raise ValueError('不支持的 Studio 导出格式或版本')
+
+    candidates = []
+    for item in manifest.get('candidates') or []:
+        cid = item.get('id')
+        sdf_rel = item.get('sdf')
+        pdb_rel = item.get('input')
+        struct_text = files.get(sdf_rel) or files.get(pdb_rel) or ''
+        variant = None
+        if struct_text:
+            variant = stereo_enum.prepare_custom_candidate(cid, struct_text, fmt='sdf' if files.get(sdf_rel) else 'pdb')['variant']
+            variant.update(_describe_molecule(stereo_enum.load_structure(struct_text, fmt='sdf' if files.get(sdf_rel) else 'pdb')))
+        candidates.append({'id': cid, 'input': pdb_rel, 'sdf': sdf_rel, 'variant': variant})
+
+    assignment_rows = []
+    if 'assignments.csv' in files:
+        reader = csv.DictReader(io.StringIO(files['assignments.csv']))
+        assignment_rows = [dict(row) for row in reader]
+
+    return {
+        'ok': True,
+        'manifest': manifest,
+        'candidates': candidates,
+        'assignment_rows': assignment_rows,
+        'has_structures': any(c['variant'] is not None for c in candidates),
+    }
+
+
 ROUTES = {'/api/inspect': api_inspect, '/api/enumerate': api_enumerate,
           '/api/custom-candidate': api_custom_candidate, '/api/suggest-atom-map': api_suggest_atom_map,
-          '/api/parse-nmr': api_parse_nmr, '/api/prepare': api_prepare}
+          '/api/parse-nmr': api_parse_nmr, '/api/prepare': api_prepare,
+          '/api/import-export': api_import_export}
 
 
 def _report_artifact(name):
@@ -814,6 +966,21 @@ class Handler(BaseHTTPRequestHandler):
             self._reject_untrusted()
             return
         path = self.path.split('?')[0]
+        if path == '/api/export-zip':
+            try:
+                payload = _json_body(self)
+                zip_result = api_export_zip(payload)
+            except TimeoutError:
+                self.close_connection = True
+                self._send(408, json.dumps({'ok': False, 'error': '读取请求体超时'}, ensure_ascii=False),
+                           'application/json')
+                return
+            except Exception as exc:
+                self._send(400, json.dumps({'ok': False, 'error': str(exc)}, ensure_ascii=False),
+                           'application/json')
+                return
+            self._send(200, zip_result['bytes'], 'application/zip', attachment=zip_result['filename'])
+            return
         handler = ROUTES.get(path)
         if handler is None:
             self._send(404, json.dumps({'ok': False, 'error': '未知接口'}, ensure_ascii=False),
@@ -1030,10 +1197,24 @@ iframe.report-frame:fullscreen{width:100vw;height:100vh;min-height:0;border:0;bo
 .r3-frame{display:grid;grid-template-columns:minmax(240px,1fr) minmax(0,1.55fr);gap:12px;align-items:start}.r3-frame .r3-svg{position:sticky;top:10px}
 #clusterCommands{white-space:pre-wrap;overflow-wrap:anywhere;user-select:all}#methodsPlan li{white-space:pre-line}
 #adviceActions[hidden],#adviceCpcm[hidden],#adviceDp5[hidden],#alignmentEditor[hidden]{display:none}
+.portable-bar{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;padding:10px 14px;margin-bottom:14px;border:1px solid var(--border);border-radius:var(--radius-card);background:var(--surface-muted);font-size:12px}
+.portable-bar b{color:var(--ink)}.pill-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(175px,1fr));gap:8px;margin-top:8px}
+.pill-card{background:var(--surface-muted);border:1px solid var(--border);border-radius:var(--radius-sm);padding:8px 10px;font-size:12px;line-height:1.45}
+.pill-card-head{display:flex;justify-content:space-between;align-items:center;gap:6px;margin-bottom:4px}
+.pill-card-head strong{font-size:12px;color:var(--ink)}
+.pill-lead{margin:0 0 8px;padding:8px 10px;border-radius:var(--radius-sm);background:var(--accent-soft);color:var(--accent-ink);font-size:12px;line-height:1.5}
+.pill-lead.warn{background:var(--warn-soft);color:var(--warn)}
+.subtabs{display:inline-flex;gap:4px;padding:3px;border-radius:8px;background:var(--surface-muted);border:1px solid var(--border);margin-bottom:10px}
+.subtabs button{background:transparent;color:var(--muted);padding:5px 12px;border-radius:6px;font-size:12px}
+.subtabs button.on{background:var(--surface);color:var(--accent-ink);box-shadow:0 1px 3px rgba(15,23,42,.08);font-weight:600}
+.shift-hint{display:block;font-size:11px;color:var(--warn);margin-top:2px}
+input.shift-warn{border-color:var(--warn);background:var(--warn-soft)}
+.dropzone{border:1.5px dashed var(--border-strong);border-radius:var(--radius-card);padding:14px;text-align:center;background:var(--surface-muted);color:var(--muted);font-size:12px;margin:10px 0;transition:border-color .15s,background .15s}
+.dropzone.dragover{border-color:var(--accent);background:var(--accent-soft);color:var(--accent-ink)}
 @media(max-width:800px){.r3-frame{grid-template-columns:1fr}.r3-frame .r3-svg{position:static}}
 </style></head><body>
 <header><h1>Auto-ConfoNMR {{version}} 建项工作台</h1>
-<p>本地运行 · 仅监听 127.0.0.1 · 不联网、不上传结构 · 2D 原子编号与导出 3D SDF/PDB 一致</p></header>
+<p>本地建项 · 跨机便携打包 · 仅监听 127.0.0.1 · 不联网不上传 · 2D 编号与导出 3D SDF/PDB 一致</p></header>
 <main>
 <div id="toastRegion" class="toast-region" aria-live="polite" aria-atomic="true"></div>
 <div class="tabs"><button id="tab1" class="on">① 建项工作台</button><button id="tab2">② 报告查看器</button></div>
@@ -1044,6 +1225,10 @@ iframe.report-frame:fullscreen{width:100vw;height:100vh;min-height:0;border:0;bo
     <li data-step="3"><a href="#studioStep3"><span>03</span><b>实验峰表</b></a></li>
     <li data-step="4"><a href="#studioStep4"><span>04</span><b>计算与建项</b></a></li>
   </ol></nav>
+  <div class="portable-bar" aria-label="跨电脑便携恢复">
+    <div><b>跨机便携工作流</b> · 可在任意电脑恢复上次导出的 <code>studio_export.json</code> 或便携 <code>.zip</code> 继续编辑</div>
+    <label class="chk">导入配置/便携包：<input id="importExportFile" type="file" accept=".json,.zip,application/json,application/zip" onchange="importStudioBundle(this)"></label>
+  </div>
   <h2 id="studioStep1">1 · 输入结构与识别手性中心和 E/Z 双键</h2>
   <div class="toolbar">
     <button class="ghost" type="button" onclick="fillExample()">填入三醇示例</button>
@@ -1127,33 +1312,55 @@ iframe.report-frame:fullscreen{width:100vw;height:100vh;min-height:0;border:0;bo
   </section>
 
   <h2 id="studioStep3">3 · 可视化核磁归属填表（可选）</h2>
-  <div class="studio-r3">
-    <label for="assignmentMode">提交方式</label>
-    <select id="assignmentMode" onchange="updatePrepareSummary()"><option value="assigned">按当前结构归属（双 CSV）</option>
-      <option value="unassigned">独立峰表（无归属 experiment.csv）</option></select>
-    <p class="hint">只提交填有 δ 的启用行；Ha/Hb 初始按模型编号列出，未锁定位点由后处理按 shift_rank 配对。仅有明确 J/NOESY 立体证据时才锁定物理原子。</p>
+  <div class="toolbar" style="justify-content:space-between">
+    <div class="subtabs" role="tablist" aria-label="峰表录入方式">
+      <button type="button" id="subtabGrid" class="on" onclick="switchStep3Tab('grid')">可视化归属填表</button>
+      <button type="button" id="subtabImport" onclick="switchStep3Tab('import')">论文 SI 文本 / CSV 快捷导入</button>
+    </div>
+    <div class="toolbar" style="margin:0">
+      <button class="ghost" type="button" onclick="downloadCurrentCsv('experiment')">下载 experiment.csv</button>
+      <button class="ghost" type="button" onclick="downloadCurrentCsv('assignments')">下载 assignments.csv</button>
+    </div>
+  </div>
+  <div id="assignPaneGrid" class="studio-r3">
+    <div class="toolbar" style="margin-top:0">
+      <label for="assignmentMode">提交方式</label>
+      <select id="assignmentMode" style="width:auto" onchange="updatePrepareSummary()"><option value="assigned">按当前结构归属（双 CSV）</option>
+        <option value="unassigned">独立峰表（无归属 experiment.csv）</option></select>
+      <span class="hint">仅提交填有 δ 的启用行；未锁定 CH₂ 默认走 <code>shift_rank</code>，有明确 J/NOESY 证据再勾 <code>ch2_lock</code>。</span>
+    </div>
     <div class="r3-frame"><div id="assignmentSvg" class="r3-svg hint">请先渲染主结构。</div><div id="assignmentTables"></div></div>
     <p id="assignmentFeedback" class="inline-feedback" role="status"></p>
   </div>
-  <textarea id="nmr" placeholder="直接粘贴论文 SI 段落，例如：&#10;13C NMR (150 MHz, CDCl3) δ 142.1, 125.6, 84.3, 72.1, 25.9&#10;1H NMR (600 MHz, CDCl3) δ 7.21 (d, J = 8.0 Hz, 1H), 1.02 (s, 9H)"></textarea>
-  <div class="toolbar">
-    <button type="button" onclick="parseNmr()">解析文献 SI 峰表</button>
-    <button class="ghost" type="button" onclick="backfillNmr(false)">按输入顺序回填</button>
-    <button class="ghost" type="button" onclick="backfillNmr(true)">按 δ 降序回填</button>
-    <button class="ghost" type="button" onclick="fillNmrExample()">填入示例峰表</button>
-    <label class="chk">或上传峰表 CSV：<input id="nmrCsv" type="file" accept=".csv,text/csv" onchange="loadNmrCsv(this)"></label>
+  <div id="assignPaneImport" class="studio-r3" hidden>
+    <textarea id="nmr" placeholder="直接粘贴论文 SI 段落，例如：&#10;13C NMR (150 MHz, CDCl3) δ 142.1, 125.6, 84.3, 72.1, 25.9&#10;1H NMR (600 MHz, CDCl3) δ 7.21 (d, J = 8.0 Hz, 1H), 1.02 (s, 9H)"></textarea>
+    <div class="toolbar">
+      <button type="button" onclick="parseNmr()">解析文献 SI 峰表</button>
+      <button class="ghost" type="button" onclick="backfillNmr(false)">按输入顺序回填</button>
+      <button class="ghost" type="button" onclick="backfillNmr(true)">按 δ 降序回填</button>
+      <button class="ghost" type="button" onclick="fillNmrExample()">填入示例峰表</button>
+      <label class="chk">或上传峰表 CSV：<input id="nmrCsv" type="file" accept=".csv,text/csv" onchange="loadNmrCsv(this)"></label>
+    </div>
+    <p id="nmrSummary" class="hint" aria-live="polite">尚未解析核磁数据</p>
+    <p id="csvFeedback" class="inline-feedback" role="status"></p>
+    <div id="csvPreview" class="csv-preview" aria-live="polite"></div>
+    <details><summary>展开解析明细与 CSV</summary><pre id="nmrout"></pre></details>
   </div>
-  <p id="nmrSummary" class="hint" aria-live="polite">尚未解析核磁数据</p>
-  <p id="csvFeedback" class="inline-feedback" role="status"></p>
-  <div id="csvPreview" class="csv-preview" aria-live="polite"></div>
-  <details><summary>展开解析明细与 CSV</summary><pre id="nmrout"></pre></details>
 
   <h2 id="studioStep4">4 · 导出输入或直接建项</h2>
   <div class="task-panel">
+    <div class="field">
+      <label for="calibration">NMR 后处理标定档</label>
+      <select id="calibration" aria-describedby="calibrationHint" onchange="updatePrepareSummary()">
+        <option value="b97_3c_stx150" selected>自标定 · B97-3c / STX150（默认）</option>
+        <option value="official">官方参数 · Official</option>
+      </select>
+      <p class="hint" id="calibrationHint" aria-live="polite">适用于方法 02、04 和 04 的 ANN-PRA 参考。切换无需重算构象。</p>
+    </div>
     <label class="chk"><input id="polyolProfile" type="checkbox" onchange="if(this.checked)applySolvationRecommendation();else updatePrepareSummary()">多氢键分层选帧</label>
     <div id="polyolOptions" class="task-grid" hidden>
       <div class="field"><label for="hbondSlots">补充构象名额</label><input id="hbondSlots" type="number" min="0" step="1" placeholder="默认总数的 1/3" oninput="updatePrepareSummary()"></div>
-      <div class="field"><label for="hbondSpWindow">单点能筛选窗（kcal/mol）</label><input id="hbondSpWindow" type="number" min="0.1" step="any" placeholder="4.0" oninput="updatePrepareSummary()"></div>
+      <div class="field"><label for="hbondSpWindow">单点能筛选窗（kcal/mol）</label><input id="hbondSpWindow" type="number" min="0.1" step="any" placeholder="4.5" oninput="updatePrepareSummary()"></div>
     </div>
     <div class="field"><label for="task_preset">任务组合</label>
       <select id="task_preset" onchange="onTaskPresetChange()">{{task_preset_options}}</select>
@@ -1262,7 +1469,9 @@ iframe.report-frame:fullscreen{width:100vw;height:100vh;min-height:0;border:0;bo
         <p>旧项目如无追加命令，可在 <code>project.ini</code> 的 <code>[模块]</code> 保留原方法并添加 02，例如 <code>nmr_methods = 01,02</code>，再运行原项目的 <code>01_submit.sh</code>。</p>
       </details>
     </section>
-    <button id="prepareBtn" type="button" onclick="prepare()">执行导出 / 建项</button>
+    <button id="exportZipBtn" type="button" onclick="exportPortableZip()">打包下载便携迁移包 (.zip · 跨电脑/集群直接用)</button>
+    <button id="prepareBtn" class="ghost" type="button" onclick="prepare()">执行导出 / 建项（本地目录）</button>
+    <span class="hint">若需迁移到集群或其他电脑，推荐直接下载便携 ZIP（内含 <code>cluster_bootstrap.sh</code>，无需手填路径）。</span>
   </div>
   <pre id="prepareout" role="status">（尚未执行）</pre>
 </section>
@@ -1273,6 +1482,7 @@ iframe.report-frame:fullscreen{width:100vw;height:100vh;min-height:0;border:0;bo
     <button type="button" onclick="loadDemoReport()">加载示例诊断报告（预览 2D 残差热图）</button>
     <span class="hint">可免等计算，直接交互体验红线预警、2D 误差热图与多范式投票</span>
   </div>
+  <div id="reportDropzone" class="dropzone">将任意电脑拷来的 <code>诊断报告.html</code> 拖放到此处，或从下方选择文件 / 填写路径预览</div>
   <div class="form-grid">
     <div class="field" style="grid-column:span 2"><label for="report">本地诊断报告.html 绝对路径</label><input id="report" placeholder="例如 E:/AI/project/results/comparison_xxx/sample/诊断报告.html"></div>
   </div>
@@ -1341,7 +1551,7 @@ function renderMethodsPlan(){
     '几何优化与频率：'+engine.options[engine.selectedIndex].text+' · '+(el('opt_solvation').value==='cpcm'?'CPCM('+solvent+')':'气相')+
     ' · 单候选 DFT 上限 '+ceiling+'，估算 '+chosen.length+' × '+ceiling+estimate;
   if(!fast&&el('polyolProfile')?.checked){
-    var slots=el('hbondSlots').value||Math.floor(cap/3), spCutoff=el('hbondSpWindow').value||'4.0';
+    var slots=el('hbondSlots').value||Math.floor(cap/3), spCutoff=el('hbondSpWindow').value||'4.5';
     el('planOpt').textContent+=' · 补充名额 '+slots+' · 单点能超过 '+spCutoff+' kcal/mol 跳过频率和 NMR';
   }
   var nmr=config.nmr_methods.map(function(id){
@@ -1360,7 +1570,9 @@ function renderMethodsPlan(){
   if(assigned)names.push('assignments.csv');
   if(mode==='export')names.push('studio_export.json');else names.push('job.json','project.ini','计算方案.md','01_submit.sh / 02_status.sh / 03_compare.sh / 04_collect.sh');
   if(assigned||independent||dp5)names.push('studio_cluster_steps.txt');
-  el('planFiles').textContent='集群迁移文件：'+names.join('、')+'。'+(m.base==='nmr'&&(assigned||independent)?' 03_compare.sh 比较完成后自动生成离线诊断报告。':' 当前没有用于位移比较的实验峰表或 NMR 方法。');
+  var reportHint=m.base==='conformers'?'作业完成后自动生成构象诊断报告，可查看 3D 结构、相对能量和布居。':
+    (assigned||independent?'作业完成后自动生成离线诊断报告。':'实验数据未齐时，诊断报告先展示已完成的计算结果。');
+  el('planFiles').textContent='集群迁移文件：'+names.join('、')+'。 '+reportHint;
   var commands=clusterSteps[mode].slice();
   if(mode==='export'&&assigned)commands.push(...clusterSteps.copy);
   commands.push(...clusterSteps.submit);
@@ -1434,6 +1646,14 @@ function updatePrepareSummary(){
     '溶剂：'+el('solvent').value+' · 几何优化溶剂：'+el('opt_solvation').value.toUpperCase()+' · 引擎：'+el('opt_engine').value,
     '构象档位：'+el('budget').value+' · 构象上限：'+(el('cap').value||'按档位默认')+' · 采样：'+el('sampling_engine').value,
     '核磁峰表：'+rows.length+' 行 · 模式：'+el('mode').value];
+  if(el('calibration')&&el('calibrationHint')){
+    var customScale=el('calibration').value==='b97_3c_stx150';
+    summary.push('标定档：'+(customScale?'自标定 B97-3c / STX150':'官方参数 Official'));
+    el('calibrationHint').textContent=(customScale?
+      (el('opt_engine').value==='orca_b97_3c'?'适用 B97-3c 优化。':'当前优化方法与自标定条件不同，请留意外推风险。')+
+      '更新方法 02、04 的 DP4+ 和 04 的 ANN-PRA 自动参考。':'使用官方位移参数与原有 ANN-PRA 参考规则。')+
+      '不改变 DP5 模型，切换无需重算构象。';
+  }
   el('prepareSummary').querySelector('p').textContent=summary.join('\\n');
   var validOptimization=updateOptimizationFeedback(),atRisk=updateSolvationRisk();
   var polyol=el('polyolProfile')?.checked, cap=currentConformerCeiling();
@@ -1570,24 +1790,28 @@ function renderChemicalAdvice(){
   el('adviceCpcm').hidden=!advice.polyol||el('polyolProfile').checked;
   el('adviceTask').textContent=advice.button;
   el('adviceDp5').hidden=!advice.dp5;
-  var list=makeNode('ul');
-  function add(status,title,text){
-    var li=makeNode('li'), tag=makeNode('span',status==='stop'?'需复核':status==='warn'?'注意':'常规');
-    tag.className='badge '+status;li.append(tag, ' '+title+'：'+text);list.append(li);
+  var lead=makeNode('div',advice.task+(advice.polyol?' 检测到多氢键柔性体系，建议启用 '+solvent+' CPCM + 多氢键分层选帧。':''));
+  lead.className='pill-lead'+(advice.polyol?' warn':'');
+  box.append(lead);
+  var grid=makeNode('div');grid.className='pill-grid';
+  function card(status,title,text){
+    var item=makeNode('div');item.className='pill-card';
+    var head=makeNode('div');head.className='pill-card-head';
+    var strongEl=makeNode('strong',title);
+    var tag=makeNode('span',status==='stop'?'需复核':status==='warn'?'注意':'常规');
+    tag.className='badge '+status;head.append(strongEl,tag);
+    var body=makeNode('div',text);item.append(head,body);grid.append(item);
   }
-  add('low','推荐任务',advice.task);
-  if(advice.polyol)add('warn','优化与选帧','多供体柔性结构，建议多氢键方案，按 '+solvent+' 使用 CPCM 并补选不同氢键构象。');
-  add('low','N/O 供体',d.hbond_donors+' 个');
-  add(d.has_macrocycle?'warn':'low','刚柔性',d.rotatable_bonds+' 根可旋转键 · '+d.ring_count+' 环 · 最大 '+d.max_ring_size+' 元'+
-    (d.has_bridgehead?' · 桥头':'')+(d.has_spiro?' · 螺环':'')+(d.has_macrocycle?' · 大环':''));
-  add(strong?'stop':d.heavy_atoms_hala.length?'warn':'low','HALA / 其他杂原子',d.heavy_atoms_hala.map(function(a){
-    return a.element+a.atom+(a.strong?'（强 HALA）':'');}).join('、')||'未发现 Br/I/Cl/S/P/Si');
-  add(d.exchangeable_hs.length?'warn':'low','可交换质子',d.exchangeable_hs.map(function(a){return a.kind+' H'+a.atom+'（母原子 '+a.parent+'）';}).join('、')||'未发现 OH/NH/SH');
-  add(d.ch2_sites.length?'warn':'low','CH₂ 位点',d.ch2_sites.length+' 个；* 表示固定输入构型下拓扑提示非对映异位：'+
-    (d.ch2_sites.map(function(s){return 'C'+s.carbon+' ('+s.hs.join(';')+')'+(s.diastereotopic?'*':'')}).join('、')||'—'));
-  add(d.total_atoms>=86?'warn':'low','显式原子数',d.total_atoms+'（DP5 上限 < 86）');
-  add(['flexible','very_flexible'].includes(d.recommended_budget)?'warn':'low','推荐构象档位',d.recommended_budget+' · '+d.budget_reason);
-  box.append(list);
+  card(advice.polyol?'warn':'low','N/O 供体',d.hbond_donors+' 个'+(advice.polyol?'（建议 CPCM）':''));
+  card(d.has_macrocycle?'warn':'low','刚柔性 · 构象档位',d.rotatable_bonds+' 可旋转键 · '+d.ring_count+' 环(最大'+d.max_ring_size+'元)'+
+    (d.has_bridgehead?' · 桥头':'')+(d.has_spiro?' · 螺环':'')+(d.has_macrocycle?' · 大环':'')+' · 推荐 '+d.recommended_budget);
+  card(strong?'stop':d.heavy_atoms_hala.length?'warn':'low','HALA / 杂原子',d.heavy_atoms_hala.map(function(a){
+    return a.element+a.atom+(a.strong?'(强HALA)':'');}).join('、')||'未见 Br/I/Cl/S/P/Si');
+  card(d.exchangeable_hs.length?'warn':'low','可交换质子',d.exchangeable_hs.map(function(a){return a.kind+' H'+a.atom+'(C/杂'+a.parent+')';}).join('、')||'无 OH/NH/SH');
+  card(d.ch2_sites.length?'warn':'low','CH₂ 位点（'+d.ch2_sites.length+'）',d.ch2_sites.map(function(s){
+    return 'C'+s.carbon+'('+s.hs.join(';')+')'+(s.diastereotopic?'*':'');}).join('、')||'无 CH₂');
+  card(d.total_atoms>=86?'warn':'low','DP5 适用性',d.total_atoms+' 显式原子（上限 < 86）');
+  box.append(grid);
 }
 function structureAdvice(d,candidateCount,solvent){
   var polyol=d.hbond_donors>=2&&(d.rotatable_bonds>0||d.has_macrocycle||polarHbondSolvents.has(solvent));
@@ -1649,6 +1873,22 @@ function studioTable(headers){
 function markAtoms(box,atoms){
   box.querySelectorAll('.studio-atom').forEach(function(hit){hit.classList.toggle('active',atoms.includes(Number(hit.dataset.atom)))});
 }
+function switchStep3Tab(tab){
+  var grid=tab!=='import';
+  el('assignPaneGrid').hidden=!grid;el('assignPaneImport').hidden=grid;
+  el('subtabGrid').classList.toggle('on',grid);el('subtabImport').classList.toggle('on',!grid);
+}
+function shiftSanityWarning(nucleus,raw){
+  if(!raw||!raw.trim())return '';
+  var v=Number(raw);if(!Number.isFinite(v))return '';
+  if(nucleus==='C'){
+    if(v<-10||v>250)return '超出常规 ¹³C 范围 (-10~250)';
+    if(v>=0&&v<=12)return '数值偏低，确认未误填 ¹H 位移';
+  }else{
+    if(v<-2||v>18)return '超出常规 ¹H 范围 (-2~18)';
+  }
+  return '';
+}
 function renderAssignments(){
   var box=el('assignmentTables'), figure=el('assignmentSvg');box.replaceChildren();
   figure.innerHTML=state.structureDescriptors?state.structureDescriptors.assignment_svg:'';
@@ -1661,10 +1901,17 @@ function renderAssignments(){
       var tr=table.tBodies[0].insertRow();tr.dataset.site=row.key;tr.tabIndex=0;
       tr.insertCell().textContent=row.key;tr.insertCell().textContent=row.label+' · '+row.detail;
       function inputFor(key,type,label){
-        var input=makeNode('input');input.type=type;input.setAttribute('aria-label',row.key+' '+label);
+        var td=tr.insertCell(),input=makeNode('input');input.type=type;input.setAttribute('aria-label',row.key+' '+label);
         if(type==='number')input.step='any';input.value=row[key];input.disabled=!row.enabled;
-        input.oninput=function(){row[key]=input.value;if(type==='number')row.badInput=input.validity.badInput;updatePrepareSummary()};
-        tr.insertCell().append(input);return input;
+        var warnEl=type==='number'?makeNode('span'):null;
+        if(warnEl)warnEl.className='shift-hint';
+        function syncShiftWarn(){
+          if(!warnEl)return;
+          var msg=row.enabled?shiftSanityWarning(row.nucleus,input.value):'';
+          warnEl.textContent=msg;input.classList.toggle('shift-warn',Boolean(msg));
+        }
+        input.oninput=function(){row[key]=input.value;if(type==='number')row.badInput=input.validity.badInput;syncShiftWarn();updatePrepareSummary()};
+        td.append(input);if(warnEl){td.append(warnEl);syncShiftWarn()}return input;
       }
       var signal=inputFor('signal','text','文献信号名'),ppm=inputFor('ppm','number','实测 δ');
       var cell=tr.insertCell();
@@ -1792,7 +2039,7 @@ async function backfillNmr(sorted){
     pairs.forEach(function(pair){pair[1].forEach(function(peak,i){
       var row=pair[0][i];row.signal=peak.signal;row.ppm=String(peak.ppm_text||peak.ppm);row.badInput=false;
     })});
-    el('assignmentMode').value='assigned';renderAssignments();updatePrepareSummary();
+    el('assignmentMode').value='assigned';renderAssignments();switchStep3Tab('grid');updatePrepareSummary();
     showInline('assignmentFeedback','已回填 '+peaks.length+' 条峰；仅作录入起点，请逐一核对归属。','success');
   }catch(error){showInline('assignmentFeedback',error.message,'error')}
 }
@@ -2140,55 +2387,89 @@ function onBudgetChange(){
   }
   updatePrepareSummary();
 }
+function downloadTextFile(filename,text){
+  var blob=new Blob([text],{type:'text/csv;charset=utf-8'}),link=document.createElement('a');
+  link.href=URL.createObjectURL(blob);link.download=filename;link.click();
+  setTimeout(function(){URL.revokeObjectURL(link.href)},1000);
+}
+function csvEscape(v){
+  var s=String(v==null?'':v);
+  return /[",\\r\\n]/.test(s)?'"'+s.replace(/"/g,'""')+'"':s;
+}
+function downloadCurrentCsv(kind){
+  try{
+    var chosen=selectedVariants();
+    if(kind==='assignments'){
+      if(!chosen.length)throw new Error('请先枚举或至少选中一个候选后再导出 assignments.csv');
+      var payload=assignedPayload(chosen);
+      if(!payload.assignment_rows.length)throw new Error('请先在可视化填表中至少填写一条实测 δ');
+      var head='candidate,signal,atoms,hybridization,carbon_type,heavy_atom,ch2_lock';
+      var lines=[head].concat(payload.assignment_rows.map(function(r){
+        return [r.candidate,r.signal,r.atoms,r.hybridization,r.carbon_type,r.heavy_atom,r.ch2_lock?'true':''].map(csvEscape).join(',');
+      }));
+      downloadTextFile('assignments.csv',lines.join('\\n')+'\\n');
+      showToast('已导出 assignments.csv（'+payload.assignment_rows.length+' 行）。','success');
+    }else{
+      var assigned=el('assignmentMode').value==='assigned';
+      var rows=assigned?assignedPayload(chosen.length?chosen:(state.structureDescriptors?[{id:'ref',is_custom:false}]:[])).experiment_rows:(state.experimentRows||state.csvRows||[]);
+      if(!rows.length)throw new Error('当前没有可导出的实验峰表记录');
+      var lines=['signal,nucleus,ppm'].concat(rows.map(function(r){
+        return [r.signal,r.nucleus,r.ppm].map(csvEscape).join(',');
+      }));
+      downloadTextFile('experiment.csv',lines.join('\\n')+'\\n');
+      showToast('已导出 experiment.csv（'+rows.length+' 条）。','success');
+    }
+  }catch(error){showToast(error.message,'error')}
+}
+async function buildPrepareBody(requireDir){
+  var chosen=selectedVariants();
+  if(!chosen.length)throw new Error('请先加入主结构、枚举异构体或添加自定义候选');
+  if(chosen.some(function(v){return !v.is_custom||v.is_reference})&&structure()!==state.structure){
+    throw new Error('结构文本已修改，请重新渲染并枚举候选后再导出或建项');
+  }
+  if(!updateOptimizationFeedback())throw new Error('当前优化器不支持 CPCM，请修正溶剂设置。');
+  var candidates=chosen.map(function(v){return {id:candidateId(v),pdb_text:v.pdb_text,sdf_text:v.sdf_text}});
+  var nmrText=el('nmr').value, assigned=el('assignmentMode').value==='assigned';
+  var typed=assigned?assignedPayload(chosen):{experiment_rows:[],assignment_rows:[]};
+  if(assigned&&!typed.experiment_rows.length&&(nmrText.trim()||(state.csvRows||[]).length)){
+    throw new Error('请先回填归属表，或选择独立峰表模式提交解析结果。');
+  }
+  var rows=assigned?typed.experiment_rows:nmrText.trim()?await readNmr(nmrText):(state.csvRows||[]);
+  if(el('nmr').value!==nmrText)throw new Error('核磁文本已修改，请重新执行导出或建项');
+  if(chosen.some(function(v){return !v.is_custom||v.is_reference})&&structure()!==state.structure){
+    throw new Error('结构文本已修改，请重新渲染并枚举候选后再导出或建项');
+  }
+  var capRaw=document.getElementById('cap').value.trim(), winRaw=document.getElementById('gfn2_win').value.trim();
+  var body={directory:requireDir?document.getElementById('dir').value:'',candidates:candidates,
+    experiment_rows:rows,assignment_rows:typed.assignment_rows,
+    solvent:document.getElementById('solvent').value,
+    charge:document.getElementById('charge').value||'0',
+    multiplicity:document.getElementById('multiplicity').value||'1',
+    opt_engine:document.getElementById('opt_engine').value,
+    opt_solvation:document.getElementById('opt_solvation').value,
+    calibration:el('calibration')?.value||'b97_3c_stx150',
+    hbond_profile:el('polyolProfile')?.checked?'polyol':'off',
+    budget_profile:document.getElementById('budget').value,
+    sampling_engine:document.getElementById('sampling_engine').value,
+    sampling_solvation:document.getElementById('sampling_solvation').value,
+    openconf_enabled:document.getElementById('openconf_enabled').value==='true',
+    mode:requireDir?document.getElementById('mode').value:'zip'};
+  Object.assign(body,taskChoices());
+  if(body.hbond_profile==='polyol'){
+    if(el('hbondSlots').value!=='')body.hbond_reserve_slots=el('hbondSlots').value;
+    if(el('hbondSpWindow').value!=='')body.sp_freq_window_kcal=el('hbondSpWindow').value;
+  }
+  if(capRaw!==''){body.cap=capRaw;}
+  if(winRaw!==''){body.gfn2_energy_window_kcal=winRaw;}
+  return body;
+}
 async function prepare(){
   if(state.preparing)return;
-  var chosen=selectedVariants();
-  if(!chosen.length){showToast('请先加入主结构、枚举异构体或添加自定义候选');return}
-  if(chosen.some(function(v){return !v.is_custom||v.is_reference})&&structure()!==state.structure){
-    showToast('结构文本已修改，请重新渲染并枚举候选后再导出或建项');return;
-  }
-  var candidates=chosen.map(function(v){
-    var cid=candidateId(v);
-    return {id:cid,pdb_text:v.pdb_text,sdf_text:v.sdf_text};
-  });
-  var nmrText=el('nmr').value;
   var out=el('prepareout');updatePrepareSummary();
-  if(!updateOptimizationFeedback()){showToast('当前优化器不支持 CPCM，请修正溶剂设置。','error');return}
-  state.preparing=true;el('prepareBtn').disabled=true;updatePrepareSummary();
+  state.preparing=true;el('prepareBtn').disabled=true;el('exportZipBtn').disabled=true;updatePrepareSummary();
   out.textContent='正在检查输入并生成项目文件…';
   try{
-    var assigned=el('assignmentMode').value==='assigned';
-    var typed=assigned?assignedPayload(chosen):{experiment_rows:[],assignment_rows:[]};
-    if(assigned&&!typed.experiment_rows.length&&(nmrText.trim()||(state.csvRows||[]).length)){
-      throw new Error('请先回填归属表，或选择独立峰表模式提交解析结果。');
-    }
-    var rows=assigned?typed.experiment_rows:nmrText.trim()?await readNmr(nmrText):(state.csvRows||[]);
-    if(el('nmr').value!==nmrText)throw new Error('核磁文本已修改，请重新执行导出或建项');
-    if(chosen.some(function(v){return !v.is_custom||v.is_reference})&&structure()!==state.structure){
-      throw new Error('结构文本已修改，请重新渲染并枚举候选后再导出或建项');
-    }
-    var capRaw=document.getElementById('cap').value.trim();
-    var winRaw=document.getElementById('gfn2_win').value.trim();
-    var body={directory:document.getElementById('dir').value,candidates:candidates,
-      experiment_rows:rows,assignment_rows:typed.assignment_rows,
-      solvent:document.getElementById('solvent').value,
-      charge:document.getElementById('charge').value||'0',
-      multiplicity:document.getElementById('multiplicity').value||'1',
-      opt_engine:document.getElementById('opt_engine').value,
-      opt_solvation:document.getElementById('opt_solvation').value,
-      hbond_profile:el('polyolProfile')?.checked?'polyol':'off',
-      budget_profile:document.getElementById('budget').value,
-      sampling_engine:document.getElementById('sampling_engine').value,
-      sampling_solvation:document.getElementById('sampling_solvation').value,
-      openconf_enabled:document.getElementById('openconf_enabled').value==='true',
-      mode:document.getElementById('mode').value};
-    Object.assign(body,taskChoices());
-    if(body.hbond_profile==='polyol'){
-      if(el('hbondSlots').value!=='')body.hbond_reserve_slots=el('hbondSlots').value;
-      if(el('hbondSpWindow').value!=='')body.sp_freq_window_kcal=el('hbondSpWindow').value;
-    }
-    if(capRaw!==''){body.cap=capRaw;}
-    if(winRaw!==''){body.gfn2_energy_window_kcal=winRaw;}
+    var body=await buildPrepareBody(true);
     var result=await post('/api/prepare',body);
     if(result.ok===false)throw new Error(result.error);
     out.textContent='完成：'+result.directory+'\\n后续命令：'+result.command+'\\n\\n'+(result.inputs||[]).join('\\n');
@@ -2199,8 +2480,107 @@ async function prepare(){
   }catch(error){
     out.textContent='失败：'+error.message;showToast(friendlyError(error.message),'error');
   }finally{
-    state.preparing=false;el('prepareBtn').disabled=false;updatePrepareSummary();
+    state.preparing=false;el('prepareBtn').disabled=false;el('exportZipBtn').disabled=false;updatePrepareSummary();
   }
+}
+async function exportPortableZip(){
+  if(state.preparing)return;
+  var out=el('prepareout');updatePrepareSummary();
+  state.preparing=true;el('prepareBtn').disabled=true;el('exportZipBtn').disabled=true;updatePrepareSummary();
+  out.textContent='正在打包跨机便携迁移包 (.zip)…';
+  try{
+    var body=await buildPrepareBody(false);
+    var dirVal=el('dir').value.trim();
+    if(dirVal)body.package_name=dirVal.split(/[\\\\/]+/).filter(Boolean).pop()||'';
+    var resp=await fetch('/api/export-zip',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+    if(!resp.ok){
+      var err=await resp.json().catch(function(){return {error:'打包失败'}});
+      throw new Error(err.error||'打包失败');
+    }
+    var disp=resp.headers.get('Content-Disposition')||'', m=disp.match(/filename="([^"]+)"/);
+    var fname=(m&&m[1])||'confonmr_portable.zip';
+    var blob=await resp.blob(), link=document.createElement('a');
+    link.href=URL.createObjectURL(blob);link.download=fname;link.click();
+    setTimeout(function(){URL.revokeObjectURL(link.href)},1000);
+    out.textContent='已生成跨机便携迁移包：'+fname+'\\n解压后在任意有 Auto-ConfoNMR 程序的电脑或集群运行：\\n  bash cluster_bootstrap.sh /path/to/Auto-ConfoNMR [新项目名]';
+    showToast('已开始下载便携迁移包 '+fname,'success');
+  }catch(error){
+    out.textContent='打包失败：'+error.message;showToast(friendlyError(error.message),'error');
+  }finally{
+    state.preparing=false;el('prepareBtn').disabled=false;el('exportZipBtn').disabled=false;updatePrepareSummary();
+  }
+}
+async function importStudioBundle(input){
+  var file=input.files&&input.files[0];if(!file)return;
+  try{
+    var body={};
+    if(/\\.zip$/i.test(file.name)){
+      var buf=await file.arrayBuffer(), bytes=new Uint8Array(buf), bin='';
+      for(var i=0;i<bytes.length;i++)bin+=String.fromCharCode(bytes[i]);
+      body.zip_base64=btoa(bin);
+    }else{
+      body.json_text=await file.text();
+    }
+    var d=await post('/api/import-export',body);
+    if(d.ok===false)throw new Error(d.error);
+    var m=d.manifest||{};
+    if(m.solvent)el('solvent').value=m.solvent;
+    if(m.charge!==undefined)el('charge').value=m.charge;
+    if(m.multiplicity!==undefined)el('multiplicity').value=m.multiplicity;
+    if(m.opt_engine)el('opt_engine').value=m.opt_engine;
+    if(m.opt_solvation)el('opt_solvation').value=m.opt_solvation;
+    if(m.budget_profile){el('budget').value=m.budget_profile;onBudgetChange();}
+    el('cap').value=m.cap!=null?m.cap:'';
+    el('gfn2_win').value=m.gfn2_energy_window_kcal!=null?m.gfn2_energy_window_kcal:'';
+    if(m.sampling_engine)el('sampling_engine').value=m.sampling_engine;
+    if(m.sampling_solvation)el('sampling_solvation').value=m.sampling_solvation;
+    if(m.openconf_enabled!==undefined)el('openconf_enabled').value=String(Boolean(m.openconf_enabled));
+    if(el('calibration'))el('calibration').value=m.calibration||'official';
+    if(el('polyolProfile'))el('polyolProfile').checked=m.hbond_profile==='polyol';
+    if(el('hbondSlots'))el('hbondSlots').value=m.hbond_reserve_slots!=null?m.hbond_reserve_slots:'';
+    if(el('hbondSpWindow'))el('hbondSpWindow').value=m.sp_freq_window_kcal!=null?m.sp_freq_window_kcal:'';
+    if(m.task_preset&&taskPresets[m.task_preset]){
+      el('task_preset').value=m.task_preset;applyTaskPreset(taskPresets[m.task_preset]);
+    }else if(m.modules){
+      el('task_preset').value='custom';
+      nmrIds.forEach(function(id){el('nmr_'+id).checked=(m.nmr_methods||[]).indexOf(id)>=0});
+      moduleIds.forEach(function(id){if(el('mod_'+id))el('mod_'+id).checked=Boolean(m.modules[id])});
+      if(m.modules.conformer_weight)el('conformer_weight').value=m.modules.conformer_weight;
+      if(m.modules.ecd_methods)el('ecd_tier').value=m.modules.ecd_methods.join(',');
+    }
+    updateTaskControls();
+    var variants=(d.candidates||[]).map(function(c){return c.variant}).filter(Boolean);
+    if(variants.length){
+      state.enumVariants=[];state.customVariants=variants.map(function(v,idx){v.selected=true;if(idx===0)v.is_reference=true;return v});
+      var first=variants[0];
+      if(first.smiles){el('smiles').value=first.smiles;await inspect();}
+      renderVariants();
+    }
+    var expRows=(m.experiment&&m.experiment.rows)||[];
+    if(expRows.length){
+      state.csvRows=expRows;state.experimentRows=expRows;renderCsvPreview(expRows);
+      el('nmrSummary').textContent='已恢复 '+expRows.length+' 条实验峰';
+      if((d.assignment_rows||[]).length&&state.assignmentRows.length){
+        var byAtom=new Map();
+        d.assignment_rows.filter(function(r){return r.candidate===(variants[0]&&variants[0].id)}).forEach(function(r){byAtom.set(r.atoms,r)});
+        var expMap=new Map(expRows.map(function(r){return [r.signal,r]}));
+        state.assignmentRows.forEach(function(row){
+          var hit=byAtom.get(row.atoms.join(';'));
+          if(hit&&expMap.has(hit.signal)){
+            row.enabled=true;row.signal=hit.signal;row.ppm=String(expMap.get(hit.signal).ppm);
+            if(hit.ch2_lock==='true')state.ch2Locks.add(row.parent);
+          }
+        });
+        el('assignmentMode').value='assigned';renderAssignments();
+      }else{
+        el('assignmentMode').value='unassigned';
+      }
+    }
+    updatePrepareSummary();
+    showToast('已从 '+(file.name||'导出包')+' 恢复建项配置。','success');
+  }catch(error){
+    showToast('导入恢复失败：'+error.message,'error');
+  }finally{input.value=''}
 }
 function _reportUrl(){
   var path=document.getElementById('report').value.trim();
@@ -2218,18 +2598,29 @@ function openReport(){
 function loadDemoReport(){
   var f=document.getElementById('reportFrame');f.removeAttribute('srcdoc');f.src='/demo-report';f.style.display='block';
 }
-function previewLocalReport(input){
-  var file=input.files[0];
+function previewReportFileObject(file){
   if(!file)return;
   if(!/\\.html$/i.test(file.name)||file.size>32*1024*1024){showToast('请选择 32 MiB 以内的 HTML 文件');return}
   var reader=new FileReader();
   reader.onload=function(){
-    if(input.files[0]!==file)return;
     var f=document.getElementById('reportFrame');
     f.removeAttribute('src');f.srcdoc=reader.result;f.style.display='block';
+    showToast('已载入离线报告：'+file.name,'success');
   };
   reader.onerror=function(){showToast('无法读取本机报告文件')};
   reader.readAsText(file,'UTF-8');
+}
+function previewLocalReport(input){
+  previewReportFileObject(input.files&&input.files[0]);
+}
+var reportDrop=el('reportDropzone');
+if(reportDrop){
+  ['dragenter','dragover'].forEach(function(ev){reportDrop.addEventListener(ev,function(e){e.preventDefault();reportDrop.classList.add('dragover')})});
+  ['dragleave','drop'].forEach(function(ev){reportDrop.addEventListener(ev,function(e){e.preventDefault();reportDrop.classList.remove('dragover')})});
+  reportDrop.addEventListener('drop',function(e){
+    var file=e.dataTransfer&&e.dataTransfer.files&&e.dataTransfer.files[0];
+    previewReportFileObject(file);
+  });
 }
 document.getElementById('tab1').onclick=function(){
   document.getElementById('pane1').style.display='block';

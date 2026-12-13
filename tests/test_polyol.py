@@ -35,6 +35,7 @@ def test_finite_budget_reserves_slots_for_contact_topologies(monkeypatch):
 def test_profile_parameters_require_finite_budget_and_same_solvent_protocol():
     cfg = {'max_conformers': 15, 'gfn2_energy_window_kcal': 5, 'shermo': {'T': 294, 'P': 1}}
     configure(cfg)
+    assert cfg['sp_freq_window_kcal'] == 4.5
     validate(cfg)
     with pytest.raises(ValueError, match='positive conformer cap'):
         validate(dict(cfg, max_conformers=0))
@@ -68,3 +69,32 @@ def test_weight_gate_counts_uncomputed_population(monkeypatch):
     assert result['perturbation']['usable_draws'] == 8
     assert result['gibbs']['shielding_coverage']['leading'] > .99
     assert result['electronic']['shielding_coverage']['leading'] < .01
+
+
+def test_weight_gate_uses_usable_draws_and_flags_scaled_conflict():
+    parameters = json.loads((nmrflow.ROOT/'calibration.json').read_text())
+    dp_key = 'mPW1PW91|PCM|6-311+G(d,p)'
+    assembled, states, raw = {'02': {}, '03': {}}, {}, []
+    for cid, offset in [('leading', [0, .1, -.1, 0]), ('other', [7, -5, 4, -6])]:
+        states[cid] = {'nmr_ids': ['one'], 'records': [
+            {'id': 'one', 'gibbs_hartree': -100, 'sp_energy': -100}]}
+        for method in assembled:
+            tms = parameters['dp4'][dp_key]['TMS']['C'] if method == '02' else 190
+            assembled[method][cid] = [dict(signal=f'C{i}', atoms=str(i), nucleus='C',
+                                           experimental_ppm=ppm, shielding=tms-ppm+err,
+                                           hybridization='sp3', carbon_type='sp3-CH3', heavy_atom='None')
+                                      for i, (ppm, err) in enumerate(zip([12, 20, 32, 45], offset), 1)]
+            raw.extend(dict(candidate=cid, conformer='one', atom=int(row['atoms']), method=method,
+                            shielding_ppm=row['shielding']) for row in assembled[method][cid])
+    dp = dp4plus(assembled['02'], parameters['dp4'][dp_key])
+    # Force a C_scaled vs C_combined conflict in the reported DP4+ table
+    dp['probabilities_percent']['C_scaled'] = {'leading': 20.0, 'other': 80.0}
+    dp['probabilities_percent']['C_combined'] = {'leading': 90.0, 'other': 10.0}
+    st = sts(assembled['03'], parameters['sts']['CDCl3'])
+    stats = {'dp4plus_02': {'parameter_key': dp_key, 'result': dp, 'nuclei': dp['nuclei']},
+             'sts_03': {'parameter_key': 'CDCl3', 'result': st}}
+    result = assess_weights(assembled, states, raw, stats, parameters, {}, temperature=298.15, draws=5)
+    assert result['perturbation']['usable_draws'] == 5
+    assert result['perturbation']['dp4_win_rate'] == 1.0
+    assert result['scaled_combined_conflict'] is True
+    assert any('C_scaled' in note for note in result['notes'])
