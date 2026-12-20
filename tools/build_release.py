@@ -21,7 +21,8 @@ REQUIRED_FILES = {
     'sampling.py', 'web_studio.py', 'stereo_enum.py', 'diagnostic_report.py',
     'nmr_assignment.py', 'coupling_methods.py', 'solvent_options.py', 'protocol_options.py',
     'scheduler_backend.py', 'run_nmr_core.sh', 'runtime_resources.py', 'site_doctor.py', 'runtime_environment.py',
-    'scheduler_common.py',
+    'scheduler_common.py', 'submission.py', 'scheduler_slurm.py', 'scheduler_local.py',
+    'scheduler_extensions.py', 'local_runner.py', 'local_site.py',
 }
 
 

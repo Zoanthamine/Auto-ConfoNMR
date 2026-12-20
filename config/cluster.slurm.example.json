@@ -1,0 +1,38 @@
+{
+  "python": "/CHANGE_ME/conda/envs/confonmr_v4/bin/python",
+  "projects_root": "/CHANGE_ME/projects",
+  "scratch_root": "/CHANGE_ME/scratch",
+  "resource_bundle": "/CHANGE_ME/Auto_ConfoNMR/confonmr-resources",
+  "software": {
+    "g16": "/CHANGE_ME/gaussian/g16/g16",
+    "formchk": "/CHANGE_ME/gaussian/g16/formchk",
+    "orca": "/CHANGE_ME/orca/orca",
+    "openmpi": "auto",
+    "crest": "/CHANGE_ME/software/crest3/crest",
+    "shermo": "/CHANGE_ME/Auto_ConfoNMR/confonmr-resources/bin/Shermo",
+    "obabel": "/CHANGE_ME/conda/envs/confonmr_v4/bin/obabel"
+  },
+  "modules": [],
+  "module_init": "",
+  "module_use": [],
+  "module_purge": false,
+  "gaussian_profile": "/CHANGE_ME/gaussian/g16/bsd/g16.profile",
+  "env_setup": [],
+  "extra_env": {},
+  "orca_mpi_env": {},
+  "path_prepend": ["/CHANGE_ME/Auto_ConfoNMR/confonmr-resources/bin"],
+  "ld_library_path_prepend": [],
+  "scheduler": {
+    "type": "slurm",
+    "partition": "CHANGE_ME",
+    "time": "72:00:00",
+    "account": "",
+    "qos": "",
+    "constraint": "",
+    "gres": "",
+    "mem_format": "{allocation_memory_gb}G",
+    "cpus_per_task_format": "{cores}",
+    "use_scheduler_tmpdir": false,
+    "extra_sbatch_args": []
+  }
+}

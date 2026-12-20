@@ -109,6 +109,20 @@ def test_legacy_and_new_guards_keep_unknown_or_failed_queries(monkeypatch):
     adapter.job_state.assert_called_with('123;federation', meta=owner)
 
 
+def test_local_lock_uses_project_registration_even_with_same_hostname(tmp_path, monkeypatch):
+    backend = Mock()
+    backend.job_state.side_effect = [None, 'finished']
+    monkeypatch.setattr(nf, 'get_backend', Mock(return_value=backend))
+    plain_pid_probe = Mock(return_value=False)
+    monkeypatch.setattr(nf, '_process_alive', plain_pid_probe)
+    owner = {'pid': 456, 'host': nf.socket.gethostname(), 'scheduler': 'local',
+             'job_id': 'local_123_20261220210000', 'workdir': str(tmp_path)}
+    assert nf.guard_is_stale(owner) is False
+    assert nf.guard_is_stale(owner) is True
+    backend.job_state.assert_called_with(owner['job_id'], {'project': str(tmp_path)})
+    plain_pid_probe.assert_not_called()
+
+
 def test_lock_records_new_identity_and_retains_legacy_pbs_key(monkeypatch, tmp_path, no_allocation):
     monkeypatch.setenv('PBS_JOBID', '123.pbs.example')
     monkeypatch.setattr(nf, '_linux_start_ticks', Mock(return_value=456))

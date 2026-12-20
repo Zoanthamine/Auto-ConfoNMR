@@ -199,3 +199,31 @@ source ./00_new_project.sh "$@"
 ''', 'prepare-test', '项目')
     assert result.returncode == 0, result.stderr
     assert json.loads(result.stdout) == ['prepare', '项目']
+
+
+def test_spooled_extension_core_uses_only_its_frozen_runtime(shell, tmp_path):
+    project = tmp_path/'project'
+    workflow = project/'workflow'
+    workflow.mkdir(parents=True)
+    shutil.copyfile(ROOT/'run_nmr_core.sh', tmp_path/'spooled-wrapper.sh')
+    write(project/'job.json', '{"cores": 2}\n')
+    write(workflow/'cluster_runtime.sh', '''
+CONFONMR_PYTHON="$TEST_PYTHON"
+flock() { return 0; }
+''')
+    write(workflow/'cluster_config.py', '''
+import sys
+assert sys.argv[1] == 'runtime-context'
+print('custom\\nmatched-job\\n')
+''')
+    write(workflow/'nmrflow.py', 'import os; assert os.environ["CONFONMR_JOB_ID"] == "matched-job"\n')
+    write(workflow/'project_views.py', '')
+    result = run(shell, tmp_path, '-c', '''
+tee() { while IFS= read -r line; do printf '%s\\n' "$line"; done; }
+export -f tee
+exec "$BASH" ./spooled-wrapper.sh
+''', JOB_CONFIG=(project/'job.json').as_posix(), CONFONMR_SCHEDULER='custom',
+        CONFONMR_WORKFLOW_HOME=workflow.as_posix())
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert '作业：matched-job' in result.stdout
+    assert (project/'job.json.run.lock').is_file()

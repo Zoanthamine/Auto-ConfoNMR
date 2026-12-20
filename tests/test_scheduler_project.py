@@ -104,8 +104,8 @@ def test_status_reads_latest_shell_receipt_using_frozen_backend(tmp_path, monkey
 @pytest.mark.parametrize('failure', ['nonzero', 'duplicate', 'unverified'])
 def test_foreground_keeps_successful_batch_and_never_invents_a_receipt(tmp_path, monkeypatch, failure):
     class LocalFake(SchedulerBackend):
-        def verify_queue(self, meta=None):
-            return meta['project'] == tmp_path
+        def active_user_jobs(self, meta=None):
+            return set() if meta['project'] == tmp_path else None
 
         def parse_job_id(self, stdout):
             assert stdout in ('local_101', 'local_102')

@@ -4,8 +4,6 @@ set -Eeuo pipefail
 IFS=$'\n\t'
 trap 'printf "Workflow stopped at line %s; retain logs.\n" "$LINENO" >&2' ERR
 
-WORKFLOW_HOME="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
-readonly WORKFLOW_HOME
 : "${JOB_CONFIG:?Submit with an absolute JOB_CONFIG}"
 scheduler="${CONFONMR_SCHEDULER:-}"
 if [[ -z "$scheduler" && -n "${PBS_JOBID:-}" ]]; then
@@ -15,9 +13,6 @@ job_id="${CONFONMR_JOB_ID:-}"
 if [[ "$scheduler" == pbs ]]; then
   job_id="${job_id:-${PBS_JOBID:-}}"
 fi
-: "${scheduler:?A scheduler context is required}"
-: "${job_id:?A scheduler job ID is required}"
-export CONFONMR_SCHEDULER="$scheduler" CONFONMR_JOB_ID="$job_id"
 
 # submit.sh passes a canonical path. Retain the old target-project behavior
 # on direct invocations with a symbolic link to a job configuration.
@@ -27,8 +22,45 @@ if [[ -L "$project_config" ]]; then
 fi
 PROJECT_DIR="$(cd -- "$(dirname -- "$project_config")" && pwd -P)"
 readonly PROJECT_DIR
-workdir="${CONFONMR_WORKDIR:-${PBS_O_WORKDIR:-$PROJECT_DIR}}"
-export CONFONMR_WORKDIR="$workdir"
+workdir="${CONFONMR_WORKDIR:-}"
+runtime_loaded=0
+case "$scheduler" in
+  lsf|sge|custom)
+    # Some schedulers spool the executable into a different directory. Use
+    # only the frozen workflow that belongs to the submitted job configuration.
+    : "${CONFONMR_WORKFLOW_HOME:?Missing frozen workflow path}"
+    WORKFLOW_HOME="$(cd -- "$CONFONMR_WORKFLOW_HOME" && pwd -P)"
+    if [[ "$WORKFLOW_HOME" != "$(cd -- "$PROJECT_DIR/workflow" && pwd -P)" ]]; then
+      printf 'Frozen workflow does not match JOB_CONFIG.\n' >&2
+      exit 2
+    fi
+    source "$WORKFLOW_HOME/cluster_runtime.sh"
+    runtime_loaded=1
+    context="$("${CONFONMR_PYTHON:?Missing Python}" "$WORKFLOW_HOME/cluster_config.py" runtime-context)"
+    context="${context//$'\r'/}"  # runtime-context forbids embedded carriage returns.
+    mapfile -t context_fields <<< "$context"
+    if [[ "${context_fields[0]:-}" != "$scheduler" || -z "${context_fields[1]:-}" ]]; then
+      printf 'Missing or mismatched scheduler allocation.\n' >&2
+      exit 2
+    fi
+    job_id="${context_fields[1]}"
+    workdir="${context_fields[2]:-}"
+    ;;
+  pbs|slurm|local)
+    WORKFLOW_HOME="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+    if [[ "$scheduler" == pbs ]]; then
+      workdir="${workdir:-${PBS_O_WORKDIR:-}}"
+    fi
+    ;;
+  *) printf 'Unsupported or missing scheduler context.\n' >&2; exit 2 ;;
+esac
+readonly WORKFLOW_HOME
+if [[ -z "$job_id" || "$job_id" == */* || "$job_id" == *\\* || "$job_id" =~ [[:space:][:cntrl:]] ]]; then
+  printf 'Missing or unsafe scheduler job ID.\n' >&2
+  exit 2
+fi
+workdir="${workdir:-$PROJECT_DIR}"
+export CONFONMR_SCHEDULER="$scheduler" CONFONMR_JOB_ID="$job_id" CONFONMR_WORKDIR="$workdir"
 
 mkdir -p "$PROJECT_DIR/运行日志"
 printf -v timestamp '%(%Y%m%d_%H%M%S)T' -1
@@ -38,8 +70,10 @@ export PYTHONUNBUFFERED=1 NMR_STREAM_LOG=1 NMR_PROJECT_DIR="$PROJECT_DIR"
 printf 'ConfoNMR项目：%s\n作业：%s\n节点：%s\n完整输出：%s\n' "$PROJECT_DIR" "$job_id" "$(hostname)" "$RUN_LOG"
 
 # Generated inside this project from the explicitly configured site settings.
-# shellcheck disable=SC1091
-source "$WORKFLOW_HOME/cluster_runtime.sh"
+if (( ! runtime_loaded )); then
+  # shellcheck disable=SC1091
+  source "$WORKFLOW_HOME/cluster_runtime.sh"
+fi
 readonly PYTHON="${CONFONMR_PYTHON:?Project runtime environment is missing}"
 finish() {
   local result=$?

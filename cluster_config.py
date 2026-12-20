@@ -272,6 +272,8 @@ def submit_command(site, job, subset=None, *, foreground=False):
     backend = get_backend(site)
     job = Path(job).resolve()
     env = {'JOB_CONFIG': str(job)}
+    if backend.name in ('lsf', 'sge', 'custom'):
+        env['CONFONMR_WORKFLOW_HOME'] = str(ROOT)
     if subset is not None:
         subset = subset.replace(',', ':')
         if not re.fullmatch(r'[A-Za-z0-9_-]+(?::[A-Za-z0-9_-]+)*', subset):
@@ -322,11 +324,23 @@ def main(argv=None):
     submit.add_argument('subset', nargs='?')
     submit.add_argument('--foreground', action='store_true')
     commands.add_parser('parse-job-id', help='从 stdin 读取调度器作业号')
+    commands.add_parser('runtime-context', help=argparse.SUPPRESS)
+    initialize = commands.add_parser('init-local', help='探测目标 Linux 并生成候选站点配置')
+    initialize.add_argument('--output', default=ROOT/'config/cluster.json')
+    initialize.add_argument('--force', action='store_true')
     diagnose = commands.add_parser('doctor', help='加载并检查站点运行环境（不提交）')
     diagnose.add_argument('--json', action='store_true')
     diagnose.add_argument('--output', help='将 JSON 保存至新文件')
     diagnose.add_argument('--job', help='校验指定 job.json 能否生成提交命令')
     a = p.parse_args(argv)
+    if a.action == 'init-local':
+        from local_site import write_local_site
+        path, missing = write_local_site(ROOT, a.output, force=a.force)
+        print(f'已生成候选配置：{path}')
+        if missing:
+            print('尚未探测到：'+', '.join(missing))
+        print('请核对软件和资源路径，再运行 cluster_config.py doctor --json。')
+        return 0
     if a.action == 'doctor':
         try:
             site = load_site()
@@ -345,6 +359,12 @@ def main(argv=None):
         print(json.dumps(submit_command(site, a.job, a.subset, foreground=a.foreground)))
     elif a.action == 'parse-job-id':
         print(get_backend(site).parse_job_id(sys.stdin.read()))
+    elif a.action == 'runtime-context':
+        context = get_backend(site).current_runtime_context()
+        fields = [context.get('scheduler'), context.get('job_id'), context.get('workdir') or '']
+        if not (fields[0] and fields[1]) or not all(_single_line(value) for value in fields):
+            raise ValueError('未取得可验证的调度分配标识')
+        print('\n'.join(fields))
     else:
         missing = missing_resources(site)
         if missing:raise ValueError('外部资源缺少：'+', '.join(missing))

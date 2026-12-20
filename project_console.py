@@ -714,7 +714,14 @@ def queue_guard(project):
     unverified = []
     for name in dict.fromkeys((current, *(name for name, _ in jobs))):
         backend = backends[name] = get_backend(name)
-        if not backend.verify_queue(meta):
+        if name == 'local':
+            active = backend.active_user_jobs(meta)
+            if active:
+                raise ValueError('已有作业活动中，拒绝重复提交：'+', '.join(sorted(active)))
+            verified = active is not None
+        else:
+            verified = backend.verify_queue(meta)
+        if not verified:
             unverified.append(name)
     unknown = []
     for name, job in sorted(jobs):

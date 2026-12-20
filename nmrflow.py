@@ -183,6 +183,17 @@ def guard_is_stale(owner):
     """
     if not owner or type(owner.get('pid')) is not int or owner['pid'] <= 0:
         return False
+    if owner.get('scheduler') == 'local':
+        # Equal hostnames are not sufficient across containers/PID namespaces.
+        # Only the project's scoped local registration can prove termination.
+        workdir = owner.get('workdir')
+        job_id = owner.get('job_id')
+        if not isinstance(workdir, str) or not workdir or not isinstance(job_id, str) or not job_id:
+            return False
+        try:
+            return get_backend('local').job_state(job_id, {'project': workdir}) == 'finished'
+        except (OSError, ValueError, subprocess.SubprocessError, NotImplementedError):
+            return False
     if owner.get('host')==socket.gethostname():
         return _process_alive(owner['pid'], owner.get('start_ticks')) is False
     scheduler = owner.get('scheduler')
@@ -252,6 +263,7 @@ def output_lock(output, guard_name='.workflow.guard'):
     owner={'token':uuid.uuid4().hex,'pid':pid,'host':socket.gethostname(),
            'guard_name':guard_name,'start_ticks':_linux_start_ticks(pid),
            'scheduler':scheduler,'job_id':job_id,'pbs_job_id':job_id if scheduler == 'pbs' else None,
+           'workdir':runtime.get('workdir') if scheduler == 'local' else None,
            'started':time.strftime('%Y-%m-%d %H:%M:%S'),
            'mechanism':'atomic_directory_and_kernel','kernel_lock_errno':None}
     try:

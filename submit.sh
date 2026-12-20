@@ -4,8 +4,8 @@ set -Eeuo pipefail
 IFS=$'\n\t'
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 readonly SCRIPT_DIR
-if [[ $# -lt 1 || $# -gt 2 ]]; then
-  printf 'Usage: %s /absolute/path/job.json [candidate_subset]\n' "$0" >&2
+if [[ $# -lt 1 || $# -gt 3 ]]; then
+  printf 'Usage: %s /absolute/path/job.json [candidate_subset] [--foreground]\n' "$0" >&2
   exit 2
 fi
 if [[ ! -f "$SCRIPT_DIR/cluster_runtime.sh" ]]; then
@@ -15,6 +15,13 @@ fi
 # shellcheck disable=SC1091
 source "$SCRIPT_DIR/cluster_runtime.sh"
 readonly PYTHON="${CONFONMR_PYTHON:?Missing Python in project environment}"
+if [[ -f "$SCRIPT_DIR/submission.py" ]]; then
+  exec "$PYTHON" "$SCRIPT_DIR/submission.py" "$@"
+fi
+if [[ $# -gt 2 ]]; then
+  printf 'This frozen workflow only supports the legacy PBS entry.\n' >&2
+  exit 2
+fi
 
 # Old frozen/test runtimes may provide a shell function that only handles the
 # workflow CLI. Use a real Python for path and submission metadata in that case.

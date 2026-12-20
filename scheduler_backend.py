@@ -9,6 +9,9 @@ import subprocess
 
 from runtime_resources import positive_int, require_memory
 from scheduler_common import SchedulerBackend, export_assignments, run_scheduler, scheduler_text
+from scheduler_extensions import CustomBackend, LSFBackend, SGEBackend
+from scheduler_local import LocalBackend
+from scheduler_slurm import SlurmBackend
 
 
 _PBS_QSTAT_FALLBACKS = ('/opt/pbs/bin/qstat', '/opt/gridview/pbs/dispatcher/bin/qstat')
@@ -215,17 +218,23 @@ class PBSBackend(SchedulerBackend):
         return f'队列作业：{job_id}\n'+'\n'.join(details)
 
 
-BACKEND_REGISTRY = {'pbs': PBSBackend}
+BACKEND_REGISTRY = {backend.name: backend for backend in (
+    PBSBackend, SlurmBackend, LocalBackend, LSFBackend, SGEBackend, CustomBackend,
+)}
 
 
 def get_backend(name_or_site):
     """Instantiate a supported adapter; never silently route to the wrong scheduler."""
-    if isinstance(name_or_site, dict):
-        scheduler = name_or_site.get('scheduler')
+    site = name_or_site if isinstance(name_or_site, dict) else None
+    if site is not None:
+        scheduler = site.get('scheduler')
         name_or_site = scheduler.get('type') if isinstance(scheduler, dict) else None
     if not isinstance(name_or_site, str) or name_or_site not in BACKEND_REGISTRY:
         raise ValueError('不支持的调度器类型：'+str(name_or_site))
-    return BACKEND_REGISTRY[name_or_site]()
+    backend = BACKEND_REGISTRY[name_or_site]()
+    if site is not None:
+        backend.site = site
+    return backend
 
 
 def resolve_scheduler_type(project=None, site=None):
