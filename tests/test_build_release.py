@@ -63,7 +63,8 @@ def test_release_filters_runtime_preserving_source_and_unix_modes(tmp_path, monk
         members = {info.filename.split('/', 1)[1]: info for info in runtime.infolist()}
         assert not excluded & members.keys()
         assert build_release.REQUIRED_FILES <= members.keys()
-        for name in ('submit.sh', 'run_nmr.pbs', 'tools/helper.py', resource+'isostat', resource+'bin/crest'):
+        for name in ('submit.sh', 'run_nmr.pbs', 'run_nmr.slurm', 'run_nmr.local.sh', 'run_nmr_core.sh',
+                     'tools/helper.py', resource+'isostat', resource+'bin/crest'):
             assert members[name].create_system == 3 and members[name].external_attr >> 16 == 0o755
         for name in ('VERSION', 'sampling.py', resource+'sources/crest-v2.12-source.tar.gz'):
             assert members[name].create_system == 3 and members[name].external_attr >> 16 == 0o644
@@ -83,6 +84,18 @@ def test_release_filters_runtime_preserving_source_and_unix_modes(tmp_path, monk
 def test_release_refuses_dirty_git_snapshot(tmp_path, monkeypatch):
     monkeypatch.setattr(build_release.subprocess, 'check_output', lambda *args, **kw: b' M VERSION\n')
     with pytest.raises(ValueError, match='reviewed source'):
+        build_release.build(tmp_path, tmp_path/'output')
+    assert not (tmp_path/'output').exists()
+
+
+@pytest.mark.parametrize('private', ['config/cluster.json', 'config/dp5_runtime.json',
+                                     'project/.local_jobs/job.json', 'workflow/.submission_uncertain.json'])
+def test_release_refuses_tracked_private_runtime_data(tmp_path, monkeypatch, private):
+    (tmp_path/'VERSION').write_text('V4.6.0\n', encoding='utf-8')
+    responses = {('status', '--porcelain'): b'', ('rev-parse', 'HEAD'): b'commit\n',
+                 ('ls-files', '--stage', '-z'): f'100644 {"a"*40} 0\t{private}\0'.encode()}
+    monkeypatch.setattr(build_release.subprocess, 'check_output', lambda argv, **kw: responses[tuple(argv[1:])])
+    with pytest.raises(ValueError, match='private site/runtime'):
         build_release.build(tmp_path, tmp_path/'output')
     assert not (tmp_path/'output').exists()
 

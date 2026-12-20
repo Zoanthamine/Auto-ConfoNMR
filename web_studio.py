@@ -54,6 +54,23 @@ TASK_PRESET_LABELS = {
     'conformers_only': '纯构象 / 专项谱 · 仅构象底座',
     'custom': '自定义 · 逐项勾选',
 }
+SITE_BACKEND_LABELS = {'pbs': 'PBS', 'slurm': 'Slurm', 'local': 'Local Linux',
+                       'lsf': 'LSF', 'sge': 'SGE', 'custom': 'Custom'}
+SITE_BACKEND_FALLBACK = '<strong id="siteBackend">未确认</strong>'
+
+
+def _studio_page():
+    """Display only the backend declared by the local, validated configuration."""
+    from cluster_config import load_site
+
+    try:
+        scheduler = load_site()['scheduler']['type']
+    except (OSError, ValueError, RecursionError):
+        return PAGE
+    label = SITE_BACKEND_LABELS.get(scheduler)
+    if label is None:
+        return PAGE
+    return PAGE.replace(SITE_BACKEND_FALLBACK, f'<strong id="siteBackend">{label}</strong>', 1)
 
 
 def _demo_report_html():
@@ -442,12 +459,21 @@ def _integer(value, name):
 
 ASSIGNMENT_COLUMNS = ('candidate', 'signal', 'atoms', 'hybridization', 'carbon_type', 'heavy_atom', 'ch2_lock')
 CLUSTER_STEPS = {
-    'export': ['# 在已配置的 Auto-ConfoNMR 程序目录运行；修改以下两个集群路径',
+    'export': ['# 在目标站点的 Auto-ConfoNMR 程序目录分步执行；已有站点配置请保留。',
+               '# 配置 Slurm 或 PBS 时，参阅相应模板 config/cluster.slurm.example.json 或 config/cluster.example.json。',
+               '# 仅首次配置纯 Linux 时手动执行：python cluster_config.py init-local（生成候选配置，默认不覆盖）。',
+               '# 如需手工配置纯 Linux，参考 config/cluster.local.example.json。',
+               '# 核对 config/cluster.json 后，运行 python cluster_config.py scheduler-type 确认后端。',
+               '# 用 python cluster_config.py doctor --json 检查受信任的站点环境，不提交作业。',
+               '# 环境就绪后修改以下两个目标站点路径，再建项。',
                'EXPORT_DIR=/path/to/studio_export', 'PROJECT_DIR=/path/to/new_project',
                'bash 00_new_project.sh "$PROJECT_DIR" --from-export "$EXPORT_DIR/studio_export.json"'],
     'copy': ['cp -- "$EXPORT_DIR/assignments.csv" "$PROJECT_DIR/assignments.csv"'],
-    'prepare': ['# 从在目标集群完成配置的项目目录执行', 'PROJECT_DIR=/path/to/project'],
-    'submit': ['cd -- "$PROJECT_DIR"', 'bash 01_submit.sh',
+    'prepare': ['# 从目标站点的已建项目目录分步执行；已有项目继续使用冻结的站点配置。',
+                'PROJECT_DIR=/path/to/project'],
+    'submit': ['cd -- "$PROJECT_DIR"',
+               '# 仅当项目使用支持前台模式的 Local Linux 后端，可将下一行替换为 bash 01_submit.sh --foreground。',
+               'bash 01_submit.sh',
                '# 等待全部计算完成；可用 bash 02_status.sh 查看状态，再运行下面的比较命令'],
     'dp5': ['# 03 出报告前自动运行 DP5；请在目标站点预先配置受信任的运行环境',
             '# export DP5_PYTHON=/path/to/dp5/env/bin/python',
@@ -912,7 +938,7 @@ class Handler(BaseHTTPRequestHandler):
         parsed = urllib.parse.urlsplit(self.path)
         path = parsed.path
         if path in ('/', '/index.html'):
-            self._send(200, PAGE, 'text/html')
+            self._send(200, _studio_page(), 'text/html')
         elif path == '/demo-report':
             try:
                 self._send(200, _demo_report_html(), 'text/html', report=True)
@@ -1460,7 +1486,13 @@ input.shift-warn{border-color:var(--warn);background:var(--warn-soft)}
       <h3 id="methodsHeading">本次计算方案预览 · Methods</h3>
       <ol id="methodsPlan"><li id="planSampling"></li><li id="planOpt"></li><li id="planNmr"></li>
         <li id="planExtras"></li><li id="planFiles"></li></ol>
-      <p class="hint">PBS 作业全部完成后会自动生成诊断报告。补齐实验峰表或归属后，可手动更新。</p>
+      <p class="hint">作业全部完成后会自动生成诊断报告。补齐实验峰表或归属后，可手动更新。</p>
+      <p class="hint">当前 Studio 安装的站点后端：<strong id="siteBackend">未确认</strong>。仅显示配置声明，不查询队列；跨机以目标站点配置为准，已有项目继续使用其冻结配置。</p>
+      <details><summary>首次迁移 · 选择站点后端并检查环境</summary>
+        <p>在目标机的 Auto-ConfoNMR 程序目录操作：Slurm 使用 <code>config/cluster.slurm.example.json</code>，PBS 使用 <code>config/cluster.example.json</code> 作为 <code>config/cluster.json</code> 的模板；已有有效配置无需替换。</p>
+        <p>首次配置纯 Linux（含 WSL2 或 Linux 容器）可手动运行 <code>python cluster_config.py init-local</code> 生成候选配置，或参考 <code>config/cluster.local.example.json</code> 手工填写。初始化写入 <code>config/cluster.json</code>，默认不覆盖；使用前请核对软件和资源路径。</p>
+        <p>在目标机手动运行 <code>python cluster_config.py scheduler-type</code> 确认后端，运行 <code>python cluster_config.py doctor --json</code> 检查环境（会加载受信任的站点环境脚本，不提交作业、不改项目）。Studio 不执行这些命令。把报告交给 AI 排错前请核查敏感信息；参见 <code>docs/AI_MIGRATION_DEBUG.md</code>。</p>
+      </details>
       <button class="ghost" type="button" onclick="copyClusterCommands()">一键复制迁移命令</button>
       <pre id="clusterCommands"></pre>
       <details><summary>已有项目 · 补算方法或更新报告</summary>
@@ -1469,9 +1501,9 @@ input.shift-warn{border-color:var(--warn);background:var(--warn-soft)}
         <p>旧项目如无追加命令，可在 <code>project.ini</code> 的 <code>[模块]</code> 保留原方法并添加 02，例如 <code>nmr_methods = 01,02</code>，再运行原项目的 <code>01_submit.sh</code>。</p>
       </details>
     </section>
-    <button id="exportZipBtn" type="button" onclick="exportPortableZip()">打包下载便携迁移包 (.zip · 跨电脑/集群直接用)</button>
+    <button id="exportZipBtn" type="button" onclick="exportPortableZip()">打包下载便携迁移包 (.zip · 跨机建项)</button>
     <button id="prepareBtn" class="ghost" type="button" onclick="prepare()">执行导出 / 建项（本地目录）</button>
-    <span class="hint">若需迁移到集群或其他电脑，推荐直接下载便携 ZIP（内含 <code>cluster_bootstrap.sh</code>，无需手填路径）。</span>
+    <span class="hint">跨机可下载便携 ZIP。先配置目标站点，再使用包内 <code>cluster_bootstrap.sh</code> 建项。</span>
   </div>
   <pre id="prepareout" role="status">（尚未执行）</pre>
 </section>
@@ -1572,7 +1604,7 @@ function renderMethodsPlan(){
   if(assigned||independent||dp5)names.push('studio_cluster_steps.txt');
   var reportHint=m.base==='conformers'?'作业完成后自动生成构象诊断报告，可查看 3D 结构、相对能量和布居。':
     (assigned||independent?'作业完成后自动生成离线诊断报告。':'实验数据未齐时，诊断报告先展示已完成的计算结果。');
-  el('planFiles').textContent='集群迁移文件：'+names.join('、')+'。 '+reportHint;
+  el('planFiles').textContent='迁移与建项文件：'+names.join('、')+'。 '+reportHint;
   var commands=clusterSteps[mode].slice();
   if(mode==='export'&&assigned)commands.push(...clusterSteps.copy);
   commands.push(...clusterSteps.submit);
@@ -1582,7 +1614,7 @@ function renderMethodsPlan(){
 }
 async function copyClusterCommands(){
   var box=el('clusterCommands');
-  try{await navigator.clipboard.writeText(box.textContent);showToast('已复制集群迁移命令。','success')}
+  try{await navigator.clipboard.writeText(box.textContent);showToast('已复制迁移命令，请在目标站点分步运行。','success')}
   catch(error){var range=document.createRange(),selection=window.getSelection();range.selectNodeContents(box);selection.removeAllRanges();selection.addRange(range);showToast('命令已选中，请按 Ctrl+C 复制。','warning')}
 }
 function currentConformerCeiling(){
@@ -2474,7 +2506,7 @@ async function prepare(){
     if(result.ok===false)throw new Error(result.error);
     out.textContent='完成：'+result.directory+'\\n后续命令：'+result.command+'\\n\\n'+(result.inputs||[]).join('\\n');
     if(result.cluster_commands){
-      out.textContent+='\\n\\n本次生成包的完整集群执行清单：\\n'+result.cluster_commands;
+      out.textContent+='\\n\\n目标站点的迁移与执行清单（分步运行）：\\n'+result.cluster_commands;
     }
     showToast('导出 / 建项配置已完成。','success');
   }catch(error){
@@ -2502,7 +2534,7 @@ async function exportPortableZip(){
     var blob=await resp.blob(), link=document.createElement('a');
     link.href=URL.createObjectURL(blob);link.download=fname;link.click();
     setTimeout(function(){URL.revokeObjectURL(link.href)},1000);
-    out.textContent='已生成跨机便携迁移包：'+fname+'\\n解压后在任意有 Auto-ConfoNMR 程序的电脑或集群运行：\\n  bash cluster_bootstrap.sh /path/to/Auto-ConfoNMR [新项目名]';
+    out.textContent='已生成跨机便携迁移包：'+fname+'\\n请先按包内 studio_cluster_steps.txt 配置并体检目标站点；在解压目录建项：\\n  bash cluster_bootstrap.sh /path/to/Auto-ConfoNMR [新项目名]';
     showToast('已开始下载便携迁移包 '+fname,'success');
   }catch(error){
     out.textContent='打包失败：'+error.message;showToast(friendlyError(error.message),'error');
