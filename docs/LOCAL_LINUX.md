@@ -38,12 +38,13 @@ python cluster_config.py doctor --json --output doctor_report.json
 
 ## 在目标 Linux 验收
 
-本次 Windows/Git Bash 验证未运行以下两个需要原生 Linux 的用例。在目标 Linux / WSL2 的已安装测试环境，从源码根目录运行：
+本次 Windows/Git Bash 验证未运行以下需要原生 Linux 的用例。在目标 Linux / WSL2 的已安装测试环境，从**源码包**根目录运行：
 
 ```bash
 python -m pytest -q -rs \
+  tests/test_linux_release_smoke.py \
   tests/test_scheduler_local.py::test_linux_background_slot_serializes_across_projects_and_foreground_reports_exit \
   tests/test_scheduler_local.py::test_linux_term_drains_group_and_kill_escalates_for_stubborn_child
 ```
 
-应实际运行并得到两项通过，而非跳过；用例需要 `/proc`、`bash`、`nohup`、`setsid`、`sleep` 和至少 1 GiB 可用内存。它们用模拟计算核心验证跨项目槽位、前后台退出及进程组取消，不验证真实量化软件。真机另用两个独立小项目分别执行 `bash 01_submit.sh` 和 `bash 01_submit.sh --foreground`，观察 `bash 02_status.sh`、两层日志、退出记录与槽位释放；若用试作业验收取消，核对进程组没有遗留子进程后再清理。
+应实际运行并得到三项通过，而非跳过；用例需要 `/proc`、`bash`、`flock`、`nohup`、`setsid`、`sleep` 和至少 1 GiB 可用内存另加运行余量。第一项在临时目录用假软件贯穿 `init-local` → `doctor` → `00` → `01`（两种模式）→ `02`，后两项核对跨项目槽位和进程组取消。它们不验证真实量化软件。试用真实软件时另建两个独立小项目分别执行后台与前台，核对两层日志、退出记录和槽位释放。
