@@ -1,11 +1,14 @@
 """Scheduler adapters; only confirmed scheduler evidence may release a lock."""
+import getpass
 import json
 import os
 from pathlib import Path
 import re
 import shutil
-import socket
 import subprocess
+
+from runtime_resources import positive_int, require_memory
+from scheduler_common import SchedulerBackend, export_assignments, run_scheduler, scheduler_text
 
 
 _PBS_QSTAT_FALLBACKS = ('/opt/pbs/bin/qstat', '/opt/gridview/pbs/dispatcher/bin/qstat')
@@ -16,6 +19,11 @@ _PBS_STATES.update(dict.fromkeys('RE', 'running'))
 _PBS_STATES.update(dict.fromkeys('CFX', 'finished'))
 _PBS_ABSENT = re.compile(r'(?:qstat:\s*)?(?:Unknown|Invalid) Job(?: Id)?(?:\s+(\S+))?', re.I)
 ROOT = Path(__file__).resolve().parent
+
+
+def _pbs_listing_header(line):
+    return (not line or re.fullmatch(r'[A-Za-z0-9_.-]+:', line)
+            or re.fullmatch(r'[\s-]+', line) or re.match(r"(?:job\s+id\b|Req'd\b)", line, re.I))
 
 
 def _pbs_qstat():
@@ -29,99 +37,57 @@ def _pbs_qstat():
 
 
 def _pbs_query(command, option, job_id, env):
-    """Return a normalized state, explicit 'absent', or unknown evidence (None)."""
-    try:
-        result = subprocess.run([command, option, job_id], capture_output=True,
-                                text=True, timeout=15, env=env)
-    except (OSError, subprocess.SubprocessError, UnicodeError):
-        return None
+    """Return normalized state and display rows; 'absent' is internal only."""
+    result = run_scheduler([command, option, job_id], env=env)
+    if result is None:
+        return None, ()
     stdout, stderr = result.stdout or '', result.stderr or ''
     if result.returncode:
         # Accept only a standalone diagnostic about the requested job, not a
         # substring in mixed output such as connection/authorization failures.
         match = _PBS_ABSENT.fullmatch(f'{stdout}\n{stderr}'.strip())
-        return 'absent' if match and match.group(1) in (None, job_id) else None
+        return ('absent' if match and match.group(1) in (None, job_id) else None), ()
     if stderr.strip():
-        return None
+        return None, ()
     listed = re.findall(r'^[ \t]*Job Id:[ \t]*(\S+)[ \t]*$', stdout, re.M)
     if listed:
         requested = job_id.split('@', 1)[0]
         returned = listed[0].split('@', 1)[0]
         if len(listed) != 1 or (returned if '.' in requested else returned.split('.', 1)[0]) != requested:
-            return None
+            return None, ()
     states = re.findall(r'^[ \t]*job_state[ \t]*=[ \t]*(\w+)[ \t]*$', stdout, re.M)
-    return _PBS_STATES.get(states[0].upper()) if len(states) == 1 else None
-
-
-class SchedulerBackend:
-    """Common interface for submission and status evidence."""
-    name = ''
-
-    def validate_config(self, scheduler_cfg):
-        raise NotImplementedError
-
-    def build_submit_command(self, site, cfg, script_path, env_vars, *, foreground=False):
-        raise NotImplementedError
-
-    def parse_job_id(self, stdout):
-        raise NotImplementedError
-
-    def job_state(self, job_id, meta=None):
-        raise NotImplementedError
-
-    def active_user_jobs(self):
-        """Return known active IDs, or None if the listing cannot be verified."""
-        raise NotImplementedError
-
-    def cancel_job(self, job_id, meta=None):
-        raise NotImplementedError
-
-    def current_runtime_context(self):
-        return {'scheduler': self.name, 'job_id': os.environ.get('CONFONMR_JOB_ID'),
-                'workdir': os.environ.get('CONFONMR_WORKDIR'), 'host': socket.gethostname()}
-
-    def check_allocation(self, cfg, site=None):
-        raise NotImplementedError
-
-    def describe_queue(self, job_id, meta=None):
-        state = self.job_state(job_id, meta)
-        return f'{self.name} 作业 {job_id}：{state or "状态暂不可核实"}'
-
-
-def _scheduler_text(value):
-    return isinstance(value, str) and not any(c in value for c in '\r\n\x00')
-
-
-def _export_assignments(env_vars):
-    for key, value in env_vars.items():
-        if (not isinstance(key, str) or not re.fullmatch(r'[A-Za-z_][A-Za-z0-9_]*', key)
-                or not _scheduler_text(value) or ',' in value):
-            raise ValueError('调度器导出变量名无效，或变量值含逗号/换行/NUL')
-        yield f'{key}={value}'
+    state = _PBS_STATES.get(states[0].upper()) if len(states) == 1 else None
+    details = tuple(line.strip() for line in stdout.splitlines() if re.match(
+        r'^[ \t]*(?:job_state|resources_used\.(?:walltime|cput)|exit_status)[ \t]*=', line, re.I))
+    return state, details if state else ()
 
 
 class PBSBackend(SchedulerBackend):
     name = 'pbs'
+    script_name = 'run_nmr.pbs'
+
+    def __init__(self):
+        self._verified_qstat = None
 
     def validate_config(self, scheduler_cfg):
         keys = {'type', 'queue', 'walltime', 'node_resource', 'extra_qsub_args'}
         if not isinstance(scheduler_cfg, dict) or set(scheduler_cfg) != keys or scheduler_cfg['type'] != self.name:
             raise ValueError('PBS scheduler 字段有缺失或多余')
         queue, walltime, node_resource = (scheduler_cfg[k] for k in ('queue', 'walltime', 'node_resource'))
-        if not all(map(_scheduler_text, (queue, walltime, node_resource))):
+        if not all(map(scheduler_text, (queue, walltime, node_resource))):
             raise ValueError('PBS字段必须为不含换行的字符串')
         if (not queue or 'CHANGE_ME' in queue or not re.fullmatch(r'\d+:\d{2}:\d{2}', walltime)
                 or '{cores}' not in node_resource):
             raise ValueError('请填写PBS队列、时限和包含{cores}的节点资源格式')
         extra = scheduler_cfg['extra_qsub_args']
-        if not isinstance(extra, list) or not all(map(_scheduler_text, extra)):
+        if not isinstance(extra, list) or not all(map(scheduler_text, extra)):
             raise ValueError('extra_qsub_args应为不含换行的参数列表')
 
     def scheduler_arguments(self, site, cfg):
         scheduler = site['scheduler']
         self.validate_config(scheduler)
         resource = scheduler['node_resource'].format(cores=cfg['cores'], memory_gb=cfg['memory_gb'])
-        if not _scheduler_text(resource):
+        if not scheduler_text(resource):
             raise ValueError('PBS参数不能含换行')
         return ['-q', scheduler['queue'], '-l', resource, '-l', 'walltime='+scheduler['walltime'],
                 *scheduler['extra_qsub_args']]
@@ -129,7 +95,7 @@ class PBSBackend(SchedulerBackend):
     def build_submit_command(self, site, cfg, script_path, env_vars, *, foreground=False):
         if foreground:
             raise ValueError('--foreground 仅支持 local 调度器')
-        exports = ','.join(_export_assignments(env_vars))
+        exports = ','.join(export_assignments(env_vars))
         return ['qsub', *self.scheduler_arguments(site, cfg),
                 *(['-v', exports] if exports else []), str(script_path)]
 
@@ -147,24 +113,106 @@ class PBSBackend(SchedulerBackend):
 
     def job_state(self, job_id, meta=None):
         """Return queued/running/finished, or None if PBS cannot confirm the state."""
+        return self._status(job_id)[0]
+
+    def _status(self, job_id):
         match = _PBS_JOB_ID.fullmatch(str(job_id))
         if not match:
-            return None
+            return None, ()
         try:
-            command = _pbs_qstat()
+            command = self._verified_qstat or _pbs_qstat()
         except OSError:
-            return None
+            return None, ()
         if not command:
-            return None
+            return None, ()
         job_id = match.group()
         env = os.environ.copy()
         if match['server']:
             env.setdefault('PBS_SERVER', match['server'])
-        state = _pbs_query(command, '-f', job_id, env)
+        state, details = _pbs_query(command, '-f', job_id, env)
         if state != 'absent':
-            return state
-        state = _pbs_query(command, '-xf', job_id, env)
-        return 'finished' if state == 'absent' else state
+            return state, details
+        state, details = _pbs_query(command, '-xf', job_id, env)
+        return ('finished' if state == 'absent' else state), details
+
+    def _queue_listing(self):
+        try:
+            command = _pbs_qstat() or 'qstat'
+            user = getpass.getuser()
+        except (OSError, KeyError):
+            return None
+        result = run_scheduler([command, '-u', user])
+        if result is None or result.returncode or (result.stderr or '').strip():
+            return None
+        self._verified_qstat = command
+        return result.stdout or ''
+
+    def verify_queue(self, meta=None):
+        """PBS global health probe; callers check recorded job IDs separately."""
+        text = self._queue_listing()
+        if text is None:
+            return False
+        for line in map(str.strip, text.splitlines()):
+            if _pbs_listing_header(line):
+                continue
+            columns = line.split()
+            if len(columns) < 3 or not _PBS_JOB_ID.fullmatch(columns[0].rstrip('*')):
+                return False
+        return True
+
+    def active_user_jobs(self, meta=None):
+        text = self._queue_listing()
+        if text is None:
+            return None
+        jobs = set()
+        for line in text.splitlines():
+            line = line.strip()
+            if _pbs_listing_header(line):
+                continue
+            fields = line.split()
+            if len(fields) < 3 or not _PBS_JOB_ID.fullmatch(fields[0]):
+                return None
+            code = fields[-2].upper()
+            if code not in _PBS_STATES:
+                return None
+            if _PBS_STATES[code] != 'finished':
+                jobs.add(fields[0])
+        return jobs
+
+    def cancel_job(self, job_id, meta=None):
+        if not _PBS_JOB_ID.fullmatch(str(job_id)):
+            raise ValueError('无效 PBS 作业号')
+        qdel = shutil.which('qdel')
+        if not qdel:
+            qstat = _pbs_qstat()
+            candidate = Path(qstat).with_name('qdel') if qstat else None
+            if candidate and candidate.is_file() and os.access(candidate, os.X_OK):
+                qdel = str(candidate)
+        result = run_scheduler([qdel, str(job_id)]) if qdel else None
+        if result is None or result.returncode:
+            raise ValueError('PBS 取消结果无法确认，请先查队列')
+
+    def check_allocation(self, cfg, site=None):
+        path = os.environ.get('PBS_NODEFILE')
+        if not path:
+            raise ValueError('PBS_NODEFILE is required to verify the actual single-node allocation')
+        try:
+            slots = [line.strip() for line in Path(path).read_text(encoding='utf-8').splitlines() if line.strip()]
+        except (OSError, UnicodeError) as exc:
+            raise ValueError('PBS_NODEFILE is required to verify the actual single-node allocation') from exc
+        count = max(len(slots), positive_int(os.environ.get('NCPUS')) or 0,
+                    positive_int(os.environ.get('PBS_NCPUS')) or 0)
+        if len(set(slots)) != 1 or cfg['cores'] > count:
+            raise ValueError('This workflow requires enough allocated CPU slots on one node')
+        require_memory(cfg, site)
+
+    def describe_queue(self, job_id, meta=None):
+        state, details = self._status(job_id)
+        if not state:
+            return f'PBS 作业 {job_id} 状态暂不可核实；未提交或修改计算。'
+        if not details:
+            return f'作业 {job_id} 已不在调度器记录中；请结合PBS结束日志核实退出状态。'
+        return f'队列作业：{job_id}\n'+'\n'.join(details)
 
 
 BACKEND_REGISTRY = {'pbs': PBSBackend}

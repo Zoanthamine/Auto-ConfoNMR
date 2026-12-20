@@ -121,3 +121,28 @@ def test_scheduler_resolution_prefers_allocation_then_site_and_frozen_project(mo
     assert sb.resolve_scheduler_type(project) == 'not-registered'
     assert sb.has_compute_allocation({}) is False
     assert sb.has_compute_allocation({'allow_local_compute': True}) is True
+
+
+def test_queue_listing_reports_job_ids_but_rejects_garbage(monkeypatch):
+    listing = '\n'.join(['pbs.host:', "                             Req'd Req'd Elap",
+                         'Job ID Username Queue Jobname S Time', '------ -------- ----- ---- - ----',
+                         '123.pbs.host user work NMR R 00:02', '456.pbs.host user work NMR F 00:01'])
+    valid = subprocess.CompletedProcess([], 0, listing, '')
+    invalid = subprocess.CompletedProcess([], 0, 'unrecognized output', '')
+    run = Mock(side_effect=[valid, invalid, invalid])
+    monkeypatch.setattr(sb.shutil, 'which', lambda _: 'qstat')
+    monkeypatch.setattr(sb.subprocess, 'run', run)
+    backend = sb.PBSBackend()
+    assert backend.active_user_jobs() == {'123.pbs.host'}
+    assert backend.active_user_jobs() is None
+    assert backend.verify_queue() is False
+
+
+def test_describe_queue_preserves_observation_only_fields(monkeypatch):
+    output = subprocess.CompletedProcess([], 0, f'Job Id: {JOB}\n    job_state = X\n'
+                                         '    Exit_status = 42\n    Variable_List = secret\n', '')
+    monkeypatch.setattr(sb.shutil, 'which', lambda _: 'qstat')
+    monkeypatch.setattr(sb.subprocess, 'run', Mock(return_value=output))
+    status = sb.PBSBackend().describe_queue(JOB)
+    assert f'队列作业：{JOB}' in status and 'job_state = X' in status and 'Exit_status = 42' in status
+    assert 'secret' not in status

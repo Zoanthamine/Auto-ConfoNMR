@@ -8,11 +8,10 @@ from pathlib import Path
 import re
 import shlex
 import shutil
-import subprocess
 import sys
-from tempfile import TemporaryDirectory
 
 from scheduler_backend import get_backend
+from site_doctor import item as _doctor_item, run_doctor
 
 ROOT = Path(__file__).resolve().parent
 EXTERNAL_RESOURCES = ('isostat',)
@@ -278,51 +277,12 @@ def submit_command(site, job, subset=None, *, foreground=False):
         if not re.fullmatch(r'[A-Za-z0-9_-]+(?::[A-Za-z0-9_-]+)*', subset):
             raise ValueError('Candidate subset must contain comma- or colon-separated IDs (letters, digits, _ or -).')
         env.update(CANDIDATE_SUBSET=subset, BATCH_TAG='b_'+sha256(subset.encode('utf-8')).hexdigest()[:8])
-    script = 'run_nmr.local.sh' if backend.name == 'local' else 'run_nmr.'+backend.name
-    return backend.build_submit_command(site, _read_job(job), str(ROOT/script), env, foreground=foreground)
-
-
-def _doctor_item(status, summary, detail='', hint=''):
-    return {'status': status, 'summary': summary, 'detail': detail, 'hint': hint}
-
-
-def _doctor_runtime(site):
-    """Source the generated environment; do not expose script output or environment contents."""
-    bash = shutil.which('bash')
-    if not bash:
-        return _doctor_item('fail', '无法启动 Bash', hint='在目标 Linux 节点运行 doctor，并确认 Bash 在 PATH 中。')
-    try:
-        with TemporaryDirectory() as directory:
-            runtime = Path(directory)/'cluster_runtime.sh'
-            runtime.write_bytes(runtime_text(site).encode('utf-8'))
-            # No login profiles, no inherited BASH_ENV and no version probes in
-            # this initial doctor: even site hook diagnostics may contain secrets.
-            env = {k: v for k, v in os.environ.items() if k not in ('BASH_ENV', 'ENV')}
-            result = subprocess.run([bash, '--noprofile', '--norc', '-eu', '-c', 'source "$1"; exit 31',
-                                     'confonmr-doctor', runtime.as_posix()], env=env,
-                                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                                    stdin=subprocess.DEVNULL, timeout=20, check=False)
-    except (OSError, RuntimeError, subprocess.TimeoutExpired):
-        return _doctor_item('fail', '运行环境初始化失败或超时', hint='检查模块和站点环境脚本能否非交互执行。')
-    if result.returncode != 31:
-        return _doctor_item('fail', '生成的运行环境无法加载', hint='检查 module_init、env_setup 和 Gaussian profile。')
-    return _doctor_item('pass', '已在非登录 Bash 加载生成的运行环境')
+    return backend.build_submit_command(site, _read_job(job), str(ROOT/backend.script_name), env, foreground=foreground)
 
 
 def doctor(site, job=None):
-    """Phase 1 baseline: safe runtime sourcing and read-only configuration checks."""
-    checks = {'runtime': _doctor_runtime(site)}
-    python_exists = Path(site['python']).is_file() and os.access(site['python'], os.X_OK)
-    checks['python'] = _doctor_item('pass' if python_exists else 'fail',
-                                    '配置的 Python 可执行文件存在' if python_exists else '找不到可执行的 Python',
-                                    hint='' if python_exists else '核对 cluster.json 的 python 字段。')
-    missing = missing_resources(site)
-    checks['resources'] = _doctor_item('fail' if missing else 'pass',
-                                       '外部资源缺失' if missing else '外部资源文件齐全', ', '.join(missing),
-                                       '按迁移说明补齐资源包。' if missing else '')
-    get_backend(site).validate_config(site['scheduler'])
-    checks['scheduler'] = _doctor_item('pass', '调度器配置格式有效',
-                                        hint='基础体检不查询实际队列或提交作业。')
+    """Read-only diagnostics in the target environment; never expose raw output."""
+    checks = run_doctor(site, runtime_text(site))
     if job is not None:
         try:
             submit_command(site, job)

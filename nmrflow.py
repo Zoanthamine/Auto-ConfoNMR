@@ -20,7 +20,8 @@ import uuid
 from contextlib import ExitStack, contextmanager
 import annpra_nmr
 from protocol_options import cluster_options, coupling_mode, method_map, nmr_text, template_method, validate_choices
-from scheduler_backend import PBSBackend
+from runtime_environment import orca_runtime
+from scheduler_backend import PBSBackend, get_backend, has_compute_allocation, resolve_scheduler_type
 
 ROOT = Path(__file__).resolve().parent
 ELEMENTS = ('X H He Li Be B C N O F Ne Na Mg Al Si P S Cl Ar K Ca Sc Ti V Cr Mn '
@@ -100,7 +101,32 @@ def require(ok, message):
         raise ValueError(message)
 
 
-def _process_alive(pid):
+def _allocated_runtime():
+    """An explicit manual-compute opt-in is not scheduler allocation evidence."""
+    if not has_compute_allocation({}):
+        return {}
+    return get_backend(resolve_scheduler_type()).current_runtime_context()
+
+
+def _linux_start_ticks(pid):
+    """Return Linux process identity, or None if /proc cannot establish it."""
+    if not sys.platform.startswith('linux') or type(pid) is not int or pid <= 0:
+        return None
+    try:
+        stat = Path('/proc')/str(pid)/'stat'
+        line = stat.read_text(encoding='ascii', errors='replace')
+        close = line.rfind(')')
+        if close < 0 or not line.startswith(f'{pid} ('):
+            return None
+        ticks = int(line[close+1:].split()[19])
+        return ticks if ticks >= 0 else None
+    except (OSError, ValueError, IndexError):
+        return None
+
+
+def _process_alive(pid, expected_start_ticks=None):
+    if type(pid) is not int or pid <= 0 or pid > 2**31-1:
+        return None
     if os.name=='nt':
         # os.kill(pid,0) is NOT a probe on Windows: signal 0 is CTRL_C_EVENT and
         # GenerateConsoleCtrlEvent(0,pid) broadcasts Ctrl+C to that process group,
@@ -125,9 +151,14 @@ def _process_alive(pid):
     except ProcessLookupError:
         return False
     except PermissionError:
-        return True
+        return None
     except OSError:
         return None
+    if expected_start_ticks is not None:
+        actual = _linux_start_ticks(pid)
+        if actual is None or type(expected_start_ticks) is not int or expected_start_ticks < 0:
+            return None
+        return actual == expected_start_ticks
     return True
 
 
@@ -150,11 +181,24 @@ def guard_is_stale(owner):
     Unreadable owners stay authoritative: an unscheduled process may still be
     writing its record, so the gate is released only by evidence.
     """
-    if not owner or not isinstance(owner.get('pid'),int):
+    if not owner or type(owner.get('pid')) is not int or owner['pid'] <= 0:
         return False
     if owner.get('host')==socket.gethostname():
-        return _process_alive(owner['pid']) is False
-    return _pbs_job_state(owner.get('pbs_job_id'))=='finished'
+        return _process_alive(owner['pid'], owner.get('start_ticks')) is False
+    scheduler = owner.get('scheduler')
+    job_id = owner.get('job_id')
+    if scheduler is None and owner.get('pbs_job_id'):
+        scheduler = 'pbs'
+    if scheduler == 'pbs' and job_id is None:
+        job_id = owner.get('pbs_job_id')
+    if not isinstance(job_id, str) or not job_id:
+        return False
+    try:
+        state = (_pbs_job_state(job_id) if scheduler == 'pbs'
+                 else get_backend(scheduler).job_state(job_id, meta=owner))
+    except (OSError, ValueError, subprocess.SubprocessError, NotImplementedError):
+        return False
+    return state == 'finished'
 
 
 def reclaim_stale_guard(guard):
@@ -184,6 +228,10 @@ def reclaim_stale_guard(guard):
 @contextmanager
 def output_lock(output, guard_name='.workflow.guard'):
     """One atomic shared gate on every node; kernel locks provide an extra check."""
+    runtime = _allocated_runtime()
+    scheduler = runtime.get('scheduler')
+    job_id = runtime.get('job_id')
+    pid = os.getpid()
     output.mkdir(parents=True, exist_ok=True)
     guard=output/guard_name
     try:
@@ -201,9 +249,10 @@ def output_lock(output, guard_name='.workflow.guard'):
             raise ValueError('Another workflow/postprocessor is using '+str(output)+'; inspect '
                              +str(guard/'owner.json')) from retry_exc
     owner_path=guard/'owner.json'
-    owner={'token':uuid.uuid4().hex,'pid':os.getpid(),'host':socket.gethostname(),
-           'guard_name':guard_name,
-           'pbs_job_id':os.environ.get('PBS_JOBID'),'started':time.strftime('%Y-%m-%d %H:%M:%S'),
+    owner={'token':uuid.uuid4().hex,'pid':pid,'host':socket.gethostname(),
+           'guard_name':guard_name,'start_ticks':_linux_start_ticks(pid),
+           'scheduler':scheduler,'job_id':job_id,'pbs_job_id':job_id if scheduler == 'pbs' else None,
+           'started':time.strftime('%Y-%m-%d %H:%M:%S'),
            'mechanism':'atomic_directory_and_kernel','kernel_lock_errno':None}
     try:
         save(owner_path,owner)
@@ -448,7 +497,7 @@ def geometry_text(geom):
 
 
 def gaussian_read(path, stage):
-    text = Path(path).read_text(errors='replace')
+    text = Path(path).read_text(encoding='utf-8', errors='replace')
     require('Normal termination of Gaussian' in text and 'Error termination' not in text,
             '{}: Gaussian did not terminate normally'.format(path))
     energies = re.findall(r'SCF Done:.*?=\s*(' + NUMBER + ')', text)
@@ -538,7 +587,7 @@ def _orca_frequencies(text, natoms):
 
 
 def orca_read(path, stage, xyz_path=None):
-    text = Path(path).read_text(errors='replace')
+    text = Path(path).read_text(encoding='utf-8', errors='replace')
     require('ORCA TERMINATED NORMALLY' in text and 'aborting the run' not in text.lower(),
             '{}: ORCA did not terminate normally'.format(path))
     energies = re.findall(r'FINAL SINGLE POINT ENERGY\s+(' + NUMBER + ')', text)
@@ -635,7 +684,7 @@ class RejectedOptimization(ValueError):
 
 
 def reject_optimization(receipt, log, signature, exc, *, normal_termination, **artifacts):
-    require(normal_termination in log.read_text(errors='replace'),
+    require(normal_termination in log.read_text(encoding='utf-8', errors='replace'),
             'Unfinished {}stage {}; archive it before retrying'.format(
                 'ORCA ' if normal_termination.startswith('ORCA') else '', log.parent))
     save(receipt, {'input_sha256': signature, 'output_sha256': digest(log), 'stage': 'opt',
@@ -651,9 +700,23 @@ def verify_stage_receipt(receipt, inp, log, signature, label):
     return old
 
 
+@contextmanager
+def _gaussian_scratch(directory):
+    root = os.environ.get('CONFONMR_SCRATCH_DIR')
+    if root:
+        # Scheduler scratch roots are shared by stages and can be shared by jobs.
+        # Only clean up the private child created by this invocation.
+        with tempfile.TemporaryDirectory(prefix='confonmr-gaussian-', dir=Path(root).resolve()) as scratch:
+            yield Path(scratch)
+    else:
+        scratch = directory/'scratch'
+        scratch.mkdir(exist_ok=True)
+        yield scratch.resolve()
+
+
 def quantum(template, geom, cfg, directory, stage):
     directory.mkdir(parents=True, exist_ok=True)
-    text = Path(template).read_text()
+    text = Path(template).read_text(encoding='utf-8')
     if stage == 'nmr':
         text = nmr_text(text,cfg)
     if stage=='ecd':
@@ -691,10 +754,9 @@ def quantum(template, geom, cfg, directory, stage):
     with inp.open('w',encoding='utf-8',newline='\n') as handle:handle.write(text)
     env = os.environ.copy()
     env['NMR_DETAIL_LOG'] = '0'
-    scratch = directory/'scratch'
-    scratch.mkdir(exist_ok=True)
-    env['GAUSS_SCRDIR'] = str(scratch.resolve())
-    command([cfg['software']['g16']], directory, log, env=env, stdin=text)
+    with _gaussian_scratch(directory) as scratch:
+        env['GAUSS_SCRDIR'] = str(scratch)
+        command([cfg['software']['g16']], directory, log, env=env, stdin=text)
     try:
         result = gaussian_read(log, stage)
         require(rms(geom, result['geometry']) < (100 if stage == 'opt' else 1e-4), 'Single-point geometry changed')
@@ -766,15 +828,28 @@ def orca_opt_freq_input(template, cfg, geom=None):
     return text
 
 
+def _orca_runtime(cfg):
+    # Site-only policy must not be added to cfg, which is fingerprinted for receipts.
+    try:
+        site = json.loads((ROOT/'config/cluster.json').read_text(encoding='utf-8-sig'))
+    except FileNotFoundError:
+        site = {}
+    return orca_runtime(cfg['software'], overrides=site.get('orca_mpi_env'))
+
+
 def _orca_env(cfg):
-    env = os.environ.copy()
-    env['NMR_DETAIL_LOG'] = '0'
-    mpi = cfg['software']['openmpi']
-    orca_dir = str(Path(cfg['software']['orca']).parent)
-    env['PATH'] = mpi + '/bin:' + orca_dir + ':/usr/bin:/bin'
-    env['LD_LIBRARY_PATH'] = mpi + '/lib:' + orca_dir + ':' + env.get('LD_LIBRARY_PATH', '')
-    env.update(OMP_NUM_THREADS='1', OPENBLAS_NUM_THREADS='1', MKL_NUM_THREADS='1', OMPI_MCA_btl='self,vader,tcp')
-    return env
+    return _orca_runtime(cfg).env
+
+
+def _run_orca(cfg, inp, directory, log):
+    runtime = _orca_runtime(cfg)
+    # The check command validates resolution up front. Retain the configured
+    # command as a fallback for callers that inject their own command runner.
+    executable = runtime.executable or cfg['software'].get('orca')
+    require(executable, 'Missing orca in software')
+    if cfg['software'].get('openmpi') == 'auto':
+        require(runtime.mpirun, 'Missing openmpi: openmpi=auto requires mpirun on PATH')
+    command([executable, inp.name], directory, log, env=runtime.env)
 
 
 def orca_opt_freq(template, geom, cfg, directory, stage):
@@ -799,7 +874,7 @@ def orca_opt_freq(template, geom, cfg, directory, stage):
     require(not log.exists(), 'Unfinished ORCA stage {}; archive it before retrying'.format(directory))
     with inp.open('w', encoding='utf-8', newline='\n') as handle:
         handle.write(text)
-    command([cfg['software']['orca'], inp.name], directory, log, env=_orca_env(cfg))
+    _run_orca(cfg, inp, directory, log)
     artifacts = {'xyz_sha256': digest(xyz_out) if xyz_out.is_file() else None} if stage == 'opt' else {}
     try:
         result = orca_read(log, stage, xyz_path=xyz_path)
@@ -831,14 +906,14 @@ def orca_sp(geom, cfg, directory):
     signature = hashlib.sha256(text.encode()).hexdigest()
     cached = receipt.is_file()
     if cached:
-        old = json.loads(receipt.read_text())
+        old = json.loads(receipt.read_text(encoding='utf-8'))
         require(old['input_sha256'] == signature and old['output_sha256'] == digest(log)
                 and inp.is_file() and digest(inp)==signature, 'ORCA stage changed')
     else:
         require(not log.exists(), 'Unfinished ORCA stage {}; archive before retry'.format(directory))
         with inp.open('w',encoding='utf-8',newline='\n') as stream:stream.write(text)
-        command([cfg['software']['orca'], inp.name], directory, log, env=_orca_env(cfg))
-    output = log.read_text(errors='replace')
+        _run_orca(cfg, inp, directory, log)
+    output = log.read_text(encoding='utf-8', errors='replace')
     values = re.findall(r'FINAL SINGLE POINT ENERGY\s+('+NUMBER+')', output)
     require('ORCA TERMINATED NORMALLY' in output and len(values) == 1, 'ORCA output invalid')
     energy = float(values[0])
@@ -851,7 +926,8 @@ def orca_sp(geom, cfg, directory):
 
 
 def shermo_gibbs(log):
-    matches = re.findall(r'Sum of electronic energy and thermal correction to G:\s*('+NUMBER+')', log.read_text())
+    matches = re.findall(r'Sum of electronic energy and thermal correction to G:\s*('+NUMBER+')',
+                         log.read_text(encoding='utf-8'))
     require(len(matches) == 1, 'Expected one Shermo Gibbs energy: '+str(log))
     energy = float(matches[0].replace('D','E').replace('d','e'))
     require(math.isfinite(energy), 'Nonfinite Shermo Gibbs energy')
@@ -861,7 +937,7 @@ def shermo_gibbs(log):
 def populations(records, cfg, directory, previous=None):
     directory.mkdir(parents=True, exist_ok=True)
     sher = cfg['shermo']
-    settings = (ROOT/'resources/shermo_settings.ini').read_text()
+    settings = (ROOT/'resources/shermo_settings.ini').read_text(encoding='utf-8')
     allowed = {'T','P','ilowfreq','intpvib','ravib','sclZPE','sclheat','sclS','sclCV','conc','imode','defmass'}
     for key, val in sher.items():
         require(key in allowed, 'Unsupported Shermo setting: '+key)
@@ -873,9 +949,9 @@ def populations(records, cfg, directory, previous=None):
         else:
             settings = line+'\n'+settings
     settings_path = directory/'settings.ini'
-    old_settings_match = settings_path.is_file() and settings_path.read_text() == settings
+    old_settings_match = settings_path.is_file() and settings_path.read_text(encoding='utf-8') == settings
     if not old_settings_match:
-        settings_path.write_text(settings)
+        settings_path.write_text(settings, encoding='utf-8')
     legacy = {row['id']: row for row in (previous or {}).get('records', [])}
     # Run individually: explicit ID-to-energy mapping, never parse sorted percentages.
     for row in records:
@@ -1519,12 +1595,19 @@ def main():
         modules=options(cfg)
         quick=modules['base']=='conformers' and modules['conformer_weight']=='gfn2_energy'
         pdb=any(not c['input'].lower().endswith('.xyz') for c in cfg['candidates'])
+        runtime = None if quick else _orca_runtime(cfg)
         required_sw = ('g16', 'formchk', 'orca', 'openmpi', 'crest', 'shermo', 'obabel')
         for name in required_sw:
             if quick and (not pdb or name in ('orca','openmpi','shermo')):continue
             path = cfg['software'].get(name)
             require(bool(path), 'Missing {}: {}'.format(name,path))
-            resolved = path if Path(path).is_absolute() else shutil.which(path)
+            if name == 'orca':
+                resolved = runtime.executable
+            elif name == 'openmpi' and path == 'auto':
+                require(runtime.mpirun, 'Missing openmpi: openmpi=auto requires mpirun on PATH')
+                continue
+            else:
+                resolved = path if Path(path).is_absolute() else shutil.which(path)
             require(resolved and Path(resolved).exists(), 'Missing {}: {}'.format(name,path))
             if name != 'openmpi':
                 require(os.access(resolved,os.X_OK), 'Software not executable: '+path)
@@ -1574,7 +1657,7 @@ def main():
         print('Configuration and input checks passed; no computation submitted')
         return
     project = config_path.parent
-    auto_post = (args.action == 'run' and not args.candidate and bool(os.environ.get('PBS_JOBID'))
+    auto_post = (args.action == 'run' and not args.candidate and bool(_allocated_runtime().get('job_id'))
                  and config_path.name == 'job.json' and (project/'project.ini').is_file())
     output = Path(cfg['output'])
     execute(args.action, cfg, output, project, candidate_id=args.candidate,
@@ -1586,18 +1669,10 @@ def main():
 
 def execute(action,cfg,output,config_dir,candidate_id=None,candidate_ids=None,*,project_post=False):
     if action == 'run':
-        require(bool(os.environ.get('PBS_JOBID')) or cfg.get('allow_local_compute') is True,
-                'Computations require a PBS allocation')
-        if os.environ.get('PBS_JOBID'):
-            nodefile = Path(os.environ.get('PBS_NODEFILE','/nonexistent-pbs-nodefile'))
-            require(nodefile.is_file(), 'PBS_NODEFILE is required to verify the actual single-node allocation')
-            slots = [line.strip() for line in nodefile.read_text().splitlines() if line.strip()]
-            require(slots and len(set(slots)) == 1 and cfg['cores'] <= len(slots),
-                    'This workflow requires enough allocated CPU slots on one node')
-            if Path('/proc/meminfo').exists():
-                available = re.search(r'^MemAvailable:\s+(\d+)',Path('/proc/meminfo').read_text(),re.M)
-                require(available and int(available[1]) > (cfg['memory_gb']+4)*1024*1024,
-                        'Node available memory is below application memory plus safety margin')
+        require(has_compute_allocation(cfg), 'Computations require a compute allocation')
+        runtime = _allocated_runtime()
+        if runtime.get('job_id'):
+            get_backend(runtime['scheduler']).check_allocation(cfg)
         selected = [candidate_id] if candidate_id else list(candidate_ids or [])
         targets = [c for c in cfg['candidates'] if c['id'] in selected] if selected else cfg['candidates']
         with candidate_locks(output, [candidate['id'] for candidate in targets]):
