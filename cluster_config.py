@@ -18,7 +18,7 @@ EXTERNAL_RESOURCES = ('isostat',)
 SOFTWARE = ('g16', 'formchk', 'orca', 'openmpi', 'crest', 'shermo', 'obabel')
 OPTIONAL_SOFTWARE = ('xtb', 'multiwfn', 'vmd', 'gmx')
 EXTERNAL_WORKBOOKS = ('DP4plus.xlsx', 'STS.xlsx')
-SITE_OPTIONAL_FIELDS = {'module_init', 'module_use', 'module_purge', 'env_setup',
+SITE_OPTIONAL_FIELDS = {'modules', 'module_init', 'module_use', 'module_purge', 'env_setup',
                         'extra_env', 'orca_mpi_env', 'defaults'}
 JOB_DEFAULT_FIELDS = {'cores', 'memory_gb', 'orca_maxcore_mb'}
 
@@ -71,6 +71,10 @@ def _validate_optional_fields(site):
     for key in JOB_DEFAULT_FIELDS & defaults.keys():
         if type(defaults[key]) is not int or defaults[key] <= 0:
             raise ValueError(f'defaults.{key} 必须是正整数')
+    if JOB_DEFAULT_FIELDS <= defaults.keys():
+        requested = defaults['orca_maxcore_mb'] * defaults['cores']
+        if requested * 100 >= defaults['memory_gb'] * 1024 * 85:
+            raise ValueError('defaults.orca_maxcore_mb × cores 必须低于 memory_gb 的 85%（按 MiB 计）')
     margin = defaults.get('mem_safety_margin_gb', 4)
     if (type(margin) not in (int, float) or margin < 0
             or isinstance(margin, float) and not math.isfinite(margin)):
@@ -84,7 +88,7 @@ def load_site(path=None):
         raise ValueError('缺少集群配置：复制 config/cluster.example.json 为 config/cluster.json，按迁移说明填写。')
     site = json.loads(path.read_text(encoding='utf-8-sig'))
     required = {'python', 'projects_root', 'scratch_root', 'resource_bundle',
-                'software', 'modules', 'gaussian_profile', 'path_prepend',
+                'software', 'gaussian_profile', 'path_prepend',
                 'ld_library_path_prepend', 'scheduler'}
     if not isinstance(site, dict) or not required <= site.keys() <= required | SITE_OPTIONAL_FIELDS:
         raise ValueError('集群配置字段有缺失或多余，请对照 cluster.example.json')
@@ -142,7 +146,8 @@ def _runtime_require(command, message, *, nounset=False):
 
 
 def _runtime_modules(site):
-    if not (site['modules'] or site.get('module_use') or site.get('module_purge')):
+    modules = site.get('modules', [])
+    if not (modules or site.get('module_use') or site.get('module_purge')):
         return []
     lines = list(_NOUNSET_OFF)
     if site.get('module_init'):
@@ -166,7 +171,7 @@ def _runtime_modules(site):
     if site.get('module_purge'):
         lines += ['set +u']
         lines += _runtime_require('module purge', 'module purge 失败。', nounset=True)
-    for action, values in [('use', site.get('module_use', [])), ('load', site['modules'])]:
+    for action, values in [('use', site.get('module_use', [])), ('load', modules)]:
         for value in values:
             lines += ['set +u']
             lines += _runtime_require(f'module {action} '+shlex.quote(value),

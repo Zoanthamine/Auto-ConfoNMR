@@ -11,7 +11,7 @@ import sys
 from tempfile import TemporaryDirectory
 
 from runtime_resources import available_cpu_count, available_memory_bytes, GIB
-from scheduler_backend import get_backend
+from scheduler_backend import _pbs_qstat, get_backend
 
 
 def item(status, summary, detail='', hint=''):
@@ -52,20 +52,27 @@ def _combine(entries):
 
 
 def _python():
-    packages = ('numpy', 'openpyxl', 'rdkit', 'openconf', 'matplotlib')
+    required = ('numpy', 'openpyxl', 'rdkit')
+    optional = {'openconf': '可回退到纯 CREST', 'matplotlib': '仅 ECD 需要'}
     versions = [f'Python={_version(platform.python_version())}']
-    missing = []
-    for name in packages:
+    problems = []
+    for name in (*required, *optional):
         try:
             module = importlib.import_module(name)
-        except Exception:
-            missing.append(name)
-        else:
             versions.append(f'{name}={_version(getattr(module, "__version__", ""))}')
-    if missing:
-        versions.append('导入失败：'+', '.join(missing))
-    return item('fail' if missing else 'pass', '目标 Python 依赖导入检查', '；'.join(versions),
-                '请在目标 Python 环境安装缺失依赖。' if missing else '')
+        except ModuleNotFoundError as exc:
+            problem = '未安装' if exc.name == name else '导入失败（依赖模块缺失）'
+        except Exception:
+            problem = '导入失败'
+        else:
+            continue
+        if name in optional:
+            problems.append(('warn', f'{name}（可选，{optional[name]}）：{problem}'))
+        else:
+            problems.append(('fail', f'{name}（必需）：{problem}'))
+    return item(_combine(problems), '目标 Python 依赖导入检查',
+                '；'.join([*versions, *(detail for _, detail in problems)]),
+                '请在目标 Python 环境核对所需依赖。' if problems else '')
 
 
 def _gaussian(software):
@@ -99,16 +106,22 @@ def _binary_check(path, env=None):
     ldd = _lookup('ldd', env)
     if not ldd:
         return 'warn', '未找到 ldd，未检查动态库'
-    code, text = _run([ldd, path], env)
-    missing = sorted(set(re.findall(r'^\s*([A-Za-z0-9_.+-]+\.so(?:\.[0-9]+)*)\s+=>\s+not found\s*$', text, re.M)))
-    if missing:
-        return 'fail', '缺库：'+', '.join(missing)[:240]
-    glibc = sorted(set(re.findall(r'\bGLIBC_\d+(?:\.\d+)+\b', text))) if 'not found' in text else []
+    # Parse a stable diagnostic language without changing the target's library paths.
+    code, text = _run([ldd, path], {**(os.environ if env is None else env), 'LC_ALL': 'C'})
+    missing = sorted(set(re.findall(
+        r'^[ \t]*([A-Za-z0-9_.+-]+\.so(?:\.[0-9]+)*)[ \t]+=>[ \t]+not found[ \t]*$', text, re.M)))
+    glibc = sorted(set(re.findall(r'\bversion [\'`"](GLIBC_\d+(?:\.\d+)+)[\'`"] not found\b', text)))
     if glibc:
         return 'fail', '缺 GLIBC 版本：'+', '.join(glibc)[:160]
-    if 'statically linked' in text or 'not a dynamic executable' in text:
+    if missing:
+        return 'fail', '缺库：'+', '.join(missing)[:240]
+    if code == 0 and text.strip() == 'statically linked':
         return 'pass', '静态 ELF，无动态库依赖'
-    return ('pass', '架构和动态库检查通过') if code == 0 else ('warn', 'ldd 未能验证')
+    if 'not a dynamic executable' in text:
+        return 'warn', 'ldd 无法判断是静态 ELF 还是动态加载器不可用'
+    if code != 0 or not text.strip():
+        return 'warn', 'ldd 未能验证'
+    return 'pass', '架构和动态库检查通过'
 
 
 def _orca(site):
@@ -128,14 +141,18 @@ def _orca(site):
 
 
 def _sampling(software):
-    entries = [(name, _version_probe(command, flag)) for name, command, flag in (
-        ('CREST', software['crest'], '--version'), ('xTB', software.get('xtb', 'xtb'), '--version'),
-        ('OpenBabel', software['obabel'], '-V'))]
-    path = os.environ.get('XTBPATH', '')
-    binary_check = _binary_check(_lookup(software.get('xtb', 'xtb')))
-    return item(_combine([binary_check, *(row for _, row in entries)]), 'CREST、xTB、OpenBabel 版本检查',
-                '；'.join(f'{name}={detail}' for name, (_, detail) in entries)
-                + f'；XTBPATH={"已设置" if path else "未设置"}；xTB 二进制：{binary_check[1]}',
+    entries = []
+    for name, command, flag in (
+            ('CREST', software['crest'], '--version'), ('xTB', software.get('xtb', 'xtb'), '--version'),
+            ('OpenBabel', software['obabel'], '-V')):
+        path = _lookup(command)
+        binary = _binary_check(path)
+        entries.append((name+' 二进制', binary))
+        if binary[0] != 'fail':
+            entries.append((name+' 版本', _version_probe(path, flag)))
+    entries.append(('XTBPATH', ('pass', '已设置') if os.environ.get('XTBPATH') else ('warn', '未设置')))
+    return item(_combine([row for _, row in entries]), 'CREST、xTB、OpenBabel 运行环境',
+                '；'.join(f'{name}：{detail}' for name, (_, detail) in entries),
                 '检查软件是否在实际计算环境可执行，以及 xTB 参数目录。')
 
 
@@ -154,8 +171,13 @@ def _resources(site):
 def _scheduler(site):
     backend = get_backend(site)
     commands = {'pbs': ('qsub', 'qstat'), 'slurm': ('sbatch', 'squeue', 'sacct', 'scancel'),
-                'local': ('flock', 'setsid', 'nohup')}.get(backend.name, ())
-    entries = [(name, _version_probe(name, '--version')) for name in commands]
+                'local': ('env', 'bash', 'flock')}.get(backend.name, ())
+    # Check availability only. Unsupported flags on submit/cancel tools must not
+    # be interpreted as arguments to a real scheduler operation.
+    entries = []
+    for name in commands:
+        path = _pbs_qstat() if backend.name == 'pbs' and name == 'qstat' else _lookup(name)
+        entries.append((name, ('pass', '已找到') if path else ('fail', '未找到可执行文件')))
     if backend.name in ('pbs', 'slurm') and all(row[0] != 'fail' for _, row in entries):
         okay = backend.verify_queue()
         entries.append(('队列', ('pass', '可查询') if okay else ('fail', '查询未确认')))
@@ -196,6 +218,7 @@ def run_doctor(site, generated_runtime):
     if not bash:
         return {'runtime': item('fail', '无法启动 Bash', hint='请在目标 Linux 节点运行体检。')}
     env = {k: v for k, v in os.environ.items() if k not in ('BASH_ENV', 'ENV')}
+    code = None
     try:
         with TemporaryDirectory() as directory:
             root = Path(directory)
@@ -204,7 +227,8 @@ def run_doctor(site, generated_runtime):
             spec.write_text(json.dumps(site), encoding='utf-8')
             code = subprocess.run(
                 [bash, '--noprofile', '--norc', '-u', '-c',
-                 'source "$1" || exit 80; exec "$CONFONMR_PYTHON" "$2" "$3" "$4"',
+                 'source "$1" || exit 80; [[ -n ${CONFONMR_PYTHON:-} ]] || exit 127; '
+                 'exec "$CONFONMR_PYTHON" "$2" "$3" "$4"',
                  'confonmr-doctor', runtime.as_posix(), Path(__file__).resolve().as_posix(),
                  spec.as_posix(), output.as_posix()], env=env, stdin=subprocess.DEVNULL,
                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=120, check=False).returncode
@@ -212,8 +236,15 @@ def run_doctor(site, generated_runtime):
     except (OSError, ValueError, subprocess.SubprocessError):
         checks = None
     if checks is None:
-        return {'runtime': item('fail', '运行环境或诊断子进程无法完成',
-                                hint='核对解释器、module_init、env_setup、Gaussian profile 与权限。'),
+        if code == 80:
+            runtime_failure = item('fail', '生成的环境脚本（runtime.sh）加载失败',
+                                   hint='核对 module_init、env_setup、Gaussian profile 与权限。')
+        elif code in (126, 127):
+            runtime_failure = item('fail', '无法启动目标 Python', hint='核对 CONFONMR_PYTHON 与执行权限。')
+        else:
+            runtime_failure = item('fail', '目标 Python 或诊断子进程未能完成',
+                                   hint='核对解释器与诊断进程权限，或在目标节点复查。')
+        return {'runtime': runtime_failure,
                 **{key: item('warn', '运行环境未就绪，本项未验证') for key in
                    ('python', 'gaussian', 'orca_mpi', 'sampling', 'resources', 'scheduler')}}
     return {'runtime': item('pass', '已在非登录 Bash 加载生成环境并启动目标 Python'), **checks}

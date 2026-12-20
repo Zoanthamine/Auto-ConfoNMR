@@ -1,5 +1,26 @@
 # Auto ConfoNMR 跨机迁移手册
 
+> **未经测试，仅供试用。** V4.6.0 的 PBS、Slurm、Linux Local 三个部署包均未在目标环境完成端到端测试。正式计算和论文复现请优先使用[已在原 PBS 环境跑通的主力版 V4.5.1](https://github.com/Zoanthamine/Auto-ConfoNMR/releases/tag/V4.5.1)。
+
+## 从 V4.5.1 迁移前
+
+在独立目录解包，先读 `DEPLOYMENT.md`。保留原程序、私有配置和原项目。只迁移输入与核对过的参数，在新目录创建小型试用项目。不要复制旧锁、台账、运行回执或替换旧项目的 `workflow/`。需要回退时，先确认试用作业全部结束，再回原安装继续原项目。
+
+### 必须逐项核对的路径
+
+下列路径仅为 Linux 示例。请在实际运行节点确认可读、可执行或可写。安装 Python 环境不会自动提供 Gaussian 授权、ORCA、调度客户端等外部软件。
+
+| 配置位置 | 示例和检查方法 |
+|---|---|
+| `python` | 用目标环境运行 `python -c "import sys; print(sys.executable)"`，填写输出的绝对路径，保留虚拟环境入口。 |
+| `projects_root`、`scratch_root` | 例如 `/data/confonmr/projects`、`/scratch/confonmr`。项目目录需在登录与计算节点以相同路径可见，临时目录需可写且空间充足。 |
+| `resource_bundle` | 例如 `/opt/Auto_ConfoNMR/confonmr-resources`。确认 `isostat` 有执行权限。检查此目录下的 `upstream/DP4plus.xlsx` 和 `upstream/STS.xlsx`，若缺失则按许可补齐。 |
+| `software.g16`、`software.formchk`、`gaussian_profile` | 例如 `/opt/g16/g16`、`/opt/g16/formchk`、`/opt/g16/bsd/g16.profile`。按实际安装调整。 |
+| `software.orca`、`software.openmpi` | 例如 `/opt/orca/orca` 和 `/opt/openmpi`。后者是包含 `bin/mpirun` 的安装根目录。使用 `auto` 时检查计算节点上的 `command -v mpirun`。 |
+| `software.crest`、`software.xtb`、`software.obabel`、`software.shermo` | 指向各自可执行文件。按需显式指定 xTB，核对 `XTBPATH` 与参数文件所在目录。按功能另配 Multiwfn、VMD、GROMACS 或 DP5 运行环境。 |
+
+将模板中的 `CHANGE_ME` 和示例路径全部替换。PBS 核对 `qsub/qstat/qdel`，Slurm 核对 `sbatch/squeue/sacct/scancel`，本机核对 Linux 的 `/proc`、`flock` 和并发上限。只加载可信的初始化脚本。执行 `python cluster_config.py scheduler-type` 和 `python cluster_config.py doctor --json` 后逐项检查，确保所选后端与实际站点一致。不要公开真实配置或未脱敏的日志。
+
 V4.6.0 的站点配置适用于 Linux 上的 PBS、Slurm 和无调度器本机运行，不改变科学协议。旧项目继续使用建项时冻结的脚本和配置。历史安装和实算记录见 [CHANGELOG](../CHANGELOG.md) 和 [V2.3 指南](INTRO_V2.3.md)。
 
 ## 1. 选择运行环境并准备软件
@@ -39,7 +60,11 @@ conda activate confonmr_v4
 
 ## 2. 按站点初始化方式配置
 
-### 有 Environment Modules 或 Lmod
+### 默认使用软件路径（含 V4.5.1 迁移）
+
+沿用已跑通的 PBS 配置时，保留原有软件路径、队列、节点资源和 Gaussian 初始化设置。站点配置中的 `modules: []` 可以保留，也可以省略。默认启动时不加载模块，也不执行 `module list`。`job.json` 中同名的 `modules` 控制计算内容，请保持原值。
+
+### 站点明确要求 Environment Modules 或 Lmod 时
 
 在 `config/cluster.json` 中将真实模块名按加载顺序填入 `modules`；非登录 shell 没有 `module` 时可用绝对路径指定 `module_init`，不指定则先查现有 `module`，再尝试常见初始化文件。用 `module_use` 增加站点模块目录；只在确认不依赖继承模块时使用 `module_purge: true`。如果模块使匹配的 `mpirun` 可从 `PATH` 找到，`software.openmpi` 可填 `"auto"`。核对 `software.orca` 等命令实际解析到的版本；Gaussian 已由模块正确初始化时，`gaussian_profile` 可留空。
 

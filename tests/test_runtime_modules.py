@@ -54,6 +54,18 @@ def source_runtime(bash, directory, site, check, **env_overrides):
                           env=env, capture_output=True, text=True, encoding='utf-8', timeout=10)
 
 
+def test_direct_paths_match_legacy_empty_modules(site, tmp_path, bash):
+    path = tmp_path/'site.json'
+    legacy = cc.runtime_text(write_site(path, site))
+    del site['modules']
+    direct = write_site(path, site)
+    assert cc.runtime_text(direct) == legacy
+    assert 'type module' not in legacy and 'MODULESHOME' not in legacy
+    result = source_runtime(bash, tmp_path, direct,
+                            'set -eu; module() { exit 73; }; source "$1"')
+    assert result.returncode == 0, result.stderr
+
+
 def test_optional_site_fields_and_legacy_shape(site, tmp_path):
     path = tmp_path/'site.json'
     assert set(write_site(path, site)) == set(site)

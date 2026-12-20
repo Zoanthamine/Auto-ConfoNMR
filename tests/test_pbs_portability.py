@@ -90,6 +90,21 @@ def test_process_stat_handles_spaces_and_right_parentheses_and_pid_reuse(monkeyp
         assert nf.guard_is_stale(owner) is False
 
 
+def test_same_host_unreadable_pid_needs_ticks_or_scheduler_evidence(monkeypatch):
+    with monkeypatch.context() as m:
+        m.setattr(nf.os, 'name', 'posix')
+        m.setattr(nf.os, 'kill', Mock(side_effect=PermissionError()))
+        m.setattr(nf, '_linux_start_ticks', Mock(side_effect=[789, None, None]))
+        scheduler = Mock(side_effect=[None, 'finished'])
+        m.setattr(nf, '_pbs_job_state', scheduler)
+        owner = {'pid': 123, 'host': nf.socket.gethostname(), 'start_ticks': 456,
+                 'pbs_job_id': '123.pbs.example'}
+        assert nf.guard_is_stale(owner) is True
+        scheduler.assert_not_called()
+        assert nf.guard_is_stale(owner) is False
+        assert nf.guard_is_stale(owner) is True
+
+
 def test_legacy_and_new_guards_keep_unknown_or_failed_queries(monkeypatch):
     legacy = {'pid': 123, 'host': 'remote-node', 'pbs_job_id': '123.pbs.example'}
     probe = Mock(side_effect=[None, subprocess.TimeoutExpired('qstat', 5), 'finished', 'finished'])
@@ -191,7 +206,21 @@ def test_check_accepts_orca_command_and_auto_mpi_without_launching_compute(monke
     del found['mpirun']
     with pytest.raises(ValueError, match='openmpi=auto requires mpirun'):
         nf.main()
+    cfg['software']['openmpi'] = str(tmp_path/'mpi')
+    config.write_text(json.dumps(cfg), encoding='utf-8')
+    with pytest.raises(ValueError, match='configured OpenMPI requires executable bin/mpirun'):
+        nf.main()
     command.assert_not_called()
+
+
+def test_standard_mpi_prefix_does_not_shadow_site_library_path(monkeypatch):
+    monkeypatch.setattr(env_runtime.shutil, 'which', lambda name, *, path: '/usr/bin/mpirun')
+    monkeypatch.setattr(env_runtime.Path, 'resolve', lambda path: path)
+    monkeypatch.setattr(env_runtime.Path, 'is_dir', lambda path: True)
+    runtime = env_runtime.orca_runtime({'openmpi': 'auto'},
+                                       environ={'PATH': '/usr/bin', 'LD_LIBRARY_PATH': 'site-lib'})
+    assert runtime.library_dirs == ()
+    assert runtime.env['LD_LIBRARY_PATH'] == 'site-lib'
 
 
 def test_gaussian_scratch_is_private_and_cleaned_but_legacy_directory_is_retained(monkeypatch, tmp_path):

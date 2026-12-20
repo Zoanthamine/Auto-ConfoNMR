@@ -27,8 +27,8 @@ def _call(argv, cwd, env, *, timeout=30, codes=(0,)):
 def test_public_local_cli_from_init_to_status(tmp_path):
     if sys.platform != 'linux' or not Path('/proc/self/stat').is_file():
         pytest.skip('Native Linux public CLI smoke requires Linux /proc')
-    if any(shutil.which(name) is None for name in ('bash', 'env', 'flock', 'setsid', 'nohup', 'true')):
-        pytest.skip('Native Linux smoke requires Bash, env, flock, setsid, nohup and true')
+    if any(shutil.which(name) is None for name in ('bash', 'env', 'flock', 'true')):
+        pytest.skip('Native Linux smoke requires Bash, env, flock and true')
     available = available_memory_bytes(env={})
     if available is None or available < (GIB+128*1024**2):
         pytest.skip('Native Linux smoke needs at least 1 GiB effective memory plus runner headroom')

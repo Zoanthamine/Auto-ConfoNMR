@@ -39,3 +39,18 @@ def test_init_local_never_uses_non_linux_resources(tmp_path, monkeypatch):
     with pytest.raises(ValueError, match='仅在目标 Linux'):
         local_site.write_local_site(tmp_path, output)
     assert not output.exists()
+
+
+def test_init_local_preserves_virtualenv_interpreter_path(tmp_path, monkeypatch):
+    system = tmp_path/'system-python'
+    system.touch()
+    venv = tmp_path/'venv'/'bin'/'python'
+    venv.parent.mkdir(parents=True)
+    try:
+        venv.symlink_to(system)
+    except (OSError, NotImplementedError):
+        pytest.skip('host cannot create a symlink')
+    monkeypatch.setattr(local_site.sys, 'executable', str(venv))
+    site, _ = local_site.local_site(tmp_path)
+    assert Path(site['python']) == venv
+    assert Path(site['python']).resolve() == system.resolve()

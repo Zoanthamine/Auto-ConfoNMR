@@ -1,5 +1,9 @@
 # Auto ConfoNMR
 
+> **未经测试，仅供试用。** V4.6.0 的 PBS、Slurm、Linux Local 三个部署包均未在目标环境完成端到端测试。正式计算和论文复现请优先使用[已在原 PBS 环境跑通的主力版 V4.5.1](https://github.com/Zoanthamine/Auto-ConfoNMR/releases/tag/V4.5.1)。
+
+试用时按环境下载一个 [V4.6.0 部署包](https://github.com/Zoanthamine/Auto-ConfoNMR/releases/tag/V4.6.0)，先读包内的 `DEPLOYMENT.md` 和[软件与路径清单](docs/MIGRATION.md)。使用独立目录，保留原安装。
+
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
 **V4.6.0（PBS、Slurm 与 Linux 本机）** 从三维候选结构出发，利用 `CREST 3` 与 `ORCA` 生成构象集合与自由能布居，结合实测核磁数据输出 DP4+、STS、DP5、ANN-PRA、J 耦合、NOE 和 ECD 等相应证据。Web Studio 支持本机建项与预览离线诊断报告，量化任务运行于 PBS 或 Slurm 的单节点分配，或无调度器的 Linux 本机。柔性多羟基体系可启用 [多氢键方案](docs/POLYOL_V432.md)，自定补充帧预算，先用单点能筛去高能帧，再进入频率和 NMR。
@@ -90,6 +94,10 @@ Studio 和 CLI 支持自定义 DFT 上限与 GFN2 窗口。DFT 上限 `0` 表示
 | Slurm | 从 [Slurm 示例](config/cluster.slurm.example.json) 复制 | [Slurm 指南](docs/SLURM_GUIDE.md) |
 | Linux 单机 / WSL2 / Linux 容器 | `python cluster_config.py init-local` 或从 [Local 示例](config/cluster.local.example.json) 复制 | [Linux 本机指南](docs/LOCAL_LINUX.md) |
 
+按后端分发时，可直接阅读 [PBS 部署版](deploy/pbs/README.md)、[Slurm 部署版](deploy/slurm/README.md) 或 [Linux Local 部署版](deploy/local/README.md)。三版共用运行核心，分别提供首选站点模板和操作入口；解包不会激活站点配置或切换已有项目。
+
+通用运行包保留上述三份指南；构建工具只随源码提供。维护者从干净 Git 检出运行 `python tools/build_deployments.py <同版本通用运行包> <新输出目录>`，建议把输出放在检出目录之外。部署版清单分别记录通用包的 `base_runtime_commit` 与提供文档的 `deployment_commit`，并原样保留通用包清单为 `BASE_RUNTIME_MANIFEST.json`；其中被替换文档的哈希对应通用包原文，部署版文档的哈希以部署版清单为准。构建不会覆盖已有部署目录，也不会包含真实站点配置。
+
 复制模板时以 `config/cluster.json` 为目标，替换 `CHANGE_ME`；`init-local` 也只生成候选配置。按 [迁移手册](docs/MIGRATION.md) 安装后端和依赖，运行 `python cluster_config.py check` 与 `python cluster_config.py doctor --json`，再用小项目验证目标环境。`lsf` / `sge` / `custom` 是已实现的 [站点模板适配器](config/README.md#扩展调度器)，目前仅有 Mock 验证，不是已认证的集群部署。
 
 ### 安装与历史版本
@@ -106,7 +114,7 @@ python web_studio.py
 
 如需启用 DP5，还需配置独立校验的 `qml` 后端与官方统计资源。见 [DP5 配置文档](docs/DP5_SINGLE_PREVIEW.md)。
 
-复现公开 V4.5 时可用 `git clone --branch V4.5 https://github.com/Zoanthamine/Auto-ConfoNMR.git`；见 [V4.5 发布页](https://github.com/Zoanthamine/Auto-ConfoNMR/releases/tag/V4.5)。V4.6.0 的源码包、运行包与 Linux 资源包由维护者从干净 Git 快照构建，不表示已发布到远端。运行包适合新建项目；源码包保留 Git 跟踪的历史参考内容及测试。旧项目继续使用建项时冻结的 `workflow/`，不会随程序目录升级而自动换后端。历次版本记录见 [CHANGELOG.md](CHANGELOG.md)。
+获取主力版源码可用 `git clone --branch V4.5.1 --single-branch https://github.com/Zoanthamine/Auto-ConfoNMR.git`。V4.6.0 的三个试用包共用计算核心，区别是首选配置与部署指南。旧项目继续使用建项时冻结的 `workflow/`，不会随程序目录升级而自动换后端。历次版本记录见 [CHANGELOG.md](CHANGELOG.md)。
 
 ## 建立项目
 

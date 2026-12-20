@@ -31,6 +31,10 @@ def _begin(path, scheduler, config):
         raise ValueError(SUBMISSION_WARNING) from exc
 
 
+class _SubmitterNotStarted(ValueError):
+    """Process creation itself failed before the scheduler could receive work."""
+
+
 def _record(backend, output, config, marker):
     job_id = backend.parse_job_id(output)
     if not valid_job_token(job_id):
@@ -53,8 +57,11 @@ def _submit_background(argv, backend, config, marker):
         env = {k: v for k, v in os.environ.items()
                if k not in ('JOB_CONFIG', 'CANDIDATE_SUBSET', 'BATCH_TAG', 'SLURM_CLUSTERS')
                and not k.startswith(('CONFONMR_', 'SBATCH_'))}
-    result = subprocess.run(argv, cwd=config.parent, capture_output=True, text=True, encoding='utf-8',
-                            timeout=60, env=env, check=False)
+    try:
+        result = subprocess.run(argv, cwd=config.parent, capture_output=True, text=True, encoding='utf-8',
+                                timeout=60, env=env, check=False)
+    except FileNotFoundError as exc:
+        raise _SubmitterNotStarted('未能启动提交命令；检查可执行文件与工作目录') from exc
     if result.stderr:
         print(result.stderr.rstrip(), file=sys.stderr, flush=True)
     if result.returncode:
@@ -66,8 +73,12 @@ def _submit_background(argv, backend, config, marker):
 def _submit_foreground(argv, backend, config, marker):
     # The local supervisor reports durable registration before emitting logs.
     # Read and persist its receipt while the worker is still running.
-    with subprocess.Popen(argv, cwd=config.parent, stdout=subprocess.PIPE, text=True,
-                          encoding='utf-8', errors='replace', bufsize=1) as proc:
+    try:
+        process = subprocess.Popen(argv, cwd=config.parent, stdout=subprocess.PIPE, text=True,
+                                   encoding='utf-8', errors='replace', bufsize=1)
+    except FileNotFoundError as exc:
+        raise _SubmitterNotStarted('未能启动前台提交器；检查可执行文件与工作目录') from exc
+    with process as proc:
         evidence_error = None
         try:
             receipt = next((line for line in proc.stdout if line.strip()), '')
@@ -108,6 +119,11 @@ def submit(config, subset=None, *, foreground=False):
         if foreground:
             return _submit_foreground(argv, backend, config, marker)
         return _submit_background(argv, backend, config, marker)
+    except _SubmitterNotStarted:
+        # Only the launch call can raise this sentinel. In particular, a
+        # missing file while persisting an accepted receipt cannot clear it.
+        marker.unlink()
+        raise
     except (OSError, ValueError, subprocess.SubprocessError) as exc:
         raise ValueError(f'{exc}；{SUBMISSION_WARNING}') from exc
 

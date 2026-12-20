@@ -45,7 +45,11 @@ def orca_runtime(software, *, environ=None, overrides=None):
     launch_dir = Path(mpirun).parent if mpirun and mpi == 'auto' else mpi_bin
     paths = dict.fromkeys(p.as_posix() for p in (launch_dir, mpi_bin, orca_dir) if p is not None)
     env['PATH'] = os.pathsep.join([*paths, path] if path else paths)
-    libraries = tuple(path for path in (mpi_root/'lib', mpi_root/'lib64') if path.is_dir()) if mpi_root else ()
+    # Distro MPI uses the system dynamic linker (including multiarch paths).
+    # Prepending broad system directories can shadow ORCA/Conda libraries.
+    system_mpi = mpi_root is not None and mpi_root.as_posix() in ('/', '/usr', '/usr/local')
+    libraries = (tuple(path for path in (mpi_root/'lib', mpi_root/'lib64') if path.is_dir())
+                 if mpi_root and not system_mpi else ())
     ld_path = env.get('LD_LIBRARY_PATH')
     ld_prepend = dict.fromkeys(p.as_posix() for p in (*libraries, orca_dir) if p is not None)
     if ld_prepend:

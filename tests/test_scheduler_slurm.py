@@ -82,6 +82,8 @@ def test_invalid_config(backend, invalid):
     ['--cpus-per-task=64'], ['-c64'], ['--export=NONE'], ['--export-file=path'], ['--parsable'],
     ['-w', 'node[1-2]'], ['--nodel=node[1-2]'], ['--nodelist=node1,node2'], ['--nodefile=file'],
     ['/other.sh'], ['--exclusive', '/other.sh'], ['--account', '--'], ['--comment'], ['-M'],
+    ['-W'], ['-vW'], ['--wait'], ['--wait=1'], ['--wai'],
+    ['--clusters='], ['-Mall'], ['--clusters=remote.site,'], ['--clusters=a,a'], ['-Ma', '--cluster=b'],
 ])
 def test_extra_args_cannot_change_topology_identity_or_script(backend, extra):
     with pytest.raises(ValueError, match='extra_sbatch_args'):
@@ -124,6 +126,8 @@ def test_reject_nonparsable_submission_response(backend, out):
     ('PENDING', 'queued'), ('CONFIGURING', 'queued'), ('REQUEUE_HOLD', 'queued'),
     ('RUNNING', 'running'), ('COMPLETING', 'running'), ('STOPPED', 'running'),
     ('SUSPENDED', 'running'), ('FUTURE_STATUS', None), ('RUNNING\nCOMPLETED', None),
+    ('CLUSTER: remote.site\nRUNNING', 'running'), ('CLUSTER: other.site\nRUNNING', None),
+    ('CLUSTER: remote.site\nCLUSTER: remote.site\nRUNNING', None),
 ])
 def test_live_federated_query_does_not_consult_history(stub, backend, code, state):
     stub.side_effect = [response(code+'\n')]
@@ -131,7 +135,12 @@ def test_live_federated_query_does_not_consult_history(stub, backend, code, stat
     assert [call.args[0] for call in stub.call_args_list] == [Q]
 
 
-@pytest.mark.parametrize('live', [response(), response(code=1, stderr=FORMER_JOB)])
+@pytest.mark.parametrize('live', [
+    response(), response(code=1, stderr=FORMER_JOB),
+    response('CLUSTER: remote.site\n'),
+    response('CLUSTER: remote.site\n', code=1, stderr='squeue: '+FORMER_JOB),
+    response(code=1, stderr='squeue: error: Invalid job id specified\n'),
+])
 @pytest.mark.parametrize(('history', 'state'), [
     ('456.batch|COMPLETED\n456|OUT_OF_MEMORY\n456.extern|COMPLETED\n', 'finished'),
     ('456|CANCELLED by 1000\n', 'finished'), ('456|RUNNING\n', 'running'),
@@ -151,6 +160,8 @@ def test_history_requires_unique_exact_main_job_record(stub, backend, live, hist
     response('COMPLETED', code=1, stderr='Permission denied'),
     response(code=1, stderr=FORMER_JOB+'Cannot connect to Slurm controller'),
     response('unexpected stdout', code=1, stderr=FORMER_JOB),
+    response('CLUSTER: other.site\n', code=1, stderr=FORMER_JOB),
+    response(code=1, stderr='warning: '+FORMER_JOB),
     response('COMPLETED', stderr='Unable to contact slurm controller'),
 ])
 @pytest.mark.parametrize('history', [False, True])
@@ -164,6 +175,7 @@ def test_query_failure_never_means_finished(stub, backend, error, history):
     ('', set()), ('123 PENDING\n124_[1-5,7%2] RUNNING\n567+0 SUSPENDED\n789 COMPLETED\n',
                  {'123', '124_[1-5,7%2]', '567+0'}),
     ('123 RUNNING\nwrong row\n', None), ('123 UNKNOWN\n', None),
+    ('CLUSTER: remote.site\n123 RUNNING\n', None),
 ])
 def test_active_listing_validates_each_row(stub, backend, monkeypatch, out, expected):
     monkeypatch.setattr(slurm.getpass, 'getuser', lambda: 'researcher')
@@ -176,6 +188,50 @@ def test_active_listing_validates_each_row(stub, backend, monkeypatch, out, expe
     env = stub.call_args.kwargs['env']
     assert 'SQUEUE_STATES' not in env and 'SLURM_CLUSTERS' not in env
     assert env['SLURM_CONF'] == '/site/slurm.conf'
+
+
+@pytest.mark.parametrize(('extra', 'clusters'), [
+    (['--clusters=remote.site'], ['remote.site']), (['--clusters', 'remote.site'], ['remote.site']),
+    (['-M', 'remote.site'], ['remote.site']), (['-vMremote.site,other.site'], ['remote.site', 'other.site']),
+])
+def test_active_listing_uses_frozen_cluster_targets(stub, backend, monkeypatch, tmp_path, extra, clusters):
+    frozen = tmp_path/'workflow/config/cluster.json'
+    frozen.parent.mkdir(parents=True)
+    frozen.write_text(json.dumps({'scheduler': {**BASE, 'extra_sbatch_args': extra}}), encoding='utf-8-sig')
+    backend.site = {'scheduler': {**BASE, 'extra_sbatch_args': ['-Mwrong.site']}}
+    monkeypatch.setattr(slurm.getpass, 'getuser', lambda: 'researcher')
+    monkeypatch.setenv('SLURM_CLUSTERS', 'unrelated.site')
+    stub.side_effect = [response('CLUSTER: remote.site\n456;remote.site RUNNING\n'),
+                        response('CLUSTER: other.site\n456 PENDING\n')]
+    assert backend.active_user_jobs({'project': tmp_path}) == {f'456;{name}' for name in clusters}
+    assert [call.args[0] for call in stub.call_args_list] == [
+        ['squeue', f'--clusters={name}', '-h', '-u', 'researcher', '-o', '%i %T', *WINDOW] for name in clusters
+    ]
+    assert all('SLURM_CLUSTERS' not in call.kwargs['env'] for call in stub.call_args_list)
+
+
+@pytest.mark.parametrize('out', ['CLUSTER: other.site\n', 'CLUSTER: remote.site\n456;other.site RUNNING\n',
+                                 'CLUSTER: remote.site\nCLUSTER: remote.site\n'])
+def test_active_listing_rejects_inconsistent_cluster_evidence(stub, backend, monkeypatch, out):
+    backend.site = {'scheduler': {**BASE, 'extra_sbatch_args': ['-Mremote.site']}}
+    monkeypatch.setattr(slurm.getpass, 'getuser', lambda: 'researcher')
+    stub.side_effect = [response(out)]
+    assert backend.active_user_jobs() is None
+
+
+def test_active_listing_requires_all_configured_targets_to_reply(stub, backend, monkeypatch):
+    backend.site = {'scheduler': {**BASE, 'extra_sbatch_args': ['-Mremote.site,other.site']}}
+    monkeypatch.setattr(slurm.getpass, 'getuser', lambda: 'researcher')
+    stub.side_effect = [response('CLUSTER: remote.site\n'),
+                        response(code=1, stderr='Connection refused')]
+    assert backend.active_user_jobs() is None
+    assert stub.call_count == 2
+
+
+def test_active_listing_fails_closed_if_frozen_site_cannot_be_read(stub, backend, tmp_path):
+    backend.site = {'scheduler': BASE}
+    assert backend.active_user_jobs({'project': tmp_path}) is None
+    stub.assert_not_called()
 
 
 def test_cancel_targets_only_the_requested_job(stub, backend):

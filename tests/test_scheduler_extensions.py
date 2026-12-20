@@ -133,6 +133,31 @@ def test_list_distinguishes_confirmed_empty_from_partial_or_failed_output(
     assert backend.active_user_jobs() == expected
 
 
+@pytest.mark.parametrize('returncode,stdout,stderr,override,expected', [
+    (0, '', 'No unfinished job found\n', False, set()),
+    (1, '', 'No unfinished job found\n', False, None),
+    (0, '42 RUN\n', 'No unfinished job found\n', False, None),
+    (0, 'No unfinished job found\n', 'No unfinished job found\n', False, None),
+    (0, '', 'No unfinished job found\nConnection refused', False, None),
+    (0, '', 'No unfinished job found.\n', False, None),
+    (0, '', 'No unfinished job found\n', True, None),
+])
+def test_lsf_empty_stderr_requires_clean_native_list(monkeypatch, returncode, stdout, stderr, override, expected):
+    backend = LSFBackend()
+    scheduler = {'type': 'lsf'}
+    if override:
+        scheduler['list_cmd'] = list(backend.commands['list_cmd'])
+    backend.site = {'scheduler': scheduler}
+    monkeypatch.setattr('getpass.getuser', lambda: 'alice')
+
+    def run(argv, **kwargs):
+        assert argv == ['bjobs', '-noheader', '-o', 'jobid stat', '-u', 'alice']
+        return subprocess.CompletedProcess(argv, returncode, stdout, stderr)
+
+    monkeypatch.setattr(subprocess, 'run', run)
+    assert backend.active_user_jobs() == expected
+
+
 @pytest.mark.parametrize('field,value', [
     ('submit_cmd', 'site-submit {script} {env}'),
     ('submit_cmd', ['{script}', '{env}']),

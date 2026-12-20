@@ -99,10 +99,6 @@ OMP_NUM_THREADS="$("$PYTHON" -c 'import json,sys;print(json.load(open(sys.argv[1
 export OMP_NUM_THREADS
 ulimit -s unlimited 2>/dev/null || ulimit -s 2097152 2>/dev/null || true
 export OMP_STACKSIZE="${OMP_STACKSIZE:-4G}"
-printf '\nLoaded modules:\n'
-if type module >/dev/null 2>&1; then
-  ( set +u; module list ) 2>&1 || true
-fi
 
 cd -- "$workdir"
 "$PYTHON" "$WORKFLOW_HOME/nmrflow.py" check "$JOB_CONFIG"

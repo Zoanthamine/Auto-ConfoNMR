@@ -45,6 +45,37 @@ def test_unknown_scheduler_receipt_blocks_follow_up_attempt(project, monkeypatch
     assert len(calls) == 2
 
 
+def test_missing_executable_does_not_leave_an_uncertain_attempt(project, monkeypatch):
+    config, workflow, _ = project
+    marker = workflow/submission.SUBMISSION_UNCERTAIN
+
+    def run(argv, **kwargs):
+        if argv[0] == 'mock-scheduler':
+            assert marker.is_file()
+            raise FileNotFoundError(argv[0])
+        return subprocess.CompletedProcess(argv, 0)
+
+    monkeypatch.setattr(submission.subprocess, 'run', run)
+    with pytest.raises(ValueError, match='未能启动提交命令'):
+        submission.submit(config)
+    assert not marker.exists()
+    assert not (workflow/'submissions.tsv').exists()
+
+
+def test_missing_file_after_scheduler_receipt_does_not_clear_uncertainty(project, monkeypatch):
+    config, workflow, _ = project
+    monkeypatch.setattr(submission.subprocess, 'run', lambda argv, **kw:
+                        subprocess.CompletedProcess(argv, 0, '123.test\n', ''))
+
+    def failed_record(*args):
+        raise FileNotFoundError('submission ledger parent changed after receipt')
+
+    monkeypatch.setattr(submission, '_record', failed_record)
+    with pytest.raises(ValueError, match='上次提交结果未核实'):
+        submission.submit(config)
+    assert (workflow/submission.SUBMISSION_UNCERTAIN).is_file()
+
+
 def test_valid_receipt_preserves_ledger_shape_before_reporting(project, monkeypatch, capsys):
     config, workflow, backend = project
     backend.name = 'slurm'

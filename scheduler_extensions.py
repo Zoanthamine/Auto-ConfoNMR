@@ -172,7 +172,12 @@ class _TemplateBackend(SchedulerBackend):
             values['user'] = user
         command = self._command(scheduler, field, **values)
         result = run_scheduler(command)
-        if result is None or result.returncode or (result.stderr or '').strip():
+        if result is None or result.returncode:
+            return None
+        return self._rows_from_result(scheduler, field, result)
+
+    def _rows_from_result(self, scheduler, field, result):
+        if (result.stderr or '').strip():
             return None
         return self._decode_rows(scheduler, field, result.stdout or '')
 
@@ -264,6 +269,12 @@ class LSFBackend(_TemplateBackend):
     states = {'queued': ('PEND', 'PSUSP'), 'running': ('RUN', 'USUSP', 'SSUSP'), 'finished': ('DONE', 'EXIT')}
     runtime_job_env = 'LSB_JOBID'
     runtime_workdir_env = 'LS_SUBCWD'
+
+    def _rows_from_result(self, scheduler, field, result):
+        if (field == 'list_cmd' and field not in scheduler and isinstance(result.stdout, str)
+                and not result.stdout.strip() and (result.stderr or '').strip() == 'No unfinished job found'):
+            return {}  # Native empty-list diagnostic can also be emitted on stderr.
+        return super()._rows_from_result(scheduler, field, result)
 
     def _decode_rows(self, scheduler, field, stdout):
         if field == 'list_cmd' and field not in scheduler and stdout.strip() == 'No unfinished job found':

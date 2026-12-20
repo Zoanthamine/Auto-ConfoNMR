@@ -6,17 +6,16 @@ import os
 from pathlib import Path
 import re
 import select
-import shutil
 import signal
 import stat
 import subprocess
 import sys
-import tempfile
 import time
 
 from cluster_config import load_site
 from scheduler_local import (LocalBackend, SCHEDULER_DEFAULTS, live_group_members,
-                             machine_scope, private_directory, read_proc_stat, read_record)
+                              machine_scope, private_directory, read_proc_stat, read_record,
+                              write_local_text)
 
 
 REGISTRATION_TIMEOUT = 15
@@ -24,29 +23,8 @@ POLL_SECONDS = 0.1
 _CANCELED = 128 + signal.SIGTERM
 
 
-def _atomic_write(path, content, *, new=False):
-    """Publish only complete records; never overwrite an unrelated registration."""
-    fd, name = tempfile.mkstemp(dir=path.parent, prefix='.local-', suffix='.tmp')
-    try:
-        with os.fdopen(fd, 'w', encoding='utf-8', newline='\n') as out:
-            out.write(content + '\n')
-            out.flush()
-            os.fsync(out.fileno())
-        if new:
-            os.link(name, path)
-        else:
-            os.replace(name, path)
-        dfd = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY)
-        try:
-            os.fsync(dfd)
-        finally:
-            os.close(dfd)
-    finally:
-        Path(name).unlink(missing_ok=True)
-
-
 def _write_record(path, record, *, new=False):
-    _atomic_write(path, json.dumps(record, ensure_ascii=False), new=new)
+    write_local_text(path, json.dumps(record, ensure_ascii=False), new=new)
 
 
 def _project_config(workflow):
@@ -143,6 +121,10 @@ def _core(workflow, config, job_id, slot, *, foreground, stopping, log):
 
 
 def _worker(workflow, config, *, foreground, ready, go):
+    if not foreground:
+        # Match nohup for the background worker and its descendants, before the
+        # launcher can acknowledge registration. The new session has no tty.
+        signal.signal(signal.SIGHUP, signal.SIG_IGN)
     scope = machine_scope()
     pid = os.getpid()
     identity = read_proc_stat(pid)
@@ -217,7 +199,7 @@ def _run_registered(workflow, config, *, foreground, ready, go, record, metadata
         try:
             while next(live_group_members(record['pgid']), None) is not None:
                 time.sleep(POLL_SECONDS)
-            _atomic_write(exit_code, str(code), new=True)
+            write_local_text(exit_code, str(code), new=True)
         finally:
             if slot is not None:
                 os.close(slot)
@@ -228,25 +210,20 @@ def _launch(workflow, config, *, foreground):
     # Surface configuration failures to the caller before spawning a detached worker.
     _batch_subset()
     LocalBackend().validate_config(load_site(workflow/'config/cluster.json')['scheduler'])
-    launcher = []
-    if not foreground:
-        for name in ('nohup', 'setsid'):
-            command = shutil.which(name)
-            if not command:
-                raise ValueError(f'Local background launch requires {name}')
-            launcher.append(command)
     ready_recv, ready_send = os.pipe()
     start_recv, start_send = os.pipe()
     out = None if foreground else subprocess.DEVNULL
     job_id = None
     try:
         try:
-            argv = [*launcher, sys.executable, '-u', str(workflow/'local_runner.py'), str(workflow),
+            argv = [sys.executable, '-u', str(workflow/'local_runner.py'), str(workflow),
                     '--worker', str(ready_send), str(start_recv)]
             if foreground:
                 argv.append('--foreground')
+            # Call setsid in the child before exec; a utility that forks could
+            # replace the verified Popen PID with an unrelated worker PID.
             proc = subprocess.Popen(argv, cwd=config.parent, stdin=subprocess.DEVNULL, stdout=out, stderr=out,
-                                    start_new_session=foreground, pass_fds=(ready_send, start_recv))
+                                    start_new_session=True, pass_fds=(ready_send, start_recv))
         finally:
             os.close(ready_send)
             os.close(start_recv)
@@ -269,7 +246,13 @@ def _launch(workflow, config, *, foreground):
         return code if code >= 0 else 128 - code
     except KeyboardInterrupt:
         if job_id and foreground:
-            LocalBackend().cancel_job(job_id, {'project': config.parent})
+            # The worker is in a separate session. A second Ctrl-C must not
+            # interrupt the verified TERM/KILL sequence in this launcher.
+            previous = signal.signal(signal.SIGINT, signal.SIG_IGN)
+            try:
+                LocalBackend().cancel_job(job_id, {'project': config.parent})
+            finally:
+                signal.signal(signal.SIGINT, previous)
         return 130
     finally:
         os.close(ready_recv)

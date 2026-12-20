@@ -39,6 +39,9 @@ def pbs_state(code):
     (subprocess.CompletedProcess([], 1, ABSENT.stderr, 'Connection refused'), None),
     (subprocess.CompletedProcess([], 153, '', 'qstat: Unknown Job Id 456'), None),
     (subprocess.CompletedProcess([], 0, 'Job Id: 456.pbs.hpc.edu.cn\njob_state = F\n', ''), None),
+    (subprocess.CompletedProcess([], 0, 'Job Id: 456 invalid\njob_state = F\n', ''), None),
+    (subprocess.CompletedProcess([], 0, 'job_state = F\njob_state = R (running)\n', ''), None),
+    (subprocess.CompletedProcess([], 0, 'qstat: Permission denied\njob_state = F\n', ''), None),
     (PermissionError('denied'), None), (FileNotFoundError('qstat'), None),
     (subprocess.TimeoutExpired('qstat', 15), None),
 ])
@@ -52,7 +55,11 @@ def test_live_query_requires_parseable_scheduler_evidence(monkeypatch, response,
 
 @pytest.mark.parametrize(('history', 'expected'), [
     (pbs_state('X'), 'finished'), (ABSENT, 'finished'),
-    (subprocess.CompletedProcess([], 1, '', 'qstat: invalid option -- x'), None),
+    (subprocess.CompletedProcess([], 1, '', "qstat: invalid option -- 'x'"), 'finished'),
+    (subprocess.CompletedProcess([], 1, '', 'qstat: Job History is not enabled'), 'finished'),
+    (subprocess.CompletedProcess([], 0, '<?xml version="1.0"?><Data/>', ''), 'finished'),
+    (subprocess.CompletedProcess([], 0, '<Data><Job/></Data>', ''), None),
+    (subprocess.CompletedProcess([], 1, '', 'qstat: Job History is not enabled\nUnauthorized'), None),
     (subprocess.CompletedProcess([], 1, '', 'cannot connect to server'), None),
     (subprocess.TimeoutExpired('qstat', 15), None),
 ])
@@ -100,6 +107,8 @@ def test_pbs_submission_retains_legacy_resources_and_full_job_id():
         '-A', 'project', '-v', 'JOB_CONFIG=/job.json', '/workflow/run_nmr.pbs',
     ]
     assert backend.parse_job_id(f'\n{JOB}\n') == JOB
+    with pytest.raises(ValueError):
+        backend.parse_job_id(f'{JOB}\n456.pbs.hpc.edu.cn\n')
 
 
 def test_scheduler_resolution_prefers_allocation_then_site_and_frozen_project(monkeypatch, tmp_path):

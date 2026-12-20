@@ -1,4 +1,5 @@
 """Local Linux scheduler: scoped allocation, durable status, and group cancellation."""
+from datetime import datetime, timezone
 import json
 import os
 from pathlib import Path
@@ -7,6 +8,7 @@ import signal
 import socket
 import stat
 import sys
+import tempfile
 import time
 from typing import NamedTuple
 
@@ -22,6 +24,7 @@ PID_NAMESPACE = re.compile(r'pid:\[[0-9]+\]')
 SCHEDULER_DEFAULTS = {'max_concurrent_batches': 1, 'max_cores': 0,
                       'max_memory_gb': 0, 'lock_dir': ''}
 CANCEL_GRACE_SECONDS = 5
+CANCEL_CONFIRM_SECONDS = 2
 _UNREADABLE = (OSError, ValueError, UnicodeError, RecursionError, TypeError)
 
 
@@ -101,6 +104,27 @@ def _read_private(path, uid):
         return text
 
 
+def write_local_text(path, content, *, new):
+    """Publish a complete local receipt; exclusive writes never replace prior evidence."""
+    fd, name = tempfile.mkstemp(dir=path.parent, prefix='.local-', suffix='.tmp')
+    try:
+        with os.fdopen(fd, 'w', encoding='utf-8', newline='\n') as out:
+            out.write(content + '\n')
+            out.flush()
+            os.fsync(out.fileno())
+        if new:
+            os.link(name, path)
+        else:
+            os.replace(name, path)
+        dfd = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            os.fsync(dfd)
+        finally:
+            os.close(dfd)
+    finally:
+        Path(name).unlink(missing_ok=True)
+
+
 def read_record(job_id, project, scope):
     pid = _job_pid(job_id)
     spool = private_directory(project/'.local_jobs')
@@ -122,6 +146,39 @@ def read_record(job_id, project, scope):
     return record
 
 
+def _cancellation_path(record):
+    return Path(record['exit_code_path']).with_suffix('.cancelled')
+
+
+def _cancellation_payload(record):
+    keys = ('job_id', 'pid', 'pgid', 'start_ticks', 'hostname', 'boot_id', 'pid_namespace', 'uid', 'config_path')
+    return {'type': 'sigkill_group_absent', **{key: record[key] for key in keys}}
+
+
+def _has_cancellation_receipt(record):
+    try:
+        receipt = json.loads(_read_private(_cancellation_path(record), record['uid']))
+    except FileNotFoundError:
+        return False
+    expected = _cancellation_payload(record)
+    if (not isinstance(receipt, dict) or receipt.keys() != expected.keys() | {'observed_at'}
+            or any(type(receipt[key]) is not type(value) or receipt[key] != value for key, value in expected.items())
+            or not isinstance(receipt['observed_at'], str)
+            or not re.fullmatch(r'[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\+00:00',
+                                receipt['observed_at'])):
+        raise ValueError('Invalid local cancellation receipt')
+    return True
+
+
+def _record_cancellation(record):
+    receipt = {**_cancellation_payload(record), 'observed_at': datetime.now(timezone.utc).isoformat(timespec='seconds')}
+    try:
+        write_local_text(_cancellation_path(record), json.dumps(receipt, ensure_ascii=False), new=True)
+    except FileExistsError:
+        if not _has_cancellation_receipt(record):
+            raise
+
+
 def _inspect(record, scope):
     """Return (state, signalable); only the exact live session leader may anchor a signal."""
     pid = record['pid']
@@ -134,8 +191,11 @@ def _inspect(record, scope):
             raise ValueError('Invalid local exit receipt')
         return 'finished', False
 
-    # A durable exit receipt is valid across reboots; an unfinished record is
-    # actionable only on its original host, boot, namespace and UID.
+    if _has_cancellation_receipt(record):
+        return 'finished', False
+
+    # Valid durable receipts survive reboots. Without one a record is actionable
+    # only on its original host, boot, namespace and UID.
     if any(record[key] != value for key, value in scope.items()):
         return None, False
 
@@ -244,8 +304,8 @@ class LocalBackend(SchedulerBackend):
             record = read_record(job_id, _project(meta), scope)
             if not _inspect(record, scope)[1]:
                 raise ValueError('Cannot verify the exact live local process group; no signal sent')
-            pgid = record['pgid']
-            os.killpg(pgid, signal.SIGTERM)
+            if not self._signal_group(record, scope, signal.SIGTERM):
+                return
             deadline = time.monotonic() + CANCEL_GRACE_SECONDS
             while time.monotonic() < deadline:
                 state, _ = _inspect(record, scope)
@@ -254,13 +314,41 @@ class LocalBackend(SchedulerBackend):
                 time.sleep(0.1)
             state, verified = _inspect(record, scope)
             if verified:
-                os.killpg(pgid, signal.SIGKILL)
+                if self._signal_group(record, scope, signal.SIGKILL):
+                    self._confirm_killed_group(record, scope)
             elif state != 'finished':
                 raise ValueError('Exact process group no longer verifiable; refused SIGKILL')
-        except ProcessLookupError:
-            return  # The group disappeared between verification and signaling.
         except (OSError, TypeError, UnicodeError, RecursionError) as exc:
             raise ValueError(f'Local cancellation could not verify or signal the group: {exc}') from exc
+
+    @staticmethod
+    def _signal_group(record, scope, sig):
+        try:
+            os.killpg(record['pgid'], sig)
+        except ProcessLookupError:
+            if _inspect(record, scope)[0] != 'finished':
+                raise ValueError('Local process group changed before signaling; check status')
+            return False
+        return True
+
+    @staticmethod
+    def _confirm_killed_group(record, scope):
+        # Do not synthesize a worker exit code. Record positive evidence only
+        # after the kernel confirms the group is absent in this scope.
+        deadline = time.monotonic() + CANCEL_CONFIRM_SECONDS
+        while True:
+            try:
+                os.killpg(record['pgid'], 0)
+            except ProcessLookupError:
+                _record_cancellation(record)
+                return
+            if time.monotonic() >= deadline:
+                # A zombie may retain the group ID until reaped. Existing status
+                # evidence can be enough *locally*, but not for a durable receipt.
+                if _inspect(record, scope)[0] == 'finished':
+                    return
+                raise ValueError('SIGKILL sent but local process group termination is not yet verified; check status')
+            time.sleep(0.1)
 
     def current_runtime_context(self):
         context = super().current_runtime_context()

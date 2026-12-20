@@ -13,9 +13,6 @@
     "obabel": "/CHANGE_ME/conda/envs/confonmr_v4/bin/obabel"
   },
   "modules": [],
-  "module_init": "",
-  "module_use": [],
-  "module_purge": false,
   "gaussian_profile": "/CHANGE_ME/gaussian/g16/bsd/g16.profile",
   "env_setup": [],
   "extra_env": {},

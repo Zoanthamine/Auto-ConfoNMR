@@ -21,6 +21,11 @@ _PBS_STATES = dict.fromkeys('QHWTS', 'queued')
 _PBS_STATES.update(dict.fromkeys('RE', 'running'))
 _PBS_STATES.update(dict.fromkeys('CFX', 'finished'))
 _PBS_ABSENT = re.compile(r'(?:qstat:\s*)?(?:Unknown|Invalid) Job(?: Id)?(?:\s+(\S+))?', re.I)
+_PBS_NO_HISTORY = re.compile(
+    r"(?:qstat:[ \t]*)?(?:(?:invalid|illegal|unknown) option[ \t]+--[ \t]*['\"]?x['\"]?"
+    r"|(?:job )?history (?:is )?(?:not enabled|disabled)\.?)", re.I)
+_TORQUE_EMPTY_XML = re.compile(
+    r'(?:<\?xml[ \t][^<>]*\?>\s*)?<(?:Data\s*/\s*>|Data>\s*</Data>)')
 ROOT = Path(__file__).resolve().parent
 
 
@@ -49,17 +54,32 @@ def _pbs_query(command, option, job_id, env):
         # Accept only a standalone diagnostic about the requested job, not a
         # substring in mixed output such as connection/authorization failures.
         match = _PBS_ABSENT.fullmatch(f'{stdout}\n{stderr}'.strip())
-        return ('absent' if match and match.group(1) in (None, job_id) else None), ()
+        if match and match.group(1) in (None, job_id):
+            return 'absent', ()
+        if option == '-xf' and _PBS_NO_HISTORY.fullmatch(f'{stdout}\n{stderr}'.strip()):
+            return 'history_unavailable', ()
+        return None, ()
     if stderr.strip():
         return None, ()
-    listed = re.findall(r'^[ \t]*Job Id:[ \t]*(\S+)[ \t]*$', stdout, re.M)
+    if option == '-xf' and _TORQUE_EMPTY_XML.fullmatch(stdout.strip()):
+        return 'history_unavailable', ()
+    # Count malformed fields too. Dropping a broken second record could
+    # otherwise make a terminal state look unique and release a live lock.
+    lines = [line.strip() for line in stdout.splitlines()]
+    if any(line.lower().startswith('qstat:') for line in lines):
+        return None, ()
+    listed = [line for line in lines if re.match(r'Job\s+Id\b', line, re.I)]
     if listed:
-        requested = job_id.split('@', 1)[0]
-        returned = listed[0].split('@', 1)[0]
-        if len(listed) != 1 or (returned if '.' in requested else returned.split('.', 1)[0]) != requested:
+        header = re.fullmatch(r'Job Id:\s*(\S+)', listed[0])
+        if len(listed) != 1 or not header or not _PBS_JOB_ID.fullmatch(header[1]):
             return None, ()
-    states = re.findall(r'^[ \t]*job_state[ \t]*=[ \t]*(\w+)[ \t]*$', stdout, re.M)
-    state = _PBS_STATES.get(states[0].upper()) if len(states) == 1 else None
+        requested = job_id.split('@', 1)[0]
+        returned = header[1].split('@', 1)[0]
+        if (returned if '.' in requested else returned.split('.', 1)[0]) != requested:
+            return None, ()
+    states = [line for line in lines if re.match(r'job_state\b', line, re.I)]
+    field = re.fullmatch(r'job_state\s*=\s*([A-Za-z])', states[0]) if len(states) == 1 else None
+    state = _PBS_STATES.get(field[1].upper()) if field else None
     details = tuple(line.strip() for line in stdout.splitlines() if re.match(
         r'^[ \t]*(?:job_state|resources_used\.(?:walltime|cput)|exit_status)[ \t]*=', line, re.I))
     return state, details if state else ()
@@ -103,10 +123,10 @@ class PBSBackend(SchedulerBackend):
                 *(['-v', exports] if exports else []), str(script_path)]
 
     def parse_job_id(self, stdout):
-        first = next((line.strip() for line in stdout.splitlines() if line.strip()), '')
-        if not _PBS_JOB_ID.fullmatch(first):
+        job_id = stdout.strip()
+        if not _PBS_JOB_ID.fullmatch(job_id):
             raise ValueError('PBS 提交返回的作业号无法识别；请核查队列，不要直接重提')
-        return first
+        return job_id
 
     def current_runtime_context(self):
         context = super().current_runtime_context()
@@ -136,7 +156,9 @@ class PBSBackend(SchedulerBackend):
         if state != 'absent':
             return state, details
         state, details = _pbs_query(command, '-xf', job_id, env)
-        return ('finished' if state == 'absent' else state), details
+        # A known unsupported history option does not invalidate the active
+        # query's absence evidence. Transport and unknown errors still do.
+        return ('finished' if state in ('absent', 'history_unavailable') else state), details
 
     def _queue_listing(self):
         try:

@@ -10,6 +10,8 @@ import zipfile
 
 
 RESOURCE_PREFIX = 'confonmr-resources/'
+SOURCE_ONLY_TOOLS = {'tools/build_deployments.py', 'tools/build_release.py'}
+RUNTIME_DEPLOY_GUIDES = {f'deploy/{profile}/README.md' for profile in ('pbs', 'slurm', 'local')}
 RETIRED_RESOURCES = {
     'sobtop', 'sobtop.ini', 'atomtype', 'mol2_xyz', 'xyz2QC', 'bonded_param.dat',
     'assign_AT.dat', 'ATOMTYPE_AMBER.DEF', 'ATOMTYPE_GFF.DEF', 'CORR_NAME_TYPE.DAT',
@@ -31,7 +33,10 @@ REQUIRED_FILES = {
 
 def _keep_runtime(name):
     resource = name.removeprefix(RESOURCE_PREFIX)
+    # Keep the three deploy guides linked in the runtime README, not other deployment inputs.
     return (not name.startswith(('tests/', '.github/'))
+            and (not name.startswith('deploy/') or name in RUNTIME_DEPLOY_GUIDES)
+            and name not in SOURCE_ONLY_TOOLS
             and PurePosixPath(name).name != '08_coupling_shielding.gjf'
             and name not in ('resources/md01.mdp', 'resources/md02.mdp', 'resources/md03.mdp')
             and (resource == name or (resource not in RETIRED_RESOURCES

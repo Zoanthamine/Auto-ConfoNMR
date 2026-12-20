@@ -142,7 +142,7 @@ def test_spooled_pbs_wrapper_runs_frozen_core_and_restores_exit_status(shell, tm
     write(workflow / 'cluster_runtime.sh', '''
 CONFONMR_PYTHON="$TEST_PYTHON"
 flock() { [[ "$*" == "-n"$'\\n'9 && "$TEST_BUSY" == 0 ]]; }
-module() { printf 'list %s\\n' "$TEST_UNSET_MODULE_VAR"; return 12; }
+module() { printf 'unexpected-module-call\\n' >> "$TEST_TRACE"; return 12; }
 ''')
     # Fake CLI records the observed workflow entry, cwd, and environment only.
     write(workflow / 'nmrflow.py', '''

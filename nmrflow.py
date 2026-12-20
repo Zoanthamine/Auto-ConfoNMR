@@ -151,6 +151,12 @@ def _process_alive(pid, expected_start_ticks=None):
     except ProcessLookupError:
         return False
     except PermissionError:
+        # Signal permission and procfs readability are independent. A
+        # different verified start tick proves PID reuse without signaling.
+        if type(expected_start_ticks) is int and expected_start_ticks >= 0:
+            actual = _linux_start_ticks(pid)
+            if actual is not None and actual != expected_start_ticks:
+                return False
         return None
     except OSError:
         return None
@@ -195,7 +201,10 @@ def guard_is_stale(owner):
         except (OSError, ValueError, subprocess.SubprocessError, NotImplementedError):
             return False
     if owner.get('host')==socket.gethostname():
-        return _process_alive(owner['pid'], owner.get('start_ticks')) is False
+        alive = _process_alive(owner['pid'], owner.get('start_ticks'))
+        if alive is not None:
+            return alive is False
+        # Only explicit scheduler evidence can settle an unreadable PID.
     scheduler = owner.get('scheduler')
     job_id = owner.get('job_id')
     if scheduler is None and owner.get('pbs_job_id'):
@@ -1615,14 +1624,15 @@ def main():
             require(bool(path), 'Missing {}: {}'.format(name,path))
             if name == 'orca':
                 resolved = runtime.executable
-            elif name == 'openmpi' and path == 'auto':
-                require(runtime.mpirun, 'Missing openmpi: openmpi=auto requires mpirun on PATH')
+            elif name == 'openmpi':
+                message = ('openmpi=auto requires mpirun on PATH' if path == 'auto'
+                           else 'configured OpenMPI requires executable bin/mpirun')
+                require(runtime.mpirun, 'Missing openmpi: '+message)
                 continue
             else:
                 resolved = path if Path(path).is_absolute() else shutil.which(path)
             require(resolved and Path(resolved).exists(), 'Missing {}: {}'.format(name,path))
-            if name != 'openmpi':
-                require(os.access(resolved,os.X_OK), 'Software not executable: '+path)
+            require(os.access(resolved,os.X_OK), 'Software not executable: '+path)
         import numpy
         import openpyxl
         if modules['ecd']:

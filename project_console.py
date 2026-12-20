@@ -820,9 +820,12 @@ def submit_once(project, batch_size=4, *, submission_locked=False, append_method
         if foreground:
             earlier = submission_ledger(project)
             r = subprocess.run([*command, '--foreground'], cwd=str(project))
-            if r.returncode:
-                raise ValueError('前台作业未成功；先核对运行日志和 submissions.tsv，不要直接重提')
-            job_id = _foreground_job_id(project, path, earlier, backend)
+            try:
+                job_id = _foreground_job_id(project, path, earlier, backend)
+            except ValueError as exc:
+                if r.returncode:
+                    raise ValueError('前台作业未成功且回执未核实；请先核对运行日志和 submissions.tsv') from exc
+                raise
         else:
             r=subprocess.run(command,cwd=str(project),capture_output=True,text=True)
             atomic_text(project/'运行日志'/('submit_'+stamp+'.log'),r.stdout+r.stderr)
@@ -837,9 +840,14 @@ def submit_once(project, batch_size=4, *, submission_locked=False, append_method
         if job_id in known_ids:
             raise ValueError('收到重复作业号，未写入提交记录；请先核对台账和队列：'+job_id)
         known_ids.add(job_id)
-        rows.append({'job_id':job_id,'scheduler':scheduler,'submitted':stamp,'candidates':group,
-                     'config_sha256':config_sha256})
+        row = {'job_id':job_id,'scheduler':scheduler,'submitted':stamp,'candidates':group,
+               'config_sha256':config_sha256}
+        if foreground:
+            row['foreground_returncode'] = r.returncode
+        rows.append(row)
         atomic_text(record,json.dumps(rows,ensure_ascii=False,indent=2)+'\n')
+        if foreground and r.returncode:
+            raise ValueError('前台作业失败；已记录其已核实回执，请查看运行日志，不要直接重提')
         submitted.append({'job_id':job_id,'candidates':group})
     print('以后运行02_status.sh查看；总日志在运行日志/run_*.log，量化正文在过程文件内独立软件日志。')
     return submitted

@@ -24,7 +24,7 @@ def local_site(root):
         software[key] = str(Path(executable).resolve()) if executable else command
         if not executable:
             missing.append(command)
-    for command in ('mpirun', 'flock', 'setsid', 'nohup'):
+    for command in ('mpirun', 'flock'):
         if not shutil.which(command):
             missing.append(command)
     for name in ('isostat', 'upstream/DP4plus.xlsx', 'upstream/STS.xlsx'):
@@ -47,7 +47,8 @@ def local_site(root):
     # Use at most 80% of the application budget for per-core ORCA allocation.
     cores = max(1, min(count, int(count*0.75) or 1, memory_gb*2))
     per_core = max(1, (memory_gb*1024*8)//(10*cores))
-    site = {'python': str(Path(sys.executable).resolve()),
+    # CPython discovers a venv via the path used to invoke its interpreter.
+    site = {'python': os.path.abspath(sys.executable),
             'projects_root': str(Path.home()/'confonmr-projects'),
             'scratch_root': str(Path.home()/'.cache'/'confonmr'/'scratch'),
             'resource_bundle': str(bundle), 'software': software, 'modules': [],

@@ -139,7 +139,11 @@ def test_foreground_keeps_successful_batch_and_never_invents_a_receipt(tmp_path,
 
     assert [call[-2:] for call in calls] == [['A', '--foreground'], ['B', '--foreground']]
     rows = json.loads((tmp_path/'提交记录.json').read_text(encoding='utf-8'))
-    assert [(r['job_id'], r['scheduler'], r['candidates']) for r in rows] == [('local_101', 'local', ['A'])]
+    expected = [('local_101', 'local', ['A'])]
+    if failure == 'nonzero':
+        expected.append(('local_102', 'local', ['B']))
+        assert rows[-1]['foreground_returncode'] == 1
+    assert [(r['job_id'], r['scheduler'], r['candidates']) for r in rows] == expected
     assert len(ledger.read_text(encoding='utf-8').splitlines()) == 2
 
 

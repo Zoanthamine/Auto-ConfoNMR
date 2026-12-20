@@ -24,8 +24,10 @@ def test_release_filters_runtime_preserving_source_and_unix_modes(tmp_path, monk
         'LJ_param.dat', 'bondcrit.dat', 'multiwfn/tool', 'optional/molclus/molclus',
     )}
     excluded = retired | {'resources/08_coupling_shielding.gjf', 'resources/md01.mdp', 'tests/test_fixture.py',
-                          '.github/workflows/test.yml'}
-    files = {name: b'fixture\n' for name in build_release.REQUIRED_FILES | excluded}
+                          '.github/workflows/test.yml', 'tools/build_deployments.py', 'tools/build_release.py',
+                          'deploy/maintainer-notes.md'}
+    deploy_guides = {f'deploy/{profile}/README.md' for profile in ('pbs', 'slurm', 'local')}
+    files = {name: b'fixture\n' for name in build_release.REQUIRED_FILES | excluded | deploy_guides}
     files.update({
         'VERSION': b'V4.2\n',
         'submit.sh': b'#!/usr/bin/env bash\n',
@@ -62,7 +64,7 @@ def test_release_filters_runtime_preserving_source_and_unix_modes(tmp_path, monk
     with zipfile.ZipFile(destination/(prefix+'_runtime.zip')) as runtime:
         members = {info.filename.split('/', 1)[1]: info for info in runtime.infolist()}
         assert not excluded & members.keys()
-        assert build_release.REQUIRED_FILES <= members.keys()
+        assert (build_release.REQUIRED_FILES | deploy_guides) <= members.keys()
         for name in ('submit.sh', 'run_nmr.pbs', 'run_nmr.slurm', 'run_nmr.local.sh', 'run_nmr_core.sh',
                      'tools/helper.py', resource+'isostat', resource+'bin/crest'):
             assert members[name].create_system == 3 and members[name].external_attr >> 16 == 0o755

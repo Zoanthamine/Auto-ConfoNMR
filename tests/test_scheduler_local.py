@@ -7,10 +7,12 @@ import signal
 import subprocess
 import sys
 import time
+from types import SimpleNamespace
 
 import pytest
 
 from cluster_config import runtime_text
+import local_runner as runner
 import scheduler_local as local
 
 
@@ -56,6 +58,10 @@ def test_proc_comm_may_contain_brackets_spaces_and_newlines():
 def test_wrapper_delegates_to_frozen_python_with_no_stdout_prefix(tmp_path):
     """Shell wiring only; the stub makes no claim about real Linux behavior."""
     shell = shutil.which('bash') or shutil.which('sh')
+    if not shell and os.name == 'nt' and (git := shutil.which('git')):
+        candidate = Path(git).parent.parent/'usr/bin/sh.exe'
+        if candidate.is_file():
+            shell = str(candidate)
     if not shell:
         pytest.skip('Bash-compatible shell not on PATH')
     workflow = tmp_path/'workflow with spaces'
@@ -66,11 +72,43 @@ def test_wrapper_delegates_to_frozen_python_with_no_stdout_prefix(tmp_path):
     wrapper = workflow/'run_nmr.local.sh'
     wrapper.write_text((ROOT/wrapper.name).read_text(encoding='utf-8').replace(
         '__PROJECT_WORKFLOW__', workflow.as_posix()), encoding='utf-8')
-    run = subprocess.run([shell, str(wrapper), '--foreground'], capture_output=True, text=True,
+    run = subprocess.run([shell, wrapper.as_posix(), '--foreground'], capture_output=True, text=True,
                          encoding='utf-8', timeout=8, env={**os.environ, 'JOB_CONFIG': 'stub',
                                                            'CONFONMR_PYTHON': Path(sys.executable).as_posix()})
     assert run.returncode == 37, run.stderr
     assert run.stdout.splitlines() == [JOB, 'stub log']
+
+
+def test_foreground_launch_ignores_repeat_sigint_only_during_verified_cancellation(tmp_path, monkeypatch):
+    config = tmp_path/'job.json'
+    pipes = iter([(1, 2), (3, 4)])
+    handlers = []
+
+    def interrupt():
+        raise KeyboardInterrupt
+
+    def cancel(self, job, meta):
+        assert job == JOB and meta == {'project': tmp_path}
+        assert handlers == [(signal.SIGINT, signal.SIG_IGN)]
+
+    def handle(sig, handler):
+        handlers.append((sig, handler))
+        return signal.default_int_handler
+
+    monkeypatch.setattr(runner, 'os', SimpleNamespace(environ={}, pipe=lambda: next(pipes),
+                        close=lambda _: None, read=lambda *_: JOB.encode('ascii'), write=lambda *_: 1))
+    monkeypatch.setattr(runner, 'select', SimpleNamespace(select=lambda r, *_: (r, [], [])))
+    monkeypatch.setattr(runner, 'signal', SimpleNamespace(SIGINT=signal.SIGINT, SIG_IGN=signal.SIG_IGN,
+                                                        signal=handle))
+    monkeypatch.setattr(runner, 'machine_scope', lambda: {})
+    monkeypatch.setattr(runner, 'load_site', lambda _: {'scheduler': {'type': 'local'}})
+    monkeypatch.setattr(runner, 'read_record', lambda *_: {'pid': PID})
+    monkeypatch.setattr(runner, 'subprocess', SimpleNamespace(DEVNULL=subprocess.DEVNULL,
+                        Popen=lambda *_, **__: SimpleNamespace(pid=PID, wait=interrupt)))
+    monkeypatch.setattr(local.LocalBackend, 'job_state', lambda *_: 'queued')
+    monkeypatch.setattr(local.LocalBackend, 'cancel_job', cancel)
+    assert runner._launch(tmp_path/'workflow', config, foreground=True) == 130
+    assert handlers == [(signal.SIGINT, signal.SIG_IGN), (signal.SIGINT, signal.default_int_handler)]
 
 
 @pytest.fixture
@@ -160,13 +198,55 @@ def test_cancellation_rechecks_identity_before_escalation(simulated_record, monk
     monkeypatch.setattr(signal, 'SIGKILL', 9, raising=False)  # POSIX signal number for the Windows mock.
     monkeypatch.setattr(local.os, 'killpg', lambda *args: signals.append(args), raising=False)
     monkeypatch.setattr(local, 'CANCEL_GRACE_SECONDS', 0)
-    BACKEND.cancel_job(JOB, meta)
-    assert signals == [(PID, signal.SIGTERM), (PID, signal.SIGKILL)]
+    monkeypatch.setattr(local, 'CANCEL_CONFIRM_SECONDS', 0)
+    # If the original group has not drained, sending KILL does not attest termination.
+    with pytest.raises(ValueError, match='termination is not yet verified'):
+        BACKEND.cancel_job(JOB, meta)
+    assert not (meta['project']/'.local_jobs'/f'{JOB}.cancelled').exists()
+    assert signals == [(PID, signal.SIGTERM), (PID, signal.SIGKILL), (PID, 0)]
     signals.clear()
     readings = iter([local.ProcStat('S', PID, PID, TICKS), local.ProcStat('S', PID, PID, TICKS+1)])
     monkeypatch.setattr(local, 'read_proc_stat', lambda _: next(readings))
     BACKEND.cancel_job(JOB, meta)
     assert signals == [(PID, signal.SIGTERM)]
+
+
+def test_confirmed_escalation_records_group_absence_without_worker_exit_code(simulated_record, monkeypatch):
+    meta, exit_path, update = simulated_record
+    audit_path = exit_path.with_suffix('.cancelled')
+    scope = local.machine_scope()
+    signals = []
+    monkeypatch.setattr(signal, 'SIGKILL', 9, raising=False)
+    monkeypatch.setattr(local, 'CANCEL_GRACE_SECONDS', 0)
+
+    def killpg(pid, sig):
+        signals.append((pid, sig))
+        if not sig:
+            assert not audit_path.exists()
+            raise ProcessLookupError()
+
+    def write_new(path, content, *, new):
+        assert new and path == audit_path
+        with path.open('x', encoding='utf-8') as out:
+            out.write(content)
+
+    monkeypatch.setattr(local.os, 'killpg', killpg, raising=False)
+    monkeypatch.setattr(local, 'write_local_text', write_new)
+    BACKEND.cancel_job(JOB, meta)
+    assert signals == [(PID, signal.SIGTERM), (PID, signal.SIGKILL), (PID, 0)]
+    assert not exit_path.exists()
+    payload = json.loads(audit_path.read_text(encoding='utf-8'))
+    assert payload['type'] == 'sigkill_group_absent'
+    assert payload['job_id'] == JOB
+    assert payload['start_ticks'] == TICKS
+    assert 'exit_code' not in payload
+    # The proof was written in the original scope, so no PID is consulted after reboot.
+    monkeypatch.setattr(local, 'machine_scope', lambda: {**scope, 'boot_id': '00000000-0000-0000-0000-000000000000'})
+    assert BACKEND.job_state(JOB, meta) == 'finished'
+    assert BACKEND.active_user_jobs(meta) == set()
+    update(start_ticks=TICKS+1)
+    assert BACKEND.job_state(JOB, meta) is None
+    assert signals == [(PID, signal.SIGTERM), (PID, signal.SIGKILL), (PID, 0)]
 
 
 def test_effective_cpu_and_memory_and_frozen_caps(monkeypatch):
@@ -204,8 +284,8 @@ def test_context_rejects_inherited_or_unscoped_ids(simulated_record, monkeypatch
 def linux_project(tmp_path):
     if sys.platform != 'linux' or not Path('/proc/self/stat').is_file():
         pytest.skip('Real process/session/flock smoke requires Linux with procfs')
-    if not all(shutil.which(cmd) for cmd in ('bash', 'nohup', 'setsid', 'sleep')):
-        pytest.skip('Linux smoke requires bash, nohup, setsid, sleep')
+    if not all(shutil.which(cmd) for cmd in ('bash', 'sleep')):
+        pytest.skip('Linux smoke requires bash and sleep')
     if (local.available_memory_bytes(env={}) or 0) < local.GIB:
         pytest.skip('Linux fake job uses the supported 1 GiB minimum request')
     jobs = []
@@ -232,9 +312,9 @@ def linux_project(tmp_path):
         return root, wrapper, {**os.environ, 'JOB_CONFIG': str(config), 'CONFONMR_PYTHON': sys.executable,
                                'PBS_JOBID': 'legacy', 'SLURM_JOB_ID': 'foreign', 'CONFONMR_JOB_ID': 'inherited'}
 
-    def submit_background(root, wrapper, env):
+    def submit_background(root, wrapper, env, *, own_session=False):
         result = subprocess.run(['bash', str(wrapper)], capture_output=True, text=True, encoding='utf-8',
-                                timeout=8, env=env, check=True)
+                                timeout=8, env=env, check=True, start_new_session=own_session)
         job = BACKEND.parse_job_id(result.stdout)
         jobs.append((job, {'project': root}))
         assert result.stdout == job+'\n'
@@ -257,6 +337,32 @@ def _until(condition, *, timeout=8):
             return
         time.sleep(0.05)
     assert condition(), 'Timed out waiting for fake Linux local job'
+
+
+def test_linux_background_does_not_need_wrappers_and_ignores_hangup(linux_project, tmp_path):
+    project, submit, _ = linux_project
+    root, wrapper, env = project('detached', 'set -eu\ntouch started\nwhile [[ ! -f release ]]; do sleep 0.05; done\n')
+    trap_bin = tmp_path/'launcher-stubs'
+    trap_bin.mkdir()
+    for name in ('nohup', 'setsid'):
+        stub = trap_bin/name
+        stub.write_text('#!/bin/sh\nexit 81\n', encoding='ascii')
+        stub.chmod(0o700)
+    env['PATH'] = f'{trap_bin}{os.pathsep}{env.get("PATH", os.defpath)}'
+    job = submit(root, wrapper, env, own_session=True)
+    meta = {'project': root}
+    pid = int(job.split('_')[1])
+    try:
+        _until(lambda: (root/'started').exists())
+        assert os.getpgid(pid) == os.getsid(pid) == pid
+        status = Path(f'/proc/{pid}/status').read_text(encoding='utf-8', errors='replace')
+        ignored = next(line.split()[1] for line in status.splitlines() if line.startswith('SigIgn:'))
+        assert int(ignored, 16) & (1 << (signal.SIGHUP - 1))
+        os.kill(pid, signal.SIGHUP)
+    finally:
+        (root/'release').touch()
+    _until(lambda: BACKEND.job_state(job, meta) == 'finished')
+    assert (root/'.local_jobs'/f'{job}.exit').read_text(encoding='ascii').strip() == '0'
 
 
 def test_linux_background_slot_serializes_across_projects_and_foreground_reports_exit(linux_project):
@@ -328,3 +434,4 @@ def test_linux_term_drains_group_and_kill_escalates_for_stubborn_child(linux_pro
     _until(lambda: BACKEND.job_state(job, {'project': root}) == 'finished')
     assert not list(local.live_group_members(group))
     assert sent == [(group, signal.SIGTERM), (group, signal.SIGKILL)]
+    assert not (root/'.local_jobs'/f'{job}.exit').exists()
