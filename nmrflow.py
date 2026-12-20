@@ -20,6 +20,7 @@ import uuid
 from contextlib import ExitStack, contextmanager
 import annpra_nmr
 from protocol_options import cluster_options, coupling_mode, method_map, nmr_text, template_method, validate_choices
+from scheduler_backend import PBSBackend
 
 ROOT = Path(__file__).resolve().parent
 ELEMENTS = ('X H He Li Be B C N O F Ne Na Mg Al Si P S Cl Ar K Ca Sc Ti V Cr Mn '
@@ -131,38 +132,8 @@ def _process_alive(pid):
 
 
 def _pbs_job_state(pbs_job_id):
-    """'running' / 'finished' when the scheduler answers, None when it cannot be asked.
-
-    A crashed PBS job leaves its atomic gate behind, and the next submission would
-    be refused forever. Only a definite scheduler answer unblocks the project;
-    "cannot connect" must never be read as "job finished".
-    """
-    if not pbs_job_id:
-        return None
-    qstat = shutil.which('qstat')
-    if not qstat:
-        fallback = Path('/opt/gridview/pbs/dispatcher/bin/qstat')
-        if fallback.is_file() and os.access(fallback, os.X_OK):
-            qstat = str(fallback)
-    if not qstat:
-        return None
-    job_str = str(pbs_job_id)
-    env = os.environ.copy()
-    if '.' in job_str and 'PBS_SERVER' not in env:
-        env['PBS_SERVER'] = job_str.split('.', 1)[1].split('.', 1)[0]
-    try:
-        done = subprocess.run([qstat, '-f', job_str], capture_output=True, text=True, timeout=15, env=env)
-    except (OSError, subprocess.SubprocessError):
-        return None
-    text = (done.stdout or '') + (done.stderr or '')
-    state_match = re.search(r'job_state\s*=\s*(\w+)', text)
-    if state_match:
-        return 'finished' if state_match.group(1).upper() in ('C', 'F') else 'running'
-    if re.search(r'Unknown Job|Invalid Job', text, re.I):
-        return 'finished'
-    if re.search(r'cannot connect|Connection refused|Unauthorized', text, re.I):
-        return None
-    return 'running' if done.returncode == 0 else None
+    """Compatibility entry for PBS-only lock metadata in existing projects."""
+    return PBSBackend().job_state(pbs_job_id)
 
 
 def _guard_owner(path):

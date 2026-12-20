@@ -20,6 +20,7 @@ REQUIRED_FILES = {
     'ann_pra.py', 'annpra_posthoc.py', 'annpra_tables.py', 'docs/POSTPROCESS.md',
     'sampling.py', 'web_studio.py', 'stereo_enum.py', 'diagnostic_report.py',
     'nmr_assignment.py', 'coupling_methods.py', 'solvent_options.py', 'protocol_options.py',
+    'scheduler_backend.py', 'run_nmr_core.sh',
 }
 
 
