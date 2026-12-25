@@ -270,16 +270,25 @@ def render(path, nucleus, traces, xmin, xmax, field_mhz, title):
     plot_height = height-top-bottom
     ymax = max(max(ys)+offset for _, _, ys, _, offset in traces) or 1.0
     ymax *= 1.05
-    ticks = []
+    span = max(xmax-xmin, 1e-9)
     if nucleus == '1H':
-        step = 0.5
+        major_step = 1.0 if span > 6.5 else 0.5
+        minor_step = major_step/5.0
     else:
-        step = 20.0
-    start = math.floor(xmin/step)*step
+        major_step = 10.0 if span <= 80.0 else 20.0
+        minor_step = major_step/4.0
+    ticks = []
+    start = math.floor(xmin/major_step)*major_step
     while start <= xmax+1e-9:
-        if start >= xmin:
+        if start >= xmin-1e-9:
             ticks.append(round(start, 6))
-        start += step
+        start += major_step
+    minor_ticks = []
+    m_start = math.floor(xmin/minor_step)*minor_step
+    while m_start <= xmax+1e-9:
+        if m_start >= xmin-1e-9 and all(abs(m_start-t) > minor_step*0.1 for t in ticks):
+            minor_ticks.append(round(m_start, 6))
+        m_start += minor_step
     parts = ['<?xml version="1.0" encoding="UTF-8"?>',
              '<svg xmlns="http://www.w3.org/2000/svg" width="{}" height="{}" viewBox="0 0 {} {}">'.format(
                  SVG_WIDTH, height, SVG_WIDTH, height),
@@ -288,12 +297,41 @@ def render(path, nucleus, traces, xmin, xmax, field_mhz, title):
                  left, _escape(title))]
     parts.append('<rect x="{}" y="{}" width="{}" height="{}" fill="none" stroke="#333333" stroke-width="1.2"/>'.format(
         left, top, width, plot_height))
+    for tick in minor_ticks:
+        px = left+(xmax-tick)/(xmax-xmin)*width
+        parts.append('<line class="x-tick-minor" x1="{:.2f}" y1="{}" x2="{:.2f}" y2="{:.1f}" '
+                     'stroke="#64748b" stroke-width="0.8"/>'.format(
+                         px, top+plot_height, px, top+plot_height+3.5))
     for tick in ticks:
         px = left+(xmax-tick)/(xmax-xmin)*width
-        parts.append('<line x1="{:.2f}" y1="{}" x2="{:.2f}" y2="{}" stroke="#cccccc" stroke-width="0.8"/>'.format(
+        parts.append('<line x1="{:.2f}" y1="{}" x2="{:.2f}" y2="{}" stroke="#e2e8f0" stroke-width="0.8"/>'.format(
             px, top, px, top+plot_height))
+        parts.append('<line class="x-tick-major" x1="{:.2f}" y1="{}" x2="{:.2f}" y2="{:.1f}" '
+                     'stroke="#333333" stroke-width="1.1"/>'.format(
+                         px, top+plot_height, px, top+plot_height+6.0))
         parts.append('<text x="{:.2f}" y="{}" font-family="Arial" font-size="12" fill="#333333" '
                      'text-anchor="middle">{}</text>'.format(px, top+plot_height+22, _number(tick)))
+    # Y-axis scale marks and subtle horizontal guides
+    y_marks = []
+    if top_offset == 0:
+        for val in (0.0, 0.5, 1.0):
+            if val <= ymax+1e-9:
+                y_marks.append((val, _number(val), val > 0.0))
+    else:
+        for offset in sorted({round(o, 6) for _, _, _, _, o in traces}):
+            y_marks.append((offset, '0', False))
+        top_peak = top_offset+1.0
+        if top_peak <= ymax+1e-9:
+            y_marks.append((top_peak, '1', True))
+    for yval, ylabel, draw_grid in y_marks:
+        py = top+plot_height-(yval/ymax*plot_height if ymax else 0.0)
+        if draw_grid:
+            parts.append('<line x1="{}" y1="{:.2f}" x2="{}" y2="{:.2f}" stroke="#eef2f6" stroke-width="0.8"/>'.format(
+                left, py, left+width, py))
+        parts.append('<line class="y-tick" x1="{:.1f}" y1="{:.2f}" x2="{}" y2="{:.2f}" '
+                     'stroke="#333333" stroke-width="1.0"/>'.format(left-5.0, py, left, py))
+        parts.append('<text x="{}" y="{:.2f}" font-family="Arial" font-size="11" fill="#475569" '
+                     'text-anchor="end">{}</text>'.format(left-8, py+4.0, ylabel))
     for label, xs, ys, colour, offset in traces:
         points = _polyline(xs, [y+offset for y in ys], left, top, width, plot_height, xmax, xmin, ymax)
         parts.append('<polyline points="{}" fill="none" stroke="{}" stroke-width="1.6" '

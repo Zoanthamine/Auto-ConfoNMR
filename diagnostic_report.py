@@ -546,6 +546,7 @@ def collect(destination, residuals=None, report=None, warnings=None):
             'descriptive': result.get('descriptive_fits') or {},
             'hala': result.get('hala_warnings') or [],
             'calibration': result.get('calibration', 'official'),
+            'calibration_recorded': ('calibration' in result and result.get('calibration') is not None),
             'exchangeable': result.get('exchangeable_protons') or {},
             'swaps': result.get('diastereotopic_swaps') or {},
             'candidates': [], 'methods': [], 'residuals': residuals or [], 'sts_residuals': {},
@@ -872,11 +873,34 @@ def _ecd_points_svg(points, candidate, method, normalized=False):
     coordinates = ' '.join(f'{88+638*((x-xmin)/(xmax-xmin)):.2f},{sy(y):.2f}' for x, y in clean)
     title = html.escape(f'{candidate} · ECD {method} · 已保存数值（不叠加实验谱）')
     ylabel = 'Normalized ECD / a.u.' if normalized else 'Δε / L mol⁻¹ cm⁻¹'
+    x_step = 25.0 if (xmax-xmin) <= 150.0 else 50.0
+    x_ticks = []
+    xt = math.floor(xmin/x_step)*x_step
+    while xt <= xmax+1e-9:
+        if xt >= xmin-1e-9:
+            x_ticks.append(round(xt, 6))
+        xt += x_step
+    x_tick_svg = ''.join(
+        f'<line x1="{88+638*((t-xmin)/(xmax-xmin)):.2f}" x2="{88+638*((t-xmin)/(xmax-xmin)):.2f}" y1="40" y2="318" stroke="#e2e8f0" stroke-width="0.8"/>'
+        f'<line class="x-tick-major" x1="{88+638*((t-xmin)/(xmax-xmin)):.2f}" x2="{88+638*((t-xmin)/(xmax-xmin)):.2f}" y1="318" y2="324" stroke="#334155" stroke-width="1.1"/>'
+        f'<text x="{88+638*((t-xmin)/(xmax-xmin)):.2f}" y="339" font-size="12" text-anchor="middle">{t:g}</text>'
+        for t in x_ticks
+    )
+    if not x_tick_svg:
+        x_tick_svg = (f'<line class="x-tick-major" x1="88" x2="88" y1="318" y2="324" stroke="#334155" stroke-width="1.1"/>'
+                      f'<line class="x-tick-major" x1="726" x2="726" y1="318" y2="324" stroke="#334155" stroke-width="1.1"/>'
+                      f'<text x="88" y="339" font-size="12">{xmin:g}</text><text x="726" y="339" font-size="12" text-anchor="end">{xmax:g}</text>')
+    y_tick_svg = (
+        f'<line class="y-tick" x1="82" x2="88" y1="40" y2="40" stroke="#334155" stroke-width="1.1"/>'
+        f'<line class="y-tick" x1="82" x2="88" y1="{sy(0):.2f}" y2="{sy(0):.2f}" stroke="#334155" stroke-width="1.1"/>'
+        f'<line class="y-tick" x1="82" x2="88" y1="318" y2="318" stroke="#334155" stroke-width="1.1"/>'
+        f'<text x="78" y="44" font-size="12" text-anchor="end">{ymax:.4g}</text>'
+        f'<text x="78" y="{sy(0)+4:.2f}" font-size="11" text-anchor="end">0</text>'
+        f'<text x="78" y="322" font-size="12" text-anchor="end">{ymin:.4g}</text>'
+    )
     axes = (f'<rect x="88" y="40" width="638" height="278" fill="none" stroke="#526075"/>'
             f'<line x1="88" x2="726" y1="{sy(0):.2f}" y2="{sy(0):.2f}" stroke="#94a3b8"/>'
-            f'<text x="88" y="339">{xmin:g}</text><text x="726" y="339" text-anchor="end">{xmax:g}</text>'
-            f'<text x="81" y="47" text-anchor="end">{ymax:.4g}</text>'
-            f'<text x="81" y="318" text-anchor="end">{ymin:.4g}</text>')
+            + x_tick_svg + y_tick_svg)
     return ('<svg width="760" height="382" viewBox="0 0 760 382" role="img">'
             '<rect width="100%" height="100%" fill="white"/><g font-family="sans-serif" fill="#1e293b">'
             f'<title>{title}</title><text x="88" y="23">{title}</text>{axes}'
@@ -1105,6 +1129,13 @@ def _dp5_section(data, escape):
             +''.join(rows)+'</tbody></table></section>')
 
 
+def _calibration_label(name):
+    return {
+        'b97_3c_stx150': '自标定 B97-3c / STX150',
+        'official': '官方参数 Official',
+    }.get(name, str(name or 'official'))
+
+
 def _executive_summary(data, escape):
     def top_three(methods, priorities):
         for method in methods:
@@ -1215,6 +1246,9 @@ def _executive_summary(data, escape):
     )
     lead_name = escape(lead[0]) if lead else '尚无领跑候选'
     dp5_anchor = '' if dp5 or data.get('dp5_status') else ' id="dp5"'
+    cal_val = data.get('calibration', 'official')
+    cal_recorded = data.get('calibration_recorded', 'calibration' in data)
+    cal_note = _calibration_label(cal_val) + ('' if cal_recorded else '（历史未记录，按官方档解释）')
     return ('<div class="executive-summary"><div class="executive-heading"><div><span class="eyebrow">EXECUTIVE SUMMARY</span>'
             '<h3>核心结论总览</h3><p>标定档 {} · 仅汇总已生成的评分与诊断数据。</p></div>'
             '<span class="lead-pill">领跑候选：{}</span></div>'
@@ -1222,7 +1256,7 @@ def _executive_summary(data, escape):
             '<div class="executive-metric lit-summary"><span class="lamp {}">整体可靠性提示（LIT-02）：{}</span></div>'
             '<div class="executive-metric"><b>ANN-PRA</b><p>{}</p></div>'
             '<div class="executive-metric"{}><b>DP5</b><p>{}</p></div></div>{}</div>').format(
-                escape(data.get('calibration', 'official')), lead_name, ''.join(probability_cards), ''.join(errors), lit_class, escape(lit_status),
+                escape(cal_note), lead_name, ''.join(probability_cards), ''.join(errors), lit_class, escape(lit_status),
                 escape(ann_text), dp5_anchor, escape(dp5_text), risk_html)
 
 
@@ -1246,7 +1280,38 @@ def _step1(data, escape):
                               head+''.join(body)+'</tbody></table>', escape))
     checks = []
     checks.append(('卤素相邻碳偏差（HALA 效应）', data['hala']))
-    checks.append(('可交换质子', data['exchangeable'].get('warnings') or []))
+    exch = data.get('exchangeable') or {}
+    exch_warnings = exch.get('warnings') or []
+    exch_audit = exch.get('audit') or []
+    exch_excluded = exch.get('excluded_signals') or []
+    if exch_warnings or exch_audit or exch_excluded or ('exclude_enabled' in exch):
+        has_excluded_field = 'excluded_signals' in exch and isinstance(exch.get('excluded_signals'), list)
+        excluded_set = {str(s) for s in exch_excluded if s is not None and str(s) != ''} if has_excluded_field else set()
+        chelated_signals = {
+            str(row['signal']) for row in exch_audit
+            if isinstance(row, dict) and row.get('signal') and row.get('chelated_phenol') is True
+        }
+        enabled = exch.get('exclude_enabled')
+        if enabled is True:
+            status_line = '已启用可交换氢筛选。任一候选未满足持续螯合条件时，同一实验信号在所有候选中同步剔除。'
+        elif enabled is False:
+            status_line = '已关闭可交换氢筛选。仅记录预警，不因可交换性剔除信号。'
+        else:
+            status_line = '历史报告未记录筛选开关状态。'
+        rule_line = '螯合判据：邻羰基酚羟基与同一受体的接触布居 ≥80%。'
+        audit_text = f'审计 {len(exch_audit)} 条' if exch_audit else '审计 未记录'
+        excluded_text = f'剔除 {len(excluded_set)} 个信号' if has_excluded_field else '剔除 未记录'
+        if enabled is False:
+            chelated_text = f'检出螯合酚羟基的信号 {len(chelated_signals)} 个' if exch_audit else '检出螯合酚羟基的信号 未记录'
+        elif exch_audit and has_excluded_field:
+            chelated_text = f'保留的螯合酚羟基信号 {len(chelated_signals - excluded_set)} 个'
+        else:
+            chelated_text = '保留的螯合酚羟基信号 未记录'
+        policy_line = f'{status_line}{rule_line}（{audit_text} · {excluded_text} · {chelated_text}）'
+        summary_html = '<p class="note">' + escape(policy_line) + '</p>'
+        if exch_warnings:
+            summary_html += '<ul>' + ''.join('<li>' + escape(str(item)) + '</li>' for item in exch_warnings) + '</ul>'
+        cards.append(_details('可交换氢与螯合酚羟基筛查', summary_html, escape))
     checks.append(('同碳两氢（CH2）高低配对提示', [str(item) for item in (data['swaps'].get('warnings') or [])]))
     for label, items in checks:
         if items:
@@ -1880,23 +1945,49 @@ def _render_nmr_comparison_svg(nucleus, traces, xmin, xmax, field_label, title, 
     """Render an aligned SVG comparing multiple NMR traces on one shared ppm scale."""
     svg_width = 1240
     top_offset = max(offset for _, _, _, offset, _ in traces)
-    height = 430 + int(round(150.0 / 1.15 * top_offset)) if top_offset else 430
-    left, right, top, bottom = 78, 28, 42, 52
+    left, right, bottom = 78, 28, 52
     width = svg_width - left - right
+    # Lay out legend items horizontally above the plot frame so they never overlap peaks.
+    legend_positions = []
+    lx, ly = left, 48
+    for label, _, colour, _, _ in traces:
+        item_w = max(84, int(len(label) * 7.8 + 42))
+        if lx > left and lx + item_w > left + width:
+            lx = left
+            ly += 18
+        legend_positions.append((lx, ly, label, colour))
+        lx += item_w
+    legend_bottom = max((p[1] for p in legend_positions), default=48)
+    top = legend_bottom + 16
+    base_height = 430 + (top - 42)
+    height = base_height + int(round(150.0 / 1.15 * top_offset)) if top_offset else base_height
     plot_height = height - top - bottom
     span = xmax - xmin
     if span <= 0:
         return ''
     ymax = max(1.0 + offset for _, _, _, offset, _ in traces) * 1.05
-    step = 0.5 if nucleus == '1H' else 20.0
-    while span / step < 3 and step > 0.05:
-        step /= 2.0
+    if nucleus == '1H':
+        major_step = 1.0 if span > 6.5 else 0.5
+        while span / major_step < 3 and major_step > 0.1:
+            major_step /= 2.0
+        minor_step = major_step / 5.0
+    else:
+        major_step = 10.0 if span <= 80.0 else 20.0
+        while span / major_step < 3 and major_step > 1.0:
+            major_step /= 2.0
+        minor_step = major_step / 4.0
     ticks = []
-    cur = math.floor(xmin / step) * step
+    cur = math.floor(xmin / major_step) * major_step
     while cur <= xmax + 1e-9:
-        if cur >= xmin:
+        if cur >= xmin - 1e-9:
             ticks.append(round(cur, 6))
-        cur += step
+        cur += major_step
+    minor_ticks = []
+    mcur = math.floor(xmin / minor_step) * minor_step
+    while mcur <= xmax + 1e-9:
+        if mcur >= xmin - 1e-9 and all(abs(mcur - t) > minor_step * 0.1 for t in ticks):
+            minor_ticks.append(round(mcur, 6))
+        mcur += minor_step
 
     def fmt_tick(val):
         text = f'{val:.2f}'.rstrip('0').rstrip('.')
@@ -1908,10 +1999,22 @@ def _render_nmr_comparison_svg(nucleus, traces, xmin, xmax, field_label, title, 
         f'<text x="{left}" y="24" font-family="Arial" font-size="17" fill="#111111">{escape(title)}</text>',
         f'<rect x="{left}" y="{top}" width="{width}" height="{plot_height}" fill="none" stroke="#333333" stroke-width="1.2"/>',
     ]
+    for tick in minor_ticks:
+        px = left + (xmax - tick) / span * width
+        parts.append(f'<line class="x-tick-minor" x1="{px:.2f}" y1="{top+plot_height}" x2="{px:.2f}" y2="{top+plot_height+3.5:.1f}" stroke="#64748b" stroke-width="0.8"/>')
     for tick in ticks:
         px = left + (xmax - tick) / span * width
-        parts.append(f'<line x1="{px:.2f}" y1="{top}" x2="{px:.2f}" y2="{top+plot_height}" stroke="#cccccc" stroke-width="0.8"/>')
+        parts.append(f'<line x1="{px:.2f}" y1="{top}" x2="{px:.2f}" y2="{top+plot_height}" stroke="#e2e8f0" stroke-width="0.8"/>')
+        parts.append(f'<line class="x-tick-major" x1="{px:.2f}" y1="{top+plot_height}" x2="{px:.2f}" y2="{top+plot_height+6.0:.1f}" stroke="#333333" stroke-width="1.1"/>')
         parts.append(f'<text x="{px:.2f}" y="{top+plot_height+22}" font-family="Arial" font-size="12" fill="#333333" text-anchor="middle">{fmt_tick(tick)}</text>')
+    # Y-axis scale marks (0 at each unique baseline, 1 at top peak)
+    y_marks = [(o, '0') for o in sorted({round(off, 6) for _, _, _, off, _ in traces})]
+    if top_offset + 1.0 <= ymax + 1e-9:
+        y_marks.append((top_offset + 1.0, '1'))
+    for yval, ylabel in y_marks:
+        py = top + plot_height - (yval / ymax * plot_height)
+        parts.append(f'<line class="y-tick" x1="{left-5.0:.1f}" y1="{py:.2f}" x2="{left}" y2="{py:.2f}" stroke="#333333" stroke-width="1.0"/>')
+        parts.append(f'<text x="{left-8}" y="{py+4.0:.2f}" font-family="Arial" font-size="11" fill="#475569" text-anchor="end">{ylabel}</text>')
     for label, pts, colour, offset, is_calc in traces:
         poly_pts = ' '.join(
             f'{left + (xmax - ppm) / span * width:.2f},{top + plot_height - ((y + offset) / ymax * plot_height):.2f}'
@@ -1923,10 +2026,10 @@ def _render_nmr_comparison_svg(nucleus, traces, xmin, xmax, field_label, title, 
             parts.append(f'<g class="nmr-overlay-shift" data-shift-y="{shift_px:.2f}">{line}</g>')
         else:
             parts.append(line)
-    for index, (label, _, colour, _, _) in enumerate(traces):
-        y = top + 18 + index * 17
-        parts.append(f'<rect x="{left+12}" y="{y-4}" width="12" height="3" fill="{escape(colour)}"/>')
-        parts.append(f'<text x="{left+30}" y="{y}" font-family="Arial" font-size="13" fill="{escape(colour)}">{escape(label)}</text>')
+    for x, y, label, colour in legend_positions:
+        en_attr = ' data-en="Experiment (first order)"' if label == '实验谱 Experiment (first order)' else ''
+        parts.append(f'<rect x="{x}" y="{y-4}" width="12" height="3" fill="{escape(colour)}"/>')
+        parts.append(f'<text x="{x+18}" y="{y}" font-family="Arial" font-size="13" fill="{escape(colour)}"{en_attr}>{escape(label)}</text>')
     axis_unit = f'δ / ppm ({field_label})' if field_label else 'δ / ppm'
     parts.append(f'<text x="{left+width/2}" y="{height-12}" font-family="Arial" font-size="14" fill="#111111" text-anchor="middle">{escape(axis_unit)}</text>')
     parts.append(f'<text x="18" y="{top+plot_height/2}" font-family="Arial" font-size="14" fill="#111111" transform="rotate(-90 18 {top+plot_height/2})">intensity (a.u.)</text>')
@@ -2199,6 +2302,8 @@ section[id],#dp5{scroll-margin-top:72px}
 .report-details.ch2-details{background:#f8fafc}
 .ch2-details-body{margin-top:8px}
 .spectra-overlay-toggle{display:inline-flex;align-items:center;gap:5px;font-size:12px;color:var(--ink);cursor:pointer;user-select:none}
+.lang-toggle{font-weight:600;border-color:var(--accent)!important;background:#fff!important;color:var(--accent-ink)!important}
+.lang-toggle:hover{background:var(--accent-soft)!important}
 .report-picker{display:block;margin:0 0 12px}.report-picker select{font:inherit;max-width:100%}
 /* Executive summary and comparable 0–100% bars */
 .executive-summary{
@@ -2334,6 +2439,7 @@ function renderComparePanel(){
     var targetBtn=clone.querySelector('.vbtn[data-view="'+primaryView+'"]');
     if(targetBtn)targetBtn.click();
   }
+  if(window._reportLang==='en'&&window.applyReportLang)window.applyReportLang('en');
 }
 if(residualPanel){
   var showResiduals=function(){
@@ -2591,6 +2697,7 @@ document.querySelectorAll('.spectrum-section').forEach(function(section){
     next.insertBefore(template.content,template);
     next.hidden=false;active=next;
     applyOverlayState();
+    if(window._reportLang==='en'&&window.applyReportLang)window.applyReportLang('en');
   }
   controls.forEach(function(select){select.addEventListener('change',selectPlot)});
   if(overlayInput)overlayInput.addEventListener('change',applyOverlayState);
@@ -2603,6 +2710,243 @@ if('IntersectionObserver' in window){
   })},{rootMargin:'-18% 0px -70% 0px'});reportSections.forEach(function(section){observer.observe(section)});
 }
 function reportFrameHeight(){if(window.parent!==window){var height=Math.max(document.documentElement.scrollHeight,document.body.scrollHeight);window.parent.postMessage({type:'autoconfonmr-report-height',height:height},'*')}}
+var REPORT_ZH_EN={
+  '概览':'Overview','构象能量与布居':'Conformers & Populations','\\u5019\\u9009\\u6392\\u5e8f':'Rankings','3D 结构':'3D Structure',
+  '位点误差':'Site Errors','J／NOE':'J / NOE','CH₂ 审计':'CH₂ Audit','模拟核磁谱图':'Simulated NMR',
+  'TDDFT ECD 光谱':'TDDFT ECD','下载与核对':'Downloads & Audit','复制科研摘要':'Copy Summary',
+  '打印 / 导出 SI PDF':'Print / Export SI PDF','结果概览与预警':'Executive Summary & Alerts',
+  '可交换氢与螯合酚羟基筛查':'Exchangeable H & Chelated Phenol Screening',
+  '核心结论总览':'Core Conclusion Summary','\\u591a\\u5019\\u9009\\u6392\\u5e8f':'Multi-Candidate Ranking',
+  '展开各分支和核种的完整排名':'Expand full ranking across branches and nuclei',
+  '导出排序 CSV':'Export Ranking CSV','方法':'Method','首选候选':'Top Candidate','概率／得分':'Probability / Score',
+  '分支':'Branch','赢家':'Winner','碳平均误差':'\\u00b9\\u00b3C MAE','碳最大误差':'\\u00b9\\u00b3C MaxErr',
+  '氢平均误差':'\\u00b9H MAE','氢最大误差':'\\u00b9H MaxErr','是否超红线':'Red-Line Triggered','是':'Yes','否':'No',
+  '尚未评估':'Not Evaluated','部分评估':'Partially Evaluated','触发红线':'Red-Line Triggered',
+  '\\u8d62\\u5bb6\\u5019\\u9009\\u7684\\u7edd\\u5bf9\\u504f\\u5dee\\u5747\\u5728\\u9608\\u503c\\u5185':'Leading candidate within absolute error thresholds',
+  '当前未发现置顶风险记录。':'No priority risk records flagged.','高优先级风险提示':'Priority Risk Alerts',
+  '2D 位点误差':'2D Site Error Map','候选与方法':'Candidate & Method','并排对比（双候选 / 双方法）':'Side-by-side Compare',
+  '对比面板':'Compare Panel','可切换综合、¹³C、¹H 和结构标号视图；开启「并排对比」可同屏对照两个候选或方法。热力图用于定位误差。':'Switch between combined, ¹³C, ¹H, and numbering views; enable side-by-side compare to inspect two candidates or methods together.',
+  '全部':'All','仅 ¹³C':'¹³C only','仅 ¹H':'¹H only','仅热点':'Hotspots','已关注':'Focused',
+  '关注':'Star','信号名/归属号':'Signal / Assignment','核种':'Nucleus','实验 δ':'Exp δ','拟合 δ':'Fit δ',
+  '残差 Δδ':'Residual Δδ','原子（C/H 对应标号）':'Atoms (C/H Labels)','模型原子号':'Model Atom ID',
+  '导出 SVG':'Export SVG','导出高清 PNG':'Export Hi-Res PNG','全分子 3D 结构':'Full-Molecule 3D Structure',
+  '拖动旋转，滚轮缩放。可切换加权平均或真实主力构象；左右使用同一视角。':'Drag to rotate, scroll to zoom. Switch between Boltzmann average and top conformers with synchronized views.',
+  '左侧':'Left','右侧':'Right','构象':'Conformer','Boltzmann 加权平均':'Boltzmann Average',
+  '全部氢':'All H','标号':'Labels','重置视角':'Reset View','构象系综分布':'Conformer Ensemble Distribution',
+  '展示有效构象数量及按 Boltzmann 权重排序的 Top-5；权重沿用结构系综数据。':'Valid conformer counts and Top-5 conformers sorted by Boltzmann weight.',
+  '杂原子':'Heteroatom','碳':'Carbon','点击峰表或结构原子以联动高亮。':'Click a peak row or 3D atom to highlight both.',
+  '点击结构原子以高亮。':'Click a 3D atom to highlight it.','无有效 Boltzmann 权重':'No valid Boltzmann weights',
+  'J 耦合与 NOE':'J Couplings & NOE','J 耦合诊断对（带符号预测值）':'Diagnostic J-Coupling Pairs (Signed)',
+  'NOE 空间距离':'NOE Distances','CH₂ 归属与审计':'CH₂ Assignment & Audit','J 氢对':'J Pair','键程':'Bonds',
+  '类别复核':'Class Review','核对 DU4 类别':'Review DU4 class','CH₂ 位移差置信度':'CH₂ Δδ Confidence',
+  '空间物理对照':'Spatial Comparison','NOE 氢对':'NOE Pair','候选':'Candidate','过零拟合 R²':'Zero-Intercept R²',
+  '距离平均相对误差 (%)':'Mean Rel. Distance Error (%)','推荐内标':'Recommended Ref','暂定内标':'Provisional Ref',
+  'CH₂ 归属配对策略（点击展开）':'CH₂ pairing strategy (click to expand)',
+  'CH₂ 归属与配对策略（点击展开）':'CH₂ assignment & pairing strategy (click to expand)',
+  '视图':'View','不适用':'N/A','对比图（全部候选 + 实验谱）':'Comparison (All Candidates + Exp)',
+  '对比图':'Comparison','单候选 vs 实验谱':'Candidate vs Exp','实验谱':'Experimental',
+  '单候选模拟谱':'Single Candidate Sim','同基线叠合（实验谱 vs 候选）':'Overlay Baseline (Exp vs Calc)',
+  '可查看「全部候选 + 实验谱」对比，或在「视图」中选择「单候选 vs 实验谱」指定任意候选与实验谱逐一对标（支持同基线叠合）。':'View all candidates against the experimental spectrum, or switch View to Candidate vs Exp with optional baseline overlay.',
+  '下载 spectrum_peaks.csv':'Download spectrum_peaks.csv','跨机便携提示：本报告为 100% 离线单文件；即使脱离原结果文件夹，仍可直接从当前页面导出表格。':'Portable offline file: export tables directly from this page even without the original folder.',
+  '从本页导出当前残差 CSV':'Export Current Residuals CSV','从本页导出排序 CSV':'Export Rankings CSV',
+  '逐候选误差':'Per-Candidate Errors','位移误差来自该样品的拟合。J 只列已与实验配对的记录。':'Shift errors from this sample fit. J lists paired experimental records only.',
+  '证据数据':'Evidence JSON','比较指纹':'Reproducibility Manifest','信号数':'Signals','最大误差':'MaxErr',
+  '最大误差信号':'MaxErr Signal','单位':'Unit','尚无领跑候选':'No leading candidate',
+  '未启用':'Disabled','未评估':'Not Evaluated','无得分 · 见原因':'No score · see reason','历史报告未记录':'Not recorded in legacy report',
+  '下载按计算模型编号的位移结果':'Download shifts by model numbering','计算模型编号实验表':'Model-numbered experiment CSV',
+  '实际采用的归属表':'Used assignments CSV','纯构象任务':'Conformers-only task','已复制摘要 ✓':'Summary copied ✓',
+  '构象汇总 JSON':'Conformer Summary JSON','双范式共识对照（DP4+ vs STS）':'Dual-Paradigm Consensus (DP4+ vs STS)',
+  '综合':'Combined','仅 ¹³C 误差':'¹³C only','仅 ¹H 误差':'¹H only','结构标号':'Numbering',
+  '实测 J 未评估。':'Measured J not evaluated.','暂无公共短距 1H–1H 内标。表中保留有效距离。':'No common short-range 1H–1H reference; effective distances retained.',
+  '本样品未配对 NOE 实验，以下为理论距离。':'No NOE experiment paired for this sample; showing calculated distances.',
+  '筛选策略：默认剔除非螯合可交换氢，保留接触布居 ≥80% 的螯合酚羟基。':'Screening policy: excludes non-chelated exchangeable H by default; retains chelated phenols with contact occupancy ≥80%.',
+  '自标定 B97-3c / STX150':'Self-calibrated B97-3c / STX150','官方参数 Official':'Official',
+  'DP5 单候选核对':'DP5 Single-Candidate Check',
+  '各候选独立打分。这是探索性相容得分，不是概率，也没有通用的合格阈值；当前方法 02 的得分用于对照和查找可疑碳位点。':'Each candidate is scored independently as an exploratory compatibility score (not a probability, no universal pass threshold); Method 02 scores aid cross-checking and locating suspect carbons.',
+  '得分与逐碳结果':'Score & Per-Carbon Results',
+  '符合模型判据':'Matches model criteria',
+  '暂无可用排名':'No ranking available',
+  '候选叠图':'Candidate Overlay','原始谱':'Raw Spectrum','归一谱':'Normalized Spectrum','展示谱':'Display Spectrum',
+  'Bally / DU4 耦合：多样品未配对实验':'Bally / DU4 coupling: unpaired multi-sample experiment',
+  '可交换质子':'Exchangeable H','没有可用的概率统计。':'No probability statistics available.',
+  '构象风险':'Conformer Risk','模型判为存疑':'Flagged as uncertain by model',
+  '不同连接方式异构体的原子对应':'Atom Mapping for Constitutional Isomers',
+  '候选连接不同，仅对齐所有最大公共子结构中母碳位置及局部连接均唯一对应的氢组。':'Constitutional connectivities differ; aligning only H groups with unique parent-carbon positions and local topology across all MCS matches.',
+  'ANN-PRA 结构质检':'ANN-PRA Quality Check','仅计算残差':'Residuals Only','综合残差':'Combined',
+  '导出残差 CSV':'Export Residuals CSV','误差 ppm':'Error (ppm)',
+  '0% 吻合':'0% Match','50% 关注':'50% Watch','≥100% 达到阈值':'≥100% Threshold',
+  '残差健康':'Residuals OK','第一名':'Rank #1','指标':'Metric','排序':'Ranking','概率/得分':'Prob / Score',
+  '搜索':'Search','关注峰':'Star Peak','逐峰筛选':'Peak Filter','仅超阈值热点':'Hotspots Only','信号名或原子号':'Signal or Atom ID',
+  '原子与氢标号':'Atom & H Labels','原子颜色图例':'Atom Color Legend','报告目录':'Report Navigation',
+  '判读':'Verdict','判为正确结构的得分':'Correct-Structure Score','下载完整 ANN-PRA 数据':'Download Full ANN-PRA Data',
+  'ANN-PRA 用 ¹³C 位移残差逐个检查候选。「判为正确结构的得分」越高，模型越认为该候选与实测谱相符；它只作结构质检参考，不是最终结论。':'ANN-PRA checks each candidate using \\u00b9\\u00b3C shift residuals. Higher "Correct-Structure Score" indicates better agreement with experiment; use as a diagnostic check rather than final proof.',
+  '¹³C 平均误差（ppm）':'\\u00b9\\u00b3C MAE (ppm)','¹³C 最大偏差':'\\u00b9\\u00b3C MaxErr','¹H 最大偏差':'\\u00b9H MaxErr',
+  '¹³C 残差':'\\u00b9\\u00b3C Residuals','¹H 残差':'\\u00b9H Residuals',
+  '¹³C 阈值 6.0 ppm · 标签为「原子标号:误差」；立体氢直标于 H，亚甲基列双氢，甲基仅列 1 代表氢':'\\u00b9\\u00b3C threshold 6.0 ppm · Labels: "Atom:Error"; stereogenic H shown on H, CH₂ lists both H, methyl shows 1 rep H',
+  '¹³C 阈值 6.0 ppm ｜ ¹H 阈值 0.6 ppm · 标签为「原子标号:误差」；立体氢直标于 H，亚甲基列双氢，甲基仅列 1 代表氢':'\\u00b9\\u00b3C threshold 6.0 ppm | \\u00b9H threshold 0.6 ppm · Labels: "Atom:Error"; stereogenic H shown on H, CH₂ lists both H, methyl shows 1 rep H',
+  '虚线为两套概率完全一致；右上浅蓝区表示双重高支持区间。':'Dashed line: equal probabilities; upper-right blue zone: dual high-support consensus.',
+  '误差均为定标后残差，单位 ppm；红线是预设的最大允许偏差。':'All errors are scaled residuals in ppm; red line denotes the preset maximum allowed deviation.',
+  '当前候选的信号偏差均低于残差阈值。':'All signal deviations for this candidate are below residual thresholds.',
+  'CH₂ 交换不变审计（中心位移与裂分间隔）':'CH₂ Swap-Invariant Audit (Center Shift & Splitting Gap)',
+  '中心误差 ppm':'Center Err (ppm)','间隔误差 ppm':'Gap Err (ppm)','原始 MAE':'Assigned MAE','高低信号':'High / Low Signals','高低配对 MAE':'Ranked MAE',
+  '同碳两氢编号交叉与翻转提示':'CH₂ Geminal Crossing & Flip Alerts',
+  '：下列位点输入的初始原子顺序与计算位移高低顺序不一致。在 shift_rank 模式下评分已按各方法自身高低对正（Ha↔Ha），原始物理归属保留在 ch2_shift_audit.csv。若某位点已有明确 J / NOESY 立体证据，请在 project.ini 设置 locked_ch2_sites（或在归属表 ch2_lock 列填 true）锁定物理原子，详见 docs/CH2_PAIRING_AND_DIAGNOSTICS.md。':': Input atom order differs from calculated shift order at the sites below. Under shift_rank, scoring aligns high/low shifts per method (Ha↔Ha) while preserving raw assignments in ch2_shift_audit.csv. Lock physical atoms with locked_ch2_sites in project.ini (or ch2_lock=true) if J/NOESY evidence is conclusive.',
+  'CH₂ 配对策略：按各方法自身计算位移高低独立配对（shift_rank）。位移、J 与 NOE 共用基准模型碳号标签（C3-Ha 较高、C3-Hb 较低）；两氢计算位移差 < 0.20 ppm 或跨方法高低序相反时标为「低·降权」并排在真差异之后。':'CH₂ Pairing: shift_rank (independent high/low shift pairing per method). Shifts, J, and NOE share reference carbon labels (C3-Ha higher, C3-Hb lower); pairs with Δδ < 0.20 ppm or cross-method inversion are marked Low/Demoted.',
+  'Bally / DU4 耦合：仅理论计算':'Bally / DU4 J-Coupling: Theory Only',
+  'Bally / DU4 耦合：未启用或未生成':'Bally / DU4 J-Coupling: Disabled or Not Generated',
+  'ECD：未启用或未生成':'ECD: Disabled or Not Generated',
+  '已配对实验':'Paired Experiment','本样品未配对实验':'Unpaired for Sample','仅理论计算':'Theory Only','未记录':'Not Recorded'
+};
+var REPORT_PATTERNS=[
+  [/^Auto-ConfoNMR 诊断报告 · (.+)$/,'Auto-ConfoNMR Diagnostic Report · $1'],
+  [/^生成时间：(.+?)(?: ｜ 纯构象任务| ｜ 归属模式：(.+?))? ｜ 100% 离线单文件（可跨机独立打开）$/,function(_,t,m){return 'Generated: '+t+(m?' | Assignment mode: '+m:' | Conformers-only')+' | 100% Offline Single File';}],
+  [/^结果目录：(.+)$/,'Result directory: $1'],
+  [/^领跑候选：(.+)$/,function(_,c){return 'Leading candidate: '+(REPORT_ZH_EN[c]||c);}],
+  [/^标定档 (.+?)(?:（历史未记录，按官方档解释）)? · 仅汇总已生成的评分与诊断数据。$/,function(_,c){var isLeg=arguments[0].indexOf('历史未记录')>=0;return 'Calibration: '+(REPORT_ZH_EN[c]||c)+(isLeg?' (not recorded in legacy report; interpreted as Official)':'')+' · Summarizes generated scores and diagnostics only.';}],
+  [/^整体可靠性提示（LIT-02）：(.+)$/,function(_,s){return 'Overall reliability (LIT-02): '+(REPORT_ZH_EN[s]||s);}],
+  [/^高优先级风险提示（(\\d+) 条，点击展开）$/,'Priority risk alerts ($1, click to expand)'],
+  [/^可疑位置提示（(\\d+) 处相邻热点，点击展开）$/,'Suspicious site clusters ($1 hotspots, click to expand)'],
+  [/^CH₂ 归属配对策略与交换不变审计（(\\d+) 条，点击展开）$/,'CH₂ pairing strategy & swap-invariant audit ($1 rows, click to expand)'],
+  [/^同碳两氢编号交叉与翻转提示（(\\d+) 条，点击展开）$/,'CH₂ geminal crossing & flip alerts ($1, click to expand)'],
+  [/^查看各方法阈值检查（(\\d+) 条）$/,'View per-branch threshold checks ($1)'],
+  [/^可交换质子与螯合酚羟基筛查（(\\d+) 条）$/,'Exchangeable H & chelated phenol screening ($1)'],
+  [/^卤素相邻碳偏差（HALA 效应）（(\\d+) 条）$/,'HALA effect alerts ($1)'],
+  [/^同碳两氢（CH2）高低配对提示（(\\d+) 条）$/,'CH₂ pairing alerts ($1)'],
+  [/^输入与流程提示（(\\d+) 条）$/,'Input & workflow notes ($1)'],
+  [/^展开其余 (\\d+) 条$/,'Expand remaining $1 rows'],
+  [/^展开逐候选误差（(\\d+) 条）$/,'Expand per-candidate errors ($1)'],
+  [/^展开逐峰残差（(\\d+) 条）$/,'Expand peak residuals ($1 rows)'],
+  [/^(\\u00b9\\u00b3C|\\u00b9H) MAE（(\\d+) 信号）$/,'$1 MAE ($2 signals)'],
+  [/^(DP4\\+|STS)（方法 (\\d+)）$/,'$1 (Method $2)'],
+  [/^(.+?) \\/ (STS \\/ )?方法 (\\d+)$/,'$1 / $2Method $3'],
+  [/^(H\\d+)（连 ([^，）]+)(，3H兼并)?）$/,function(_,h,p,m){return h+' (on '+p+(m?', 3H equiv.':'')+')';}],
+  [/^(.+)（相邻热点间隔 ≤2 键，可能属于同一处归属\\/构象异常）$/,'$1 (adjacent hotspots ≤2 bonds apart; possible shared assignment/conformer issue)'],
+  [/^\\[(\\d+)\\] (\\S+) (\\S+)：输入原子 (\\d+) ≠ 位移秩原子 (\\d+)(?: (.+))?$/,function(_,m,c,l,a,r,t){var tr=t?t.replace('【低置信度】','[Low Confidence]').replace('【候选间空间翻转·宜用J/NOE复核】','[Cross-candidate flip · review J/NOE]'):'';return '['+m+'] '+c+' '+l+': input atom '+a+' ≠ ranked atom '+r+(tr?' '+tr:'');}],
+  [/^\\[绝对红线预警\\] (\\S+) 的排序第一候选 (\\S+) 绝对偏差过大（([^）]+)）；真实结构很可能不在当前候选集中，请勿把该分支概率当作结构确认依据$/,'[Red-Line Alert] Top candidate $2 in $1 exceeds absolute deviation limits ($3); true structure may be absent from candidate set—do not treat branch probability as confirmation.'],
+  [/^\\[可交换质子预警\\] (\\S+) \\(([^)]+) 连于 ([^)]+)\\)：OH\\/NH\\/SH 质子受氢键与溶剂交换影响大，隐式溶剂 GIAO 偏差常达数 ppm；建议从实验表剔除或开启 exclude_exchangeable_h = true$/,'[Exchangeable H Alert] $1 ($2 bonded to $3): OH/NH/SH shifts are strongly affected by H-bonding/exchange (implicit-solvent GIAO errors can reach several ppm); consider excluding or setting exclude_exchangeable_h = true.'],
+  [/^\\[可交换质子预警\\] (.+)$/,function(_,b){return '[Exchangeable H Alert] '+b.replace('螯合酚羟基，接触布居','chelated phenol, occupancy').replace('未确认持续螯合的可交换质子','unconfirmed persistent chelation').replace('所有候选同步排除','excluded across all candidates').replace('保留评分','retained in scoring');}],
+  [/^\\[NMR 覆盖率不足\\] (.+)$/,function(_,b){return '[Low NMR Coverage] '+b.replace('实际布居覆盖率','actual population coverage').replace('目标','target');}],
+  [/^(推荐内标|暂定内标) · (.+?) · r$/,function(_,lvl,sig){return (lvl==='推荐内标'?'Recommended Ref':'Provisional Ref')+' · '+sig+' · r';}],
+  [/^CH₂ 配对策略：(.+?)。(?:已锁定物理归属位点：([^。]+)。)?/,function(_,mode,lock){var mp=mode.replace('严守输入物理归属','strict_assigned (keep input atoms)').replace('兼容旧版几何最小 MAE 交换','min_mae_legacy').replace('按各方法自身计算位移高低独立配对','shift_rank (independent per method)');return 'CH₂ Pairing: '+mp+'.'+(lock?' Locked sites: '+lock+'.':'');}],
+  [/^高（Δδ=(.+)）$/,'High (Δδ=$1)'],
+  [/^低·降权（(.+)）$/,function(_,d){return 'Low·Demoted ('+d.replace('跨方法/近简并','cross-method/near-degenerate')+')';}],
+  [/^已锁定物理归属$/,'Locked Physical'],
+  [/^有效构象数：(\\d+)$/,'Valid conformers: $1'],
+  [/^Top-(\\d+) 真实构象$/,'Top-$1 Conformer'],
+  [/^方法 (\\d+) · (.+)$/,'Method $1 · $2'],
+  [/^(\\d+) 条$/,'$1 rows'],
+  [/^对照：(.+)$/,'Compare: $1'],
+  [/^联动高亮：(.+)$/,'Highlighted: $1'],
+  [/^(\\d+) \\/ (\\d+) 个候选已评分$/,'$1 / $2 candidates scored'],
+  [/^诊断报告 · (.+)$/,'Diagnostic Report · $1'],
+  [/^实验配对状态：(.+)$/,function(_,s){return 'Experimental pairing: '+(REPORT_ZH_EN[s]||s);}],
+  [/^构象覆盖率（已计算系综内）：(.+)$/,'Ensemble coverage: $1'],
+  [/^对比图（全部候选 \\+ 实验谱） · (.+)$/,'Comparison (All Candidates + Exp) · $1'],
+  [/^单候选 vs 实验谱 · (.+)$/,'Candidate vs Exp · $1'],
+  [/^单候选模拟谱 · (.+)$/,'Single Candidate Sim · $1'],
+  [/^实验谱 · (.+)$/,'Experimental · $1'],
+  [/^(已启用可交换氢筛选。任一候选未满足持续螯合条件时，同一实验信号在所有候选中同步剔除。|已关闭可交换氢筛选。仅记录预警，不因可交换性剔除信号。|历史报告未记录筛选开关状态。)螯合判据：邻羰基酚羟基与同一受体的接触布居 ≥80%。(?:（(.+)）)?$/,function(_,st,stats){
+    var stEn=st.indexOf('已启用')===0?'Exchangeable H filtering enabled. If any candidate fails the persistent chelation criterion, the corresponding experimental signal is excluded across all candidates.':
+      (st.indexOf('已关闭')===0?'Exchangeable H filtering disabled. Warnings only. No signals are excluded on this basis.':'Filtering status was not recorded in this legacy report.');
+    var ruleEn=' Chelation criterion: ≥80% contact occupancy with the same acceptor for an ortho-carbonyl phenolic OH.';
+    if(!stats)return stEn+ruleEn;
+    var parts=stats.split(' · ').map(function(p){
+      return p.replace(/^审计 (\\d+) 条$/,'$1 audit records').replace(/^审计 未记录$/,'Audit not recorded')
+        .replace(/^剔除 (\\d+) 个信号$/,'$1 signals excluded').replace(/^剔除 未记录$/,'Excluded not recorded')
+        .replace(/^保留的螯合酚羟基信号 (\\d+) 个$/,'$1 chelated phenolic OH signals retained').replace(/^保留的螯合酚羟基信号 未记录$/,'Retained chelated OH not recorded')
+        .replace(/^检出螯合酚羟基的信号 (\\d+) 个$/,'$1 chelated phenolic OH signals detected').replace(/^检出螯合酚羟基的信号 未记录$/,'Detected chelated OH not recorded');
+    });
+    return stEn+ruleEn+' ('+parts.join(' · ')+')';
+  }],
+  [/^筛查策略：默认剔除非螯合可交换氢，保留接触布居 ≥80% 的螯合酚羟基。（已剔除 (\\d+) 个信号(?:，保留螯合酚羟基 (\\d+) 条)?）$/,function(_,ex,ret){return 'Policy: excludes non-chelated exchangeable H; retains chelated phenols with ≥80% occupancy. (Excluded '+ex+(ret?', retained chelated '+ret:'')+')';}],
+  [/^(.+?) · 代表构象（无加权平均） · 代表构象$/,'$1 · Representative Conformer (unweighted)'],
+  [/^(.+?) · 代表构象（无加权平均）$/,'$1 · Representative Conformer (unweighted)'],
+  [/^(.+?) · Boltzmann 加权平均 · (\\d+) 个有效构象$/,'$1 · Boltzmann Weighted Average · $2 valid conformers'],
+  [/^分子结构，方向键旋转；点击原子可联动$/,'3D molecule structure; use arrow keys to rotate, click atoms to cross-link'],
+  [/^\\[疑似归属\\/映射互换\\] (\\S+) 候选 (\\S+) 存在成对反向大残差（([^）]+)），请优先核查 crosswalk 位号映射或偕二甲基\\/相邻碳标签是否互换$/,function(_,m,c,p){return '[Suspected Swap] '+m+' candidate '+c+' has opposite large residuals ('+p.replace(' 与 ',' & ')+'); verify crosswalk atom mapping or gem-dimethyl / adjacent carbon labels.';}],
+  [/^\\[可交换质子预警\\] (\\S+) \\(([^)]+) 连于 ([^)]+)\\)：OH\\/NH\\/SH 质子受氢键与溶剂交换影响大，隐式溶剂 GIAO 偏差常达数 ppm；建议从实验表剔除或开启 exclude_exchangeable_h = true$/,'[Exchangeable H Alert] $1 ($2 bonded to $3): OH/NH/SH shifts are strongly affected by H-bonding/exchange (implicit-solvent GIAO errors can reach several ppm); consider excluding or setting exclude_exchangeable_h = true.'],
+  [/^柔性多氢键给体提示（([^，]+)，候选 ([^）]+)）：气相优化可能过度稳定分子内氢键，使柔性构象塌缩；max_conformers=(\\d+) 可能过早截断低能构象。建议使用 opt_solvation=cpcm，可启用多氢键分层选帧；采用纯能量排序时可检查更宽预算的敏感性。$/,'[Flexible Multi-HBD] ($1, candidates $2): gas-phase opt may over-stabilize intramolecular H-bonds and collapse conformers; max_conformers=$3 may truncate low-energy states early. Consider opt_solvation=cpcm and H-bond stratified selection.'],
+  [/^Bally \\/ DU4 耦合：已配对实验 ｜ Bally–Rablen 平均 \\|ΔJ\\| = ([\\d.]+) Hz（(\\d+) 条） ｜ DU4 平均 \\|ΔJ\\| = ([\\d.]+) Hz（(\\d+) 条）$/,'Bally / DU4 coupling: paired with experiment | Bally–Rablen mean |ΔJ| = $1 Hz ($2 pairs) | DU4 mean |ΔJ| = $3 Hz ($4 pairs)'],
+  [/^评分失败：DP5 评分超时（(\\d+) 秒）$/,'Scoring failed: DP5 timed out ($1 s)'],
+  [/^评分失败：(.+)$/,'Scoring failed: $1'],
+  [/^运行环境未配置：(.+)$/,function(_,msg){return 'Runtime not configured: '+msg.replace('未配置 DP5 运行环境：请配置 dp5_runtime.json 或同时设置 DP5_PYTHON / DP5_UPSTREAM','configure dp5_runtime.json or set both DP5_PYTHON and DP5_UPSTREAM');}],
+  [/^ECD：已配对实验（(\\d+) 个候选）$/,'ECD: paired with experiment ($1 candidates)'],
+  [/^(H\\d+\\/H\\d+)（连 ([^）]+)）$/,'$1 (on $2)'],
+  [/^对比图 · (.+)$/,'Comparison · $1'],
+  [/^候选叠图 · (.+)$/,'Candidate Overlay · $1'],
+  [/^原始谱 · (.+)$/,'Raw Spectrum · $1'],
+  [/^归一谱 · (.+)$/,'Normalized Spectrum · $1'],
+  [/^展示谱 · (.+)$/,'Display Spectrum · $1'],
+  [/^(?:.*(?: · 得分 |: (?:仅计算残差|得分) ).*)$/,function(m){return m.replace(/仅计算残差/g,'Residuals only').replace(/得分/g,'Score').replace(/ ｜ /g,' | ');}]
+];
+var _rZhText=new WeakMap(),_rZhAttr=new WeakMap();
+function translateReportText(raw){
+  if(!raw)return raw;
+  var lead=raw.match(/^\\s*/)[0],trail=raw.match(/\\s*$/)[0],core=raw.slice(lead.length,raw.length-trail.length);
+  if(!core)return raw;
+  if(Object.prototype.hasOwnProperty.call(REPORT_ZH_EN,core))return lead+REPORT_ZH_EN[core]+trail;
+  for(var i=0;i<REPORT_PATTERNS.length;i++){
+    var rule=REPORT_PATTERNS[i];
+    if(rule[0].test(core))return lead+core.replace(rule[0],rule[1])+trail;
+  }
+  return raw;
+}
+function applyReportLang(lang,opts){
+  lang=(lang==='en')?'en':'zh';
+  var prev=window._reportLang;
+  window._reportLang=lang;
+  document.documentElement.lang=lang==='en'?'en':'zh-CN';
+  var btn=document.getElementById('langToggle');
+  if(btn){btn.dataset.lang=lang;btn.textContent=lang==='en'?'中文 / EN':'EN / 中文';btn.setAttribute('aria-label',lang==='en'?'Switch to Chinese':'切换到英文');}
+  var walker=document.createTreeWalker(document.body,NodeFilter.SHOW_TEXT,{
+    acceptNode:function(node){
+      var p=node.parentElement;
+      if(!p||p.id==='langToggle'||p.tagName==='OPTION'||p.tagName==='TITLE')return NodeFilter.FILTER_REJECT;
+      if(/^(SCRIPT|STYLE|CODE|PRE)$/i.test(p.tagName)||p.closest('svg,script,style,code,pre,[data-no-i18n]'))return NodeFilter.FILTER_REJECT;
+      return NodeFilter.FILTER_ACCEPT;
+    }
+  });
+  var node;
+  while((node=walker.nextNode())){
+    if(!_rZhText.has(node))_rZhText.set(node,node.nodeValue);
+    var orig=_rZhText.get(node);
+    node.nodeValue=lang==='en'?translateReportText(orig):orig;
+  }
+  document.querySelectorAll('title,option,[placeholder],[title],[aria-label]').forEach(function(el){
+    if(el.id==='langToggle'||el.closest('svg,[data-no-i18n]'))return;
+    if(el.tagName==='TITLE'||el.tagName==='OPTION'){
+      if(!_rZhText.has(el))_rZhText.set(el,el.textContent);
+      var tOrig=_rZhText.get(el);
+      el.textContent=lang==='en'?translateReportText(tOrig):tOrig;
+    }
+    ['placeholder','title','aria-label'].forEach(function(attr){
+      if(!el.hasAttribute(attr))return;
+      var store=_rZhAttr.get(el);if(!store){store={};_rZhAttr.set(el,store);}
+      if(!Object.prototype.hasOwnProperty.call(store,attr))store[attr]=el.getAttribute(attr);
+      el.setAttribute(attr,lang==='en'?translateReportText(store[attr]):store[attr]);
+    });
+  });
+  document.querySelectorAll('svg text[data-en]').forEach(function(el){
+    if(!_rZhText.has(el))_rZhText.set(el,el.textContent);
+    var sOrig=_rZhText.get(el);
+    el.textContent=lang==='en'?el.getAttribute('data-en'):sOrig;
+  });
+  if(!opts?.skipSave&&prev!==lang){try{localStorage.setItem('autoconfonmr_lang',lang);}catch(e){}}
+  window.dispatchEvent(new Event('autoconfonmr-lang-changed'));
+  reportFrameHeight();
+}
+window.applyReportLang=applyReportLang;
+(function(){
+  var btn=document.getElementById('langToggle');
+  if(btn)btn.addEventListener('click',function(){applyReportLang(window._reportLang==='en'?'zh':'en')});
+  window.addEventListener('message',function(event){
+    if(window.parent===window||event.source!==window.parent)return;
+    var msg=event.data||{};
+    if(msg.type==='autoconfonmr-set-lang'&&(msg.lang==='en'||msg.lang==='zh'))applyReportLang(msg.lang,{skipSave:true});
+  });
+  var saved='zh';try{saved=localStorage.getItem('autoconfonmr_lang')||'zh';}catch(e){}
+  if(saved==='en')applyReportLang('en',{skipSave:true});else window._reportLang='zh';
+})();
 window.addEventListener('load',reportFrameHeight);window.addEventListener('resize',reportFrameHeight);
 if('ResizeObserver' in window)new ResizeObserver(reportFrameHeight).observe(document.body);
 setTimeout(reportFrameHeight,100);setTimeout(reportFrameHeight,700);
@@ -2695,7 +3039,8 @@ setTimeout(reportFrameHeight,100);setTimeout(reportFrameHeight,700);
             (' ｜ 纯构象任务' if conformers_only else ' ｜ 归属模式：'+escape(data['assignment_mode']))+
             ' ｜ 100% 离线单文件（可跨机独立打开）</p>'
             '<p>结果目录：'+escape(data['source'])+'</p>'
-            '<div class="report-toolbar"><button type="button" id="copy-summary">复制科研摘要</button>'
+            '<div class="report-toolbar"><button type="button" id="langToggle" class="lang-toggle" data-lang="zh" aria-label="Switch language">EN / 中文</button>'
+            '<button type="button" id="copy-summary">复制科研摘要</button>'
             '<button type="button" id="print-report">打印 / 导出 SI PDF</button></div></header><main>'
             +body+extra+'</main><script>'+script+structure_script+'</script></body></html>')
 

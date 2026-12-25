@@ -202,6 +202,7 @@ SCRIPT = """
   const views=[left,right].filter(Boolean).map(select=>{
     const card=document.createElement('div'); card.className='mol-card';
     const title=document.createElement('h3'), cv=document.createElement('canvas');
+    title.setAttribute('data-no-i18n','1');
     cv.tabIndex=0; cv.setAttribute('aria-label','分子结构，方向键旋转；点击原子可联动');
     card.append(title,cv); holder.append(card); return {title,cv,select,points:[],model:null};
   });
@@ -222,13 +223,14 @@ SCRIPT = """
   };
   window.clearReportAtomHighlight=function(){highlighted.clear();highlightCandidate=null;status.textContent='点击峰表或结构原子以联动高亮。';draw()};
   function draw() {
+    const isEn=window._reportLang==='en';
     const frame=conformer?conformer.value:'average';
     const items=views.map(v=>{
       const base=models[Number(v.select.value)];
-      if(frame==='average')return {...base,_frameLabel:base.count?'Boltzmann 加权平均':'代表构象（无加权平均）'};
+      if(frame==='average')return {...base,_frameLabel:base.count?(isEn?'Boltzmann Weighted Average':'Boltzmann 加权平均'):(isEn?'Representative Conformer (unweighted)':'代表构象（无加权平均）')};
       const rank=parseInt(frame.slice(4),10)-1, actual=(base.conformers||[])[rank];
       return actual?{...base,atoms:actual.atoms,_frameLabel:'Top-'+(rank+1)+' '+actual.id+' · '+(actual.weight*100).toFixed(1)+'%'}
-        :{...base,_frameLabel:'代表构象（该候选无此构象）'};
+        :{...base,_frameLabel:isEn?'Representative Conformer (not in candidate)':'代表构象（该候选无此构象）'};
     });
     const radius=Math.max(.7,...items.flatMap(m=>m.atoms.map(a=>Math.hypot(...a.xyz))));
     views.forEach((view,i)=>{
@@ -237,8 +239,8 @@ SCRIPT = """
       const w=cv.clientWidth,h=cv.clientHeight; if (!w) return;
       cv.width=Math.round(w*dpr); cv.height=Math.round(h*dpr);
       const ctx=cv.getContext('2d'); ctx.scale(dpr,dpr);
-      const note=m.count>1?m.count+' 个有效构象':m.count===1?'单构象':'代表构象';
-      view.title.textContent=m.candidate+' · '+m._frameLabel+' · '+note+(m.shared?'':' · 独立视角');
+      const note=m.count>1?(isEn?m.count+' valid conformers':m.count+' 个有效构象'):m.count===1?(isEn?'1 conformer':'单构象'):(isEn?'Representative Conformer':'代表构象');
+      view.title.textContent=m.candidate+' · '+m._frameLabel+' · '+note+(m.shared?'':(isEn?' · Independent view':' · 独立视角'));
       const a=Math.cos(yaw),b=Math.sin(yaw),c=Math.cos(pitch),s=Math.sin(pitch);
       const scale=Math.min(w,h)*.39*zoom/radius;
       const points=m.atoms.map((atom,index)=>{
@@ -298,6 +300,7 @@ SCRIPT = """
   }
   for (const el of [hydrogens,labels,conformer]) el.addEventListener('change',draw);
   document.getElementById('mol-reset').addEventListener('click',()=>{yaw=-.43;pitch=.59;zoom=1;draw()});
+  window.addEventListener('autoconfonmr-lang-changed',draw);
   new ResizeObserver(draw).observe(holder);
   draw();
 })();
