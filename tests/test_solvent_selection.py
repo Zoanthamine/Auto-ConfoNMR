@@ -70,7 +70,7 @@ class SolventSelectionChecks(unittest.TestCase):
         cfg=self.cfg();cfg.pop('orca_solvation')
         text=nf.orca_input(cfg)
         self.assertNotIn('CPCM',text)
-        self.assertTrue(text.startswith('! wB97M-V def2-TZVP def2/J RIJCOSX SCFConvForced NOTRAH noautostart miniprint nopop \n'))
+        self.assertTrue(text.startswith('! wB97M-V def2-TZVP def2/J RIJCOSX SmartSCF noautostart miniprint nopop \n'))
         self.assertTrue(text.endswith('\n*'))
         self.assertEqual(so.metadata(cfg),{'model':'gas','solvent':None})
         po.apply_choices(cfg)

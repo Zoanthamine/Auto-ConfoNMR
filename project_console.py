@@ -654,7 +654,7 @@ def preview_inputs(project,cfg,workflow):
     nmr_names = {mid: 'NMR_'+mid+'_模板_含坐标占位符.gjf' for mid in ('01','02','03','04')}
     orca_names = {'ORCA_'+stage+'_模板_含坐标占位符.inp' for stage in ('单点','优化','频率')}
     coupling_names = ['08_coupling_fc.gjf','08_coupling_du4.gjf','08_coupling_shielding.gjf']
-    ecd_names = ['07_tem'+mid+'_ecd.gjf' for mid in ('01','02','03')]
+    ecd_names = ['07_orca_tem'+mid+'_ecd.inp' for mid in ('01','02','03')] + ['07_tem'+mid+'_ecd.gjf' for mid in ('01','02','03')]
     managed = set(nmr_names.values()) | orca_names | set(coupling_names+ecd_names+['J_模板说明.txt'])
     written = set()
 
@@ -690,7 +690,7 @@ def preview_inputs(project,cfg,workflow):
                     '[GEOMETRY] 在实际计算时替换为该构象的坐标。\n'
                     '[BASIS] 在实际计算时按该候选元素填入 Gen 基组。\n'
                     '08_coupling_fc.gjf 使用 Bally–Rablen 基组，08_coupling_du4.gjf 使用 DU4 基组。\n')
-    if m['ecd']:names+=['07_tem'+mid+'_ecd.gjf' for mid in m['ecd_methods']]
+    if m['ecd']:names+=[('07_orca_tem'+mid+'_ecd.inp' if m.get('ecd_engine','orca')=='orca' else '07_tem'+mid+'_ecd.gjf') for mid in m['ecd_methods']]
     for name in names:
         text=(Path(workflow)/'resources'/name).read_text(encoding='utf-8')
         if '_ecd' in name:text=mo.ecd_text(text,cfg)

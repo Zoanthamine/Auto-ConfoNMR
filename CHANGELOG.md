@@ -1,3 +1,11 @@
+## V4.7.0 · 2026-12-25 · ORCA 7 ECD 与双语工作台正式版
+
+- **ORCA 7.0.0 TD-DFT ECD 引擎（默认）**：新增 `ecd_engine = "orca"`（保留 `"gaussian"` 兼容）及模板 `resources/07_orca_tem01_ecd.inp`（`CAM-B3LYP/ma-def2-TZVP`）、`07_orca_tem02_ecd.inp`（`PBE0/ma-def2-TZVP`）、`07_orca_tem03_ecd.inp`（`CAM-B3LYP/def2-SVPD`），统一采用 `def2/J RIJCOSX SmartSCF SMD nroots 50 tda false`，默认 `ecd_methods = ["01", "02"]`、`ecd_states = 50`；`ecd.py` 兼容 ORCA 0.1 nm 波长舍入容差（`≤ 0.051 nm`），`nmrflow.py` 复用 `_run_orca()` 多调度器执行层。
+- **模板加速**：`resources/03_orca_opt_tem1.inp`、`03_orca_opt_tem2.inp` 与 `05_tem.inp` 启用 `SmartSCF`（保留原有可移植占位符，不包含站点私有 `config/cluster.json`）。
+- **离线中英双语 Web Studio 与诊断报告**：新增 `EN / 中文` 一键切换，覆盖建项工作台全部动态区块（立体位点、特征建议、峰表与 `aria-label`、自定义双语文件按钮、`#clusterCommands` bash 注释、`#prepareout`）及真实天然产物诊断报告（DP5 / ECD / Boltzmann / 可交换氢筛查 / 预警 / 3D 标题实时同步）。
+- **GPT-6.3 三轮只读审查修复**：`calibration_recorded` 区分历史缺字段与显式 `official`；可交换氢/螯合酚羟基改为按 `signal` 去重扣除 `excluded_signals`；`normalizeCalibrationProfile()` 严格校验未知标定档；`setStudioAttr()` 修复动态占位符缓存；iframe `postMessage` 增加 `event.source === window.parent` 来源校验与 `data-no-i18n` 标识保护。
+- **NMR / ECD 谱图可视化升级**：`spectrum.py`、`diagnostic_report.py` 新增 X 轴主/次外向刻度与 Y 轴基线/强度标度；`comparison` / `vs_exp` 图例上移至框线上方避免遮挡谱峰，英文模式自动切换 `Experiment (first order)`。
+
 ## V4.6.0 · 2026-12-20 · 多调度器运行版
 
 - 保留既有 PBS 配置与冻结项目，补齐 PBS Pro/OpenPBS 的作业历史和单节点资源探测。新增 Slurm 提交、联邦作业号、历史回退及可选节点临时盘。

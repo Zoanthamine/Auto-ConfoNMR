@@ -6,7 +6,7 @@ import re
 
 DEFAULT_MODULES = {'base':'nmr', 'conformer_weight':'free_energy', 'coupling':False, 'ecd':False,
                    'ann_pra':False, 'spectra':True, 'noe':True, 'dp5':False,
-                   'ecd_methods':['01','02','03'], 'ecd_states':30, 'ecd_solvent':'methanol'}
+                   'ecd_engine':'orca', 'ecd_methods':['01','02'], 'ecd_states':50, 'ecd_solvent':'methanol'}
 DEFAULT_ANALYSIS = {'top_n':6, 'coupling_allow_exploratory':False,
                     'annpra_method':'02', 'annpra_level':'training',
                     'annpra_network':'annpra_13_hf_18.json',
@@ -115,6 +115,7 @@ def validate(cfg):
     except ValueError:
         ecd_solv = None
     require(ecd_solv in ('methanol','chloroform','acetonitrile','water','dmso'), 'Unsupported explicit ECD solvent')
+    require(m.get('ecd_engine','orca') in ('orca','gaussian'), 'Invalid ECD engine')
     require(m['ecd_methods'] and set(m['ecd_methods']) <= {'01','02','03'} and len(set(m['ecd_methods']))==len(m['ecd_methods']), 'Invalid ECD methods')
     require(isinstance(m['ecd_states'],int) and not isinstance(m['ecd_states'],bool) and m['ecd_states']>0,'Invalid ECD state count')
     require(not m['ecd'] or cfg['multiplicity']==1,'This ECD module currently supports closed-shell singlet TDDFT only')
@@ -155,6 +156,22 @@ def validate(cfg):
     require((a['ecd_max_nm']-a['ecd_min_nm'])/a['ecd_step_nm']<=100000,'ECD grid is unnecessarily large')
 
 
+def ecd_orca_text(text,cfg,geom=None):
+    import re
+    from solvent_options import canonical_solvent
+    m=options(cfg)
+    sname=canonical_solvent(m['ecd_solvent'])
+    out=re.sub(r'smdsolvent\s+"[^"]+"', 'smdsolvent "'+sname+'"', text, flags=re.I)
+    out=re.sub(r'\bnroots\s+\d+', 'nroots '+str(m['ecd_states']), out, flags=re.I)
+    out=re.sub(r'%pal\s+nprocs\s+\d+\s+end', '%pal nprocs '+str(cfg['cores'])+' end', out, flags=re.I)
+    out=re.sub(r'%maxcore\s+\d+', '%maxcore '+str(cfg.get('orca_maxcore_mb', 3000)), out, flags=re.I)
+    out=re.sub(r'\*\s+xyz\s+-?\d+\s+\d+', '* xyz {} {}'.format(cfg['charge'], cfg['multiplicity']), out, flags=re.I)
+    if geom is not None:
+        coords='\n'.join(f'{sym:<2s} {x:14.8f} {y:14.8f} {z:14.8f}' for sym,x,y,z in geom)
+        out=out.replace('[GEOMETRY]', coords)
+    return out
+
+
 def ecd_text(text,cfg):
     import re
     from solvent_options import canonical_solvent
@@ -190,7 +207,8 @@ dp5 = {dp5}
 spectra = {spectra}
 # NOE 距离使用已有构象和权重，无需新增量化计算。
 noe = {noe}
-# ECD独立于核磁溶剂设置。默认保留旧三套模板，SMD甲醇，30个激发态。
+# ECD独立于核磁溶剂设置。默认 ORCA 7 引擎，SMD甲醇，50个激发态，方法 01,02。
+ecd_engine = {ecd_engine}
 ecd_methods = {ecd_methods}
 ecd_states = {ecd_states}
 ecd_solvent = {ecd_solvent}
@@ -268,6 +286,8 @@ def read_settings(parser,cfg):
     for k in ('coupling','ecd','ann_pra','spectra'):m[k]=parser.getboolean('模块',k)
     m['noe'] = parser.getboolean('模块', 'noe', fallback=options(cfg)['noe'])
     m['dp5'] = parser.getboolean('模块', 'dp5', fallback=options(cfg)['dp5'])
+    if parser.has_option('模块','ecd_engine'):
+        m['ecd_engine']=parser.get('模块','ecd_engine').strip().lower()
     m['ecd_methods']=[v.strip() for v in m['ecd_methods'].split(',')]
     m['ecd_states']=parser.getint('模块','ecd_states')
     a={k:parser.get('模块后处理',k).strip() if k in parser['模块后处理'] else default

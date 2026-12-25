@@ -36,7 +36,7 @@ def resolve_task_preset(cfg_or_preset):
         raise ValueError('未知任务预设：'+str(name))
     preset = copy.deepcopy(TASK_PRESETS.get(name, {}))
     task = {key: preset.get(key, default) for key, default in DEFAULT_MODULES.items()
-            if key not in ('ecd_methods', 'ecd_states', 'ecd_solvent')}
+            if key not in ('ecd_engine', 'ecd_methods', 'ecd_states', 'ecd_solvent')}
     task.update({key: cfg.get('modules', {}).get(key, val) for key, val in task.items()})
     task['methods'] = copy.deepcopy(cfg.get('methods', preset.get('methods', list(DEFAULT_NMR_METHODS))))
     if task['base'] == 'conformers':
@@ -385,7 +385,7 @@ def overview(cfg, warnings=()):
             '耦合模块：'+str(m['coupling'])+'；ECD模块：'+str(m['ecd'])+'。',
             '快速GFN2档使用GFN2电子能估算构象布居。',
             j_note,
-            'ECD：SMD '+m['ecd_solvent']+'，'+str(m['ecd_states'])+'态；方法 '+','.join(m['ecd_methods'])+'。',
+            'ECD：'+('ORCA 7' if m.get('ecd_engine','orca')=='orca' else 'Gaussian')+' SMD '+m['ecd_solvent']+'，'+str(m['ecd_states'])+'态；方法 '+','.join(m['ecd_methods'])+'。',
             'ECD方法编号与NMR编号属于不同表：01 PBE0/TZVP；02 CAM-B3LYP/6-311G*；03 B3LYP/6-311G*。',
             'ECD使用独立的溶剂设置，以及共用优化几何和Shermo布居。']
     lines+=['ANN-PRA：'+str(m['ann_pra'])+'；方法编号 '+task['annpra_method']+'，级别 '+a['annpra_level']

@@ -9,7 +9,7 @@ import module_options as mo
 
 def test_release_and_example_default_use_crest_imtd():
     version=(pc.ROOT/'VERSION').read_text().strip()
-    assert version == 'V4.6.0'
+    assert version == 'V4.7.0'
     site=json.loads((pc.ROOT/'config/cluster.example.json').read_text())
     assert site['software']['crest']=='/CHANGE_ME/software/crest3/crest'
     assert set(site['software']) == set(cc.SOFTWARE)

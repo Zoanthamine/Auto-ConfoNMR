@@ -1,4 +1,4 @@
-# Auto ConfoNMR V4.6.0 简明操作手册
+# Auto ConfoNMR V4.7.0 简明操作手册
 
 工作台第 4 步选择标定档，新项目默认 B97-3c / STX150，覆盖方法 01、02、04 的 DP4+。使用 `bash 03_compare.sh --calibration official` 可临时按官方参数复核。非螯合可交换氢默认排除，规则见 `workflow/docs/POSTPROCESS.md`。
 

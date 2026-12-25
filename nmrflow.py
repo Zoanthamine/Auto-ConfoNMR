@@ -367,7 +367,7 @@ def calculation_config(cfg):
     modules.pop('noe')  # Distances use existing geometries and populations.
     modules.pop('dp5')  # Report-time score uses existing method 02 artifacts.
     if not modules['ecd']:
-        for key in ('ecd_methods', 'ecd_states', 'ecd_solvent'):
+        for key in ('ecd_engine', 'ecd_methods', 'ecd_states', 'ecd_solvent'):
             modules.pop(key)
     else:
         modules['ecd_methods'] = sorted(set(modules['ecd_methods']))
@@ -401,7 +401,7 @@ def is_additive_config_extension(old_cfg, new_cfg):
     ecd_extended = False
     if old['ecd']:
         old_ecd, new_ecd = set(old['ecd_methods']), set(new['ecd_methods'])
-        if not old_ecd <= new_ecd or any(old[key] != new[key] for key in ('ecd_states', 'ecd_solvent')):
+        if not old_ecd <= new_ecd or any(old[key] != new[key] for key in ('ecd_engine', 'ecd_states', 'ecd_solvent')):
             return False
         ecd_extended = old_ecd < new_ecd
     return (old['base'] != new['base'] or old_methods < new_methods or ecd_extended
@@ -918,6 +918,48 @@ def orca_opt_freq(template, geom, cfg, directory, stage):
     return result
 
 
+def orca_ecd_read(log_path):
+    from ecd import parse_orca_transitions
+    text = Path(log_path).read_text(encoding='utf-8', errors='replace')
+    geom = _orca_last_cartesian(text)
+    transitions = parse_orca_transitions(text)
+    return {'geometry': geom, 'transitions': transitions}
+
+
+def orca_ecd(template_path, geom, cfg, directory):
+    from module_options import ecd_orca_text, options
+    directory.mkdir(parents=True, exist_ok=True)
+    text = ecd_orca_text(Path(template_path).read_text(encoding='utf-8'), cfg, geom)
+    stem = artifact_stem(directory, cfg, 'Orca', directory.name)
+    inp, log = directory/(stem+'.inp'), directory/(stem+'.log')
+    receipt = directory/'receipt.json'
+    signature = hashlib.sha256(text.encode('utf-8')).hexdigest()
+    expected_states = options(cfg)['ecd_states']
+    if receipt.exists():
+        verify_stage_receipt(receipt, inp, log, signature, 'ORCA ECD ')
+        result = orca_ecd_read(log)
+        require(rms(geom, result['geometry']) < 1e-4, 'ORCA ECD geometry changed')
+        require(len(result['transitions']) == expected_states, 'Incomplete/unexpected ORCA ECD state count')
+        return result
+    if log.exists():
+        require(False, 'Unfinished ORCA ECD stage {}; archive it before retrying'.format(directory))
+    with inp.open('w', encoding='utf-8', newline='\n') as stream:
+        stream.write(text)
+    _run_orca(cfg, inp, directory, log)
+    result = orca_ecd_read(log)
+    require(rms(geom, result['geometry']) < 1e-4, 'ORCA ECD geometry changed')
+    require(len(result['transitions']) == expected_states, 'Incomplete/unexpected ORCA ECD state count')
+    save(receipt, {
+        'input_sha256': signature,
+        'output_sha256': digest(log),
+        'stage': 'ecd',
+        'engine': 'orca',
+        'ecd_states': expected_states,
+    })
+    _cleanup_orca_scratch(directory)
+    return result
+
+
 def orca_sp(geom, cfg, directory):
     directory.mkdir(parents=True, exist_ok=True)
     text = orca_input(cfg,geom)
@@ -1281,10 +1323,15 @@ def run_candidate(candidate, cfg, run, config_dir=None):
                 row['coupling'][stage]=str(directory/(artifact_stem(directory,cfg,'Gau',directory.name)+'.log'))
         if modules['ecd']:
             row['ecd']={}
+            use_orca_ecd = modules.get('ecd_engine', 'orca') == 'orca'
             for method in modules['ecd_methods']:
                 directory=run/'conformers'/row['id']/('ecd'+method)
-                quantum(ROOT/'resources'/('07_tem'+method+'_ecd.gjf'),row['geometry'],cfg,directory,'ecd')
-                row['ecd'][method]=str(directory/(artifact_stem(directory,cfg,'Gau',directory.name)+'.log'))
+                if use_orca_ecd:
+                    orca_ecd(ROOT/'resources'/('07_orca_tem'+method+'_ecd.inp'),row['geometry'],cfg,directory)
+                    row['ecd'][method]=str(directory/(artifact_stem(directory,cfg,'Orca',directory.name)+'.log'))
+                else:
+                    quantum(ROOT/'resources'/('07_tem'+method+'_ecd.gjf'),row['geometry'],cfg,directory,'ecd')
+                    row['ecd'][method]=str(directory/(artifact_stem(directory,cfg,'Gau',directory.name)+'.log'))
     save(run/'conformers.json', {'candidate': candidate['id'], 'config': cfg, 'ensemble_total': len(blocks),
          'dft_selected': len(selected), 'coverage_within_computed_ensemble': covered,
          'target_population_coverage': cfg['population_coverage'], 'actual_nmr_coverage': covered,
@@ -1651,7 +1698,8 @@ def main():
         c_templates = ['08_coupling_fc.gjf', '08_coupling_du4.gjf'] if modules['coupling'] else []
         if modules['coupling'] and coupling_mode(cfg) == 'legacy_dj':
             c_templates.append('08_coupling_shielding.gjf')
-        for filename in c_templates + (['07_tem'+m+'_ecd.gjf' for m in modules['ecd_methods']] if modules['ecd'] else []):
+        ecd_tpls = ([('07_orca_tem'+m+'_ecd.inp' if modules.get('ecd_engine','orca')=='orca' else '07_tem'+m+'_ecd.gjf') for m in modules['ecd_methods']] if modules['ecd'] else [])
+        for filename in c_templates + ecd_tpls:
             require((ROOT/'resources'/filename).exists(),'Missing module template '+filename)
         module_preflight(cfg, config_path.parent, modules)
         for c in cfg['candidates']:

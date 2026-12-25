@@ -1,0 +1,14 @@
+! CAM-B3LYP ma-def2-TZVP def2/J RIJCOSX SmartSCF CPCM miniprint nopop
+%maxcore 3000
+%pal nprocs 16 end
+%cpcm
+  smd true
+  smdsolvent "methanol"
+end
+%tddft
+  nroots 50
+  tda false
+end
+* xyz 0 1
+[GEOMETRY]
+*

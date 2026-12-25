@@ -119,6 +119,32 @@ class FakeSoftware:
             text = gaussian(geom, stage='') + 'Fermi Contact (FC) contribution to J (Hz):\n'
             text += ' '.join(map(str, numbers)) + '\n'
             text += ''.join(str(i) + ' 0.0' * i + '\n' for i in numbers)
+        elif stage.startswith('ecd') and stdin is None:
+            inp_text = (cwd/argv[1]).read_text(encoding='utf-8')
+            nstates = int(inp_text.split('nroots ', 1)[1].split()[0])
+            coords = '\n'.join(f'  {sym} {x:.8f} {y:.8f} {z:.8f}' for sym, x, y, z in geom)
+            def _cd_rows():
+                rows = []
+                for idx in range(1, nstates + 1):
+                    ev = 3.0 + idx * 0.05
+                    nm = 1239.841984 / ev
+                    rows.append(f'  0-1A -> {idx}-1A   {ev:.3f} {ev*8065.54:.1f} {nm:.1f}  1.50000  0.1  0.2  0.3')
+                return '\n'.join(rows)
+            text = (
+                'CARTESIAN COORDINATES (ANGSTROEM)\n'
+                '---------------------------------\n'
+                f'{coords}\n\n'
+                'ABSORPTION SPECTRUM VIA TRANSITION ELECTRIC DIPOLE MOMENTS\n'
+                '----------------------------------------------------------\n'
+                + '\n'.join(f'  0-1A -> {i}-1A   {3.0+i*0.05:.3f} 25000.0 {1239.841984/(3.0+i*0.05):.1f} 0.01000' for i in range(1, nstates + 1)) + '\n\n'
+                'CD SPECTRUM VIA TRANSITION ELECTRIC DIPOLE MOMENTS\n'
+                '--------------------------------------------------\n'
+                f'{_cd_rows()}\n\n'
+                'CD SPECTRUM VIA TRANSITION VELOCITY DIPOLE MOMENTS\n'
+                '--------------------------------------------------\n'
+                f'{_cd_rows()}\n\n'
+                'ORCA TERMINATED NORMALLY\n'
+            )
         elif stage.startswith('ecd'):
             text = gaussian(geom, stage='')
             nstates = int(stdin.split('nstates=', 1)[1].split(')', 1)[0].split(',', 1)[0])

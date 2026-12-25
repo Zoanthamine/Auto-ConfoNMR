@@ -1,12 +1,10 @@
 # Auto ConfoNMR
 
-> **未经测试，仅供试用。** V4.6.0 的 PBS、Slurm、Linux Local 三个部署包均未在目标环境完成端到端测试。正式计算和论文复现请优先使用[已在原 PBS 环境跑通的主力版 V4.5.1](https://github.com/Zoanthamine/Auto-ConfoNMR/releases/tag/V4.5.1)。
-
-试用时按环境下载一个 [V4.6.0 部署包](https://github.com/Zoanthamine/Auto-ConfoNMR/releases/tag/V4.6.0)，先读包内的 `DEPLOYMENT.md` 和[软件与路径清单](docs/MIGRATION.md)。使用独立目录，保留原安装。
+> **V4.7.0 说明**：基于 V4.6.0 多调度器架构合入了集群已上线的 **ORCA 7.0.0 TD-DFT ECD 引擎（默认）**、**离线中英双语 Web Studio 与诊断报告**、**NMR/ECD 谱图坐标轴标度与图例优化**及 **GPT-6.3 三轮只读审查修复**。多调度器（Slurm / Linux Local）部署包仍建议在独立目录验证；原 PBS 生产复现亦可参考 [V4.5.1](https://github.com/Zoanthamine/Auto-ConfoNMR/releases/tag/V4.5.1)。
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
-**V4.6.0（PBS、Slurm 与 Linux 本机）** 从三维候选结构出发，利用 `CREST 3` 与 `ORCA` 生成构象集合与自由能布居，结合实测核磁数据输出 DP4+、STS、DP5、ANN-PRA、J 耦合、NOE 和 ECD 等相应证据。Web Studio 支持本机建项与预览离线诊断报告，量化任务运行于 PBS 或 Slurm 的单节点分配，或无调度器的 Linux 本机。柔性多羟基体系可启用 [多氢键方案](docs/POLYOL_V432.md)，自定补充帧预算，先用单点能筛去高能帧，再进入频率和 NMR。
+**V4.7.0（ORCA 7 ECD · 中英双语工作台 · 多调度器与 Linux 本机）** 从三维候选结构出发，利用 `CREST 3` 与 `ORCA` 生成构象集合与自由能布居，结合实测核磁数据输出 DP4+、STS、DP5、ANN-PRA、J 耦合、NOE 和 ECD（默认 ORCA 7 `CAM-B3LYP / PBE0 / ma-def2-TZVP`，50 态，保留 Gaussian 兼容）等证据。Web Studio 与离线 `诊断报告.html` 支持 `EN / 中文` 一键切换，可本机建项与预览报告。柔性多羟基体系可启用 [多氢键方案](docs/POLYOL_V432.md)，自定补充帧预算，先用单点能筛去高能帧，再进入频率和 NMR。
 
 **公开版 V4.5（未含方法 01 自标定修复）** [源码与配套文档](https://github.com/Zoanthamine/Auto-ConfoNMR/tree/V4.5)
 

@@ -146,7 +146,7 @@ def test_fast_orca_engines_render_and_two_stage_sp_nmr_screening(tmp_path, lowes
     nf.validate_config(cfg)
 
     rendered_b97 = nf.orca_opt_freq_input(nf.ROOT / 'resources/03_orca_opt_tem1.inp', cfg)
-    assert '! B97-3c Opt miniprint nopop CPCM(dichloromethane)' in rendered_b97
+    assert '! B97-3c Opt SmartSCF miniprint nopop CPCM(dichloromethane)' in rendered_b97
 
     cfg_r2 = dict(cfg, opt_engine='orca_r2scan_svp')
     nf.validate_config(cfg_r2)

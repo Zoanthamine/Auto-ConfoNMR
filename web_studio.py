@@ -1423,12 +1423,20 @@ input.shift-warn{border-color:var(--warn);background:var(--warn-soft)}
           <option value="free_energy">DFT 精修自由能</option>
           <option value="gfn2_energy">GFN2 电子能 · 纯快速构象</option>
         </select>
+        <label for="ecd_engine" style="margin-top:9px">ECD 引擎</label>
+        <select id="ecd_engine" onchange="onTaskDetailChange(this.id)">
+          <option value="orca" selected>ORCA 7（推荐 / 默认）</option>
+          <option value="gaussian">Gaussian（兼容模式）</option>
+        </select>
         <label for="ecd_tier" style="margin-top:9px">ECD 泛函</label>
         <select id="ecd_tier" onchange="onTaskDetailChange(this.id)">
-          <option value="02">02 快速单泛函 CAM-B3LYP</option>
-          <option value="01">01 快速单泛函 PBE0</option>
-          <option value="01,02,03" selected>01/02/03 标准三泛函</option>
+          <option value="01,02" selected>01/02 推荐双泛函（ORCA: CAM-B3LYP + PBE0 / ma-def2-TZVP）</option>
+          <option value="01">01 快速单泛函</option>
+          <option value="02">02 快速单泛函</option>
+          <option value="01,02,03">01/02/03 标准三泛函</option>
         </select>
+        <label for="ecd_states" style="margin-top:9px">ECD 激发态数</label>
+        <input id="ecd_states" type="number" min="1" max="200" step="1" value="50" onchange="onTaskDetailChange(this.id)">
       </fieldset>
     </div></details>
     <p id="taskHint" class="hint" aria-live="polite"></p>
@@ -1609,8 +1617,11 @@ function renderMethodsPlan(){
   });
   el('planNmr').textContent='NMR 屏蔽张量：'+(nmr.length?'\\n'+nmr.join('\\n'):'未启用');
   var locks=[...new Set(filled.filter(function(row){return row.nucleus==='H'&&row.label.startsWith('CH2')&&state.ch2Locks.has(row.parent)}).map(function(row){return 'C'+row.parent}))];
+  var ecdOrca=(m.ecd_engine||'orca')==='orca';
+  var ecdLabels=ecdOrca?{'01':'CAM-B3LYP/ma-def2-TZVP','02':'PBE0/ma-def2-TZVP','03':'CAM-B3LYP/def2-SVPD'}:
+    {'01':'PBE0/TZVP','02':'CAM-B3LYP/6-311G*','03':'B3LYP/6-311G*'};
   var extras=[m.coupling?'J：Bally–Rablen + DU4':'J：关',m.noe?'NOE：空间距离辅助':'NOE：关',
-    m.spectra?'模拟谱图：启用':'模拟谱图：关',m.ecd?'TDDFT ECD：'+m.ecd_methods.map(function(id){return {'01':'PBE0/TZVP','02':'CAM-B3LYP/6-311G*','03':'B3LYP/6-311G*'}[id]||id}).join(' / ')+' · SMD(甲醇) / 30 态':'TDDFT ECD：关',
+    m.spectra?'模拟谱图：启用':'模拟谱图：关',m.ecd?'TDDFT ECD ('+(ecdOrca?'ORCA 7':'Gaussian')+')：'+m.ecd_methods.map(function(id){return ecdLabels[id]||id}).join(' / ')+' · SMD(甲醇) / '+(m.ecd_states||50)+' 态':'TDDFT ECD：关',
     dp5?'DP5：复用方法 02，比较完成后独立执行':'DP5：关','CH₂：shift_rank；已锁定 '+(locks.join('、')||'无')];
   if(m.base==='nmr'){
     var calNorm=normalizeCalibrationProfile(el('calibration')?.value);
@@ -2371,8 +2382,12 @@ async function parseNmr(){
 }
 function taskChoices(){
   var methods=nmrIds.filter(function(id){return el('nmr_'+id).checked});
+  var ecdStates=parseInt(el('ecd_states')?.value||'50',10);
+  if(!Number.isFinite(ecdStates)||ecdStates<1)ecdStates=50;
   var modules={base:methods.length?'nmr':'conformers',conformer_weight:el('conformer_weight').value,
-    ecd_methods:el('ecd_tier').value.split(',')};
+    ecd_engine:el('ecd_engine')?.value||'orca',
+    ecd_methods:el('ecd_tier').value.split(','),
+    ecd_states:ecdStates};
   moduleIds.forEach(function(id){modules[id]=el('mod_'+id).checked});
   return {task_preset:el('task_preset').value,nmr_methods:methods,modules:modules};
 }
@@ -2380,7 +2395,9 @@ function applyTaskPreset(preset){
   nmrIds.forEach(function(id){el('nmr_'+id).checked=preset.methods.indexOf(id)>=0});
   moduleIds.forEach(function(id){el('mod_'+id).checked=preset.modules[id]});
   el('conformer_weight').value=preset.modules.conformer_weight;
-  el('ecd_tier').value=preset.modules.ecd_methods.join(',');
+  if(el('ecd_engine')&&preset.modules.ecd_engine)el('ecd_engine').value=preset.modules.ecd_engine;
+  if(preset.modules.ecd_methods)el('ecd_tier').value=preset.modules.ecd_methods.join(',');
+  if(el('ecd_states')&&preset.modules.ecd_states)el('ecd_states').value=preset.modules.ecd_states;
 }
 function onTaskPresetChange(){
   var name=el('task_preset').value;
@@ -2412,6 +2429,8 @@ function updateTaskControls(){
   nmrIds.map(function(id){return 'nmr_'+id}).concat(['mod_ann_pra','mod_coupling','mod_ecd'])
     .forEach(function(id){el(id).disabled=fast});
   el('ecd_tier').disabled=fast||!modules.ecd;
+  if(el('ecd_engine'))el('ecd_engine').disabled=fast||!modules.ecd;
+  if(el('ecd_states'))el('ecd_states').disabled=fast||!modules.ecd;
   el('mod_spectra').disabled=modules.base!=='nmr';
   if(el('mod_spectra').disabled)el('mod_spectra').checked=false;
   [['prepareSpectraStatus','模拟核磁谱图',modules.base==='nmr'&&modules.spectra],
@@ -2613,7 +2632,9 @@ async function importStudioBundle(input){
       nmrIds.forEach(function(id){el('nmr_'+id).checked=(m.nmr_methods||[]).indexOf(id)>=0});
       moduleIds.forEach(function(id){if(el('mod_'+id))el('mod_'+id).checked=Boolean(m.modules[id])});
       if(m.modules.conformer_weight)el('conformer_weight').value=m.modules.conformer_weight;
+      if(m.modules.ecd_engine&&el('ecd_engine'))el('ecd_engine').value=m.modules.ecd_engine;
       if(m.modules.ecd_methods)el('ecd_tier').value=m.modules.ecd_methods.join(',');
+      if(m.modules.ecd_states&&el('ecd_states'))el('ecd_states').value=m.modules.ecd_states;
     }
     updateTaskControls();
     var variants=(d.candidates||[]).map(function(c){return c.variant}).filter(Boolean);
@@ -2760,7 +2781,10 @@ var STUDIO_ZH_EN={
   '展开计算方法和附加模块':'Expand Methods & Modules','NMR 计算方法':'NMR Methods','附加模块':'Optional Modules',
   '构象权重与 ECD 档位':'Conformer Weight & ECD Tier','构象权重':'Conformer Weight',
   'DFT 精修自由能':'DFT Gibbs Free Energy','GFN2 电子能 · 纯快速构象':'GFN2 Electronic Energy · Fast Conformers',
-  'ECD 泛函':'ECD Functionals','新项目绝对路径':'New Project Absolute Path','核磁溶剂':'NMR Solvent',
+  'ECD 泛函':'ECD Functionals','ECD 引擎':'ECD Engine','ECD 激发态数':'ECD Excited States',
+  'ORCA 7（推荐 / 默认）':'ORCA 7 (Recommended / Default)','Gaussian（兼容模式）':'Gaussian (Legacy)',
+  '01/02 推荐双泛函（ORCA: CAM-B3LYP + PBE0 / ma-def2-TZVP）':'01/02 Recommended (ORCA: CAM-B3LYP + PBE0 / ma-def2-TZVP)',
+  '01 快速单泛函':'01 Single Functional','02 快速单泛函':'02 Single Functional','新项目绝对路径':'New Project Absolute Path','核磁溶剂':'NMR Solvent',
   '分子总电荷':'Total Charge','自旋多重度':'Spin Multiplicity','几何优化与频率':'Geometry Opt & Freq',
   '优化/频率隐式溶剂':'Opt/Freq Implicit Solvent','none · 气相':'none · Gas Phase',
   'CPCM · 跟随所选溶剂（ORCA）':'CPCM · Follow NMR Solvent (ORCA)',
