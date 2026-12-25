@@ -1088,6 +1088,12 @@ h2:first-child{margin-top:0}
 textarea,input,select{font:inherit;border:1px solid #cbd3e1;border-radius:7px;padding:7px 10px;width:100%;box-sizing:border-box;background:#fff;transition:border-color .15s}
 textarea:focus,input:focus,select:focus{outline:none;border-color:#3b5bdb}
 input[type="checkbox"],input[type="file"]{width:auto;padding:0;border:0}
+.file-pick-wrap{display:inline-flex;align-items:center;gap:8px;vertical-align:middle;position:relative;cursor:pointer}
+.file-input-hidden{position:absolute;width:1px;height:1px;opacity:0;overflow:hidden;pointer-events:none}
+.file-pick-btn{display:inline-block;padding:4px 10px;border:1px solid #cbd5e1;border-radius:6px;background:#f8fafc;color:#1e293b;font-size:12.5px;font-weight:600;line-height:1.4;cursor:pointer;white-space:nowrap}
+.file-pick-wrap:hover .file-pick-btn{background:#eef2ff;border-color:#93c5fd;color:#1d4ed8}
+.file-pick-wrap:focus-within .file-pick-btn{outline:2px solid #3b82f6;outline-offset:1px}
+.file-pick-name{font-size:12.5px;color:#64748b;max-width:220px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 input[type="checkbox"]{margin:0;accent-color:#3b5bdb;cursor:pointer;transform:scale(1.08)}
 textarea{min-height:84px;font-family:Consolas,monospace;font-size:12px;line-height:1.45}
 button{border:0;border-radius:7px;background:#3b5bdb;color:#fff;padding:8px 16px;cursor:pointer;font-size:13px;font-weight:500;white-space:nowrap;flex:0 0 auto}
@@ -1625,7 +1631,10 @@ function renderMethodsPlan(){
   commands.push(...clusterSteps.submit);
   if(dp5)commands.push(...clusterSteps.dp5);
   commands.push('bash 03_compare.sh'+(independent&&m.base==='nmr'?' --auto-assign':''));
-  el('clusterCommands').textContent=commands.join('\\n')+'\\n';
+  var rawCmd=commands.join('\\n')+'\\n';
+  var cmdBox=el('clusterCommands');
+  cmdBox.dataset.zhCmd=rawCmd;
+  cmdBox.textContent=(typeof window!=='undefined'&&window._studioLang==='en')?formatClusterCommands(rawCmd,'en'):rawCmd;
 }
 async function copyClusterCommands(){
   var box=el('clusterCommands');
@@ -2879,7 +2888,19 @@ var STUDIO_ZH_EN={
   '¹³C 碳谱填表':'¹³C NMR Table','¹H 氢谱填表':'¹H NMR Table',
   '模型信号':'Model Signal','类型 / 编号或杂原子':'Type / Atom ID or Heteroatom',
   '文献信号名（可选）':'Lit. Signal Name (optional)','选项':'Options',
-  '纳入':'Include','ch2_lock（成对）':'ch2_lock (paired)'
+  '纳入':'Include','ch2_lock（成对）':'ch2_lock (paired)',
+  '选择文件':'Choose File','未选择任何文件':'No file chosen',
+  '# 在目标站点的 Auto-ConfoNMR 程序目录分步执行；已有站点配置请保留。':'# Run step by step in the target Auto-ConfoNMR directory; keep any existing site config.',
+  '# 配置 Slurm 或 PBS 时，参阅相应模板 config/cluster.slurm.example.json 或 config/cluster.example.json。':'# For Slurm or PBS, refer to config/cluster.slurm.example.json or config/cluster.example.json.',
+  '# 仅首次配置纯 Linux 时手动执行：python cluster_config.py init-local（生成候选配置，默认不覆盖）。':'# First-time local Linux setup: run python cluster_config.py init-local (writes candidate config, no overwrite).',
+  '# 如需手工配置纯 Linux，参考 config/cluster.local.example.json。':'# For manual local Linux setup, refer to config/cluster.local.example.json.',
+  '# 核对 config/cluster.json 后，运行 python cluster_config.py scheduler-type 确认后端。':'# After verifying config/cluster.json, run python cluster_config.py scheduler-type to confirm backend.',
+  '# 用 python cluster_config.py doctor --json 检查受信任的站点环境，不提交作业。':'# Run python cluster_config.py doctor --json to inspect the trusted site environment (submits no jobs).',
+  '# 环境就绪后修改以下两个目标站点路径，再建项。':'# Once ready, update the two target-site paths below before creating the project.',
+  '# 从目标站点的已建项目目录分步执行；已有项目继续使用冻结的站点配置。':'# Run step by step from the existing project directory; existing projects keep their frozen site config.',
+  '# 仅当项目使用支持前台模式的 Local Linux 后端，可将下一行替换为 bash 01_submit.sh --foreground。':'# Only for Local Linux backend supporting foreground mode: optionally use bash 01_submit.sh --foreground.',
+  '# 等待全部计算完成；可用 bash 02_status.sh 查看状态，再运行下面的比较命令':'# Wait for all jobs to finish (check with bash 02_status.sh), then run the comparison command below.',
+  '# 03 出报告前自动运行 DP5；请在目标站点预先配置受信任的运行环境':'# DP5 runs automatically before step 03 report generation; configure the trusted runtime on target host:'
 };
 var STUDIO_PATTERNS=[
   [/^按档位默认 \\(([\\d.]+)\\)$/,'Preset default ($1)'],
@@ -2932,6 +2953,41 @@ function translateStudioText(raw){
   }
   return raw;
 }
+function formatClusterCommands(raw,lang){
+  if(!raw)return raw;
+  if(lang!=='en')return raw;
+  return raw.split('\\n').map(function(line){
+    return /^# /.test(line)?translateStudioText(line):line;
+  }).join('\\n');
+}
+function enhanceFileInputs(){
+  document.querySelectorAll('input[type="file"]').forEach(function(input){
+    if(input.dataset.styledFile==='1')return;
+    input.dataset.styledFile='1';
+    var wrap=document.createElement('span');wrap.className='file-pick-wrap';
+    var btn=document.createElement('span');btn.className='file-pick-btn';btn.textContent='选择文件';
+    var name=document.createElement('span');name.className='file-pick-name';name.textContent='未选择任何文件';
+    input.parentNode.insertBefore(wrap,input);
+    input.classList.add('file-input-hidden');
+    wrap.appendChild(input);wrap.appendChild(btn);wrap.appendChild(name);
+    var inLabel=Boolean(wrap.closest('label'));
+    if(!inLabel){
+      wrap.addEventListener('click',function(e){if(e.target!==input)input.click();});
+    }
+    input.addEventListener('change',function(){
+      var files=input.files;
+      if(files&&files.length){
+        name.setAttribute('data-no-i18n','1');
+        name.textContent=files.length===1?files[0].name:(files.length+' files');
+      }else{
+        name.removeAttribute('data-no-i18n');
+        var zh='未选择任何文件';
+        _sZhText.set(name.firstChild||name,zh);
+        name.textContent=(typeof window!=='undefined'&&window._studioLang==='en')?translateStudioText(zh):zh;
+      }
+    });
+  });
+}
 function syncReportFrameLang(lang){
   var frame=el('reportFrame');
   if(frame&&frame.contentWindow){try{frame.contentWindow.postMessage({type:'autoconfonmr-set-lang',lang:lang},'*');}catch(e){}}
@@ -2971,6 +3027,18 @@ function applyStudioLang(lang,opts){
       item.setAttribute(attr,lang==='en'?translateStudioText(store[attr]):store[attr]);
     });
   });
+  var cmdBox=el('clusterCommands');
+  if(cmdBox){
+    if(!cmdBox.dataset.zhCmd)cmdBox.dataset.zhCmd=cmdBox.textContent;
+    cmdBox.textContent=formatClusterCommands(cmdBox.dataset.zhCmd,lang);
+  }
+  var prepOut=el('prepareout');
+  if(prepOut){
+    var pTxt=prepOut.textContent.trim();
+    if(pTxt==='（尚未执行）'||pTxt==='(Not executed yet)'){
+      prepOut.textContent=lang==='en'?'(Not executed yet)':'（尚未执行）';
+    }
+  }
   if(!opts?.skipSave&&prev!==lang){try{localStorage.setItem('autoconfonmr_lang',lang);}catch(e){}}
   if((opts&&opts.forceSync)||prev!==lang)syncReportFrameLang(lang);
 }
@@ -2980,6 +3048,7 @@ window.applyStudioLang=applyStudioLang;
   if(btn)btn.addEventListener('click',function(){applyStudioLang(window._studioLang==='en'?'zh':'en')});
   var frame=el('reportFrame');
   if(frame)frame.addEventListener('load',function(){if(window._studioLang)syncReportFrameLang(window._studioLang)});
+  enhanceFileInputs();
   var saved='zh';try{saved=localStorage.getItem('autoconfonmr_lang')||'zh';}catch(e){}
   if(saved==='en')applyStudioLang('en',{skipSave:true,forceSync:true});else window._studioLang='zh';
 })();
