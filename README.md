@@ -1,6 +1,6 @@
 # Auto ConfoNMR
 
-> **V4.7.0 说明**：基于 V4.6.0 多调度器架构合入了集群已上线的 **ORCA 7.0.0 TD-DFT ECD 引擎（默认）**、**离线中英双语 Web Studio 与诊断报告**、**NMR/ECD 谱图坐标轴标度与图例优化**及 **GPT-6.3 三轮只读审查修复**。多调度器（Slurm / Linux Local）部署包仍建议在独立目录验证；原 PBS 生产复现亦可参考 [V4.5.1](https://github.com/Zoanthamine/Auto-ConfoNMR/releases/tag/V4.5.1)。
+> **V4.7.0 说明**：基于 V4.6.0 多调度器架构合入了集群已上线的 **ORCA 7.0.0 TD-DFT ECD 引擎（默认）**、**离线中英双语 Web Studio 与诊断报告**、**NMR/ECD 谱图坐标轴标度与图例优化**及 **GPT-6.3 三轮只读审查修复**。除 NMR 屏蔽与可选 J 耦合仍走 Gaussian 外，其余全部 DFT / TD-DFT 计算（Opt、Freq、SP、ECD）默认走 ORCA 7 并启用 `SmartSCF`，**整体计算速度显著提升约 20%–30%**（实测 59 原子 `B97-3c Opt CPCM(methanol)` 耗时降低约 22.8% / 提速 1.29×）。多调度器（Slurm / Linux Local）部署包仍建议在独立目录验证；原 PBS 生产复现亦可参考 [V4.5.1](https://github.com/Zoanthamine/Auto-ConfoNMR/releases/tag/V4.5.1)。
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
