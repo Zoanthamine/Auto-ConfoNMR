@@ -38,6 +38,83 @@ def parse_transitions(text):
     return [states[n] for n in sorted(states)]
 
 
+def parse_orca_transitions(text):
+    from nmrflow import require
+    require('ORCA TERMINATED NORMALLY' in text, 'ORCA ECD calculation did not terminate normally')
+    require('SCF NOT CONVERGED' not in text, 'ORCA ECD SCF did not converge')
+
+    def _parse_cd_block(header_pat):
+        matches = list(re.finditer(header_pat, text))
+        require(len(matches) == 1, 'Expected one ORCA ECD table for: ' + header_pat)
+        rows = {}
+        in_data = False
+        for line in text[matches[0].end():].splitlines():
+            s = line.strip()
+            if not s or set(s) <= {'-'}:
+                if in_data and not s:
+                    break
+                continue
+            m = re.search(r'->\s*(\d+)-\d+\s*\S*\s+(.+)$', s)
+            if not m:
+                if in_data:
+                    break
+                continue
+            in_data = True
+            n = int(m.group(1))
+            nums = m.group(2).split()
+            require(len(nums) >= 7, 'Unexpected ORCA CD row: ' + s)
+            e_ev, _, nm, r_val = float(nums[-7]), float(nums[-6]), float(nums[-5]), float(nums[-4])
+            require(n not in rows, 'Duplicate ORCA ECD state: ' + str(n))
+            require(all(math.isfinite(v) for v in (e_ev, nm, r_val)), 'Nonfinite ORCA ECD value')
+            rows[n] = (e_ev, nm, r_val)
+        return rows
+
+    vel = _parse_cd_block(r'CD SPECTRUM VIA TRANSITION VELOCITY DIPOLE MOMENTS')
+    ele = _parse_cd_block(r'CD SPECTRUM VIA TRANSITION ELECTRIC DIPOLE MOMENTS')
+    require(vel and set(vel) == set(range(1, len(vel) + 1)), 'Missing/noncontiguous ORCA velocity CD states')
+    require(set(ele) == set(vel), 'ORCA electric/velocity CD state mismatch')
+
+    fosc = {}
+    abs_m = list(re.finditer(r'ABSORPTION SPECTRUM VIA TRANSITION ELECTRIC DIPOLE MOMENTS', text))
+    if len(abs_m) == 1:
+        in_data = False
+        for line in text[abs_m[0].end():].splitlines():
+            s = line.strip()
+            if not s or set(s) <= {'-'}:
+                if in_data and not s:
+                    break
+                continue
+            m = re.search(r'->\s*(\d+)-\d+\s*\S*\s+(.+)$', s)
+            if not m:
+                if in_data:
+                    break
+                continue
+            in_data = True
+            nums = m.group(2).split()
+            if len(nums) >= 4:
+                try:
+                    fosc[int(m.group(1))] = float(nums[3])
+                except ValueError:
+                    pass
+
+    states = []
+    for n in sorted(vel):
+        e_ev, nm, r_vel = vel[n]
+        e_el, nm_el, r_len = ele[n]
+        require(abs(e_ev - e_el) < 1e-4, 'ORCA CD electric/velocity energy mismatch')
+        require(e_ev > 0 and nm > 0, 'Invalid ORCA TD transition')
+        require(abs(nm - HC_EV_NM / e_ev) <= 0.051, 'ORCA TD energy/wavelength mismatch')
+        states.append({
+            'state': n,
+            'energy_ev': e_ev,
+            'wavelength_nm': nm,
+            'oscillator_strength': fosc.get(n, 0.0),
+            'r_length': r_len,
+            'r_velocity': r_vel,
+        })
+    return states
+
+
 def spectrum(transitions,wavelengths,fwhm_ev,gauge='velocity',energy_scale=1.0,shift_nm=0.0):
     """Gaussian broadening, Δε in L mol^-1 cm^-1; Gaussian R unit is 10^-40 cgs.
 
@@ -116,10 +193,17 @@ def export_all(cfg,output,config_dir,destination=None,*,evidence=None):
             raw_curve=np.zeros_like(wavelengths);display=np.zeros_like(wavelengths);individual={};transitions=[]
             for row in chosen:
                 log=Path(row['ecd'][mid]);receipt=json.loads((log.parent/'receipt.json').read_text(encoding='utf-8'))
-                require(receipt['output_sha256']==digest(log) and receipt['input_sha256']==digest(log.with_suffix('.gjf')) and receipt['stage']=='ecd','ECD receipt/input/output hash mismatch')
-                parsed=gaussian_read(log,'ecd')
+                is_orca = receipt.get('engine') == 'orca' or (not log.with_suffix('.gjf').is_file() and log.with_suffix('.inp').is_file())
+                inp_path = log.with_suffix('.inp') if is_orca else log.with_suffix('.gjf')
+                require(receipt['output_sha256']==digest(log) and receipt['input_sha256']==digest(inp_path) and receipt['stage']=='ecd','ECD receipt/input/output hash mismatch')
+                if is_orca:
+                    from nmrflow import orca_ecd_read
+                    parsed=orca_ecd_read(log)
+                else:
+                    parsed=gaussian_read(log,'ecd')
                 require(rms(parsed['geometry'],row['geometry'])<1e-4,'ECD geometry/manifest mismatch')
-                require(len(parsed['transitions'])==m['ecd_states'],'Unexpected ECD state count')
+                expected_states = receipt.get('ecd_states', m['ecd_states'])
+                require(len(parsed['transitions'])==expected_states,'Unexpected ECD state count')
                 provenance.append({'candidate':cid,'method':mid,'conformer':row['id'],'sha256':digest(log),'path':str(log),'weight':row['nmr_weight']})
                 for t in parsed['transitions']:transitions.append(dict(t,conformer=row['id'],weight=row['nmr_weight']))
                 curve=spectrum(parsed['transitions'],wavelengths,a['ecd_fwhm_ev'],a['ecd_gauge'])

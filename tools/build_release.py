@@ -10,6 +10,8 @@ import zipfile
 
 
 RESOURCE_PREFIX = 'confonmr-resources/'
+SOURCE_ONLY_TOOLS = {'tools/build_deployments.py', 'tools/build_release.py'}
+RUNTIME_DEPLOY_GUIDES = {f'deploy/{profile}/README.md' for profile in ('pbs', 'slurm', 'local')}
 RETIRED_RESOURCES = {
     'sobtop', 'sobtop.ini', 'atomtype', 'mol2_xyz', 'xyz2QC', 'bonded_param.dat',
     'assign_AT.dat', 'ATOMTYPE_AMBER.DEF', 'ATOMTYPE_GFF.DEF', 'CORR_NAME_TYPE.DAT',
@@ -20,12 +22,21 @@ REQUIRED_FILES = {
     'ann_pra.py', 'annpra_posthoc.py', 'annpra_tables.py', 'docs/POSTPROCESS.md',
     'sampling.py', 'web_studio.py', 'stereo_enum.py', 'diagnostic_report.py',
     'nmr_assignment.py', 'coupling_methods.py', 'solvent_options.py', 'protocol_options.py',
+    'scheduler_backend.py', 'run_nmr_core.sh', 'runtime_resources.py', 'site_doctor.py', 'runtime_environment.py',
+    'scheduler_common.py', 'submission.py', 'scheduler_slurm.py', 'scheduler_local.py',
+    'scheduler_extensions.py', 'local_runner.py', 'local_site.py',
+    'run_nmr.pbs', 'run_nmr.slurm', 'run_nmr.local.sh', 'config/cluster.example.json',
+    'config/cluster.slurm.example.json', 'config/cluster.local.example.json',
+    'docs/MIGRATION.md', 'docs/SLURM_GUIDE.md', 'docs/LOCAL_LINUX.md', 'docs/AI_MIGRATION_DEBUG.md',
 }
 
 
 def _keep_runtime(name):
     resource = name.removeprefix(RESOURCE_PREFIX)
+    # Keep the three deploy guides linked in the runtime README, not other deployment inputs.
     return (not name.startswith(('tests/', '.github/'))
+            and (not name.startswith('deploy/') or name in RUNTIME_DEPLOY_GUIDES)
+            and name not in SOURCE_ONLY_TOOLS
             and PurePosixPath(name).name != '08_coupling_shielding.gjf'
             and name not in ('resources/md01.mdp', 'resources/md02.mdp', 'resources/md03.mdp')
             and (resource == name or (resource not in RETIRED_RESOURCES
@@ -49,7 +60,14 @@ def _archive_mode(name, data, git_mode):
     binary_tool = (not path.suffix and (data.startswith((b'\x7fELF', b'MZ'))
                                        or name == RESOURCE_PREFIX+'isostat'
                                        or path.parent == PurePosixPath(RESOURCE_PREFIX+'bin')))
-    return 0o755 if path.suffix in ('.sh', '.pbs') or git_mode & 0o111 or binary_tool else 0o644
+    return 0o755 if path.suffix in ('.sh', '.pbs', '.slurm') or git_mode & 0o111 or binary_tool else 0o644
+
+
+def _private_runtime_file(name):
+    path = PurePosixPath(name)
+    return ('.local_jobs' in path.parts or path.name in
+            {'cluster_runtime.sh', 'submissions.tsv', '.submission_uncertain.json'}
+            or path.parts[-2:] in (('config', 'cluster.json'), ('config', 'dp5_runtime.json')))
 
 
 def _manifest(version, commit, files):
@@ -88,8 +106,9 @@ def build(root, destination):
         if entry:
             header, name = entry.split('\t', 1)
             modes[name] = int(header.split()[0], 8)
+    if any(map(_private_runtime_file, modes)):
+        raise ValueError('Release inventory contains private site/runtime files; inspect the Git index')
     files = {name: (root/name).read_bytes() for name in modes}
-    assert 'config/cluster.json' not in files
     assert REQUIRED_FILES <= files.keys(), 'Missing release files: '+', '.join(sorted(REQUIRED_FILES-files.keys()))
 
     destination.mkdir(parents=True, exist_ok=True)
@@ -111,6 +130,11 @@ def build(root, destination):
             info.size = len(data)
             info.mode = _archive_mode(name, data, modes.get(name, 0))
             archive.addfile(info, io.BytesIO(data))
+    with tarfile.open(path, 'r:gz') as archive:
+        for name, sha256 in json.loads(meta)['files_sha256'].items():
+            with archive.extractfile(package_root+'/'+name) as handle:
+                if hashlib.sha256(handle.read()).hexdigest() != sha256:
+                    raise ValueError('Archive verification failed: '+name)
     assets.append(path)
     assets.sort()
     (destination/'SHA256SUMS.txt').write_text(

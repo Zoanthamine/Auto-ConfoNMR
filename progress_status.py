@@ -10,6 +10,7 @@ import re
 import subprocess
 import tempfile
 from protocol_options import coupling_mode
+from scheduler_backend import get_backend
 
 
 def read_json(path,warnings):
@@ -172,20 +173,98 @@ def format_snapshot(data):
     return '\n'.join(lines)
 
 
-def queue_text(project):
-    warnings=[];history=read_json(Path(project)/'提交记录.json',warnings)
-    submission=read_json(Path(project)/'SUBMISSION.json',warnings)
-    job=history[-1].get('job_id') if isinstance(history,list) and history else (submission or {}).get('job_id')
-    if not job:return '尚无提交记录；未查询或提交计算。'
-    if submission and submission.get('job_id')!=job:return '提交记录与SUBMISSION作业号不一致，请核查。'
+def _optional_text(path):
     try:
-        r=subprocess.run(['qstat','-f',str(job)],stdout=subprocess.PIPE,stderr=subprocess.STDOUT,universal_newlines=True,timeout=15)
-    except (OSError,subprocess.TimeoutExpired) as exc:return '队列查询暂不可用：'+str(exc)
-    if r.returncode:
-        if re.search(r'Unknown Job|Unknown job|Invalid Job',r.stdout):return '作业 {} 已不在调度器记录中；请结合PBS结束日志核实退出状态。'.format(job)
-        return '队列查询失败：'+r.stdout.strip()
-    keep=[line.strip() for line in r.stdout.splitlines() if any(k in line for k in ('job_state =','resources_used.walltime =','resources_used.cput =','exit_status ='))]
-    return '队列作业：'+str(job)+'\n'+'\n'.join(keep)
+        return path.read_text(encoding='utf-8-sig')
+    except FileNotFoundError:
+        return None
+
+
+def project_scheduler_name(project):
+    """Control the frozen project's scheduler, not one inherited from the shell."""
+    text = _optional_text(Path(project)/'workflow/config/cluster.json')
+    if text is None:
+        return 'pbs'  # Legacy PBS-only project.
+    try:
+        name = json.loads(text)['scheduler']['type']
+    except (TypeError, ValueError, KeyError) as exc:
+        raise ValueError('项目冻结的 scheduler 配置无法识别') from exc
+    if not isinstance(name, str) or not name:
+        raise ValueError('项目冻结的 scheduler 配置无法识别')
+    return name
+
+
+def valid_job_token(job_id):
+    return (isinstance(job_id, str) and bool(job_id) and not job_id.startswith('-')
+            and not any(c.isspace() or ord(c) < 32 or ord(c) == 127 for c in job_id))
+
+
+def submission_ledger(project):
+    """Read append-only shell receipts; malformed rows are not silently ignored."""
+    path = Path(project)/'workflow/submissions.tsv'
+    text = _optional_text(path)
+    rows = [tuple(line.split('\t')) for line in (text or '').splitlines()]
+    if any(len(row) != 3 or not row[0] or not valid_job_token(row[1]) or not row[2] for row in rows):
+        raise ValueError('底层提交台账格式异常，请先核对：'+str(path))
+    return rows
+
+
+SUBMISSION_UNCERTAIN = '.submission_uncertain.json'
+SUBMISSION_WARNING = '上次提交结果未核实；请先查台账和队列，再人工处理待核实标记。'
+
+
+def submission_uncertain(project):
+    try:
+        (Path(project)/'workflow'/SUBMISSION_UNCERTAIN).lstat()
+    except FileNotFoundError:
+        return False
+    return True
+
+
+def submission_jobs(project, default_scheduler):
+    """Merge legacy, console and shell receipts; shell evidence can outlive the console."""
+    project = Path(project)
+    jobs = {}
+
+    def add(row, source):
+        if not isinstance(row, dict) or not valid_job_token(row.get('job_id')):
+            raise ValueError('提交记录格式异常，请先核对：'+source)
+        name = row.get('scheduler', default_scheduler)
+        if not isinstance(name, str) or not name:
+            raise ValueError('提交记录的 scheduler 无法识别：'+source)
+        key = (name, row['job_id'])
+        jobs.pop(key, None)
+        jobs[key] = None
+
+    legacy = _optional_text(project/'SUBMISSION.json')
+    if legacy is not None:
+        row = json.loads(legacy)
+        if not isinstance(row, dict) or row.get('job_id') not in (None, ''):
+            add(row, 'SUBMISSION.json')
+    history = _optional_text(project/'提交记录.json')
+    if history is not None:
+        rows = json.loads(history)
+        if not isinstance(rows, list):
+            raise ValueError('提交记录格式异常，请先核对：提交记录.json')
+        for row in rows:
+            add(row, '提交记录.json')
+    for _, job_id, _ in submission_ledger(project):
+        add({'job_id': job_id}, 'submissions.tsv')
+    return tuple(jobs)
+
+
+def queue_text(project):
+    project = Path(project).resolve()
+    warning = ''
+    try:
+        warning = SUBMISSION_WARNING+'\n' if submission_uncertain(project) else ''
+        jobs = submission_jobs(project, project_scheduler_name(project))
+        if not jobs:
+            return warning+'尚无提交记录；未查询或提交计算。'
+        name, job_id = jobs[-1]
+        return warning+get_backend(name).describe_queue(job_id, {'project': project})
+    except (ValueError, OSError, subprocess.SubprocessError) as exc:
+        return warning+'队列状态暂不可核实：'+str(exc)
 
 
 def main(argv=None):
@@ -194,11 +273,13 @@ def main(argv=None):
     parser.add_argument('--html',action='store_true',help='只刷新项目内的实时进度HTML快照')
     args=parser.parse_args(argv)
     data=snapshot(args.project)
-    print(format_snapshot(data))
-    print(queue_text(args.project))
+    snapshot_text = format_snapshot(data)
+    queue = queue_text(args.project)
+    print(snapshot_text)
+    print(queue)
     if args.html:
         project=Path(data['project'])
-        text='<!doctype html><html lang="zh-CN"><meta charset="utf-8"><title>实时计算进度</title><style>body{font:16px sans-serif;margin:32px;line-height:1.6}pre{white-space:pre-wrap;overflow-wrap:anywhere}</style><h1>实时计算进度</h1><p>本页是02入口最近一次读取的快照；再次运行02后刷新本页。完整文件索引见计算总览.html。</p><pre>'+html.escape(format_snapshot(data))+'</pre></html>'
+        text='<!doctype html><html lang="zh-CN"><meta charset="utf-8"><title>实时计算进度</title><style>body{font:16px sans-serif;margin:32px;line-height:1.6}pre{white-space:pre-wrap;overflow-wrap:anywhere}</style><h1>实时计算进度</h1><p>本页是02入口最近一次读取的快照；再次运行02后刷新本页。完整文件索引见计算总览.html。</p><pre>'+html.escape(snapshot_text+'\n\n'+queue)+'</pre></html>'
         fd,name=tempfile.mkstemp(prefix='.live_progress_',dir=str(project))
         try:
             with os.fdopen(fd,'w',encoding='utf-8') as f:f.write(text)

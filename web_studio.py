@@ -54,6 +54,23 @@ TASK_PRESET_LABELS = {
     'conformers_only': '纯构象 / 专项谱 · 仅构象底座',
     'custom': '自定义 · 逐项勾选',
 }
+SITE_BACKEND_LABELS = {'pbs': 'PBS', 'slurm': 'Slurm', 'local': 'Local Linux',
+                       'lsf': 'LSF', 'sge': 'SGE', 'custom': 'Custom'}
+SITE_BACKEND_FALLBACK = '<strong id="siteBackend">未确认</strong>'
+
+
+def _studio_page():
+    """Display only the backend declared by the local, validated configuration."""
+    from cluster_config import load_site
+
+    try:
+        scheduler = load_site()['scheduler']['type']
+    except (OSError, ValueError, RecursionError):
+        return PAGE
+    label = SITE_BACKEND_LABELS.get(scheduler)
+    if label is None:
+        return PAGE
+    return PAGE.replace(SITE_BACKEND_FALLBACK, f'<strong id="siteBackend">{label}</strong>', 1)
 
 
 def _demo_report_html():
@@ -442,12 +459,21 @@ def _integer(value, name):
 
 ASSIGNMENT_COLUMNS = ('candidate', 'signal', 'atoms', 'hybridization', 'carbon_type', 'heavy_atom', 'ch2_lock')
 CLUSTER_STEPS = {
-    'export': ['# 在已配置的 Auto-ConfoNMR 程序目录运行；修改以下两个集群路径',
+    'export': ['# 在目标站点的 Auto-ConfoNMR 程序目录分步执行；已有站点配置请保留。',
+               '# 配置 Slurm 或 PBS 时，参阅相应模板 config/cluster.slurm.example.json 或 config/cluster.example.json。',
+               '# 仅首次配置纯 Linux 时手动执行：python cluster_config.py init-local（生成候选配置，默认不覆盖）。',
+               '# 如需手工配置纯 Linux，参考 config/cluster.local.example.json。',
+               '# 核对 config/cluster.json 后，运行 python cluster_config.py scheduler-type 确认后端。',
+               '# 用 python cluster_config.py doctor --json 检查受信任的站点环境，不提交作业。',
+               '# 环境就绪后修改以下两个目标站点路径，再建项。',
                'EXPORT_DIR=/path/to/studio_export', 'PROJECT_DIR=/path/to/new_project',
                'bash 00_new_project.sh "$PROJECT_DIR" --from-export "$EXPORT_DIR/studio_export.json"'],
     'copy': ['cp -- "$EXPORT_DIR/assignments.csv" "$PROJECT_DIR/assignments.csv"'],
-    'prepare': ['# 从在目标集群完成配置的项目目录执行', 'PROJECT_DIR=/path/to/project'],
-    'submit': ['cd -- "$PROJECT_DIR"', 'bash 01_submit.sh',
+    'prepare': ['# 从目标站点的已建项目目录分步执行；已有项目继续使用冻结的站点配置。',
+                'PROJECT_DIR=/path/to/project'],
+    'submit': ['cd -- "$PROJECT_DIR"',
+               '# 仅当项目使用支持前台模式的 Local Linux 后端，可将下一行替换为 bash 01_submit.sh --foreground。',
+               'bash 01_submit.sh',
                '# 等待全部计算完成；可用 bash 02_status.sh 查看状态，再运行下面的比较命令'],
     'dp5': ['# 03 出报告前自动运行 DP5；请在目标站点预先配置受信任的运行环境',
             '# export DP5_PYTHON=/path/to/dp5/env/bin/python',
@@ -912,7 +938,7 @@ class Handler(BaseHTTPRequestHandler):
         parsed = urllib.parse.urlsplit(self.path)
         path = parsed.path
         if path in ('/', '/index.html'):
-            self._send(200, PAGE, 'text/html')
+            self._send(200, _studio_page(), 'text/html')
         elif path == '/demo-report':
             try:
                 self._send(200, _demo_report_html(), 'text/html', report=True)
@@ -1050,8 +1076,11 @@ PAGE = """<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8">
 <style>{{design_tokens}}
 body{font-family:var(--font-ui);margin:0;background:var(--bg);color:var(--ink)}
 header{background:linear-gradient(135deg,#1b2234,#273452);color:white;padding:var(--space-4) var(--space-5)}
+.header-bar{display:flex;justify-content:space-between;align-items:flex-start;gap:16px;flex-wrap:wrap}
 header h1{margin:0;font-size:20px;letter-spacing:.3px}
 header p{margin:var(--space-1) 0 0;color:#c2cce0;font-size:12px}
+.lang-toggle{background:rgba(255,255,255,.12);color:#fff;border:1px solid rgba(255,255,255,.35);padding:6px 12px;font-size:12px;font-weight:600}
+.lang-toggle:hover{background:rgba(255,255,255,.22)}
 main{max-width:1240px;margin:0 auto;padding:var(--space-4)}
 section{background:var(--surface);border-radius:var(--radius-card);padding:var(--space-4) var(--space-5);margin-bottom:var(--space-4);box-shadow:var(--shadow-card)}
 h2{font-size:16px;margin:22px 0 var(--space-3);border-left:4px solid var(--accent);padding-left:10px;color:var(--ink)}
@@ -1059,6 +1088,12 @@ h2:first-child{margin-top:0}
 textarea,input,select{font:inherit;border:1px solid #cbd3e1;border-radius:7px;padding:7px 10px;width:100%;box-sizing:border-box;background:#fff;transition:border-color .15s}
 textarea:focus,input:focus,select:focus{outline:none;border-color:#3b5bdb}
 input[type="checkbox"],input[type="file"]{width:auto;padding:0;border:0}
+.file-pick-wrap{display:inline-flex;align-items:center;gap:8px;vertical-align:middle;position:relative;cursor:pointer}
+.file-input-hidden{position:absolute;width:1px;height:1px;opacity:0;overflow:hidden;pointer-events:none}
+.file-pick-btn{display:inline-block;padding:4px 10px;border:1px solid #cbd5e1;border-radius:6px;background:#f8fafc;color:#1e293b;font-size:12.5px;font-weight:600;line-height:1.4;cursor:pointer;white-space:nowrap}
+.file-pick-wrap:hover .file-pick-btn{background:#eef2ff;border-color:#93c5fd;color:#1d4ed8}
+.file-pick-wrap:focus-within .file-pick-btn{outline:2px solid #3b82f6;outline-offset:1px}
+.file-pick-name{font-size:12.5px;color:#64748b;max-width:220px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 input[type="checkbox"]{margin:0;accent-color:#3b5bdb;cursor:pointer;transform:scale(1.08)}
 textarea{min-height:84px;font-family:Consolas,monospace;font-size:12px;line-height:1.45}
 button{border:0;border-radius:7px;background:#3b5bdb;color:#fff;padding:8px 16px;cursor:pointer;font-size:13px;font-weight:500;white-space:nowrap;flex:0 0 auto}
@@ -1213,8 +1248,9 @@ input.shift-warn{border-color:var(--warn);background:var(--warn-soft)}
 .dropzone.dragover{border-color:var(--accent);background:var(--accent-soft);color:var(--accent-ink)}
 @media(max-width:800px){.r3-frame{grid-template-columns:1fr}.r3-frame .r3-svg{position:static}}
 </style></head><body>
-<header><h1>Auto-ConfoNMR {{version}} 建项工作台</h1>
-<p>本地建项 · 跨机便携打包 · 仅监听 127.0.0.1 · 不联网不上传 · 2D 编号与导出 3D SDF/PDB 一致</p></header>
+<header><div class="header-bar"><div><h1>Auto-ConfoNMR {{version}} 建项工作台</h1>
+<p>本地建项 · 多调度器/本地 Linux 便携打包 · 仅监听 127.0.0.1 · 不联网不上传 · 2D 编号与导出 3D SDF/PDB 一致</p></div>
+<button type="button" id="langToggle" class="lang-toggle" data-lang="zh" aria-label="Switch language">EN / 中文</button></div></header>
 <main>
 <div id="toastRegion" class="toast-region" aria-live="polite" aria-atomic="true"></div>
 <div class="tabs"><button id="tab1" class="on">① 建项工作台</button><button id="tab2">② 报告查看器</button></div>
@@ -1387,12 +1423,20 @@ input.shift-warn{border-color:var(--warn);background:var(--warn-soft)}
           <option value="free_energy">DFT 精修自由能</option>
           <option value="gfn2_energy">GFN2 电子能 · 纯快速构象</option>
         </select>
+        <label for="ecd_engine" style="margin-top:9px">ECD 引擎</label>
+        <select id="ecd_engine" onchange="onTaskDetailChange(this.id)">
+          <option value="orca" selected>ORCA 7（推荐 / 默认）</option>
+          <option value="gaussian">Gaussian（兼容模式）</option>
+        </select>
         <label for="ecd_tier" style="margin-top:9px">ECD 泛函</label>
         <select id="ecd_tier" onchange="onTaskDetailChange(this.id)">
-          <option value="02">02 快速单泛函 CAM-B3LYP</option>
-          <option value="01">01 快速单泛函 PBE0</option>
-          <option value="01,02,03" selected>01/02/03 标准三泛函</option>
+          <option value="01,02" selected>01/02 推荐双泛函（ORCA: CAM-B3LYP + PBE0 / ma-def2-TZVP）</option>
+          <option value="01">01 快速单泛函</option>
+          <option value="02">02 快速单泛函</option>
+          <option value="01,02,03">01/02/03 标准三泛函</option>
         </select>
+        <label for="ecd_states" style="margin-top:9px">ECD 激发态数</label>
+        <input id="ecd_states" type="number" min="1" max="200" step="1" value="50" onchange="onTaskDetailChange(this.id)">
       </fieldset>
     </div></details>
     <p id="taskHint" class="hint" aria-live="polite"></p>
@@ -1460,7 +1504,13 @@ input.shift-warn{border-color:var(--warn);background:var(--warn-soft)}
       <h3 id="methodsHeading">本次计算方案预览 · Methods</h3>
       <ol id="methodsPlan"><li id="planSampling"></li><li id="planOpt"></li><li id="planNmr"></li>
         <li id="planExtras"></li><li id="planFiles"></li></ol>
-      <p class="hint">PBS 作业全部完成后会自动生成诊断报告。补齐实验峰表或归属后，可手动更新。</p>
+      <p class="hint">作业全部完成后会自动生成诊断报告。补齐实验峰表或归属后，可手动更新。</p>
+      <p class="hint">当前 Studio 安装的站点后端：<strong id="siteBackend">未确认</strong>。仅显示配置声明，不查询队列；跨机以目标站点配置为准，已有项目继续使用其冻结配置。</p>
+      <details><summary>首次迁移 · 选择站点后端并检查环境</summary>
+        <p>在目标机的 Auto-ConfoNMR 程序目录操作：Slurm 使用 <code>config/cluster.slurm.example.json</code>，PBS 使用 <code>config/cluster.example.json</code> 作为 <code>config/cluster.json</code> 的模板；已有有效配置无需替换。</p>
+        <p>首次配置纯 Linux（含 WSL2 或 Linux 容器）可手动运行 <code>python cluster_config.py init-local</code> 生成候选配置，或参考 <code>config/cluster.local.example.json</code> 手工填写。初始化写入 <code>config/cluster.json</code>，默认不覆盖；使用前请核对软件和资源路径。</p>
+        <p>在目标机手动运行 <code>python cluster_config.py scheduler-type</code> 确认后端，运行 <code>python cluster_config.py doctor --json</code> 检查环境（会加载受信任的站点环境脚本，不提交作业、不改项目）。Studio 不执行这些命令。把报告交给 AI 排错前请核查敏感信息；参见 <code>docs/AI_MIGRATION_DEBUG.md</code>。</p>
+      </details>
       <button class="ghost" type="button" onclick="copyClusterCommands()">一键复制迁移命令</button>
       <pre id="clusterCommands"></pre>
       <details><summary>已有项目 · 补算方法或更新报告</summary>
@@ -1469,9 +1519,9 @@ input.shift-warn{border-color:var(--warn);background:var(--warn-soft)}
         <p>旧项目如无追加命令，可在 <code>project.ini</code> 的 <code>[模块]</code> 保留原方法并添加 02，例如 <code>nmr_methods = 01,02</code>，再运行原项目的 <code>01_submit.sh</code>。</p>
       </details>
     </section>
-    <button id="exportZipBtn" type="button" onclick="exportPortableZip()">打包下载便携迁移包 (.zip · 跨电脑/集群直接用)</button>
+    <button id="exportZipBtn" type="button" onclick="exportPortableZip()">打包下载便携迁移包 (.zip · 跨机建项)</button>
     <button id="prepareBtn" class="ghost" type="button" onclick="prepare()">执行导出 / 建项（本地目录）</button>
-    <span class="hint">若需迁移到集群或其他电脑，推荐直接下载便携 ZIP（内含 <code>cluster_bootstrap.sh</code>，无需手填路径）。</span>
+    <span class="hint">跨机可下载便携 ZIP。先配置目标站点，再使用包内 <code>cluster_bootstrap.sh</code> 建项。</span>
   </div>
   <pre id="prepareout" role="status">（尚未执行）</pre>
 </section>
@@ -1527,6 +1577,12 @@ function showToast(message,type){
   window.setTimeout(function(){toast.classList.add('leaving');window.setTimeout(function(){toast.remove()},250)},4500);
 }
 function showInline(id,message,type){var node=el(id);if(!node)return;node.textContent=message||'';node.className='inline-feedback'+(type?' '+type:'')}
+function normalizeCalibrationProfile(val,opts){
+  var isLegacy=Boolean(opts&&opts.isLegacyImport);
+  if(isLegacy&&val===undefined)return {profile:'official',error:null};
+  if(val==='official'||val==='b97_3c_stx150')return {profile:val,error:null};
+  return {profile:null,error:'未知或无效的标定档，请重新选择。'};
+}
 function renderMethodsPlan(){
   var d=state.structureDescriptors, config=taskChoices(), m=config.modules, chosen=selectedVariants();
   renderChemicalAdvice();
@@ -1561,9 +1617,17 @@ function renderMethodsPlan(){
   });
   el('planNmr').textContent='NMR 屏蔽张量：'+(nmr.length?'\\n'+nmr.join('\\n'):'未启用');
   var locks=[...new Set(filled.filter(function(row){return row.nucleus==='H'&&row.label.startsWith('CH2')&&state.ch2Locks.has(row.parent)}).map(function(row){return 'C'+row.parent}))];
+  var ecdOrca=(m.ecd_engine||'orca')==='orca';
+  var ecdLabels=ecdOrca?{'01':'CAM-B3LYP/ma-def2-TZVP','02':'PBE0/ma-def2-TZVP','03':'CAM-B3LYP/def2-SVPD'}:
+    {'01':'PBE0/TZVP','02':'CAM-B3LYP/6-311G*','03':'B3LYP/6-311G*'};
   var extras=[m.coupling?'J：Bally–Rablen + DU4':'J：关',m.noe?'NOE：空间距离辅助':'NOE：关',
-    m.spectra?'模拟谱图：启用':'模拟谱图：关',m.ecd?'TDDFT ECD：'+m.ecd_methods.map(function(id){return {'01':'PBE0/TZVP','02':'CAM-B3LYP/6-311G*','03':'B3LYP/6-311G*'}[id]||id}).join(' / ')+' · SMD(甲醇) / 30 态':'TDDFT ECD：关',
+    m.spectra?'模拟谱图：启用':'模拟谱图：关',m.ecd?'TDDFT ECD ('+(ecdOrca?'ORCA 7':'Gaussian')+')：'+m.ecd_methods.map(function(id){return ecdLabels[id]||id}).join(' / ')+' · SMD(甲醇) / '+(m.ecd_states||50)+' 态':'TDDFT ECD：关',
     dp5?'DP5：复用方法 02，比较完成后独立执行':'DP5：关','CH₂：shift_rank；已锁定 '+(locks.join('、')||'无')];
+  if(m.base==='nmr'){
+    var calNorm=normalizeCalibrationProfile(el('calibration')?.value);
+    extras.push('标定：'+(calNorm.error?'标定档无效':(calNorm.profile==='b97_3c_stx150'?'B97-3c/STX150':'Official')));
+    extras.push('可交换 H：默认剔除非螯合，保留螯合酚羟基(≥80%)');
+  }
   el('planExtras').textContent='附加谱学与后处理：\\n'+extras.join(' · ');
   var names=chosen.flatMap(function(v){var path='inputs/'+candidateId(v);return v.sdf_text?[path+'.pdb',path+'.sdf']:[path+'.pdb']});
   if(assigned||independent)names.push('experiment.csv');
@@ -1572,17 +1636,20 @@ function renderMethodsPlan(){
   if(assigned||independent||dp5)names.push('studio_cluster_steps.txt');
   var reportHint=m.base==='conformers'?'作业完成后自动生成构象诊断报告，可查看 3D 结构、相对能量和布居。':
     (assigned||independent?'作业完成后自动生成离线诊断报告。':'实验数据未齐时，诊断报告先展示已完成的计算结果。');
-  el('planFiles').textContent='集群迁移文件：'+names.join('、')+'。 '+reportHint;
+  el('planFiles').textContent='迁移与建项文件：'+names.join('、')+'。 '+reportHint;
   var commands=clusterSteps[mode].slice();
   if(mode==='export'&&assigned)commands.push(...clusterSteps.copy);
   commands.push(...clusterSteps.submit);
   if(dp5)commands.push(...clusterSteps.dp5);
   commands.push('bash 03_compare.sh'+(independent&&m.base==='nmr'?' --auto-assign':''));
-  el('clusterCommands').textContent=commands.join('\\n')+'\\n';
+  var rawCmd=commands.join('\\n')+'\\n';
+  var cmdBox=el('clusterCommands');
+  cmdBox.dataset.zhCmd=rawCmd;
+  cmdBox.textContent=(typeof window!=='undefined'&&window._studioLang==='en')?formatClusterCommands(rawCmd,'en'):rawCmd;
 }
 async function copyClusterCommands(){
   var box=el('clusterCommands');
-  try{await navigator.clipboard.writeText(box.textContent);showToast('已复制集群迁移命令。','success')}
+  try{await navigator.clipboard.writeText(box.textContent);showToast('已复制迁移命令，请在目标站点分步运行。','success')}
   catch(error){var range=document.createRange(),selection=window.getSelection();range.selectNodeContents(box);selection.removeAllRanges();selection.addRange(range);showToast('命令已选中，请按 Ctrl+C 复制。','warning')}
 }
 function currentConformerCeiling(){
@@ -1647,12 +1714,18 @@ function updatePrepareSummary(){
     '构象档位：'+el('budget').value+' · 构象上限：'+(el('cap').value||'按档位默认')+' · 采样：'+el('sampling_engine').value,
     '核磁峰表：'+rows.length+' 行 · 模式：'+el('mode').value];
   if(el('calibration')&&el('calibrationHint')){
-    var customScale=el('calibration').value==='b97_3c_stx150';
-    summary.push('标定档：'+(customScale?'自标定 B97-3c / STX150':'官方参数 Official'));
-    el('calibrationHint').textContent=(customScale?
-      (el('opt_engine').value==='orca_b97_3c'?'适用 B97-3c 优化。':'当前优化方法与自标定条件不同，请留意外推风险。')+
-      '更新方法 01、02、04 的 DP4+ 和 04 的 ANN-PRA 自动参考。':'使用官方位移参数与原有 ANN-PRA 参考规则。')+
-      '不改变 DP5 模型，切换无需重算构象。';
+    var calCheck=normalizeCalibrationProfile(el('calibration').value);
+    if(calCheck.error){
+      summary.push('标定档：标定档无效');
+      el('calibrationHint').textContent=calCheck.error;
+    }else{
+      var customScale=calCheck.profile==='b97_3c_stx150';
+      summary.push('标定档：'+(customScale?'自标定 B97-3c / STX150':'官方参数 Official'));
+      el('calibrationHint').textContent=(customScale?
+        (el('opt_engine').value==='orca_b97_3c'?'适用 B97-3c 优化。':'当前优化方法与自标定条件不同，请留意外推风险。')+
+        '更新方法 01、02、04 的 DP4+ 和 04 的 ANN-PRA 自动参考。':'使用官方位移参数与原有 ANN-PRA 参考规则。')+
+        '不改变 DP5 模型，切换无需重算构象。';
+    }
   }
   el('prepareSummary').querySelector('p').textContent=summary.join('\\n');
   var validOptimization=updateOptimizationFeedback(),atRisk=updateSolvationRisk();
@@ -1672,6 +1745,7 @@ function updatePrepareSummary(){
   estimate.textContent=!chosen.length||invalidCap?'—':cap===Infinity?chosen.length+' × 不限':
     chosen.length+' × '+cap+' = 最多 '+(chosen.length*cap).toLocaleString('zh-CN')+' 个构象';
   updateStudioProgress();
+  if(typeof window!=='undefined'&&window._studioLang==='en'&&window.applyStudioLang)window.applyStudioLang('en');
 }
 function updateStudioProgress(){
   var structural=Boolean(state.inspected&&state.inspected===structure()),hasCandidates=selectedVariants().length>0;
@@ -1980,7 +2054,7 @@ function checkAlignment(v){
     }
   });
   el('alignRows').querySelectorAll('input').forEach(function(input){var issue=errors.get(input.dataset.site)||'';
-    input.setCustomValidity(issue);input.setAttribute('aria-invalid',issue?'true':'false');input.title=issue});
+    input.setCustomValidity(issue);input.setAttribute('aria-invalid',issue?'true':'false');setStudioAttr(input,'title',issue)});
   showInline('alignFeedback',errors.size?'对齐需修正：'+Array.from(errors).map(function(item){return item.join(' · ')}).join('；'):'已填编号通过检查；空白位点需在导出该信号前补齐。',errors.size?'error':'');
 }
 function renderAlignment(){
@@ -1994,8 +2068,8 @@ function renderAlignment(){
   state.assignmentRows.forEach(function(row){
     var tr=table.tBodies[0].insertRow(),input=makeNode('input');
     tr.insertCell().textContent=row.key;tr.insertCell().textContent=row.atoms.join(';');tr.insertCell().append(input);
-    input.dataset.site=row.key;input.value=v.atomMap[row.key]||'';input.placeholder=row.atoms.length>1?'例如 4;5;6':'1-based';
-    input.setAttribute('aria-label',v.id+' '+row.key+' 的模型原子号');
+    input.dataset.site=row.key;input.value=v.atomMap[row.key]||'';setStudioAttr(input,'placeholder',row.atoms.length>1?'例如 4;5;6':'1-based');
+    setStudioAttr(input,'aria-label',v.id+' '+row.key+' 的模型原子号');
     function highlight(){
       markAtoms(ref,row.nucleus==='H'?[row.parent]:row.atoms);
       var candAtoms=alignedAtoms(row,v).map(function(a){return (v.atom_sites&&v.atom_sites[a]&&v.atom_sites[a].parent)||a});
@@ -2308,8 +2382,12 @@ async function parseNmr(){
 }
 function taskChoices(){
   var methods=nmrIds.filter(function(id){return el('nmr_'+id).checked});
+  var ecdStates=parseInt(el('ecd_states')?.value||'50',10);
+  if(!Number.isFinite(ecdStates)||ecdStates<1)ecdStates=50;
   var modules={base:methods.length?'nmr':'conformers',conformer_weight:el('conformer_weight').value,
-    ecd_methods:el('ecd_tier').value.split(',')};
+    ecd_engine:el('ecd_engine')?.value||'orca',
+    ecd_methods:el('ecd_tier').value.split(','),
+    ecd_states:ecdStates};
   moduleIds.forEach(function(id){modules[id]=el('mod_'+id).checked});
   return {task_preset:el('task_preset').value,nmr_methods:methods,modules:modules};
 }
@@ -2317,7 +2395,9 @@ function applyTaskPreset(preset){
   nmrIds.forEach(function(id){el('nmr_'+id).checked=preset.methods.indexOf(id)>=0});
   moduleIds.forEach(function(id){el('mod_'+id).checked=preset.modules[id]});
   el('conformer_weight').value=preset.modules.conformer_weight;
-  el('ecd_tier').value=preset.modules.ecd_methods.join(',');
+  if(el('ecd_engine')&&preset.modules.ecd_engine)el('ecd_engine').value=preset.modules.ecd_engine;
+  if(preset.modules.ecd_methods)el('ecd_tier').value=preset.modules.ecd_methods.join(',');
+  if(el('ecd_states')&&preset.modules.ecd_states)el('ecd_states').value=preset.modules.ecd_states;
 }
 function onTaskPresetChange(){
   var name=el('task_preset').value;
@@ -2349,6 +2429,8 @@ function updateTaskControls(){
   nmrIds.map(function(id){return 'nmr_'+id}).concat(['mod_ann_pra','mod_coupling','mod_ecd'])
     .forEach(function(id){el(id).disabled=fast});
   el('ecd_tier').disabled=fast||!modules.ecd;
+  if(el('ecd_engine'))el('ecd_engine').disabled=fast||!modules.ecd;
+  if(el('ecd_states'))el('ecd_states').disabled=fast||!modules.ecd;
   el('mod_spectra').disabled=modules.base!=='nmr';
   if(el('mod_spectra').disabled)el('mod_spectra').checked=false;
   [['prepareSpectraStatus','模拟核磁谱图',modules.base==='nmr'&&modules.spectra],
@@ -2378,11 +2460,11 @@ function onBudgetChange(){
   var defaults=budgetProfiles[el('budget').value];
   var capEl=el('cap'), winEl=el('gfn2_win');
   if(defaults){
-    capEl.placeholder='按档位默认 ('+defaults.max_conformers+')';
-    winEl.placeholder='按档位默认 ('+defaults.gfn2_energy_window_kcal.toFixed(1)+')';
+    setStudioAttr(capEl,'placeholder','按档位默认 ('+defaults.max_conformers+')');
+    setStudioAttr(winEl,'placeholder','按档位默认 ('+defaults.gfn2_energy_window_kcal.toFixed(1)+')');
   }else{
-    capEl.placeholder='请输入最大 DFT 构象数（0=不限）';
-    winEl.placeholder='请输入 GFN2 窗口 (kcal/mol)';
+    setStudioAttr(capEl,'placeholder','请输入最大 DFT 构象数（0=不限）');
+    setStudioAttr(winEl,'placeholder','请输入 GFN2 窗口 (kcal/mol)');
     if(!capEl.value){capEl.focus();}
   }
   updatePrepareSummary();
@@ -2440,6 +2522,8 @@ async function buildPrepareBody(requireDir){
     throw new Error('结构文本已修改，请重新渲染并枚举候选后再导出或建项');
   }
   var capRaw=document.getElementById('cap').value.trim(), winRaw=document.getElementById('gfn2_win').value.trim();
+  var calCheck=normalizeCalibrationProfile(el('calibration')?.value);
+  if(calCheck.error)throw new Error(calCheck.error);
   var body={directory:requireDir?document.getElementById('dir').value:'',candidates:candidates,
     experiment_rows:rows,assignment_rows:typed.assignment_rows,
     solvent:document.getElementById('solvent').value,
@@ -2447,7 +2531,7 @@ async function buildPrepareBody(requireDir){
     multiplicity:document.getElementById('multiplicity').value||'1',
     opt_engine:document.getElementById('opt_engine').value,
     opt_solvation:document.getElementById('opt_solvation').value,
-    calibration:el('calibration')?.value||'b97_3c_stx150',
+    calibration:calCheck.profile,
     hbond_profile:el('polyolProfile')?.checked?'polyol':'off',
     budget_profile:document.getElementById('budget').value,
     sampling_engine:document.getElementById('sampling_engine').value,
@@ -2474,7 +2558,7 @@ async function prepare(){
     if(result.ok===false)throw new Error(result.error);
     out.textContent='完成：'+result.directory+'\\n后续命令：'+result.command+'\\n\\n'+(result.inputs||[]).join('\\n');
     if(result.cluster_commands){
-      out.textContent+='\\n\\n本次生成包的完整集群执行清单：\\n'+result.cluster_commands;
+      out.textContent+='\\n\\n目标站点的迁移与执行清单（分步运行）：\\n'+result.cluster_commands;
     }
     showToast('导出 / 建项配置已完成。','success');
   }catch(error){
@@ -2502,7 +2586,7 @@ async function exportPortableZip(){
     var blob=await resp.blob(), link=document.createElement('a');
     link.href=URL.createObjectURL(blob);link.download=fname;link.click();
     setTimeout(function(){URL.revokeObjectURL(link.href)},1000);
-    out.textContent='已生成跨机便携迁移包：'+fname+'\\n解压后在任意有 Auto-ConfoNMR 程序的电脑或集群运行：\\n  bash cluster_bootstrap.sh /path/to/Auto-ConfoNMR [新项目名]';
+    out.textContent='已生成跨机便携迁移包：'+fname+'\\n请先按包内 studio_cluster_steps.txt 配置并体检目标站点；在解压目录建项：\\n  bash cluster_bootstrap.sh /path/to/Auto-ConfoNMR [新项目名]';
     showToast('已开始下载便携迁移包 '+fname,'success');
   }catch(error){
     out.textContent='打包失败：'+error.message;showToast(friendlyError(error.message),'error');
@@ -2524,6 +2608,8 @@ async function importStudioBundle(input){
     var d=await post('/api/import-export',body);
     if(d.ok===false)throw new Error(d.error);
     var m=d.manifest||{};
+    var calImport=normalizeCalibrationProfile(m.calibration,{isLegacyImport:true});
+    if(calImport.error)throw new Error(calImport.error);
     if(m.solvent)el('solvent').value=m.solvent;
     if(m.charge!==undefined)el('charge').value=m.charge;
     if(m.multiplicity!==undefined)el('multiplicity').value=m.multiplicity;
@@ -2535,7 +2621,7 @@ async function importStudioBundle(input){
     if(m.sampling_engine)el('sampling_engine').value=m.sampling_engine;
     if(m.sampling_solvation)el('sampling_solvation').value=m.sampling_solvation;
     if(m.openconf_enabled!==undefined)el('openconf_enabled').value=String(Boolean(m.openconf_enabled));
-    if(el('calibration'))el('calibration').value=m.calibration||'official';
+    if(el('calibration'))el('calibration').value=calImport.profile;
     if(el('polyolProfile'))el('polyolProfile').checked=m.hbond_profile==='polyol';
     if(el('hbondSlots'))el('hbondSlots').value=m.hbond_reserve_slots!=null?m.hbond_reserve_slots:'';
     if(el('hbondSpWindow'))el('hbondSpWindow').value=m.sp_freq_window_kcal!=null?m.sp_freq_window_kcal:'';
@@ -2546,7 +2632,9 @@ async function importStudioBundle(input){
       nmrIds.forEach(function(id){el('nmr_'+id).checked=(m.nmr_methods||[]).indexOf(id)>=0});
       moduleIds.forEach(function(id){if(el('mod_'+id))el('mod_'+id).checked=Boolean(m.modules[id])});
       if(m.modules.conformer_weight)el('conformer_weight').value=m.modules.conformer_weight;
+      if(m.modules.ecd_engine&&el('ecd_engine'))el('ecd_engine').value=m.modules.ecd_engine;
       if(m.modules.ecd_methods)el('ecd_tier').value=m.modules.ecd_methods.join(',');
+      if(m.modules.ecd_states&&el('ecd_states'))el('ecd_states').value=m.modules.ecd_states;
     }
     updateTaskControls();
     var variants=(d.candidates||[]).map(function(c){return c.variant}).filter(Boolean);
@@ -2653,6 +2741,341 @@ window.addEventListener('message',function(event){
   });
 })});
 el('smiles').addEventListener('input',function(){renderAlignment();updateStudioProgress();updatePrepareSummary()});
+var STUDIO_ZH_EN={
+  '① 建项工作台':'① Project Studio','② 报告查看器':'② Report Viewer',
+  '结构输入':'Structure Input','候选审阅':'Candidates','实验峰表':'NMR Table','计算与建项':'Compute & Build',
+  '跨机便携工作流':'Portable Workflow','导入配置/便携包：':'Import config / ZIP: ',
+  '1 · 输入结构与识别手性中心和 E/Z 双键':'1 · Input Structure & Detect Stereocenters / E-Z Bonds',
+  '填入三醇示例':'Load Triol Example','或加载本地结构文件：':'Or load local file: ',
+  '图上标出 C/H 氢号':'Show C/H Labels','显示全部氢原子编号':'Show All H IDs',
+  '渲染并识别立体位点':'Render & Detect Stereocenters','一键勾选非桥头中心':'Select Non-Bridgehead',
+  '一键添加桥头联动组（整体同翻）':'Group Bridgehead Centers',
+  '分子化学特征与计算建议卡':'Chemical Features & Protocol Advice',
+  '请先渲染主结构。':'Render the primary structure first.',
+  '采纳推荐构象档位':'Apply Budget Advice','启用多氢键优化与分层选帧':'Enable H-Bond Profile',
+  '采用推荐任务':'Apply Task Advice','选用 DP5 单结构质检':'Use DP5 Single Check',
+  '添加联动组':'Add Linked Group','（暂无联动组）':'(No linked groups)',
+  '可立体翻转双键（E/Z 顺反异构）':'Flippable Double Bonds (E/Z)',
+  '请先渲染结构':'Render structure first',
+  '2 · 枚举非对映异构体与自定义补充候选':'2 · Enumerate Diastereomers & Custom Candidates',
+  '枚举勾选的中心、联动组和双键':'Enumerate Selected Sites','将主结构加入候选':'Add Reference Structure',
+  '全选候选':'Select All','取消全选':'Clear Selection',
+  '区域/骨架异构体原子编号对齐器':'Regio/Scaffold Atom Alignment Editor',
+  '自定义候选':'Custom Candidate','一键 MCS 自动预对齐':'Auto MCS Pre-align','主结构':'Reference','当前候选':'Candidate',
+  '候选 ID':'Candidate ID','区域异构体 SMILES 或 3D PDB/MOL 文本':'Regioisomer SMILES or 3D PDB/MOL text',
+  '添加自定义候选':'Add Custom Candidate','批量导入本地 3D/2D 结构文件：':'Batch import 3D/2D files: ',
+  '3 · 可视化核磁归属填表（可选）':'3 · Visual NMR Assignment Table (Optional)',
+  '可视化归属填表':'Visual Assignment Grid','论文 SI 文本 / CSV 快捷导入':'SI Text / CSV Import',
+  '下载 experiment.csv':'Download experiment.csv','下载 assignments.csv':'Download assignments.csv',
+  '提交方式':'Submission Mode','按当前结构归属（双 CSV）':'Assigned to structure (dual CSV)',
+  '独立峰表（无归属 experiment.csv）':'Unassigned peak list (experiment.csv)',
+  '解析文献 SI 峰表':'Parse SI Peak List','按输入顺序回填':'Fill in Input Order','按 δ 降序回填':'Fill by Descending δ',
+  '填入示例峰表':'Load Example Peaks','或上传峰表 CSV：':'Or upload CSV: ','尚未解析核磁数据':'No NMR data parsed yet',
+  '展开解析明细与 CSV':'Expand Parsed Details & CSV',
+  '4 · 导出输入或直接建项':'4 · Export Inputs or Create Project',
+  'NMR 后处理标定档':'NMR Postprocess Calibration Profile',
+  '自标定 · B97-3c / STX150（默认）':'Self-calibrated · B97-3c / STX150 (Default)',
+  '官方参数 · Official':'Official Parameters · Official',
+  '多氢键分层选帧':'Stratified H-Bond Selection','补充构象名额':'Reserved H-Bond Slots',
+  '单点能筛选窗（kcal/mol）':'SP Energy Window (kcal/mol)','任务组合':'Task Preset',
+  '展开计算方法和附加模块':'Expand Methods & Modules','NMR 计算方法':'NMR Methods','附加模块':'Optional Modules',
+  '构象权重与 ECD 档位':'Conformer Weight & ECD Tier','构象权重':'Conformer Weight',
+  'DFT 精修自由能':'DFT Gibbs Free Energy','GFN2 电子能 · 纯快速构象':'GFN2 Electronic Energy · Fast Conformers',
+  'ECD 泛函':'ECD Functionals','ECD 引擎':'ECD Engine','ECD 激发态数':'ECD Excited States',
+  'ORCA 7（推荐 / 默认）':'ORCA 7 (Recommended / Default)','Gaussian（兼容模式）':'Gaussian (Legacy)',
+  '01/02 推荐双泛函（ORCA: CAM-B3LYP + PBE0 / ma-def2-TZVP）':'01/02 Recommended (ORCA: CAM-B3LYP + PBE0 / ma-def2-TZVP)',
+  '01 快速单泛函':'01 Single Functional','02 快速单泛函':'02 Single Functional','新项目绝对路径':'New Project Absolute Path','核磁溶剂':'NMR Solvent',
+  '分子总电荷':'Total Charge','自旋多重度':'Spin Multiplicity','几何优化与频率':'Geometry Opt & Freq',
+  '优化/频率隐式溶剂':'Opt/Freq Implicit Solvent','none · 气相':'none · Gas Phase',
+  'CPCM · 跟随所选溶剂（ORCA）':'CPCM · Follow NMR Solvent (ORCA)',
+  '高级采样参数（常规任务可保持默认）':'Advanced Sampling Controls',
+  '最大 DFT 构象数（留空按档位，0=不限）':'Max DFT Conformers (blank=preset, 0=unlimited)',
+  'GFN2 能量窗 kcal/mol（留空按档位）':'GFN2 Energy Window kcal/mol (blank=preset)',
+  '构象采样引擎':'Conformer Sampling Engine','CREST 隐式溶剂':'CREST Implicit Solvent',
+  'OpenConf 补充构象':'OpenConf Extra Conformers','执行模式':'Execution Mode',
+  '导出候选与建项配置':'Export Candidates & Config','直接建项':'Create Project Directly',
+  '极性溶剂 / 多供氢基团风险':'Polar Solvent / Multi-H-Bond Donor Risk','应用多氢键方案':'Apply H-Bond Profile',
+  '建项前摘要':'Pre-build Summary','待选择候选':'No Candidates Selected','可执行预检':'Ready for Preflight',
+  '有构象风险':'Conformer Risk','需修正设置':'Fix Settings','需重新枚举':'Re-enumerate Needed','正在建项':'Building Project',
+  '预估计算量 · 候选数 × 构象上限':'Estimated Load · Candidates × Cap',
+  '本次计算方案预览 · Methods':'Calculation Plan Preview · Methods',
+  '首次迁移 · 选择站点后端并检查环境':'First-Time Migration · Backend Setup & Doctor',
+  '一键复制迁移命令':'Copy Migration Commands','已有项目 · 补算方法或更新报告':'Existing Project · Append Methods or Rebuild Report',
+  '打包下载便携迁移包 (.zip · 跨机建项)':'Download Portable ZIP (Cross-Machine)',
+  '执行导出 / 建项（本地目录）':'Export / Build Locally','（尚未执行）':'(Not executed yet)',
+  '报告查看器':'Report Viewer','加载示例诊断报告（预览 2D 残差热图）':'Load Demo Report (2D Error Map)',
+  '全屏查看':'Fullscreen','退出全屏':'Exit Fullscreen','未确认':'Unconfirmed',
+  '本地建项 · 多调度器/本地 Linux 便携打包 · 仅监听 127.0.0.1 · 不联网不上传 · 2D 编号与导出 3D SDF/PDB 一致':'Local builder · Multi-scheduler / Local Linux portable bundle · 127.0.0.1 only · Offline · 2D labels match 3D SDF/PDB',
+  'ANN-PRA 质检':'ANN-PRA Check','J 耦合 Bally–Rablen + DU4':'J Coupling Bally–Rablen + DU4','TDDFT ECD':'TDDFT ECD',
+  '模拟核磁谱图':'Simulated NMR Spectra','NOE 空间距离辅助 · 零算力':'NOE Distances · Zero DFT Cost',
+  'DP5 自动体检（方法 02 · 出报告前执行 · 不重算量化）':'DP5 Auto Check (Method 02 · Pre-report · No re-DFT)',
+  '01 快速单泛函 PBE0':'01 Fast Single-Func PBE0','01/02/03 标准三泛函':'01/02/03 Standard Trio',
+  '02 快速单泛函 CAM-B3LYP':'02 Fast Single-Func CAM-B3LYP',
+  '02 mPW1PW91/6-311+G** · 高耗':'02 mPW1PW91/6-311+G** · Expensive',
+  '04 气相 mPW1PW91/6-31G* · 联动 ANN-PRA':'04 Gas mPW1PW91/6-31G* · ANN-PRA',
+  '7 元及以下小环中的双键不直接翻转。':'Double bonds in ≤7-membered rings are not flipped.',
+  'ANN-PRA 单结构快速质检 · 04 气相':'ANN-PRA Single-Structure Check · 04 Gas',
+  'CPCM 仅适用于 ORCA；Gaussian 路线需保持 none。':'CPCM applies to ORCA only; keep none for Gaussian.',
+  'DP5 单结构质检 · 02 屏蔽':'DP5 Single-Structure Check · 02 Shieldings',
+  '经济双范式初筛 · 01 DP4+ + 03 STS':'Economy Screen · 01 DP4+ + 03 STS',
+  '精准主力 · 02 DP4+ + 03 STS + 04 ANN-PRA':'Standard Core · 02 DP4+ + 03 STS + 04 ANN-PRA',
+  '全套常规核磁 · 01–04 + ANN-PRA + J + DP5':'Full Routine NMR · 01–04 + ANN-PRA + J + DP5',
+  '全证据发表级 · 01–04 + ANN-PRA + J + DP5 + ECD':'Full Evidence · 01–04 + ANN-PRA + J + DP5 + ECD',
+  '纯构象 / 专项谱 · 仅构象底座':'Conformers Only · Ensemble Base',
+  '自定义 · 逐项勾选':'Custom · Pick Manually',
+  'acetone (丙酮)':'acetone (Acetone)','acetonitrile (乙腈)':'acetonitrile (MeCN)',
+  'benzene (苯)':'benzene (Benzene)','chloroform (氯仿)':'chloroform (Chloroform)',
+  'dichloromethane (二氯甲烷)':'dichloromethane (DCM)','methanol (MeOH / 甲醇)':'methanol (MeOH)',
+  'pyridine (吡啶)':'pyridine (Pyridine)','thf (THF / 四氢呋喃)':'thf (THF)','water (水)':'water (Water)',
+  'alpb（跟随核磁溶剂，默认）':'alpb (Follow NMR solvent, default)','none（气相采样）':'none (Gas phase)',
+  'crest_gff_gfn2（默认：自动分档 iMTD-GC）':'crest_gff_gfn2 (Default: auto-tiered iMTD-GC)',
+  'crest_gfn2_quick（纯 GFN2 快筛备选）':'crest_gfn2_quick (Pure GFN2 fast option)',
+  'ultra_rigid（极刚性/快筛，窗口 4.0，上限 6）':'ultra_rigid (Ultra-rigid/fast, win 4.0, cap 6)',
+  'rigid（常规刚性，窗口 5.0，上限 10）':'rigid (Standard rigid, win 5.0, cap 10)',
+  'flexible（常规柔性，窗口 5.0，上限 15）':'flexible (Standard flexible, win 5.0, cap 15)',
+  'very_flexible（高柔性/大环，窗口 6.0，上限 25）':'very_flexible (Very flexible/macrocycle, win 6.0, cap 25)',
+  'custom（自定义上限与窗口）':'custom (Custom cap & window)',
+  '开启：用 OpenConf 额外生成 ≤50 个构象，合并进同一构象池补漏（默认）':'On: add ≤50 OpenConf conformers to pool (default)',
+  '关闭：只用 CREST 采样':'Off: CREST sampling only',
+  '按档位默认 (10)':'Preset default (10)','按档位默认 (5.0)':'Preset default (5.0)',
+  '默认总数的 1/3':'Default 1/3 of cap','构象搜索规模档位':'Conformer Budget Preset',
+  '（决定搜索多少构象、保留多大能量范围）':' (controls conformer count and energy window)',
+  '建项进度':'Build Progress','跨电脑便携恢复':'Portable Cross-Machine Restore',
+  '· 可在任意电脑恢复上次导出的':'· Restore your last exported',
+  '或便携':'or portable','继续编辑':'to continue editing on any PC',
+  '峰表录入方式':'Peak Input Mode','光谱模块启用状态':'Spectra Module Status',
+  '渲染后显示带编号的 2D 结构，蓝色光晕标出手性中心':'Renders numbered 2D structure with blue halos on stereocenters',
+  '勾选独立存疑中心；桥头/稠环碳请通过下方联动组整体同步翻转：':'Check independent stereocenters; link bridgehead/fused carbons below:',
+  '联动翻转组（桥头或环连接碳绑定同步正反翻转）':'Linked Flip Groups (sync bridgehead/ring carbons)',
+  '输入原子编号，如 7,8,9,13':'Enter atom IDs, e.g. 7,8,9,13',
+  '所有枚举候选采用同一 2D 朝向对照':'All enumerated candidates share one 2D orientation',
+  '粗张力差仅来自 RDKit ETKDGv3 单构象与 MMFF94s 力场粗优化（无参数时标为 UFF）；用于剔除 >40 kcal/mol 高张力不可能体，非 DFT 自由能，不作构象权重。':'Rough strain comes from single-conformer RDKit ETKDGv3 + MMFF94s (or UFF) optimization to prune >40 kcal/mol implausible geometries; not DFT free energies.',
+  '已混入不同连接方式的区域/骨架异构体。请在下方对齐器核对各候选的模型原子号，确认后再导出':'Mixed regio/scaffold isomers detected. Verify model atom IDs below before exporting',
+  '补充自定义候选（区域选择性异构体 / 骨架异构体 / 直接提交外部 3D PDB·SDF·MOL 文件）':'Add custom candidates (regioisomers / scaffold isomers / external 3D PDB·SDF·MOL)',
+  '例如 regio_B':'e.g. regio_B','粘贴 SMILES 或 PDB/MOL 文本':'Paste SMILES or PDB/MOL text',
+  '粘贴 SMILES，或粘贴 MOL/SDF/PDB 结构文本':'Paste SMILES or MOL/SDF/PDB structure text',
+  '例如 E:/work/nmr_project':'e.g. E:/work/nmr_project',
+  '例如 E:/AI/project/results/comparison_xxx/sample/诊断报告.html':'e.g. E:/AI/project/results/comparison_xxx/sample/report.html',
+  '填候选的 1-based 模型原子号；甲基 3H 用分号分隔。MCS 只提供拓扑建议，不判定对称位点及 Ha/Hb 的立体对应。':'Enter 1-based candidate atom IDs (semicolon-separate methyl 3H). MCS suggests topology only—not symmetry or Ha/Hb stereochemistry.',
+  '仅提交填有 δ 的启用行；未锁定 CH₂ 默认走':'Submits enabled rows with δ only; unlocked CH₂ uses',
+  '，有明确 J/NOESY 证据再勾':'by default; check only with J/NOESY proof',
+  '直接粘贴论文 SI 段落，例如：\\n13C NMR (150 MHz, CDCl3) δ 142.1, 125.6, 84.3, 72.1, 25.9\\n1H NMR (600 MHz, CDCl3) δ 7.21 (d, J = 8.0 Hz, 1H), 1.02 (s, 9H)':'Paste paper SI NMR text, e.g.:\\n13C NMR (150 MHz, CDCl3) δ 142.1, 125.6, 84.3, 72.1, 25.9\\n1H NMR (600 MHz, CDCl3) δ 7.21 (d, J = 8.0 Hz, 1H), 1.02 (s, 9H)',
+  '适用于方法 01、02、04 的 DP4+ 和方法 04 的 ANN-PRA 参考。切换无需重算构象。':'Applies to DP4+ (01/02/04) and ANN-PRA (04) reference. Switching requires no conformer re-run.',
+  '选择候选与计算条件后，这里显示最终提交摘要。':'Final submission summary appears here once candidates and options are selected.',
+  '作业全部完成后会自动生成诊断报告。补齐实验峰表或归属后，可手动更新。':'Diagnostic report is generated automatically after all jobs finish; update manually once NMR inputs are complete.',
+  '当前 Studio 安装的站点后端：':'Configured backend for this Studio install: ',
+  '。仅显示配置声明，不查询队列；跨机以目标站点配置为准，已有项目继续使用其冻结配置。':'. Shows declared config only (no queue query); target machine config governs execution, and existing projects keep frozen configs.',
+  '在目标机的 Auto-ConfoNMR 程序目录操作：Slurm 使用':'On the target Auto-ConfoNMR directory: for Slurm use',
+  '，PBS 使用':'and for PBS use',
+  '作为':'as',
+  '的模板；已有有效配置无需替换。':'template; no need to replace a valid config.',
+  '首次配置纯 Linux（含 WSL2 或 Linux 容器）可手动运行':'For first-time local Linux (incl. WSL2/container), run',
+  '生成候选配置，或参考':'to generate a candidate config, or copy from',
+  '手工填写。初始化写入':'manually. Writes to',
+  '，默认不覆盖；使用前请核对软件和资源路径。':', no overwrite by default; verify software & resource paths before use.',
+  '在目标机手动运行':'On target host, run',
+  '确认后端，运行':'to check backend, then run',
+  '检查环境（会加载受信任的站点环境脚本，不提交作业、不改项目）。Studio 不执行这些命令。把报告交给 AI 排错前请核查敏感信息；参见':'to inspect environment (loads trusted site env scripts; no jobs submitted). Studio never executes these commands. Scrub secrets before sharing; see',
+  '进入已有项目目录。构象和 01 已算好时，':'Inside an existing project with conformers & 01 done,',
+  '会保留 01 并提交缺少的 02。需要同时启用 DP5 时加':'keeps 01 and submits missing 02; add DP5 with',
+  '方法已算完、只更新实验数据或报告时，运行':'To refresh experimental data or reports without re-running DFT, run',
+  '。已算 02 时可用':'or temporarily enable DP5 with',
+  '临时启用 DP5 后处理。':'for postprocessing.',
+  '旧项目如无追加命令，可在':'For legacy projects without append flags, in',
+  '的':'section',
+  '保留原方法并添加 02，例如':'keep existing methods and add 02, e.g.',
+  '，再运行原项目的':'then re-run',
+  '跨机可下载便携 ZIP。先配置目标站点，再使用包内':'Download portable ZIP for cross-machine use. Configure target site, then run',
+  '建项。':'to build.',
+  '可免等计算，直接交互体验红线预警、2D 误差热图与多范式投票':'Preview red-line alerts, 2D error maps, and multi-paradigm voting instantly',
+  '诊断报告预览':'Diagnostic Report Preview',
+  '将任意电脑拷来的':'Drop any offline',
+  '拖放到此处，或从下方选择文件 / 填写路径预览':'here, or choose a file / enter path below',
+  '选择本机 HTML 文件预览':'Choose local HTML file to preview',
+  '本地诊断报告.html 绝对路径':'Absolute path to local diagnostic report HTML',
+  '在下方内嵌预览':'Preview Inline','在新标签页打开':'Open in New Tab',
+  '生成的 诊断报告.html 本身也是 100% 离线单文件，双击文件同样可打开':'Generated diagnostic reports are 100% offline single files and can be opened directly anywhere',
+  '适用 B97-3c 优化。更新方法 01、02、04 的 DP4+ 和 04 的 ANN-PRA 自动参考。不改变 DP5 模型，切换无需重算构象。':'Recommended for B97-3c optimization. Updates DP4+ (01/02/04) and ANN-PRA (04) reference. Leaves DP5 unchanged; no conformer re-run needed.',
+  '当前优化方法与自标定条件不同，请留意外推风险。更新方法 01、02、04 的 DP4+ 和 04 的 ANN-PRA 自动参考。不改变 DP5 模型，切换无需重算构象。':'Optimization engine differs from calibration set—mind extrapolation risk. Updates DP4+ (01/02/04) and ANN-PRA (04) reference. Leaves DP5 unchanged.',
+  '使用官方位移参数与原有 ANN-PRA 参考规则。不改变 DP5 模型，切换无需重算构象。':'Uses official shift parameters and default ANN-PRA reference rules. Leaves DP5 unchanged; no conformer re-run needed.',
+  '未知或无效的标定档，请重新选择。':'Unknown or invalid calibration profile; please re-select.',
+  'C ↔ H 原子标号对照（与导出 PDB 一致）':'C ↔ H Atom Numbering Reference (matches exported PDB)',
+  '* 甲基 3H 等价兼并，仅列 1 个代表氢标号；亚甲基均列双氢；蓝色框为手性中心':'* Methyl 3H merged (1 representative H shown); both CH₂ protons shown; blue = stereocenter',
+  'N/O 供体':'N/O Donors','刚柔性 · 构象档位':'Flexibility · Budget Preset',
+  'HALA / 杂原子':'HALA / Heteroatoms','可交换质子':'Exchangeable H','DP5 适用性':'DP5 Applicability',
+  '注意':'Caution','常规':'Normal','风险':'Risk',
+  '未见 Br/I/Cl/S/P/Si':'No Br/I/Cl/S/P/Si detected',
+  '采用 ANN-PRA 快速质检':'Use ANN-PRA Fast QC',
+  '链上':'Acyclic','环内':'Ring','桥头':'Bridgehead',
+  '勾选为存疑中心':'Mark as uncertain center',
+  '当前结构无可翻转双键':'No flippable E/Z double bonds detected',
+  '¹³C 碳谱填表':'¹³C NMR Table','¹H 氢谱填表':'¹H NMR Table',
+  '模型信号':'Model Signal','类型 / 编号或杂原子':'Type / Atom ID or Heteroatom',
+  '文献信号名（可选）':'Lit. Signal Name (optional)','选项':'Options',
+  '纳入':'Include','ch2_lock（成对）':'ch2_lock (paired)',
+  '选择文件':'Choose File','未选择任何文件':'No file chosen',
+  '# 在目标站点的 Auto-ConfoNMR 程序目录分步执行；已有站点配置请保留。':'# Run step by step in the target Auto-ConfoNMR directory; keep any existing site config.',
+  '# 配置 Slurm 或 PBS 时，参阅相应模板 config/cluster.slurm.example.json 或 config/cluster.example.json。':'# For Slurm or PBS, refer to config/cluster.slurm.example.json or config/cluster.example.json.',
+  '# 仅首次配置纯 Linux 时手动执行：python cluster_config.py init-local（生成候选配置，默认不覆盖）。':'# First-time local Linux setup: run python cluster_config.py init-local (writes candidate config, no overwrite).',
+  '# 如需手工配置纯 Linux，参考 config/cluster.local.example.json。':'# For manual local Linux setup, refer to config/cluster.local.example.json.',
+  '# 核对 config/cluster.json 后，运行 python cluster_config.py scheduler-type 确认后端。':'# After verifying config/cluster.json, run python cluster_config.py scheduler-type to confirm backend.',
+  '# 用 python cluster_config.py doctor --json 检查受信任的站点环境，不提交作业。':'# Run python cluster_config.py doctor --json to inspect the trusted site environment (submits no jobs).',
+  '# 环境就绪后修改以下两个目标站点路径，再建项。':'# Once ready, update the two target-site paths below before creating the project.',
+  '# 从目标站点的已建项目目录分步执行；已有项目继续使用冻结的站点配置。':'# Run step by step from the existing project directory; existing projects keep their frozen site config.',
+  '# 仅当项目使用支持前台模式的 Local Linux 后端，可将下一行替换为 bash 01_submit.sh --foreground。':'# Only for Local Linux backend supporting foreground mode: optionally use bash 01_submit.sh --foreground.',
+  '# 等待全部计算完成；可用 bash 02_status.sh 查看状态，再运行下面的比较命令':'# Wait for all jobs to finish (check with bash 02_status.sh), then run the comparison command below.',
+  '# 03 出报告前自动运行 DP5；请在目标站点预先配置受信任的运行环境':'# DP5 runs automatically before step 03 report generation; configure the trusted runtime on target host:'
+};
+var STUDIO_PATTERNS=[
+  [/^按档位默认 \\(([\\d.]+)\\)$/,'Preset default ($1)'],
+  [/^Auto-ConfoNMR (\\S+) 建项工作台$/,'Auto-ConfoNMR $1 Project Studio'],
+  [/^(.+?) · 重原子 (\\d+)（总原子 (\\d+)）· 手性中心 (\\d+)(?: · 双键 (\\d+))?$/,function(_,f,h,t,c,d){return f+' · '+h+' heavy atoms ('+t+' total) · '+c+' stereocenters'+(d?' · '+d+' double bonds':'');}],
+  [/^CH₂ 位点（(\\d+)）$/,'CH₂ Sites ($1)'],
+  [/^(\\d+) 个（建议 CPCM）$/,'$1 (CPCM recommended)'],
+  [/^(\\d+) 个$/,'$1'],
+  [/^(\\d+) 可旋转键 · (\\d+) 环\\(最大(\\d+)元\\) · 推荐 (\\S+)$/,'$1 RotB · $2 rings (max $3-membered) · rec. $4'],
+  [/^(\\d+) 显式原子（上限 < (\\d+)）$/,'$1 explicit atoms (limit < $2)'],
+  [/^(?:OH|NH|SH) H\\d+\\(C\\/杂\\d+\\).*$/,function(m){return m.replace(/C\\/杂/g,'C/Het').replace(/、/g,', ');}],
+  [/^单结构初筛可选 ([\\s\\S]+)$/,function(_,b){return 'Single-structure screen: '+b.replace(/需要独立 DP5 体检时，可单选方法 02，并提供独立 ¹³C 归属。/g,'For standalone DP5 check, select Method 02 with independent ¹³C assignments.').replace(/检测到多氢键柔性体系，建议启用 (\\S+) CPCM \\+ 多氢键分层选帧。/g,'Flexible multi-HBD system detected; enable $1 CPCM + H-bond stratified sampling.').replace(/多候选比较建议/g,'Multi-candidate comparison: ').replace(/。/g,'. ');}],
+  [/^检测到多氢键柔性体系，建议启用 (\\S+) CPCM \\+ 多氢键分层选帧。$/,'Flexible multi-HBD system detected; enable $1 CPCM + H-bond stratified sampling.'],
+  [/^采用 (.+)$/,'Use $1'],
+  [/^原子 (\\d+) · (.+)$/,'Atom $1 · $2'],
+  [/^环内：(是|否) ｜ 桥头：(是|否)$/,function(_,r,b){return 'In ring: '+(r==='是'?'Yes':'No')+' | Bridgehead: '+(b==='是'?'Yes':'No');}],
+  [/^(.+?) · 3H 等价兼并 · 原子 (.+)$/,'$1 · 3H merged · atoms $2'],
+  [/^(.+?) · 可交换质子（默认不纳入打分）· 原子 (.+)$/,'$1 · exchangeable H (excluded by default) · atom $2'],
+  [/^(.+?) · 原子 (.+)$/,'$1 · atom $2'],
+  [/^(\\S+) 文献信号名$/,'$1 literature label'],
+  [/^(\\S+) 实测 δ$/,'$1 experimental δ'],
+  [/^当前将运行 ([\\s\\S]+)$/,function(_,b){return 'Will run '+b.replace(/DFT 构象精修/g,'DFT refinement').replace(/GFN2 快速预筛/g,'GFN2 fast screen').replace(/模拟核磁谱图/g,'Simulated NMR').replace(/NOE 空间距离/g,'NOE distances').replace(/J 耦合/g,'J coupling').replace(/已完成项目可在复用的底座支持下无损追加计算。/g,'Existing projects can append methods losslessly on the same base.').replace(/请先勾选至少一项计算内容。/g,'Select at least one computation.').replace(/。/g,'. ').trim();}],
+  [/^迁移与建项文件：([\\s\\S]+)$/,function(_,b){return 'Export & build files: '+b.replace(/实验数据未齐时，诊断报告先展示已完成的计算结果。/g,'If experimental data is incomplete, the report shows finished calculations first.').replace(/已填实验数据，完成后自动生成完整诊断报告。/g,'Experimental data provided; full report builds automatically on completion.').replace(/、/g,', ').replace(/。/g,'.');}],
+  [/^模拟核磁谱图：(.+)$/,function(_,s){return 'Simulated NMR: '+(s==='已启用'?'On':'Off');}],
+  [/^TDDFT ECD：(.+)$/,function(_,s){return 'TDDFT ECD: '+(s==='已启用'?'On':'Off');}],
+  [/^(\\d+) × (\\d+) = 最多 ([\\d,]+) 个构象$/,'$1 × $2 = up to $3 conformers'],
+  [/^(\\d+) × 不限$/,'$1 × unlimited'],
+  [/^构象采样：([\\s\\S]+)$/,function(_,b){return 'Sampling: '+b.replace(/气相/g,'Gas phase').replace(/开启（最多 50 个补充构象）/g,'On (≤50 extra)').replace(/关闭/g,'Off').replace(/GFN2 能量窗/g,'GFN2 window').replace(/约 2\\/3 低能保底，其余按氢键拓扑和重原子 RMSD 补齐/g,'~2/3 low-energy floor + H-bond/RMSD stratified');}],
+  [/^几何优化与频率：([\\s\\S]+)$/,function(_,b){return 'Opt & Freq: '+b.replace(/跳过 DFT；按 GFN2 电子能加权。/g,'Skip DFT; GFN2 electronic weights.').replace(/气相/g,'Gas phase').replace(/单候选 DFT 上限/g,'Per-candidate DFT cap').replace(/估算/g,'est.').replace(/最多/g,'up to').replace(/个/g,'').replace(/不限/g,'unlimited').replace(/无效/g,'invalid').replace(/补充名额/g,'reserved slots').replace(/单点能超过/g,'SP window >').replace(/跳过频率和 NMR/g,'skip freq & NMR');}],
+  [/^NMR 屏蔽张量：([\\s\\S]+)$/,function(_,b){return 'NMR Shieldings: '+b.replace(/气相/g,'Gas phase').replace(/未启用/g,'Disabled').replace(/已启用/g,'Enabled').replace(/仅 ¹³C/g,'¹³C only');}],
+  [/^附加谱学与后处理：([\\s\\S]+)$/,function(_,b){return 'Extras & Postprocessing: '+b.replace(/空间距离辅助/g,'distances').replace(/模拟谱图：启用/g,'Spectra: On').replace(/模拟谱图：关/g,'Spectra: Off').replace(/J：关/g,'J: Off').replace(/NOE：关/g,'NOE: Off').replace(/DP5：关/g,'DP5: Off').replace(/TDDFT ECD：关/g,'TDDFT ECD: Off').replace(/DP5：复用方法 02，比较完成后独立执行/g,'DP5: reuses 02, runs post-comparison').replace(/已锁定/g,'locked').replace(/无/g,'none').replace(/标定：/g,'Calibration: ').replace(/可交换 H：默认剔除非螯合，保留螯合酚羟基\\(≥80%\\)/g,'Exchangeable H: exclude non-chelated, retain chelated phenols (≥80%)').replace(/甲醇/g,'MeOH').replace(/态/g,' states');}],
+  [/^候选：([\\s\\S]+)$/,function(_,b){return 'Candidates: '+b.replace(/未选择/g,'None').replace(/可旋转键/g,'RotB').replace(/几何优化溶剂：/g,'Opt solv: ').replace(/溶剂：/g,'Solvent: ').replace(/引擎：/g,'Engine: ').replace(/构象档位：/g,'Budget: ').replace(/构象上限：/g,'Cap: ').replace(/按档位默认/g,'preset default').replace(/采样：/g,'Sampling: ').replace(/核磁峰表：/g,'NMR peaks: ').replace(/行/g,'rows').replace(/模式：/g,'Mode: ').replace(/标定档：/g,'Calibration: ').replace(/自标定 B97-3c \\/ STX150/g,'Self-calibrated B97-3c / STX150').replace(/官方参数 Official/g,'Official');}]
+];
+var _sZhText=new WeakMap(),_sZhAttr=new WeakMap();
+function setStudioAttr(node,attr,zh){
+  if(!node)return;
+  var store=_sZhAttr.get(node)||{};
+  store[attr]=zh;
+  _sZhAttr.set(node,store);
+  node.setAttribute(attr,(typeof window!=='undefined'&&window._studioLang==='en')?translateStudioText(zh):zh);
+}
+function translateStudioText(raw){
+  if(!raw)return raw;
+  var lead=raw.match(/^\\s*/)[0],trail=raw.match(/\\s*$/)[0],core=raw.slice(lead.length,raw.length-trail.length);
+  if(!core)return raw;
+  if(Object.prototype.hasOwnProperty.call(STUDIO_ZH_EN,core))return lead+STUDIO_ZH_EN[core]+trail;
+  for(var i=0;i<STUDIO_PATTERNS.length;i++){
+    var rule=STUDIO_PATTERNS[i];
+    if(rule[0].test(core))return lead+core.replace(rule[0],rule[1])+trail;
+  }
+  return raw;
+}
+function formatClusterCommands(raw,lang){
+  if(!raw)return raw;
+  if(lang!=='en')return raw;
+  return raw.split('\\n').map(function(line){
+    return /^# /.test(line)?translateStudioText(line):line;
+  }).join('\\n');
+}
+function enhanceFileInputs(){
+  document.querySelectorAll('input[type="file"]').forEach(function(input){
+    if(input.dataset.styledFile==='1')return;
+    input.dataset.styledFile='1';
+    var wrap=document.createElement('span');wrap.className='file-pick-wrap';
+    var btn=document.createElement('span');btn.className='file-pick-btn';btn.textContent='选择文件';
+    var name=document.createElement('span');name.className='file-pick-name';name.textContent='未选择任何文件';
+    input.parentNode.insertBefore(wrap,input);
+    input.classList.add('file-input-hidden');
+    wrap.appendChild(input);wrap.appendChild(btn);wrap.appendChild(name);
+    var inLabel=Boolean(wrap.closest('label'));
+    if(!inLabel){
+      wrap.addEventListener('click',function(e){if(e.target!==input)input.click();});
+    }
+    input.addEventListener('change',function(){
+      var files=input.files;
+      if(files&&files.length){
+        name.setAttribute('data-no-i18n','1');
+        name.textContent=files.length===1?files[0].name:(files.length+' files');
+      }else{
+        name.removeAttribute('data-no-i18n');
+        var zh='未选择任何文件';
+        _sZhText.set(name.firstChild||name,zh);
+        name.textContent=(typeof window!=='undefined'&&window._studioLang==='en')?translateStudioText(zh):zh;
+      }
+    });
+  });
+}
+function syncReportFrameLang(lang){
+  var frame=el('reportFrame');
+  if(frame&&frame.contentWindow){try{frame.contentWindow.postMessage({type:'autoconfonmr-set-lang',lang:lang},'*');}catch(e){}}
+}
+function applyStudioLang(lang,opts){
+  lang=(lang==='en')?'en':'zh';
+  var prev=window._studioLang;
+  window._studioLang=lang;
+  document.documentElement.lang=lang==='en'?'en':'zh-CN';
+  var btn=el('langToggle');
+  if(btn){btn.dataset.lang=lang;btn.textContent=lang==='en'?'中文 / EN':'EN / 中文';btn.setAttribute('aria-label',lang==='en'?'Switch to Chinese':'切换到英文');}
+  var walker=document.createTreeWalker(document.body,NodeFilter.SHOW_TEXT,{
+    acceptNode:function(node){
+      var p=node.parentElement;
+      if(!p||p.id==='langToggle'||p.id==='clusterCommands'||p.id==='prepareout'||p.tagName==='OPTION'||p.tagName==='TITLE')return NodeFilter.FILTER_REJECT;
+      if(/^(SCRIPT|STYLE|CODE|PRE)$/i.test(p.tagName)||p.closest('svg,script,style,code,pre,#clusterCommands,#prepareout,[data-no-i18n]'))return NodeFilter.FILTER_REJECT;
+      return NodeFilter.FILTER_ACCEPT;
+    }
+  });
+  var node;
+  while((node=walker.nextNode())){
+    if(!_sZhText.has(node))_sZhText.set(node,node.nodeValue);
+    var orig=_sZhText.get(node);
+    node.nodeValue=lang==='en'?translateStudioText(orig):orig;
+  }
+  document.querySelectorAll('title,option,[placeholder],[title],[aria-label]').forEach(function(item){
+    if(item.id==='langToggle'||item.closest('svg,[data-no-i18n]'))return;
+    if(item.tagName==='TITLE'||item.tagName==='OPTION'){
+      if(!_sZhText.has(item))_sZhText.set(item,item.textContent);
+      var tOrig=_sZhText.get(item);
+      item.textContent=lang==='en'?translateStudioText(tOrig):tOrig;
+    }
+    ['placeholder','title','aria-label'].forEach(function(attr){
+      if(!item.hasAttribute(attr))return;
+      var store=_sZhAttr.get(item);if(!store){store={};_sZhAttr.set(item,store);}
+      if(!Object.prototype.hasOwnProperty.call(store,attr))store[attr]=item.getAttribute(attr);
+      item.setAttribute(attr,lang==='en'?translateStudioText(store[attr]):store[attr]);
+    });
+  });
+  var cmdBox=el('clusterCommands');
+  if(cmdBox){
+    if(!cmdBox.dataset.zhCmd)cmdBox.dataset.zhCmd=cmdBox.textContent;
+    cmdBox.textContent=formatClusterCommands(cmdBox.dataset.zhCmd,lang);
+  }
+  var prepOut=el('prepareout');
+  if(prepOut){
+    var pTxt=prepOut.textContent.trim();
+    if(pTxt==='（尚未执行）'||pTxt==='(Not executed yet)'){
+      prepOut.textContent=lang==='en'?'(Not executed yet)':'（尚未执行）';
+    }
+  }
+  if(!opts?.skipSave&&prev!==lang){try{localStorage.setItem('autoconfonmr_lang',lang);}catch(e){}}
+  if((opts&&opts.forceSync)||prev!==lang)syncReportFrameLang(lang);
+}
+window.applyStudioLang=applyStudioLang;
+(function(){
+  var btn=el('langToggle');
+  if(btn)btn.addEventListener('click',function(){applyStudioLang(window._studioLang==='en'?'zh':'en')});
+  var frame=el('reportFrame');
+  if(frame)frame.addEventListener('load',function(){if(window._studioLang)syncReportFrameLang(window._studioLang)});
+  enhanceFileInputs();
+  var saved='zh';try{saved=localStorage.getItem('autoconfonmr_lang')||'zh';}catch(e){}
+  if(saved==='en')applyStudioLang('en',{skipSave:true,forceSync:true});else window._studioLang='zh';
+})();
 applyTaskPreset(taskPresets.custom);
 updateTaskControls();updatePrepareSummary();
 </script></body></html>

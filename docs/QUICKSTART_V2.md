@@ -1,16 +1,16 @@
-# Auto ConfoNMR V4.5.1 简明操作手册
+# Auto ConfoNMR V4.7.0 简明操作手册
 
 工作台第 4 步选择标定档，新项目默认 B97-3c / STX150，覆盖方法 01、02、04 的 DP4+。使用 `bash 03_compare.sh --calibration official` 可临时按官方参数复核。非螯合可交换氢默认排除，规则见 `workflow/docs/POSTPROCESS.md`。
 
-项目中的 `使用说明.md` 是此手册的副本。V4.5 使用 CREST `iMTD-GC`、OpenConf 补采、GFN2 精修和默认的 ORCA B97-3c 优化。每个项目带自己的固定程序和站点配置。柔性多羟基体系可在 Studio 启用「多氢键分层选帧」，调节补充名额和频率前单点能窗。详见 [多氢键方案](POLYOL_V432.md)。
+项目中的 `使用说明.md` 是此手册的副本。V4.6.0 沿用 CREST `iMTD-GC`、OpenConf 补采、GFN2 精修和默认的 ORCA B97-3c 优化。每个项目带自己的固定程序和站点配置，升级安装不原地改变已有项目。柔性多羟基体系可在 Studio 启用「多氢键分层选帧」，调节补充名额和频率前单点能窗。详见 [多氢键方案](POLYOL_V432.md)。
 
-PBS 项目最后一批候选完成后自动后处理。有实验峰表和归属时生成实验比较。实验输入待补时生成计算预测诊断报告，入口记录在 `最终结果/最新_预测报告位置.txt`，可查看已启用模块的可用数据。DP5 等待独立归属的 ¹³C 实验峰。补齐实验数据后运行 `03_compare.sh` 生成新比较，复用已有量化结果。
+PBS、Slurm 或 Linux Local 项目最后一批候选完成后自动后处理。有实验峰表和归属时生成实验比较。实验输入待补时生成计算预测诊断报告，入口记录在 `最终结果/最新_预测报告位置.txt`，可查看已启用模块的可用数据。DP5 等待独立归属的 ¹³C 实验峰。补齐实验数据后运行 `03_compare.sh` 生成新比较，复用已有量化结果。
 
 已有方法 01 时，用 `bash 01_submit.sh --append-methods 02` 补算 02，另加 `--dp5` 可同时启用 DP5。已有方法 02 时，只需 `bash 03_compare.sh --dp5`。新建单候选时，`ann_check` 只用方法 04 做 ANN-PRA；`dp5_check` 独立计算方法 02。
 
 ## 1. 准备软件与候选结构
 
-首次安装时填写程序目录的 `config/cluster.json`。站点需要 Gaussian `g16` 与 `formchk`、ORCA 与匹配的 OpenMPI、CREST、Shermo 和 Open Babel，也需 PBS 及资源包的 isostat。NMR 模式需要上游 DP4+ 和 STS 工作簿。推荐用 `environment.yml` 准备 Python、RDKit 与 OpenConf。详细安装步骤在程序的 `docs/MIGRATION.md`，已建项目也可在 `workflow/docs/` 查看。
+首次安装时在目标 Linux 选择 PBS、Slurm 或无外部调度器的 Local，填写程序目录的 `config/cluster.json`。Local 可用 `python cluster_config.py init-local` 生成候选配置；任何后端都先跑 `python cluster_config.py doctor --json`。站点需要 Gaussian `g16` 与 `formchk`、ORCA 与匹配的 OpenMPI、CREST、xTB、Shermo、Open Babel 及资源包的 isostat。NMR 模式需要上游 DP4+ 和 STS 工作簿。推荐用 `environment.yml` 准备 Python、RDKit 与 OpenConf。详细安装步骤在程序的 `docs/MIGRATION.md`，已建项目也可在 `workflow/docs/` 查看。
 
 每个候选提供一个含氢、元素列和键连的三维 PDB。核对质子化状态、电荷和立体构型。所有候选共用总电荷和多重度。
 
@@ -43,7 +43,7 @@ bash 01_submit.sh
 bash 02_status.sh
 ```
 
-记下提交作业号，查看 `实时进度.html`、`运行日志/submit_*.log` 与 `运行日志/run_*.log`。Gaussian/ORCA 正文位于 `过程文件/`。发生失败先保留日志并核对队列。相同或交叠候选由候选锁保护。
+记下完整作业号，查看 `实时进度.html`、`运行日志/submit_*.log` 与 `运行日志/run_*.log`。Local 可用 `bash 01_submit.sh --foreground` 前台运行；其后台排队及完整记录也可查 `.local_jobs/`。需要取消时，在项目根执行 `python workflow/project_console.py cancel . --job-id '<完整作业号>'`。Gaussian/ORCA 正文位于 `过程文件/`。发生失败先保留日志并核对队列；遇提交结果未核实，不要直接重试。相同或交叠候选由候选锁保护。
 
 ## 4. 填写实验数据与比较
 

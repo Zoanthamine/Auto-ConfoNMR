@@ -773,3 +773,203 @@ def test_spectrum_uses_cheshire_linear_scaling_without_experiment(tmp_path, monk
     h_ppm = float(next(r for r in rows if r['nucleus'] == '1H')['delta_ppm'])
     assert c_ppm == pytest.approx((186.5242 - 100.0) / 1.0533, abs=1e-3)
     assert h_ppm == pytest.approx((31.8018 - 28.0) / 1.0936, abs=1e-3)
+
+
+def test_studio_and_report_include_bilingual_toggle_and_v46_calibration_granularity():
+    page = web_studio.PAGE
+    assert 'id="langToggle"' in page
+    assert 'applyStudioLang' in page
+    assert 'autoconfonmr-set-lang' in page
+    assert '<strong id="siteBackend">未确认</strong>' in page
+    assert 'http://' not in page and 'https://' not in page
+    assert 'alert(' not in page
+
+    summary_stx = diagnostic_report._executive_summary({
+        'calibration': 'b97_3c_stx150', 'statistics': {}, 'absolute': {}, 'ann_pra': {}, 'dp5_scores': {},
+    }, html.escape)
+    assert '自标定 B97-3c / STX150' in summary_stx
+
+    summary_off = diagnostic_report._executive_summary({
+        'calibration': 'official', 'statistics': {}, 'absolute': {}, 'ann_pra': {}, 'dp5_scores': {},
+    }, html.escape)
+    assert '官方参数 Official' in summary_off
+
+    step1_html = diagnostic_report._step1({
+        'calibration': 'b97_3c_stx150', 'calibration_recorded': True,
+        'statistics': {}, 'absolute': {}, 'ann_pra': {}, 'dp5_scores': {},
+        'hala': [], 'swaps': {}, 'conformer_risk_warnings': [], 'red_lines': [], 'polyol': {},
+        'exchangeable': {
+            'exclude_enabled': True,
+            'excluded_signals': ['H12'],
+            'audit': [{'candidate': 'A', 'signal': 'H10', 'chelated_phenol': True, 'occupancy': 0.92}],
+            'warnings': ['[可交换质子预警] A:H12 未确认持续螯合的可交换质子，所有候选同步排除'],
+        },
+    }, html.escape)
+    assert '可交换氢与螯合酚羟基筛查' in step1_html
+    assert '已启用可交换氢筛选' in step1_html
+    assert '审计 1 条 · 剔除 1 个信号 · 保留的螯合酚羟基信号 1 个' in step1_html
+
+    summary_legacy = diagnostic_report._executive_summary({
+        'calibration': 'official', 'calibration_recorded': False,
+        'statistics': {}, 'absolute': {}, 'ann_pra': {}, 'dp5_scores': {},
+    }, html.escape)
+    assert '历史未记录，按官方档解释' in summary_legacy
+
+    demo = web_studio._demo_report_html()
+    assert 'id="langToggle"' in demo
+    assert 'applyReportLang' in demo
+    assert 'autoconfonmr-set-lang' in demo
+    assert 'event.source!==window.parent' in demo
+    assert '[data-no-i18n]' in demo
+    assert 'http://' not in demo and 'https://' not in demo
+
+    node = shutil.which('node')
+    if node is None:
+        pytest.skip('node not available on PATH')
+    s_start = page.index('var STUDIO_ZH_EN={')
+    s_end = page.index('function syncReportFrameLang(', s_start)
+    r_start = demo.index('var REPORT_ZH_EN={')
+    r_end = demo.index('function applyReportLang(', r_start)
+    js = (
+        "const assert=require('node:assert/strict');\n"
+        + page[s_start:s_end] + "\n"
+        + demo[r_start:r_end] + "\n"
+        + "assert.equal(translateStudioText('① 建项工作台'),'① Project Studio');\n"
+        + "assert.equal(translateStudioText('模拟核磁谱图：已启用'),'Simulated NMR: On');\n"
+        + "assert.equal(translateStudioText('2 × 10 = 最多 20 个构象'),'2 × 10 = up to 20 conformers');\n"
+        + "assert.equal(translateStudioText('按档位默认 (6)'),'Preset default (6)');\n"
+        + "assert.equal(translateStudioText('按档位默认 (4.0)'),'Preset default (4.0)');\n"
+        + "assert.equal(translateReportText('结果概览与预警'),'Executive Summary & Alerts');\n"
+        + "assert.equal(translateReportText('可交换氢与螯合酚羟基筛查'),'Exchangeable H & Chelated Phenol Screening');\n"
+        + "assert.equal(translateReportText('高优先级风险提示（4 条，点击展开）'),'Priority risk alerts (4, click to expand)');\n"
+        + "assert.equal(translateReportText('标定档 自标定 B97-3c / STX150 · 仅汇总已生成的评分与诊断数据。'),'Calibration: Self-calibrated B97-3c / STX150 · Summarizes generated scores and diagnostics only.');\n"
+        + "assert.equal(translateReportText('标定档 官方参数 Official（历史未记录，按官方档解释） · 仅汇总已生成的评分与诊断数据。'),'Calibration: Official (not recorded in legacy report; interpreted as Official) · Summarizes generated scores and diagnostics only.');\n"
+        + "assert.equal(translateReportText('已启用可交换氢筛选。任一候选未满足持续螯合条件时，同一实验信号在所有候选中同步剔除。螯合判据：邻羰基酚羟基与同一受体的接触布居 ≥80%。（审计 2 条 · 剔除 1 个信号 · 保留的螯合酚羟基信号 0 个）'),'Exchangeable H filtering enabled. If any candidate fails the persistent chelation criterion, the corresponding experimental signal is excluded across all candidates. Chelation criterion: ≥80% contact occupancy with the same acceptor for an ortho-carbonyl phenolic OH. (2 audit records · 1 signals excluded · 0 chelated phenolic OH signals retained)');\n"
+    )
+    res = subprocess.run([node, '-'], input=js, capture_output=True, encoding='utf-8', timeout=15)
+    assert res.returncode == 0, res.stderr
+
+
+def test_exchangeable_screening_counts_by_signal():
+    base = {
+        'calibration': 'b97_3c_stx150', 'calibration_recorded': True,
+        'statistics': {}, 'absolute': {}, 'ann_pra': {}, 'dp5_scores': {},
+        'hala': [], 'swaps': {}, 'conformer_risk_warnings': [], 'red_lines': [], 'polyol': {},
+    }
+    # Same OH signal: A=92% (chelated), B=10% (not chelated) -> excluded 1, retained 0
+    html_mixed = diagnostic_report._step1({
+        **base,
+        'exchangeable': {
+            'exclude_enabled': True,
+            'excluded_signals': ['OH'],
+            'audit': [
+                {'candidate': 'A', 'signal': 'OH', 'chelated_phenol': True, 'occupancy': 0.92},
+                {'candidate': 'B', 'signal': 'OH', 'chelated_phenol': False, 'occupancy': 0.10},
+            ],
+        },
+    }, html.escape)
+    assert '审计 2 条 · 剔除 1 个信号 · 保留的螯合酚羟基信号 0 个' in html_mixed
+
+    # Same OH signal: A=92%, B=85% -> excluded 0, retained 1 (2 audit records)
+    html_both = diagnostic_report._step1({
+        **base,
+        'exchangeable': {
+            'exclude_enabled': True,
+            'excluded_signals': [],
+            'audit': [
+                {'candidate': 'A', 'signal': 'OH', 'chelated_phenol': True, 'occupancy': 0.92},
+                {'candidate': 'B', 'signal': 'OH', 'chelated_phenol': True, 'occupancy': 0.85},
+            ],
+        },
+    }, html.escape)
+    assert '审计 2 条 · 剔除 0 个信号 · 保留的螯合酚羟基信号 1 个' in html_both
+
+
+def test_exchangeable_screening_disabled_and_legacy():
+    base = {
+        'calibration': 'official', 'calibration_recorded': False,
+        'statistics': {}, 'absolute': {}, 'ann_pra': {}, 'dp5_scores': {},
+        'hala': [], 'swaps': {}, 'conformer_risk_warnings': [], 'red_lines': [], 'polyol': {},
+    }
+    html_off = diagnostic_report._step1({
+        **base,
+        'exchangeable': {
+            'exclude_enabled': False,
+            'excluded_signals': [],
+            'audit': [{'candidate': 'A', 'signal': 'OH', 'chelated_phenol': True, 'occupancy': 0.92}],
+        },
+    }, html.escape)
+    assert '已关闭可交换氢筛选' in html_off
+    assert '检出螯合酚羟基的信号 1 个' in html_off
+
+    html_legacy = diagnostic_report._step1({
+        **base,
+        'exchangeable': {'warnings': ['legacy warning']},
+    }, html.escape)
+    assert '历史报告未记录筛选开关状态' in html_legacy
+    assert '审计 未记录 · 剔除 未记录 · 保留的螯合酚羟基信号 未记录' in html_legacy
+
+
+def test_calibration_profile_normalization_and_dynamic_attr_helper():
+    node = shutil.which('node')
+    if node is None:
+        pytest.skip('node not available on PATH')
+    page = web_studio.PAGE
+    norm_start = page.index('function normalizeCalibrationProfile(')
+    norm_end = page.index('function renderMethodsPlan(', norm_start)
+    s_start = page.index('var STUDIO_ZH_EN={')
+    s_end = page.index('function syncReportFrameLang(', s_start)
+    js = (
+        "const assert=require('node:assert/strict');\n"
+        "globalThis.window={_studioLang:'en'};\n"
+        + page[norm_start:norm_end] + "\n"
+        + page[s_start:s_end] + "\n"
+        + "assert.deepEqual(normalizeCalibrationProfile('b97_3c_stx150'),{profile:'b97_3c_stx150',error:null});\n"
+        + "assert.deepEqual(normalizeCalibrationProfile('official'),{profile:'official',error:null});\n"
+        + "assert.deepEqual(normalizeCalibrationProfile(undefined,{isLegacyImport:true}),{profile:'official',error:null});\n"
+        + "assert.equal(normalizeCalibrationProfile(undefined,{isLegacyImport:false}).profile,null);\n"
+        + "assert.equal(normalizeCalibrationProfile('').profile,null);\n"
+        + "assert.equal(normalizeCalibrationProfile(null,{isLegacyImport:true}).profile,null);\n"
+        + "assert.equal(normalizeCalibrationProfile('bad_profile',{isLegacyImport:true}).profile,null);\n"
+        + "const attrs={};\n"
+        + "const fakeNode={setAttribute:(k,v)=>{attrs[k]=v;}};\n"
+        + "setStudioAttr(fakeNode,'placeholder','按档位默认 (10)');\n"
+        + "assert.equal(attrs.placeholder,'Preset default (10)');\n"
+        + "setStudioAttr(fakeNode,'placeholder','按档位默认 (6)');\n"
+        + "assert.equal(attrs.placeholder,'Preset default (6)');\n"
+        + "window._studioLang='zh';\n"
+        + "setStudioAttr(fakeNode,'title','编号被多个位点使用');\n"
+        + "assert.equal(attrs.title,'编号被多个位点使用');\n"
+        + "setStudioAttr(fakeNode,'title','');\n"
+        + "assert.equal(attrs.title,'');\n"
+    )
+    res = subprocess.run([node, '-'], input=js, capture_output=True, encoding='utf-8', timeout=15)
+    assert res.returncode == 0, res.stderr
+
+
+def test_spectrum_render_includes_axis_scale_ticks(tmp_path):
+    import spectrum
+    c_single = tmp_path / 'c_single.svg'
+    spectrum.render(c_single, '13C', [('A', [10.0, 50.0, 120.0], [0.0, 1.0, 0.5], '#1f5fa8', 0.0)],
+                    0.0, 220.0, 400.0, '13C single')
+    c_svg = c_single.read_text(encoding='utf-8')
+    assert 'class="x-tick-major"' in c_svg
+    assert 'class="x-tick-minor"' in c_svg
+    assert 'class="y-tick"' in c_svg
+    assert '>0.5<' in c_svg
+
+    c_stack = tmp_path / 'c_stack.svg'
+    spectrum.render(c_stack, '13C', [
+        ('A', [10.0, 50.0, 120.0], [0.0, 1.0, 0.5], '#1f5fa8', 0.0),
+        ('B', [12.0, 52.0, 122.0], [0.0, 1.0, 0.4], '#b03a2e', 1.15),
+    ], 0.0, 220.0, 400.0, '13C stack')
+    s_svg = c_stack.read_text(encoding='utf-8')
+    assert s_svg.count('class="y-tick"') >= 3
+
+    h_single = tmp_path / 'h_single.svg'
+    spectrum.render(h_single, '1H', [('A', [1.0, 3.5, 7.2], [0.0, 1.0, 0.4], '#111111', 0.0)],
+                    0.0, 10.0, 400.0, '1H single')
+    h_svg = h_single.read_text(encoding='utf-8')
+    assert 'class="x-tick-major"' in h_svg
+    assert 'class="x-tick-minor"' in h_svg
+    assert 'class="y-tick"' in h_svg

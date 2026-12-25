@@ -4,7 +4,6 @@ import argparse
 import configparser
 from contextlib import ExitStack
 from datetime import datetime
-import getpass
 import hashlib
 import json
 import calibration_profiles
@@ -16,8 +15,11 @@ import sys
 import shlex
 import tempfile
 import time
-from cluster_config import EXTERNAL_WORKBOOKS, load_site, install_resources, runtime_text, missing_resources
+from cluster_config import EXTERNAL_WORKBOOKS, JOB_DEFAULT_FIELDS, load_site, install_resources, runtime_text, missing_resources
 from init_project import candidate_id, initialize
+from progress_status import (SUBMISSION_UNCERTAIN, SUBMISSION_WARNING, project_scheduler_name,
+                             submission_jobs, submission_ledger, submission_uncertain, valid_job_token)
+from scheduler_backend import get_backend
 
 from project_views import atomic_text, collect, link_file, load_config
 from protocol_options import (apply_choices, overview, coupling_mode, LAYOUT, NMR_PROFILES,
@@ -101,7 +103,7 @@ population_coverage = {population_coverage}
 # 新项目直接写入本项目“过程文件”，不是链接；无需修改此项。
 # Gaussian/ORCA输入、完整输出、检查点、采样及权重都保存在这个真实目录中。
 output = {output}
-# 核数同步用于PBS单节点申请；Gaussian为总内存，ORCA为每进程内存。
+# 核数同步用于单节点资源申请；Gaussian为总内存，ORCA为每进程内存。
 # 下面的数值要符合节点和队列限制，ORCA maxcore×cores也需留有系统余量。
 cores = {cores}
 memory_gb = {memory_gb}
@@ -197,8 +199,24 @@ exec {python} "$PROJECT_DIR/workflow/project_console.py" {action} "$PROJECT_DIR"
 
 
 def manifest(project,workflow):
-    files=[p for p in workflow.rglob('*') if p.is_file() and '__pycache__' not in p.parts and p.name!='submissions.tsv']
+    files=[p for p in workflow.rglob('*') if p.is_file() and p.name not in ('submissions.tsv', SUBMISSION_UNCERTAIN)
+           and not {'__pycache__', '.local_jobs'}.intersection(p.relative_to(workflow).parts)]
     atomic_text(project/'程序版本SHA256.json',json.dumps({str(p.relative_to(workflow)):hashlib.sha256(p.read_bytes()).hexdigest() for p in sorted(files)},ensure_ascii=False,indent=2)+'\n')
+
+
+def _freeze_run_wrappers(workflow, scheduler):
+    marker = r"(?m)^readonly WORKFLOW_HOME='__PROJECT_WORKFLOW__'$"
+    wrappers = {'pbs': 'run_nmr.pbs', 'slurm': 'run_nmr.slurm', 'local': 'run_nmr.local.sh'}
+    for kind, name in wrappers.items():
+        path = workflow/name
+        if kind not in ('pbs', scheduler) and not path.exists():
+            continue  # Other scheduler wrappers are optional in a PBS-only release.
+        text = path.read_text(encoding='utf-8')
+        text, count = re.subn(marker, lambda _: 'readonly WORKFLOW_HOME='+shlex.quote(str(workflow)), text)
+        if count != 1:
+            raise ValueError('程序路径格式已改变，请检查 '+name)
+        # The tree is still being prepared; writing in place keeps the template's mode.
+        path.write_text(text, encoding='utf-8', newline='\n')
 
 
 def prepare(project,structures,charge=0,multiplicity=1,cap=None,nmr_profile='legacy_pcm_g09',clustering_profile='coarse',modules=None,module_analysis=None,solvent='chloroform',budget_profile='rigid',opt_engine='orca_b97_3c',opt_solvation='none',sampling_engine='crest_gff_gfn2',sampling_solvation='alpb',openconf_enabled=True,gfn2_energy_window_kcal=None,experiment=None,task_preset=None,nmr_methods=None,*,pdb_companions=(),hbond_profile='off',hbond_reserve_slots=None,sp_freq_window_kcal=None,calibration=calibration_profiles.DEFAULT):
@@ -234,17 +252,16 @@ def prepare(project,structures,charge=0,multiplicity=1,cap=None,nmr_profile='leg
             shutil.copy2(pdb, project/'inputs'/(candidate_id(pdb.stem)+'.pdb'))
         wf=project/'workflow'
         shutil.copytree(ROOT,wf,ignore=shutil.ignore_patterns(
-            '__pycache__', '*.pyc', 'legacy_original', 'submissions.tsv', '.git', '.site-resources',
+            '__pycache__', '*.pyc', 'legacy_original', 'submissions.tsv', SUBMISSION_UNCERTAIN, '.local_jobs',
+            '.git', '.site-resources',
             '.history', '.venv', '.validation-wheels', 'confonmr-resources', '.pytest_cache',
             'pytest-cache-files-*', 'owner_only', '_preview_*', 'VALIDATION_*.json', 'VALIDATION_*.log'))
         install_resources(site,wf,needs_workbooks)
         atomic_text(wf/'config/cluster.json',json.dumps(site,ensure_ascii=False,indent=2)+'\n')
         atomic_text(wf/'cluster_runtime.sh',runtime_text(site))
-        p=wf/'run_nmr.pbs';s=p.read_text(encoding='utf-8')
-        pattern=r"(?m)^readonly WORKFLOW_HOME='[^'\n]*'$"
-        if len(re.findall(pattern,s))!=1:raise ValueError('PBS程序路径格式已改变，请检查 run_nmr.pbs')
-        atomic_text(p,re.sub(pattern,lambda _:"readonly WORKFLOW_HOME='"+str(wf)+"'",s))
+        _freeze_run_wrappers(wf, site['scheduler']['type'])
         cfg=json.loads((project/'job.json').read_text(encoding='utf-8'))
+        cfg.update((key, value) for key, value in site.get('defaults', {}).items() if key in JOB_DEFAULT_FIELDS)
         if budget_profile not in BUDGET_PROFILES and budget_profile != 'custom':
             raise ValueError('无效构象预算档位：'+str(budget_profile))
         preset = BUDGET_PROFILES.get(budget_profile, {'max_conformers': 10, 'gfn2_energy_window_kcal': 5.0})
@@ -637,7 +654,7 @@ def preview_inputs(project,cfg,workflow):
     nmr_names = {mid: 'NMR_'+mid+'_模板_含坐标占位符.gjf' for mid in ('01','02','03','04')}
     orca_names = {'ORCA_'+stage+'_模板_含坐标占位符.inp' for stage in ('单点','优化','频率')}
     coupling_names = ['08_coupling_fc.gjf','08_coupling_du4.gjf','08_coupling_shielding.gjf']
-    ecd_names = ['07_tem'+mid+'_ecd.gjf' for mid in ('01','02','03')]
+    ecd_names = ['07_orca_tem'+mid+'_ecd.inp' for mid in ('01','02','03')] + ['07_tem'+mid+'_ecd.gjf' for mid in ('01','02','03')]
     managed = set(nmr_names.values()) | orca_names | set(coupling_names+ecd_names+['J_模板说明.txt'])
     written = set()
 
@@ -673,7 +690,7 @@ def preview_inputs(project,cfg,workflow):
                     '[GEOMETRY] 在实际计算时替换为该构象的坐标。\n'
                     '[BASIS] 在实际计算时按该候选元素填入 Gen 基组。\n'
                     '08_coupling_fc.gjf 使用 Bally–Rablen 基组，08_coupling_du4.gjf 使用 DU4 基组。\n')
-    if m['ecd']:names+=['07_tem'+mid+'_ecd.gjf' for mid in m['ecd_methods']]
+    if m['ecd']:names+=[('07_orca_tem'+mid+'_ecd.inp' if m.get('ecd_engine','orca')=='orca' else '07_tem'+mid+'_ecd.gjf') for mid in m['ecd_methods']]
     for name in names:
         text=(Path(workflow)/'resources'/name).read_text(encoding='utf-8')
         if '_ecd' in name:text=mo.ecd_text(text,cfg)
@@ -687,36 +704,43 @@ def preview_inputs(project,cfg,workflow):
 
 def queue_guard(project):
     """Fail closed on scheduler outages and reject an active recorded submission."""
-    result=subprocess.run(['qstat','-u',getpass.getuser()],capture_output=True,text=True)
-    if result.returncode:raise ValueError('调度服务无法核实，暂不提交，防止重复作业：'+result.stderr.strip())
-    project=Path(project)
-    jobs=set()
-    record=project/'提交记录.json'
-    if record.exists():
-        jobs.update(row['job_id'] for row in json.loads(record.read_text(encoding='utf-8')))
-    submission=project/'SUBMISSION.json'
-    if submission.is_file():
-        job=json.loads(submission.read_text(encoding='utf-8')).get('job_id')
-        if job:jobs.add(job)
-    ledger=project/'workflow/submissions.tsv'
-    if ledger.is_file():
-        for line in ledger.read_text(encoding='utf-8').splitlines():
-            fields=line.split('\t')
-            if len(fields)!=3:raise ValueError('底层提交台账格式异常，请先核对：'+str(ledger))
-            jobs.add(fields[1])
-    for job in sorted(jobs):
-        q=subprocess.run(['qstat','-f',job],capture_output=True,text=True)
-        if q.returncode==0:
-            m=re.search(r'job_state\s*=\s*(\w+)',q.stdout)
-            if not m or m[1] not in ('C','F'):raise ValueError('已有作业活动中，拒绝重复提交：'+job)
-        elif not re.search(r'Unknown Job|Unknown job|Invalid Job',q.stderr+q.stdout,re.I):
-            raise ValueError('无法确认旧作业状态，暂不提交：'+job)
+    project = Path(project).resolve()
+    if submission_uncertain(project):
+        raise ValueError(SUBMISSION_WARNING)
+    current = project_scheduler_name(project)
+    jobs = submission_jobs(project, current)
+    meta = {'project': project}
+    backends = {}
+    unverified = []
+    for name in dict.fromkeys((current, *(name for name, _ in jobs))):
+        backend = backends[name] = get_backend(name)
+        if name == 'local':
+            active = backend.active_user_jobs(meta)
+            if active:
+                raise ValueError('已有作业活动中，拒绝重复提交：'+', '.join(sorted(active)))
+            verified = active is not None
+        else:
+            verified = backend.verify_queue(meta)
+        if not verified:
+            unverified.append(name)
+    unknown = []
+    for name, job in sorted(jobs):
+        state = backends[name].job_state(job, meta)
+        if state in ('queued', 'running'):
+            raise ValueError('已有作业活动中，拒绝重复提交：'+job)
+        if state != 'finished':
+            unknown.append(job)
+    if unverified:
+        raise ValueError('调度服务无法核实，暂不提交，防止重复作业：'+', '.join(unverified))
+    if unknown:
+        raise ValueError('无法确认旧作业状态，暂不提交：'+', '.join(unknown))
 
 
-def submit(project, batch_size=4, *, append_methods=(), dp5=None):
+def submit(project, batch_size=4, *, append_methods=(), dp5=None, foreground=False):
     from nmrflow import output_lock
     with output_lock(Path(project)/'运行日志/提交互斥'):
-        return submit_once(project, batch_size, submission_locked=True, append_methods=append_methods, dp5=dp5)
+        return submit_once(project, batch_size, submission_locked=True, append_methods=append_methods,
+                           dp5=dp5, foreground=foreground)
 
 
 def _pending_candidates(project, cfg, out):
@@ -736,10 +760,44 @@ def _pending_candidates(project, cfg, out):
     return pending
 
 
-def submit_once(project, batch_size=4, *, submission_locked=False, append_methods=(), dp5=None):
+def cancel(project, job_id):
+    """Cancel only an unambiguous recorded job of this project."""
+    project = Path(project).resolve()
+    names = [name for name, job in submission_jobs(project, project_scheduler_name(project)) if job == job_id]
+    if len(names) != 1:
+        raise ValueError('作业号未在本项目登记或存在歧义，未发出取消请求')
+    backend = get_backend(names[0])
+    meta = {'project': project}
+    state = backend.job_state(job_id, meta)
+    if state not in ('queued', 'running'):
+        raise ValueError('作业已结束或状态无法核实，未发出取消请求：'+job_id)
+    backend.cancel_job(job_id, meta)
+    print('取消请求已发出，请运行 02_status.sh 核实最终状态：'+job_id)
+
+
+def _foreground_job_id(project, path, earlier, backend):
+    rows = submission_ledger(project)
+    if rows[:-1] != earlier or len(rows) != len(earlier) + 1:
+        raise ValueError('前台作业缺少唯一的新台账回执；请先核对，不要直接重提')
+    _, job_id, config_path = rows[-1]
+    recorded_config = Path(config_path)
+    if (not recorded_config.is_absolute() or recorded_config.resolve() != path.resolve()
+            or any(job_id == row[1] for row in earlier)
+            or backend.parse_job_id(job_id) != job_id
+            or backend.job_state(job_id, {'project': project}) != 'finished'):
+        raise ValueError('前台作业台账回执无法核实；请先核对，不要直接重提')
+    return job_id
+
+
+def submit_once(project, batch_size=4, *, submission_locked=False, append_methods=(), dp5=None,
+                foreground=False):
     # A queued job reads job.json later: check the queue BEFORE rewriting it.
-    project=Path(project)
+    project = Path(project).resolve()
+    scheduler = project_scheduler_name(project)
+    if foreground and scheduler != 'local':
+        raise ValueError('--foreground 仅支持 local 调度器')
     queue_guard(project)
+    backend = get_backend(scheduler)
     options = {'append_methods': append_methods, 'dp5': dp5} if append_methods or dp5 is not None else {}
     path,cfg,_=sync(project,submission_locked=submission_locked,**options)
     _,_,out=load_config(project)
@@ -749,23 +807,48 @@ def submit_once(project, batch_size=4, *, submission_locked=False, append_method
     batches=[pending[i:i+size] for i in range(0,len(pending),size)]
     restrict_subset = len(pending) < len(cfg['candidates']) or len(batches) > 1
     print('检查配置、软件和输入，通过后提交{}批……'.format(len(batches)),flush=True)
-    record=Path(project)/'提交记录.json';rows=json.loads(record.read_text(encoding='utf-8')) if record.exists() else []
+    record = project/'提交记录.json'
+    rows = json.loads(record.read_text(encoding='utf-8-sig')) if record.exists() else []
+    known_ids = {job for name, job in submission_jobs(project, scheduler) if name == scheduler}
+    config_sha256 = hashlib.sha256(path.read_bytes()).hexdigest()
     submitted=[]
     for group in batches:
         command=['bash',str(ROOT/'submit.sh'),str(path)]
         if restrict_subset:
             command.append(':'.join(group))
-        r=subprocess.run(command,cwd=str(project),capture_output=True,text=True)
         stamp=datetime.now().strftime('%Y%m%d_%H%M%S_%f')
-        atomic_text(Path(project)/'运行日志'/('submit_'+stamp+'.log'),r.stdout+r.stderr)
-        print(r.stdout,end='');print(r.stderr,end='',file=sys.stderr)
-        if r.returncode:raise ValueError('检查或提交未成功；先查看运行日志/submit文件，不盲目再次提交')
-        m=re.search(r'Submitted\s+(\S+)\.',r.stdout)
-        if not m:raise ValueError('提交返回值无法识别；请检查submissions.tsv和队列，禁止直接重提')
-        rows.append({'job_id':m[1],'submitted':stamp,'candidates':group,
-                     'config_sha256':hashlib.sha256(path.read_bytes()).hexdigest()})
-        submitted.append({'job_id':m[1],'candidates':group})
-    atomic_text(record,json.dumps(rows,ensure_ascii=False,indent=2)+'\n')
+        if foreground:
+            earlier = submission_ledger(project)
+            r = subprocess.run([*command, '--foreground'], cwd=str(project))
+            try:
+                job_id = _foreground_job_id(project, path, earlier, backend)
+            except ValueError as exc:
+                if r.returncode:
+                    raise ValueError('前台作业未成功且回执未核实；请先核对运行日志和 submissions.tsv') from exc
+                raise
+        else:
+            r=subprocess.run(command,cwd=str(project),capture_output=True,text=True)
+            atomic_text(project/'运行日志'/('submit_'+stamp+'.log'),r.stdout+r.stderr)
+            print(r.stdout,end='');print(r.stderr,end='',file=sys.stderr)
+            if r.returncode:raise ValueError('检查或提交未成功；先查看运行日志/submit文件，不盲目再次提交')
+            matches = re.findall(r'^Submitted ([^\s]+)\.(?:[ \t].*)?$', r.stdout, re.M)
+            if len(matches) != 1 or not valid_job_token(matches[0]):
+                raise ValueError('提交返回值无法识别；请检查submissions.tsv和队列，禁止直接重提')
+            job_id = matches[0]
+            if scheduler in ('pbs', 'slurm', 'local') and backend.parse_job_id(job_id) != job_id:
+                raise ValueError('提交返回值无法识别；请检查submissions.tsv和队列，禁止直接重提')
+        if job_id in known_ids:
+            raise ValueError('收到重复作业号，未写入提交记录；请先核对台账和队列：'+job_id)
+        known_ids.add(job_id)
+        row = {'job_id':job_id,'scheduler':scheduler,'submitted':stamp,'candidates':group,
+               'config_sha256':config_sha256}
+        if foreground:
+            row['foreground_returncode'] = r.returncode
+        rows.append(row)
+        atomic_text(record,json.dumps(rows,ensure_ascii=False,indent=2)+'\n')
+        if foreground and r.returncode:
+            raise ValueError('前台作业失败；已记录其已核实回执，请查看运行日志，不要直接重提')
+        submitted.append({'job_id':job_id,'candidates':group})
     print('以后运行02_status.sh查看；总日志在运行日志/run_*.log，量化正文在过程文件内独立软件日志。')
     return submitted
 
@@ -927,7 +1010,7 @@ def export_unpaired_report(project, cfg, waiting=None):
 
 
 def automatic_post(project, cfg, output):
-    """The final successful PBS batch publishes one report from recorded artifacts."""
+    """The final successful batch publishes one report from recorded artifacts."""
     from nmrflow import candidate_complete, digest, output_lock, resolve_calculation_paths
     expected = {'config': resolve_calculation_paths(cfg, project)}
     if not all(candidate_complete(output/c['id'], expected) for c in cfg['candidates']):
@@ -974,7 +1057,7 @@ def refresh_modules(project,cfg):
         export_all(c,out)
 
 def main():
-    p=argparse.ArgumentParser(description=__doc__);p.add_argument('action',choices=['prepare','submit','status','compare','collect']);p.add_argument('project',nargs='?');p.add_argument('--inputs',nargs='+');p.add_argument('--charge',type=int,default=0);p.add_argument('--multiplicity',type=int,default=1);p.add_argument('--cap',type=int,default=None)
+    p=argparse.ArgumentParser(description=__doc__);p.add_argument('action',choices=['prepare','submit','status','compare','collect','cancel']);p.add_argument('project',nargs='?');p.add_argument('--inputs',nargs='+');p.add_argument('--charge',type=int,default=0);p.add_argument('--multiplicity',type=int,default=1);p.add_argument('--cap',type=int,default=None)
     p.add_argument('--from-export', type=Path, help='prepare：从 Studio 的 studio_export.json 导入建项参数')
     p.add_argument('--budget-profile',choices=list(BUDGET_PROFILES)+['custom'],default='rigid',help='构象预算档位：ultra_rigid(4.0,6) / rigid(5.0,10) / flexible(5.0,15) / very_flexible(6.0,25) / custom')
     p.add_argument('--gfn2-window',type=float,default=None,help='自定义GFN2能量窗口(kcal/mol)，留空按档位')
@@ -1007,12 +1090,18 @@ def main():
     p.add_argument('--annpra-method',choices=['01','02','04'],default='04',help='ANN-PRA已有屏蔽分支，默认04；01/02为显式外推')
     p.add_argument('--auto-assign',action='store_true',dest='auto_assign',help='缺assignments.csv时按SELF-02单调排序自动归属后比较')
     p.add_argument('--batch-size',type=int,default=4,dest='batch_size',help='提交时每批候选数，默认4；候选更多时拆成多作业并发')
+    p.add_argument('--foreground',action='store_true',help='submit：local 在前台逐批运行')
+    p.add_argument('--job-id',help='cancel：本项目登记的完整作业号')
     p.add_argument('--calibration', choices=calibration_profiles.PROFILES, help='建项标定档，或本次比较临时覆盖 INI')
     a=p.parse_args()
     if a.calibration and a.action not in ('prepare', 'compare'):
         p.error('--calibration 仅用于 prepare / compare')
     if a.append_methods is not None and (a.action != 'submit' or not a.append_methods.strip()):
         p.error('--append-methods 仅用于 submit，需指定至少一个方法编号')
+    if a.foreground and a.action != 'submit':
+        p.error('--foreground 仅用于 submit')
+    if (a.action == 'cancel') != (a.job_id is not None):
+        p.error('cancel 需要 --job-id；其他动作不使用此选项')
     if a.from_export:
         if a.action != 'prepare' or not a.project or a.inputs:
             p.error('--from-export 需要 prepare 和新项目目录，且与 --inputs 互斥')
@@ -1093,10 +1182,11 @@ def main():
         project=Path(a.project).resolve()
         if a.action=='submit':
             appended = tuple(item.strip() for item in a.append_methods.split(',')) if a.append_methods else ()
-            if appended or a.dp5 is not None:
-                submit(project,a.batch_size,append_methods=appended,dp5=a.dp5)
-            else:
-                submit(project,a.batch_size)
+            options = {'append_methods': appended, 'dp5': a.dp5} if appended or a.dp5 is not None else {}
+            if a.foreground:
+                options['foreground'] = True
+            submit(project,a.batch_size,**options)
+        elif a.action=='cancel':cancel(project,a.job_id)
         elif a.action=='status':status(project)
         elif a.action=='compare':compare(project,a.check_only,a.annpra_only,a.experiment,a.assignments,a.annpra_method,a.auto_assign,dp5=a.dp5,calibration=a.calibration)
         else:print(json.dumps(collect(project,True),ensure_ascii=False))

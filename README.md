@@ -1,8 +1,10 @@
 # Auto ConfoNMR
 
+> **V4.7.0 说明**：基于 V4.6.0 多调度器架构合入了集群已上线的 **ORCA 7.0.0 TD-DFT ECD 引擎（默认）**、**离线中英双语 Web Studio 与诊断报告**、**NMR/ECD 谱图坐标轴标度与图例优化**及 **GPT-6.3 三轮只读审查修复**。多调度器（Slurm / Linux Local）部署包仍建议在独立目录验证；原 PBS 生产复现亦可参考 [V4.5.1](https://github.com/Zoanthamine/Auto-ConfoNMR/releases/tag/V4.5.1)。
+
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
-**V4.5.1（本地与集群）** 从三维候选结构出发，利用 `CREST 3` 与 `ORCA` 生成构象集合与自由能布居，结合实测核磁数据输出 DP4+、STS、DP5、ANN-PRA、J 耦合、NOE 和 ECD 等相应证据。Web Studio 支持本机建项与预览离线诊断报告，量化任务运行于 Linux/PBS 单节点。柔性多羟基体系可启用 [多氢键方案](docs/POLYOL_V432.md)，自定补充帧预算，先用单点能筛去高能帧，再进入频率和 NMR。
+**V4.7.0（ORCA 7 ECD · 中英双语工作台 · 多调度器与 Linux 本机）** 从三维候选结构出发，利用 `CREST 3` 与 `ORCA` 生成构象集合与自由能布居，结合实测核磁数据输出 DP4+、STS、DP5、ANN-PRA、J 耦合、NOE 和 ECD（默认 ORCA 7 `CAM-B3LYP / PBE0 / ma-def2-TZVP`，50 态，保留 Gaussian 兼容）等证据。Web Studio 与离线 `诊断报告.html` 支持 `EN / 中文` 一键切换，可本机建项与预览报告。柔性多羟基体系可启用 [多氢键方案](docs/POLYOL_V432.md)，自定补充帧预算，先用单点能筛去高能帧，再进入频率和 NMR。
 
 **公开版 V4.5（未含方法 01 自标定修复）** [源码与配套文档](https://github.com/Zoanthamine/Auto-ConfoNMR/tree/V4.5)
 
@@ -12,6 +14,8 @@
 - [建立项目与任务预设](#建立项目)
 - [提交、续算、实验数据格式与结果收集](#提交比较与收集)
 - [参考文献与许可](#参考与许可)
+
+**首次迁移强烈建议用 AI 配合 `doctor --json` 辅助配置与排错。** 先核对并脱敏诊断报告，再按 [AI 辅助迁移与排错指南](docs/AI_MIGRATION_DEBUG.md) 中的提示词操作。
 
 ## 从工作台到诊断报告
 
@@ -78,21 +82,37 @@ Studio 和 CLI 支持自定义 DFT 上限与 GFN2 窗口。DFT 上限 `0` 表示
 
 ## 迁移配置
 
-本地 V4.5.1 直接运行 `python web_studio.py`。以下命令仅用于复现公开版本，从正式标签 `V4.5` 获取源码并安装 Python 环境。见 [V4.5 发布页](https://github.com/Zoanthamine/Auto-ConfoNMR/releases/tag/V4.5)。
+### 跨平台迁移速览
+
+在目标 Linux 环境从下列三条路径中选一条。Windows 可运行 Web Studio 浏览或导出建项文件；Git Bash 不等于 Linux 本机计算。`config/cluster.json` 仅保存在本站，不提交 Git。
+
+| 运行环境 | 创建候选配置 | 继续阅读 |
+|---|---|---|
+| PBS / OpenPBS / PBS Pro / Torque | 从 [PBS 示例](config/cluster.example.json) 复制 | [跨机迁移](docs/MIGRATION.md) |
+| Slurm | 从 [Slurm 示例](config/cluster.slurm.example.json) 复制 | [Slurm 指南](docs/SLURM_GUIDE.md) |
+| Linux 单机 / WSL2 / Linux 容器 | `python cluster_config.py init-local` 或从 [Local 示例](config/cluster.local.example.json) 复制 | [Linux 本机指南](docs/LOCAL_LINUX.md) |
+
+按后端分发时，可直接阅读 [PBS 部署版](deploy/pbs/README.md)、[Slurm 部署版](deploy/slurm/README.md) 或 [Linux Local 部署版](deploy/local/README.md)。三版共用运行核心，分别提供首选站点模板和操作入口；解包不会激活站点配置或切换已有项目。
+
+通用运行包保留上述三份指南；构建工具只随源码提供。维护者从干净 Git 检出运行 `python tools/build_deployments.py <同版本通用运行包> <新输出目录>`，建议把输出放在检出目录之外。部署版清单分别记录通用包的 `base_runtime_commit` 与提供文档的 `deployment_commit`，并原样保留通用包清单为 `BASE_RUNTIME_MANIFEST.json`；其中被替换文档的哈希对应通用包原文，部署版文档的哈希以部署版清单为准。构建不会覆盖已有部署目录，也不会包含真实站点配置。
+
+复制模板时以 `config/cluster.json` 为目标，替换 `CHANGE_ME`；`init-local` 也只生成候选配置。按 [迁移手册](docs/MIGRATION.md) 安装后端和依赖，运行 `python cluster_config.py check` 与 `python cluster_config.py doctor --json`，再用小项目验证目标环境。`lsf` / `sge` / `custom` 是已实现的 [站点模板适配器](config/README.md#扩展调度器)，目前仅有 Mock 验证，不是已认证的集群部署。
+
+### 安装与历史版本
+
+从已取得的当前源码或解包目录创建环境；以下 Studio 命令不会运行量化任务：
 
 ```sh
-git clone --branch V4.5 https://github.com/Zoanthamine/Auto-ConfoNMR.git
-cd Auto-ConfoNMR
 conda env create -f environment.yml
 conda activate confonmr_v4
 python web_studio.py
 ```
 
-新项目的 `software` 映射需要七项：`g16`、`formchk`、`orca`、`openmpi`、`crest`、`shermo`、`obabel`。另需 Python 环境、PBS 工具与资源包内的 isostat。NMR 项目还需 DP4+ 和 STS 工作簿。以 `environment.yml` 安装包含 RDKit 和 OpenConf 的环境，按 `config/cluster.example.json` 填写实际安装路径和队列。推荐使用独立安装的 CREST 3.0.2，随包保留的 CREST 2.12 用于历史复现。详见 [配置字段](config/README.md)和[迁移说明](docs/MIGRATION.md)。
+新项目的 `software` 映射需要七项：`g16`、`formchk`、`orca`、`openmpi`、`crest`、`shermo`、`obabel`。另需 Python 环境、所选调度或本机运行工具与资源包内的 isostat。NMR 项目还需 DP4+ 和 STS 工作簿。推荐使用独立安装的 CREST 3.0.2，随包保留的 CREST 2.12 用于历史复现。详见 [配置字段](config/README.md)。
 
 如需启用 DP5，还需配置独立校验的 `qml` 后端与官方统计资源。见 [DP5 配置文档](docs/DP5_SINGLE_PREVIEW.md)。
 
-维护者可从干净 Git 快照构建 `Auto_ConfoNMR_V4.5.1_source.zip`、`Auto_ConfoNMR_V4.5.1_runtime.zip` 和 `Auto_ConfoNMR_V4.5.1_linux_resources.tar.gz`。运行包适合新建项目，包含现行脚本和资源。源码包保留 Git 跟踪的历史参考内容及测试。旧项目使用建项时冻结的 `workflow/`。历次版本记录见 [CHANGELOG.md](CHANGELOG.md)。
+获取主力版源码可用 `git clone --branch V4.5.1 --single-branch https://github.com/Zoanthamine/Auto-ConfoNMR.git`。V4.6.0 的三个试用包共用计算核心，区别是首选配置与部署指南。旧项目继续使用建项时冻结的 `workflow/`，不会随程序目录升级而自动换后端。历次版本记录见 [CHANGELOG.md](CHANGELOG.md)。
 
 ## 建立项目
 
@@ -121,6 +141,7 @@ python web_studio.py
 | 入口 | 用途 |
 |---|---|
 | `bash 01_submit.sh` | 核对队列、配置和输入并提交。候选较多时拆批，续提时只提交待完成候选。 |
+| `bash 01_submit.sh --foreground` | 仅 `local`；在当前终端等待并显示输出，多批按顺序执行。 |
 | `bash 02_status.sh` | 更新计算总览和实时进度，可查看当前阶段和独立软件日志。 |
 | `bash 03_compare.sh --check-only` | 检查位移表和归属，适用于已有原子映射或构象记录的项目。 |
 | `bash 03_compare.sh` | 使用已完成的计算按样品比较或重导出。 |
@@ -132,7 +153,7 @@ python web_studio.py
 
 若所需方法已有结果，只须补充或修改实验表、归属或报告选项，再运行 `bash 03_compare.sh`。方法 02 已完成时，`bash 03_compare.sh --dp5` 可为本次比较启用 DP5。结构、溶剂、优化和布居模型须与已有记录一致。
 
-PBS 总日志位于 `运行日志/run_*.log`，Gaussian 和 ORCA 原始输入输出位于 `过程文件/<候选>/conformers/`，采样记录位于对应的 `sampling/`。每份实验报告位于 `results/comparison_<时间>/<样品>/`，包含输入快照、比较工作簿、逐信号残差和离线 `诊断报告.html`。详细步骤见 [V4.5.1 简明操作手册](docs/QUICKSTART_V2.md)。
+各后端的计算总日志位于 `运行日志/run_*.log`；Local 的排队和启动日志另见 `.local_jobs/`。Gaussian 和 ORCA 原始输入输出位于 `过程文件/<候选>/conformers/`，采样记录位于对应的 `sampling/`。每份实验报告位于 `results/comparison_<时间>/<样品>/`，包含输入快照、比较工作簿、逐信号残差和离线 `诊断报告.html`。历史操作步骤见 [V4.5.1 简明操作手册](docs/QUICKSTART_V2.md)。取消当前项目已登记的作业可运行 `python workflow/project_console.py cancel . --job-id '<ID>'`，再查最终状态；遇到提交回执不明先按 [迁移手册](docs/MIGRATION.md#提交状态不明时)核对，不直接重提。
 
 ### NMR 实验数据
 

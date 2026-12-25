@@ -1,0 +1,35 @@
+{
+  "python": "/opt/conda/envs/confonmr_v4/bin/python",
+  "projects_root": "/data/confonmr/projects",
+  "scratch_root": "/tmp/confonmr_scratch",
+  "resource_bundle": "/opt/Auto_ConfoNMR/confonmr-resources",
+  "software": {
+    "g16": "/opt/g16/g16",
+    "formchk": "/opt/g16/formchk",
+    "orca": "/opt/orca/orca",
+    "openmpi": "auto",
+    "crest": "/opt/crest/crest",
+    "shermo": "/opt/Auto_ConfoNMR/confonmr-resources/bin/Shermo",
+    "obabel": "/opt/conda/envs/confonmr_v4/bin/obabel"
+  },
+  "modules": [],
+  "gaussian_profile": "",
+  "env_setup": [],
+  "extra_env": {},
+  "orca_mpi_env": {},
+  "path_prepend": ["/opt/Auto_ConfoNMR/confonmr-resources/bin"],
+  "ld_library_path_prepend": [],
+  "defaults": {
+    "cores": 8,
+    "memory_gb": 24,
+    "orca_maxcore_mb": 2000,
+    "mem_safety_margin_gb": 2
+  },
+  "scheduler": {
+    "type": "local",
+    "max_concurrent_batches": 1,
+    "max_cores": 0,
+    "max_memory_gb": 0,
+    "lock_dir": ""
+  }
+}
