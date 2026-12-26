@@ -1,0 +1,123 @@
+{
+  "schema": "autoconfonmr-v5-registry/1.0",
+  "version": "5.0.0-rc1",
+  "engine": "ORCA 7.0.0",
+  "wrapper": "/CHANGE_ME/software/orca7_wrap",
+  "gaussian_dependency": false,
+  "default_nprocs": 8,
+  "input_order_rule": "* xyz block MUST precede %eprnmr block (ORCA 7 rc=55 otherwise)",
+  "shielding_methods": {
+    "NMR_fast": {
+      "legacy_id": "M3",
+      "role": "default_primary",
+      "route": "PBE0 pcSseg-1 RIJCOSX AutoAux SmartSCF NoUseSym CPCM({solvent}) NMR",
+      "dp4plus_profile": "NMR_fast_dp4plus_stx150.json",
+      "sts_profile": "sts2020_schemeC_profiles.json",
+      "sts_strategy": "C_cross_solvent_shared_slope",
+      "sts_fallback_profile": "sts2020_v2_profiles.json",
+      "sts_method_key": "NMR_fast",
+      "reuse_policy": "one_calc_two_calibs (report DP4+ and STS side-by-side; NEVER multiply probabilities)",
+      "stx150_loocv_mae_ppm": {
+        "C": 1.484,
+        "H": 0.113
+      },
+      "sts_v2_clean_10bucket_mae_ppm": {
+        "all_3solv": 1.167,
+        "CDCl3": 1.13,
+        "DMSO": 1.277,
+        "CD3OD": 1.126
+      }
+    },
+    "NMR_acc": {
+      "legacy_id": "M4",
+      "role": "default_primary",
+      "route": "PBE0 pcSseg-2 RIJCOSX AutoAux SmartSCF NoUseSym CPCM({solvent}) NMR",
+      "dp4plus_profile": "NMR_acc_dp4plus_stx150.json",
+      "sts_profile": "sts2020_schemeC_profiles.json",
+      "sts_strategy": "C_cross_solvent_shared_slope",
+      "sts_fallback_profile": "sts2020_v2_profiles.json",
+      "sts_method_key": "NMR_acc",
+      "reuse_policy": "one_calc_two_calibs (report DP4+ and STS side-by-side; NEVER multiply probabilities)",
+      "stx150_loocv_mae_ppm": {
+        "C": 1.463,
+        "H": 0.095
+      },
+      "sts_v2_clean_10bucket_mae_ppm": {
+        "all_3solv": 1.116,
+        "CDCl3": 1.073,
+        "DMSO": 1.213,
+        "CD3OD": 1.103
+      }
+    },
+    "NMR_ctrl": {
+      "legacy_id": "M2",
+      "role": "optional_backfill_control",
+      "route": "revTPSS pcSseg-1 RIJCOSX AutoAux SmartSCF defgrid3 NoUseSym CPCM({solvent}) NMR",
+      "dp4plus_profile": "NMR_ctrl_dp4plus_stx150.json",
+      "sts_profile": "sts2020_schemeC_profiles.json",
+      "sts_strategy": "C_cross_solvent_shared_slope",
+      "sts_fallback_profile": "sts2020_v2_profiles.json",
+      "sts_method_key": "NMR_ctrl",
+      "default_enabled": false,
+      "stx150_loocv_mae_ppm": {
+        "C": 1.906,
+        "H": 0.107
+      },
+      "sts_v2_clean_10bucket_mae_ppm": {
+        "all_3solv": 1.414,
+        "CDCl3": 1.388,
+        "DMSO": 1.543,
+        "CD3OD": 1.336
+      }
+    }
+  },
+  "coupling_methods": {
+    "JHH_fast": {
+      "legacy_id": "J2",
+      "role": "only_production_jhh_tier",
+      "deprecated_tiers": [
+        "J5 (B3LYP/G/pcJ-2 cancelled after DU4 8157-pair RMS diff 0.0570 Hz vs 4.52x speedup)"
+      ],
+      "route": "B3LYP/G pcJ-1 TightSCF DEFGRID3 RIJCOSX AutoAux",
+      "solvation": "gas",
+      "spin_spin_rthresh": "max(12.0, max_HH_dist_A + 1.0)",
+      "fc_global_origin_slope": 0.91559,
+      "bally_rablen_loocv_hz": {
+        "rmsd": 0.5984,
+        "mae": 0.4157
+      },
+      "du4_vs_j5_scaled_rms_hz": 0.057
+    }
+  },
+  "cpcm_solvent_map": {
+    "chloroform": "chloroform",
+    "methanol": "methanol",
+    "dmso": "dmso",
+    "acetone": "acetone",
+    "benzene": "benzene",
+    "pyridine": "pyridine",
+    "dichloromethane": "CH2Cl2",
+    "acetonitrile": "acetonitrile",
+    "water": "water",
+    "thf": "thf",
+    "dmf": "dmf"
+  },
+  "tms_status": {
+    "chloroform": "calibrated_in_P2_STX150",
+    "non_chloroform_6_solvents": "tms_6solv.json (M3/M4)"
+  },
+  "solvent_transfer": {
+    "chloroform": "CDCl3",
+    "dmso": "DMSO",
+    "methanol": "CD3OD",
+    "acetone": "DMSO",
+    "dmf": "DMSO",
+    "acetonitrile": "DMSO",
+    "pyridine": "DMSO",
+    "water": "CD3OD",
+    "benzene": "CDCl3",
+    "dichloromethane": "CDCl3",
+    "thf": "CDCl3"
+  },
+  "solvent_policy": "Actual CPCM; matched TMS first, then class TMS, then same-tier chloroform TMS. STX150 remains chloroform. Cross-solvent estimates are exploratory."
+}

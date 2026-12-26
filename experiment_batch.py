@@ -278,11 +278,10 @@ def validate_sample(item, cfg, out):
         compared_signals.update(row['signal'] for row in first)
         if len(candidates) < 2:
             continue
+        if kind=='sts' and any(r.get('heavy_atom') not in ('','None',None) for rows in branch_rows.values() for r in rows):
+            warnings.append('方案 C 未标定该重原子修正。跳过对应 STS 分支，保留 DP4+。')
+            continue
         validate_branch_data(branch, branch_rows, parameters)
-        if kind == 'sts' and (len(candidates) > 12 or len(first) > 91):
-            raise ValueError('上游 STS 工作簿最多12个候选、91条碳信号；实验样品文件数量没有此限制')
-        if kind == 'dp4plus' and (len(candidates) > 128 or len(first) > 300):
-            raise ValueError('上游 DP4+ 工作簿容量超限')
     allow_cross_class = bool(cfg.get('allow_cross_class_candidates', False))
     for signal in (signal for signal in signals if signal in compared_signals):
         rows = [r for r in mapping if r['signal'] == signal]
@@ -391,11 +390,11 @@ def review_results(destination, report, *, inputs=None, source='export_replay'):
              '## 需要人工核对', '',
              '- 核对实验样品名称、溶剂、温度、ppm 单位及原始谱图，确认未混入其他产物的信号。',
              '- 对照 atom_map.json 和结构，逐项核对计算原子号、非等价氢、等价原子组与 DP4+/STS 分类。',
-             '- 查看 method01/02/03_comparison_input.csv，确认每个候选使用相同信号集合。',
+             '- 查看 methodNMR_*_comparison_input.csv，确认每个候选使用相同信号集合。',
              '- 对照信号误差.csv 查找异常峰；任何排除或重新归属均需实验依据并保留理由。',
              '- 核对两组 DP4+ 与 STS 的概率、误差及条件差异；排序冲突时先查输入与计算质量。',
              '- 概率是在给定候选集合内的相对评价，不代表样品纯度或异构体浓度；高概率不能排除未计算的结构。',
-             '- Excel 打开后重算公式，并与 comparison_results.json 核对；不要仅依据工作簿缓存值。', '',
+             '- 对照 v5_signals.csv 和 comparison_results.json 核实工作簿数值。', '',
              '## 自动检查提示', '']
     lines += ['- '+warning for warning in warnings] or ['- 未发现上述格式问题；化学归属仍需人工核对。']
     lines += ['', '## 拟合残差较大的信号（仅用于排查）', '', '|方法|候选|信号|核种|残差/ppm|', '|---|---|---|---|---|']
@@ -412,6 +411,8 @@ def review_results(destination, report, *, inputs=None, source='export_replay'):
 def _export_sample_modules(cfg, output, project, folder, evidence):
     modules = options(cfg)
     destination = folder/'module_exports'
+    from conformer_exports import export_all as export_conformers
+    export_conformers(cfg,output,destination)
     shift_data = None
     if modules['coupling'] or modules['noe']:
         try:

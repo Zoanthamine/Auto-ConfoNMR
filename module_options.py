@@ -19,10 +19,10 @@ DEFAULT_ANALYSIS = {'top_n':6, 'coupling_allow_exploratory':False,
                     'j_experiment':'experiment_j.csv', 'j_assignments':'assignments_j.csv',
                     'noe_experiment':'experiment_noe.csv', 'noe_assignments':'assignments_noe.csv',
                     'noe_top_pairs':20,
-                    'ecd_experiment':'experiment_ecd.csv', 'ecd_fwhm_ev':0.5,
+                    'ecd_experiment':'experiment_ecd.csv', 'ecd_fwhm_ev':0.35,
                     'ecd_gauge':'velocity', 'ecd_energy_scale':1.0, 'ecd_shift_nm':0.0,
-                    'ecd_min_nm':150.0, 'ecd_max_nm':800.0, 'ecd_step_nm':1.0,
-                    'ecd_normalize':False}
+                    'ecd_min_nm':190.0, 'ecd_max_nm':400.0, 'ecd_step_nm':1.0,
+                    'ecd_normalize':True}
 
 EVIDENCE_FILES = {'j': ('j_experiment', 'j_assignments'), 'ecd': ('ecd_experiment',),
                   'noe': ('noe_experiment', 'noe_assignments')}
@@ -86,10 +86,13 @@ def validate(cfg):
     require(not (m['ann_pra'] or m['spectra']) or m['base']=='nmr',
             'ANN-PRA and simulated spectra need the nmr base')
     enabled = cfg.get('methods', list(DEFAULT_NMR_METHODS) if m['base'] == 'nmr' else [])
-    allowed = set(DEFAULT_NMR_METHODS) | ({'04'} if m['ann_pra'] else set())
+    from orca7 import SHIELD
+    allowed = set(SHIELD)
+    require(not (m['ann_pra'] or m['dp5']), 'ANN-PRA and DP5 lack matching ORCA7 profiles')
+    require(not m['ecd'] or m.get('ecd_engine')=='orca','V5 requires ORCA for ECD')
     require(isinstance(enabled, list) and all(isinstance(mid, str) and mid in allowed for mid in enabled)
             and (enabled or m['base'] == 'conformers'),
-            'Unknown method or empty NMR method list (04 requires ann_pra)')
+            'Unknown method or empty NMR method list (use NMR_fast, NMR_acc or NMR_ctrl)')
     if m['dp5']:
         require(m['base'] == 'nmr' and '02' in enabled, 'DP5 需要核磁底座和方法 02')
         require(cfg.get('method_layout') == LAYOUT, 'DP5 需要 V4 方法 02（mPW1PW91）')
@@ -161,6 +164,10 @@ def ecd_orca_text(text,cfg,geom=None):
     from solvent_options import canonical_solvent
     m=options(cfg)
     sname=canonical_solvent(m['ecd_solvent'])
+    for key,value in [('tda','false'),('smd','true'),('smdsolvent',r'"[^"]+"'),('nroots',r'\d+')]:
+        rows=re.findall(r'(?im)^[ \t]*'+key+r'[ \t]+([^\r\n]+)',text)
+        if len(rows)!=1 or not re.fullmatch(value,rows[0].strip(),re.I):
+            raise ValueError('Invalid ORCA ECD template: '+key)
     out=re.sub(r'smdsolvent\s+"[^"]+"', 'smdsolvent "'+sname+'"', text, flags=re.I)
     out=re.sub(r'\bnroots\s+\d+', 'nroots '+str(m['ecd_states']), out, flags=re.I)
     out=re.sub(r'%pal\s+nprocs\s+\d+\s+end', '%pal nprocs '+str(cfg['cores'])+' end', out, flags=re.I)
@@ -198,16 +205,15 @@ base = {base}
 conformer_weight = {conformer_weight}
 coupling = {coupling}
 ecd = {ecd}
-# ANN-PRA：13C模式识别质检（作者2013版权重已内置）。打开它同时会算第4套核磁
-# ——气相GIAO mPW1PW91/6-31G(d)（方法04），并给DP4+多加一组气相分支。
+# ANN-PRA 与 DP5 保留旧配置字段，V5 暂无匹配标定，须保持关闭。
 ann_pra = {ann_pra}
-# DP5 复用方法 02，比较后自动评分，不重跑量化。
+# V5 默认以 STX150 和 STS C 并列报告。
 dp5 = {dp5}
 # 模拟核磁谱图：纯Python输出SVG与峰表，不需要matplotlib。
 spectra = {spectra}
 # NOE 距离使用已有构象和权重，无需新增量化计算。
 noe = {noe}
-# ECD独立于核磁溶剂设置。默认 ORCA 7 引擎，SMD甲醇，50个激发态，方法 01,02。
+# ECD独立于核磁溶剂设置。默认 M01 CAM-B3LYP 与 M02 PBE0，ma-def2-TZVP，SMD 甲醇，全 TDDFT 50 态。
 ecd_engine = {ecd_engine}
 ecd_methods = {ecd_methods}
 ecd_states = {ecd_states}
@@ -219,15 +225,14 @@ top_n = {top_n}
 # ANN-PRA：参与质检的NMR分支与网络权重文件名（相对配置目录）。
 # 作者训练权重不公开：false=只出输入表+透明残差门控；true=缺权重直接报错（严格模式）。
 annpra_method = {annpra_method}
-# training=用随 ann_pra 一起算的第4套核磁（气相 GIAO mPW1PW91/6-31G(d)），描述符与训练级别一致；
-# nmr=改用 annpra_method 指定的分支（级别不同，属外推），只作交叉检查。
+# V5 不执行 ANN-PRA。
 annpra_level = {annpra_level}
 annpra_network = {annpra_network}
 # 可选：MSTD 需要的甲醇/苯参考屏蔽值文件名；缺失时只产 TMS 描述符，绝不编数。
 annpra_standards = {annpra_standards}
 annpra_reference_source = {annpra_reference_source}
 annpra_requires_network = {annpra_requires_network}
-# 模拟谱：分支（all=每个计算级别各出一套，或 01 或 01,02）、谱仪氢频率MHz、
+# 模拟谱：分支（all=每个计算级别各出一套，或 NMR_fast 或 NMR_acc）、谱仪氢频率MHz、
 # 洛伦兹半高全宽Hz、可省略的最小J耦合Hz。
 spectrum_method = {spectrum_method}
 spectrum_field_mhz = {spectrum_field_mhz}
@@ -323,11 +328,11 @@ def read_settings(parser,cfg):
         methods = [mid for mid in methods if mid != '04']
     cfg.update(modules=m, module_analysis=a, methods=methods)
     if cfg.get('method_layout') == LAYOUT:
-        flags = {b['method']: b['allow_exploratory'] for b in cfg['postprocessing']}
+        flags = {(b['method'],b['kind']): b['allow_exploratory'] for b in cfg['postprocessing']}
         apply_choices(cfg,cfg['nmr_profile'],cfg['clustering_profile'])
         for branch in cfg['postprocessing']:
-            if branch['method'] in flags:
-                branch['allow_exploratory'] = flags[branch['method']]
+            if (branch['method'],branch['kind']) in flags:
+                branch['allow_exploratory'] = flags[branch['method'],branch['kind']]
     else:
         cfg['postprocessing'] = [b for b in cfg['postprocessing'] if b['method'] in methods]
         if m['ann_pra']:

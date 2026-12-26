@@ -1,0 +1,2168 @@
+{
+  "schema": "autoconfonmr-v5-sts2020-schemeC/1.0",
+  "strategy": "C_cross_solvent_shared_slope",
+  "scope": "clean (949 signals across 98 compounds; exclusion_ledger conflicts removed)",
+  "fallback_profile": "sts2020_v2_profiles.json (Scheme A)",
+  "source": "STS 2020 (10.1021/acs.joc.0c01451) recalibrated natively on ORCA 7.0.0 B97-3c Opt CPCM",
+  "formula": "delta_exp = slope * sigma + intercept_ppm",
+  "rule": "If bucket has n>=15, molecules>=6, and sigma SD>=4 ppm -> in-solvent OLS; else pool centered (sigma, delta) across CDCl3/DMSO/CD3OD for the same bucket to estimate a shared slope, then fit per-solvent intercept delta_bar - slope * sigma_bar.",
+  "probability_formula": "P = 2 * t.sf(|err - loc|/scale, df); Pmean = exp(mean(log P)); Prel = softmax(sum(log P))",
+  "provenance": {
+    "Table_S4_sha256": "3c03781a77f60ea826056a8c66adae98a67e1c78d8ff11b546ecc3ba00a3c4f3",
+    "Table_S5_sha256": "6795e794e1429bf3658395f1ab65e18caccdced9e3855da0a7baaec248891796",
+    "sts2020_v2_profiles_sha256": "fde3fd73e82dd4ac53f20df76cf0949a0d9bc765461641a0a892c343fdac36ff"
+  },
+  "methods": {
+    "NMR_fast": {
+      "legacy_id": "M3",
+      "summary_clean_3solv": {
+        "n": 949,
+        "molecules": 98,
+        "train_mae_ppm": 1.0752,
+        "train_rmsd_ppm": 1.4756,
+        "loocv_mae_ppm": 1.1665,
+        "loocv_rmsd_ppm": 1.6101,
+        "max_abs_oof_ppm": 9.6551,
+        "bootstrap_A_minus_C_95ci_ppm": [
+          0.0745,
+          0.2368
+        ],
+        "bootstrap_B_minus_C_95ci_ppm": [
+          -0.0088,
+          0.045
+        ]
+      },
+      "solvents": {
+        "CDCl3": {
+          "summary": {
+            "n": 464,
+            "molecules": 88,
+            "train_mae_ppm": 1.0566,
+            "loocv_mae_ppm": 1.1304,
+            "loocv_rmsd_ppm": 1.532,
+            "max_abs_oof_ppm": 6.537
+          },
+          "solvent_error_pool": {
+            "source_pool": "NMR_fast:CDCl3:ALL",
+            "n_oof": 464,
+            "normal_mean_ppm": 0.003147,
+            "normal_sd_ppm": 1.533646,
+            "student_t_df": 4.7776,
+            "student_t_loc_ppm": -0.022183,
+            "student_t_scale_ppm": 1.189656
+          },
+          "buckets": {
+            "sp3-CH3": {
+              "n": 76,
+              "molecules": 53,
+              "mode": "OLS",
+              "slope": -0.955361,
+              "intercept_ppm": 178.243822,
+              "train_mae_ppm": 0.7736,
+              "loocv_mae_ppm": 0.7973,
+              "loocv_rmsd_ppm": 1.0579,
+              "max_abs_oof_ppm": 3.324,
+              "error_dist": {
+                "source_pool": "NMR_fast:CDCl3:sp3-CH3",
+                "n_oof": 76,
+                "normal_mean_ppm": 0.002987,
+                "normal_sd_ppm": 1.064945,
+                "student_t_df": 7.1476,
+                "student_t_loc_ppm": 0.022107,
+                "student_t_scale_ppm": 0.906811
+              }
+            },
+            "sp3-CH2/CH/C": {
+              "n": 177,
+              "molecules": 59,
+              "mode": "OLS",
+              "slope": -0.9617239,
+              "intercept_ppm": 178.389798,
+              "train_mae_ppm": 0.7905,
+              "loocv_mae_ppm": 0.8008,
+              "loocv_rmsd_ppm": 1.0252,
+              "max_abs_oof_ppm": 2.7661,
+              "error_dist": {
+                "source_pool": "NMR_fast:CDCl3:sp3-CH2/CH/C",
+                "n_oof": 177,
+                "normal_mean_ppm": -0.006364,
+                "normal_sd_ppm": 1.028046,
+                "student_t_df": 200.0,
+                "student_t_loc_ppm": -0.005513,
+                "student_t_scale_ppm": 1.020084
+              }
+            },
+            "sp2-CH2": {
+              "n": 4,
+              "molecules": 4,
+              "mode": "pooled",
+              "slope": -0.7640719,
+              "intercept_ppm": 163.391295,
+              "train_mae_ppm": 0.4962,
+              "loocv_mae_ppm": 0.7373,
+              "loocv_rmsd_ppm": 0.9716,
+              "max_abs_oof_ppm": 1.6838,
+              "error_dist": {
+                "source_pool": "NMR_fast:CDCl3:ALL",
+                "n_oof": 464,
+                "normal_mean_ppm": 0.003147,
+                "normal_sd_ppm": 1.533646,
+                "student_t_df": 4.7776,
+                "student_t_loc_ppm": -0.022183,
+                "student_t_scale_ppm": 1.189656,
+                "bucket_empirical_mean_ppm": 0.104538,
+                "bucket_empirical_sd_ppm": 1.115367
+              }
+            },
+            "sp2-CH": {
+              "n": 86,
+              "molecules": 36,
+              "mode": "OLS",
+              "slope": -0.8270336,
+              "intercept_ppm": 170.162054,
+              "train_mae_ppm": 1.2455,
+              "loocv_mae_ppm": 1.3121,
+              "loocv_rmsd_ppm": 1.6949,
+              "max_abs_oof_ppm": 5.4703,
+              "error_dist": {
+                "source_pool": "NMR_fast:CDCl3:sp2-CH",
+                "n_oof": 86,
+                "normal_mean_ppm": 0.000174,
+                "normal_sd_ppm": 1.704831,
+                "student_t_df": 4.9449,
+                "student_t_loc_ppm": -0.166942,
+                "student_t_scale_ppm": 1.355158
+              }
+            },
+            "sp2-C": {
+              "n": 53,
+              "molecules": 30,
+              "mode": "OLS",
+              "slope": -0.9009734,
+              "intercept_ppm": 175.902945,
+              "train_mae_ppm": 1.3699,
+              "loocv_mae_ppm": 1.4587,
+              "loocv_rmsd_ppm": 1.8824,
+              "max_abs_oof_ppm": 6.537,
+              "error_dist": {
+                "source_pool": "NMR_fast:CDCl3:sp2-C",
+                "n_oof": 53,
+                "normal_mean_ppm": 0.001884,
+                "normal_sd_ppm": 1.900369,
+                "student_t_df": 6.9559,
+                "student_t_loc_ppm": -0.12081,
+                "student_t_scale_ppm": 1.5857
+              }
+            },
+            "C=O": {
+              "n": 24,
+              "molecules": 22,
+              "mode": "OLS",
+              "slope": -0.880409,
+              "intercept_ppm": 176.285119,
+              "train_mae_ppm": 1.0161,
+              "loocv_mae_ppm": 1.1937,
+              "loocv_rmsd_ppm": 1.531,
+              "max_abs_oof_ppm": 3.1707,
+              "error_dist": {
+                "source_pool": "NMR_fast:CDCl3:C=O",
+                "n_oof": 24,
+                "normal_mean_ppm": 0.10632,
+                "normal_sd_ppm": 1.56013,
+                "student_t_df": 200.0,
+                "student_t_loc_ppm": 0.105202,
+                "student_t_scale_ppm": 1.521708
+              }
+            },
+            "X-C=O": {
+              "n": 22,
+              "molecules": 21,
+              "mode": "OLS",
+              "slope": -0.842673,
+              "intercept_ppm": 175.768637,
+              "train_mae_ppm": 2.07,
+              "loocv_mae_ppm": 2.2765,
+              "loocv_rmsd_ppm": 2.7613,
+              "max_abs_oof_ppm": 5.6211,
+              "error_dist": {
+                "source_pool": "NMR_fast:CDCl3:X-C=O",
+                "n_oof": 22,
+                "normal_mean_ppm": 0.05801,
+                "normal_sd_ppm": 2.825659,
+                "student_t_df": 200.0,
+                "student_t_loc_ppm": 0.064717,
+                "student_t_scale_ppm": 2.751696
+              }
+            },
+            "COOH": {
+              "n": 7,
+              "molecules": 7,
+              "mode": "pooled",
+              "slope": -0.8343282,
+              "intercept_ppm": 179.776819,
+              "train_mae_ppm": 1.2749,
+              "loocv_mae_ppm": 1.5903,
+              "loocv_rmsd_ppm": 1.8054,
+              "max_abs_oof_ppm": 2.7388,
+              "error_dist": {
+                "source_pool": "NMR_fast:CDCl3:ALL",
+                "n_oof": 464,
+                "normal_mean_ppm": 0.003147,
+                "normal_sd_ppm": 1.533646,
+                "student_t_df": 4.7776,
+                "student_t_loc_ppm": -0.022183,
+                "student_t_scale_ppm": 1.189656,
+                "bucket_empirical_mean_ppm": 0.055631,
+                "bucket_empirical_sd_ppm": 1.949114
+              }
+            },
+            "sp-CH": {
+              "n": 3,
+              "molecules": 3,
+              "mode": "pooled",
+              "slope": -0.7398146,
+              "intercept_ppm": 149.897689,
+              "train_mae_ppm": 0.8751,
+              "loocv_mae_ppm": 2.0835,
+              "loocv_rmsd_ppm": 2.1752,
+              "max_abs_oof_ppm": 2.8997,
+              "error_dist": {
+                "source_pool": "NMR_fast:CDCl3:ALL",
+                "n_oof": 464,
+                "normal_mean_ppm": 0.003147,
+                "normal_sd_ppm": 1.533646,
+                "student_t_df": 4.7776,
+                "student_t_loc_ppm": -0.022183,
+                "student_t_scale_ppm": 1.189656,
+                "bucket_empirical_mean_ppm": -0.770586,
+                "bucket_empirical_sd_ppm": 2.491309
+              }
+            },
+            "sp-C": {
+              "n": 12,
+              "molecules": 8,
+              "mode": "pooled",
+              "slope": -0.8442455,
+              "intercept_ppm": 163.585264,
+              "train_mae_ppm": 2.3662,
+              "loocv_mae_ppm": 2.7453,
+              "loocv_rmsd_ppm": 3.1399,
+              "max_abs_oof_ppm": 6.2911,
+              "error_dist": {
+                "source_pool": "NMR_fast:CDCl3:ALL",
+                "n_oof": 464,
+                "normal_mean_ppm": 0.003147,
+                "normal_sd_ppm": 1.533646,
+                "student_t_df": 4.7776,
+                "student_t_loc_ppm": -0.022183,
+                "student_t_scale_ppm": 1.189656,
+                "bucket_empirical_mean_ppm": -0.006584,
+                "bucket_empirical_sd_ppm": 3.279548
+              }
+            }
+          }
+        },
+        "DMSO": {
+          "summary": {
+            "n": 241,
+            "molecules": 54,
+            "train_mae_ppm": 1.1678,
+            "loocv_mae_ppm": 1.2769,
+            "loocv_rmsd_ppm": 1.797,
+            "max_abs_oof_ppm": 9.6551
+          },
+          "solvent_error_pool": {
+            "source_pool": "NMR_fast:DMSO:ALL",
+            "n_oof": 241,
+            "normal_mean_ppm": -0.017988,
+            "normal_sd_ppm": 1.800682,
+            "student_t_df": 3.6167,
+            "student_t_loc_ppm": -0.01928,
+            "student_t_scale_ppm": 1.242714
+          },
+          "buckets": {
+            "sp3-CH3": {
+              "n": 48,
+              "molecules": 37,
+              "mode": "OLS",
+              "slope": -0.9306761,
+              "intercept_ppm": 174.214706,
+              "train_mae_ppm": 0.8318,
+              "loocv_mae_ppm": 0.8662,
+              "loocv_rmsd_ppm": 1.1057,
+              "max_abs_oof_ppm": 3.0726,
+              "error_dist": {
+                "source_pool": "NMR_fast:DMSO:sp3-CH3",
+                "n_oof": 48,
+                "normal_mean_ppm": 0.005033,
+                "normal_sd_ppm": 1.117392,
+                "student_t_df": 22.24,
+                "student_t_loc_ppm": 0.009999,
+                "student_t_scale_ppm": 1.055153
+              }
+            },
+            "sp3-CH2/CH/C": {
+              "n": 47,
+              "molecules": 25,
+              "mode": "OLS",
+              "slope": -0.9458483,
+              "intercept_ppm": 175.105024,
+              "train_mae_ppm": 1.087,
+              "loocv_mae_ppm": 1.1588,
+              "loocv_rmsd_ppm": 1.5558,
+              "max_abs_oof_ppm": 6.4932,
+              "error_dist": {
+                "source_pool": "NMR_fast:DMSO:sp3-CH2/CH/C",
+                "n_oof": 47,
+                "normal_mean_ppm": -0.022428,
+                "normal_sd_ppm": 1.572498,
+                "student_t_df": 4.6759,
+                "student_t_loc_ppm": -0.237092,
+                "student_t_scale_ppm": 1.153708
+              }
+            },
+            "sp2-CH2": {
+              "n": 2,
+              "molecules": 2,
+              "mode": "pooled",
+              "slope": -0.7640719,
+              "intercept_ppm": 160.332696,
+              "train_mae_ppm": 0.2423,
+              "loocv_mae_ppm": 0.4635,
+              "loocv_rmsd_ppm": 0.4635,
+              "max_abs_oof_ppm": 0.4651,
+              "error_dist": {
+                "source_pool": "NMR_fast:DMSO:ALL",
+                "n_oof": 241,
+                "normal_mean_ppm": -0.017988,
+                "normal_sd_ppm": 1.800682,
+                "student_t_df": 3.6167,
+                "student_t_loc_ppm": -0.01928,
+                "student_t_scale_ppm": 1.242714,
+                "bucket_empirical_mean_ppm": -0.001641,
+                "bucket_empirical_sd_ppm": 0.655474
+              }
+            },
+            "sp2-CH": {
+              "n": 57,
+              "molecules": 21,
+              "mode": "OLS",
+              "slope": -0.9220456,
+              "intercept_ppm": 175.307136,
+              "train_mae_ppm": 0.8512,
+              "loocv_mae_ppm": 0.8952,
+              "loocv_rmsd_ppm": 1.3156,
+              "max_abs_oof_ppm": 5.4821,
+              "error_dist": {
+                "source_pool": "NMR_fast:DMSO:sp2-CH",
+                "n_oof": 57,
+                "normal_mean_ppm": -0.000991,
+                "normal_sd_ppm": 1.327301,
+                "student_t_df": 2.3576,
+                "student_t_loc_ppm": -0.079881,
+                "student_t_scale_ppm": 0.731661
+              }
+            },
+            "sp2-C": {
+              "n": 48,
+              "molecules": 20,
+              "mode": "OLS",
+              "slope": -0.9095007,
+              "intercept_ppm": 176.592,
+              "train_mae_ppm": 1.5103,
+              "loocv_mae_ppm": 1.5601,
+              "loocv_rmsd_ppm": 1.9499,
+              "max_abs_oof_ppm": 4.9814,
+              "error_dist": {
+                "source_pool": "NMR_fast:DMSO:sp2-C",
+                "n_oof": 48,
+                "normal_mean_ppm": 0.003579,
+                "normal_sd_ppm": 1.970513,
+                "student_t_df": 200.0,
+                "student_t_loc_ppm": 0.00834,
+                "student_t_scale_ppm": 1.940625
+              }
+            },
+            "C=O": {
+              "n": 7,
+              "molecules": 6,
+              "mode": "pooled",
+              "slope": -0.8186798,
+              "intercept_ppm": 176.090719,
+              "train_mae_ppm": 1.5092,
+              "loocv_mae_ppm": 2.1208,
+              "loocv_rmsd_ppm": 2.8657,
+              "max_abs_oof_ppm": 5.9174,
+              "error_dist": {
+                "source_pool": "NMR_fast:DMSO:ALL",
+                "n_oof": 241,
+                "normal_mean_ppm": -0.017988,
+                "normal_sd_ppm": 1.800682,
+                "student_t_df": 3.6167,
+                "student_t_loc_ppm": -0.01928,
+                "student_t_scale_ppm": 1.242714,
+                "bucket_empirical_mean_ppm": -0.302692,
+                "bucket_empirical_sd_ppm": 3.078002
+              }
+            },
+            "X-C=O": {
+              "n": 12,
+              "molecules": 10,
+              "mode": "pooled",
+              "slope": -0.7927906,
+              "intercept_ppm": 173.06965,
+              "train_mae_ppm": 1.8111,
+              "loocv_mae_ppm": 2.0937,
+              "loocv_rmsd_ppm": 2.2698,
+              "max_abs_oof_ppm": 3.8436,
+              "error_dist": {
+                "source_pool": "NMR_fast:DMSO:ALL",
+                "n_oof": 241,
+                "normal_mean_ppm": -0.017988,
+                "normal_sd_ppm": 1.800682,
+                "student_t_df": 3.6167,
+                "student_t_loc_ppm": -0.01928,
+                "student_t_scale_ppm": 1.242714,
+                "bucket_empirical_mean_ppm": -0.003929,
+                "bucket_empirical_sd_ppm": 2.370736
+              }
+            },
+            "COOH": {
+              "n": 7,
+              "molecules": 7,
+              "mode": "pooled",
+              "slope": -0.8343282,
+              "intercept_ppm": 174.109543,
+              "train_mae_ppm": 1.4263,
+              "loocv_mae_ppm": 1.66,
+              "loocv_rmsd_ppm": 2.4312,
+              "max_abs_oof_ppm": 5.4646,
+              "error_dist": {
+                "source_pool": "NMR_fast:DMSO:ALL",
+                "n_oof": 241,
+                "normal_mean_ppm": -0.017988,
+                "normal_sd_ppm": 1.800682,
+                "student_t_df": 3.6167,
+                "student_t_loc_ppm": -0.01928,
+                "student_t_scale_ppm": 1.242714,
+                "bucket_empirical_mean_ppm": 0.092966,
+                "bucket_empirical_sd_ppm": 2.624115
+              }
+            },
+            "sp-CH": {
+              "n": 3,
+              "molecules": 3,
+              "mode": "pooled",
+              "slope": -0.7398146,
+              "intercept_ppm": 151.379857,
+              "train_mae_ppm": 0.7158,
+              "loocv_mae_ppm": 1.1175,
+              "loocv_rmsd_ppm": 1.3236,
+              "max_abs_oof_ppm": 2.1176,
+              "error_dist": {
+                "source_pool": "NMR_fast:DMSO:ALL",
+                "n_oof": 241,
+                "normal_mean_ppm": -0.017988,
+                "normal_sd_ppm": 1.800682,
+                "student_t_df": 3.6167,
+                "student_t_loc_ppm": -0.01928,
+                "student_t_scale_ppm": 1.242714,
+                "bucket_empirical_mean_ppm": -0.751457,
+                "bucket_empirical_sd_ppm": 1.334523
+              }
+            },
+            "sp-C": {
+              "n": 10,
+              "molecules": 7,
+              "mode": "pooled",
+              "slope": -0.8442455,
+              "intercept_ppm": 164.597286,
+              "train_mae_ppm": 2.4485,
+              "loocv_mae_ppm": 2.9905,
+              "loocv_rmsd_ppm": 3.9785,
+              "max_abs_oof_ppm": 9.6551,
+              "error_dist": {
+                "source_pool": "NMR_fast:DMSO:ALL",
+                "n_oof": 241,
+                "normal_mean_ppm": -0.017988,
+                "normal_sd_ppm": 1.800682,
+                "student_t_df": 3.6167,
+                "student_t_loc_ppm": -0.01928,
+                "student_t_scale_ppm": 1.242714,
+                "bucket_empirical_mean_ppm": 0.013503,
+                "bucket_empirical_sd_ppm": 4.193708
+              }
+            }
+          }
+        },
+        "CD3OD": {
+          "summary": {
+            "n": 244,
+            "molecules": 51,
+            "train_mae_ppm": 1.0191,
+            "loocv_mae_ppm": 1.1263,
+            "loocv_rmsd_ppm": 1.559,
+            "max_abs_oof_ppm": 6.9427
+          },
+          "solvent_error_pool": {
+            "source_pool": "NMR_fast:CD3OD:ALL",
+            "n_oof": 244,
+            "normal_mean_ppm": -0.005889,
+            "normal_sd_ppm": 1.562182,
+            "student_t_df": 4.0947,
+            "student_t_loc_ppm": -0.026331,
+            "student_t_scale_ppm": 1.14349
+          },
+          "buckets": {
+            "sp3-CH3": {
+              "n": 54,
+              "molecules": 36,
+              "mode": "OLS",
+              "slope": -0.9448048,
+              "intercept_ppm": 177.04787,
+              "train_mae_ppm": 0.8756,
+              "loocv_mae_ppm": 0.9076,
+              "loocv_rmsd_ppm": 1.2521,
+              "max_abs_oof_ppm": 4.1398,
+              "error_dist": {
+                "source_pool": "NMR_fast:CD3OD:sp3-CH3",
+                "n_oof": 54,
+                "normal_mean_ppm": -0.002894,
+                "normal_sd_ppm": 1.263835,
+                "student_t_df": 3.0017,
+                "student_t_loc_ppm": 0.115141,
+                "student_t_scale_ppm": 0.826367
+              }
+            },
+            "sp3-CH2/CH/C": {
+              "n": 65,
+              "molecules": 27,
+              "mode": "OLS",
+              "slope": -0.954751,
+              "intercept_ppm": 178.16877,
+              "train_mae_ppm": 1.0066,
+              "loocv_mae_ppm": 1.0497,
+              "loocv_rmsd_ppm": 1.2397,
+              "max_abs_oof_ppm": 2.5485,
+              "error_dist": {
+                "source_pool": "NMR_fast:CD3OD:sp3-CH2/CH/C",
+                "n_oof": 65,
+                "normal_mean_ppm": -0.007566,
+                "normal_sd_ppm": 1.249285,
+                "student_t_df": 200.0,
+                "student_t_loc_ppm": -0.008842,
+                "student_t_scale_ppm": 1.236339
+              }
+            },
+            "sp2-CH2": {
+              "n": 4,
+              "molecules": 4,
+              "mode": "pooled",
+              "slope": -0.7640719,
+              "intercept_ppm": 161.659553,
+              "train_mae_ppm": 0.592,
+              "loocv_mae_ppm": 0.9273,
+              "loocv_rmsd_ppm": 1.0478,
+              "max_abs_oof_ppm": 1.7593,
+              "error_dist": {
+                "source_pool": "NMR_fast:CD3OD:ALL",
+                "n_oof": 244,
+                "normal_mean_ppm": -0.005889,
+                "normal_sd_ppm": 1.562182,
+                "student_t_df": 4.0947,
+                "student_t_loc_ppm": -0.026331,
+                "student_t_scale_ppm": 1.14349,
+                "bucket_empirical_mean_ppm": 0.047618,
+                "bucket_empirical_sd_ppm": 1.208626
+              }
+            },
+            "sp2-CH": {
+              "n": 49,
+              "molecules": 17,
+              "mode": "OLS",
+              "slope": -0.890696,
+              "intercept_ppm": 175.014904,
+              "train_mae_ppm": 0.6976,
+              "loocv_mae_ppm": 0.7547,
+              "loocv_rmsd_ppm": 1.0291,
+              "max_abs_oof_ppm": 2.4226,
+              "error_dist": {
+                "source_pool": "NMR_fast:CD3OD:sp2-CH",
+                "n_oof": 49,
+                "normal_mean_ppm": 0.008583,
+                "normal_sd_ppm": 1.03968,
+                "student_t_df": 3.2816,
+                "student_t_loc_ppm": -0.095857,
+                "student_t_scale_ppm": 0.73167
+              }
+            },
+            "sp2-C": {
+              "n": 37,
+              "molecules": 19,
+              "mode": "OLS",
+              "slope": -0.861154,
+              "intercept_ppm": 175.093799,
+              "train_mae_ppm": 1.3071,
+              "loocv_mae_ppm": 1.3935,
+              "loocv_rmsd_ppm": 1.9583,
+              "max_abs_oof_ppm": 5.717,
+              "error_dist": {
+                "source_pool": "NMR_fast:CD3OD:sp2-C",
+                "n_oof": 37,
+                "normal_mean_ppm": 0.02235,
+                "normal_sd_ppm": 1.985175,
+                "student_t_df": 3.5221,
+                "student_t_loc_ppm": -0.085399,
+                "student_t_scale_ppm": 1.418202
+              }
+            },
+            "C=O": {
+              "n": 8,
+              "molecules": 7,
+              "mode": "pooled",
+              "slope": -0.8186798,
+              "intercept_ppm": 178.963132,
+              "train_mae_ppm": 1.0668,
+              "loocv_mae_ppm": 1.3437,
+              "loocv_rmsd_ppm": 1.565,
+              "max_abs_oof_ppm": 3.0952,
+              "error_dist": {
+                "source_pool": "NMR_fast:CD3OD:ALL",
+                "n_oof": 244,
+                "normal_mean_ppm": -0.005889,
+                "normal_sd_ppm": 1.562182,
+                "student_t_df": 4.0947,
+                "student_t_loc_ppm": -0.026331,
+                "student_t_scale_ppm": 1.14349,
+                "bucket_empirical_mean_ppm": -0.053514,
+                "bucket_empirical_sd_ppm": 1.672119
+              }
+            },
+            "X-C=O": {
+              "n": 6,
+              "molecules": 6,
+              "mode": "pooled",
+              "slope": -0.7927906,
+              "intercept_ppm": 176.069812,
+              "train_mae_ppm": 2.2635,
+              "loocv_mae_ppm": 2.8847,
+              "loocv_rmsd_ppm": 3.2863,
+              "max_abs_oof_ppm": 5.2271,
+              "error_dist": {
+                "source_pool": "NMR_fast:CD3OD:ALL",
+                "n_oof": 244,
+                "normal_mean_ppm": -0.005889,
+                "normal_sd_ppm": 1.562182,
+                "student_t_df": 4.0947,
+                "student_t_loc_ppm": -0.026331,
+                "student_t_scale_ppm": 1.14349,
+                "bucket_empirical_mean_ppm": 0.046106,
+                "bucket_empirical_sd_ppm": 3.599563
+              }
+            },
+            "COOH": {
+              "n": 8,
+              "molecules": 8,
+              "mode": "pooled",
+              "slope": -0.8343282,
+              "intercept_ppm": 177.236157,
+              "train_mae_ppm": 0.6647,
+              "loocv_mae_ppm": 0.8529,
+              "loocv_rmsd_ppm": 1.0072,
+              "max_abs_oof_ppm": 1.6489,
+              "error_dist": {
+                "source_pool": "NMR_fast:CD3OD:ALL",
+                "n_oof": 244,
+                "normal_mean_ppm": -0.005889,
+                "normal_sd_ppm": 1.562182,
+                "student_t_df": 4.0947,
+                "student_t_loc_ppm": -0.026331,
+                "student_t_scale_ppm": 1.14349,
+                "bucket_empirical_mean_ppm": 0.036342,
+                "bucket_empirical_sd_ppm": 1.076086
+              }
+            },
+            "sp-CH": {
+              "n": 3,
+              "molecules": 3,
+              "mode": "pooled",
+              "slope": -0.7398146,
+              "intercept_ppm": 150.391694,
+              "train_mae_ppm": 0.4244,
+              "loocv_mae_ppm": 1.3881,
+              "loocv_rmsd_ppm": 1.4575,
+              "max_abs_oof_ppm": 1.999,
+              "error_dist": {
+                "source_pool": "NMR_fast:CD3OD:ALL",
+                "n_oof": 244,
+                "normal_mean_ppm": -0.005889,
+                "normal_sd_ppm": 1.562182,
+                "student_t_df": 4.0947,
+                "student_t_loc_ppm": -0.026331,
+                "student_t_scale_ppm": 1.14349,
+                "bucket_empirical_mean_ppm": -0.751261,
+                "bucket_empirical_sd_ppm": 1.529598
+              }
+            },
+            "sp-C": {
+              "n": 10,
+              "molecules": 7,
+              "mode": "pooled",
+              "slope": -0.8442455,
+              "intercept_ppm": 164.857905,
+              "train_mae_ppm": 2.2338,
+              "loocv_mae_ppm": 2.628,
+              "loocv_rmsd_ppm": 3.3381,
+              "max_abs_oof_ppm": 6.9427,
+              "error_dist": {
+                "source_pool": "NMR_fast:CD3OD:ALL",
+                "n_oof": 244,
+                "normal_mean_ppm": -0.005889,
+                "normal_sd_ppm": 1.562182,
+                "student_t_df": 4.0947,
+                "student_t_loc_ppm": -0.026331,
+                "student_t_scale_ppm": 1.14349,
+                "bucket_empirical_mean_ppm": -0.011224,
+                "bucket_empirical_sd_ppm": 3.518677
+              }
+            }
+          }
+        }
+      }
+    },
+    "NMR_acc": {
+      "legacy_id": "M4",
+      "summary_clean_3solv": {
+        "n": 949,
+        "molecules": 98,
+        "train_mae_ppm": 1.0317,
+        "train_rmsd_ppm": 1.4095,
+        "loocv_mae_ppm": 1.116,
+        "loocv_rmsd_ppm": 1.532,
+        "max_abs_oof_ppm": 8.7154,
+        "bootstrap_A_minus_C_95ci_ppm": [
+          0.0737,
+          0.2005
+        ],
+        "bootstrap_B_minus_C_95ci_ppm": [
+          -0.0068,
+          0.0373
+        ]
+      },
+      "solvents": {
+        "CDCl3": {
+          "summary": {
+            "n": 464,
+            "molecules": 88,
+            "train_mae_ppm": 1.0039,
+            "loocv_mae_ppm": 1.0725,
+            "loocv_rmsd_ppm": 1.4452,
+            "max_abs_oof_ppm": 6.4693
+          },
+          "solvent_error_pool": {
+            "source_pool": "NMR_acc:CDCl3:ALL",
+            "n_oof": 464,
+            "normal_mean_ppm": 0.002675,
+            "normal_sd_ppm": 1.446711,
+            "student_t_df": 5.0971,
+            "student_t_loc_ppm": -0.037919,
+            "student_t_scale_ppm": 1.142997
+          },
+          "buckets": {
+            "sp3-CH3": {
+              "n": 76,
+              "molecules": 53,
+              "mode": "OLS",
+              "slope": -0.926889,
+              "intercept_ppm": 173.051673,
+              "train_mae_ppm": 0.7471,
+              "loocv_mae_ppm": 0.7689,
+              "loocv_rmsd_ppm": 1.0331,
+              "max_abs_oof_ppm": 3.3727,
+              "error_dist": {
+                "source_pool": "NMR_acc:CDCl3:sp3-CH3",
+                "n_oof": 76,
+                "normal_mean_ppm": 0.002206,
+                "normal_sd_ppm": 1.039997,
+                "student_t_df": 5.0408,
+                "student_t_loc_ppm": 0.032943,
+                "student_t_scale_ppm": 0.823452
+              }
+            },
+            "sp3-CH2/CH/C": {
+              "n": 177,
+              "molecules": 59,
+              "mode": "OLS",
+              "slope": -0.9283132,
+              "intercept_ppm": 171.514403,
+              "train_mae_ppm": 0.7462,
+              "loocv_mae_ppm": 0.7557,
+              "loocv_rmsd_ppm": 1.0074,
+              "max_abs_oof_ppm": 3.457,
+              "error_dist": {
+                "source_pool": "NMR_acc:CDCl3:sp3-CH2/CH/C",
+                "n_oof": 177,
+                "normal_mean_ppm": -0.005247,
+                "normal_sd_ppm": 1.010272,
+                "student_t_df": 6.1938,
+                "student_t_loc_ppm": -0.007916,
+                "student_t_scale_ppm": 0.840586
+              }
+            },
+            "sp2-CH2": {
+              "n": 4,
+              "molecules": 4,
+              "mode": "pooled",
+              "slope": -0.7210852,
+              "intercept_ppm": 159.118623,
+              "train_mae_ppm": 0.5602,
+              "loocv_mae_ppm": 0.8637,
+              "loocv_rmsd_ppm": 1.1164,
+              "max_abs_oof_ppm": 1.8204,
+              "error_dist": {
+                "source_pool": "NMR_acc:CDCl3:ALL",
+                "n_oof": 464,
+                "normal_mean_ppm": 0.002675,
+                "normal_sd_ppm": 1.446711,
+                "student_t_df": 5.0971,
+                "student_t_loc_ppm": -0.037919,
+                "student_t_scale_ppm": 1.142997,
+                "bucket_empirical_mean_ppm": 0.1034,
+                "bucket_empirical_sd_ppm": 1.283513
+              }
+            },
+            "sp2-CH": {
+              "n": 86,
+              "molecules": 36,
+              "mode": "OLS",
+              "slope": -0.8044869,
+              "intercept_ppm": 165.662197,
+              "train_mae_ppm": 1.1866,
+              "loocv_mae_ppm": 1.2451,
+              "loocv_rmsd_ppm": 1.594,
+              "max_abs_oof_ppm": 5.1132,
+              "error_dist": {
+                "source_pool": "NMR_acc:CDCl3:sp2-CH",
+                "n_oof": 86,
+                "normal_mean_ppm": 0.001894,
+                "normal_sd_ppm": 1.603319,
+                "student_t_df": 7.1405,
+                "student_t_loc_ppm": -0.11489,
+                "student_t_scale_ppm": 1.368653
+              }
+            },
+            "sp2-C": {
+              "n": 53,
+              "molecules": 30,
+              "mode": "OLS",
+              "slope": -0.8825817,
+              "intercept_ppm": 169.891808,
+              "train_mae_ppm": 1.3699,
+              "loocv_mae_ppm": 1.4528,
+              "loocv_rmsd_ppm": 1.8824,
+              "max_abs_oof_ppm": 6.4693,
+              "error_dist": {
+                "source_pool": "NMR_acc:CDCl3:sp2-C",
+                "n_oof": 53,
+                "normal_mean_ppm": 4e-05,
+                "normal_sd_ppm": 1.900366,
+                "student_t_df": 5.6585,
+                "student_t_loc_ppm": -0.169392,
+                "student_t_scale_ppm": 1.509184
+              }
+            },
+            "C=O": {
+              "n": 24,
+              "molecules": 22,
+              "mode": "OLS",
+              "slope": -0.8457056,
+              "intercept_ppm": 170.425477,
+              "train_mae_ppm": 1.0161,
+              "loocv_mae_ppm": 1.1964,
+              "loocv_rmsd_ppm": 1.5336,
+              "max_abs_oof_ppm": 3.3393,
+              "error_dist": {
+                "source_pool": "NMR_acc:CDCl3:C=O",
+                "n_oof": 24,
+                "normal_mean_ppm": 0.105477,
+                "normal_sd_ppm": 1.562828,
+                "student_t_df": 200.0,
+                "student_t_loc_ppm": 0.102931,
+                "student_t_scale_ppm": 1.52339
+              }
+            },
+            "X-C=O": {
+              "n": 22,
+              "molecules": 21,
+              "mode": "OLS",
+              "slope": -0.7935552,
+              "intercept_ppm": 170.761833,
+              "train_mae_ppm": 1.784,
+              "loocv_mae_ppm": 1.9622,
+              "loocv_rmsd_ppm": 2.3103,
+              "max_abs_oof_ppm": 4.5305,
+              "error_dist": {
+                "source_pool": "NMR_acc:CDCl3:X-C=O",
+                "n_oof": 22,
+                "normal_mean_ppm": 0.043869,
+                "normal_sd_ppm": 2.364282,
+                "student_t_df": 200.0,
+                "student_t_loc_ppm": 0.047077,
+                "student_t_scale_ppm": 2.303051
+              }
+            },
+            "COOH": {
+              "n": 7,
+              "molecules": 7,
+              "mode": "pooled",
+              "slope": -0.8072819,
+              "intercept_ppm": 174.992505,
+              "train_mae_ppm": 1.2926,
+              "loocv_mae_ppm": 1.6223,
+              "loocv_rmsd_ppm": 1.7137,
+              "max_abs_oof_ppm": 2.5137,
+              "error_dist": {
+                "source_pool": "NMR_acc:CDCl3:ALL",
+                "n_oof": 464,
+                "normal_mean_ppm": 0.002675,
+                "normal_sd_ppm": 1.446711,
+                "student_t_df": 5.0971,
+                "student_t_loc_ppm": -0.037919,
+                "student_t_scale_ppm": 1.142997,
+                "bucket_empirical_mean_ppm": 0.02004,
+                "bucket_empirical_sd_ppm": 1.850924
+              }
+            },
+            "sp-CH": {
+              "n": 3,
+              "molecules": 3,
+              "mode": "pooled",
+              "slope": -0.7097417,
+              "intercept_ppm": 146.787261,
+              "train_mae_ppm": 0.8529,
+              "loocv_mae_ppm": 2.0254,
+              "loocv_rmsd_ppm": 2.143,
+              "max_abs_oof_ppm": 2.9309,
+              "error_dist": {
+                "source_pool": "NMR_acc:CDCl3:ALL",
+                "n_oof": 464,
+                "normal_mean_ppm": 0.002675,
+                "normal_sd_ppm": 1.446711,
+                "student_t_df": 5.0971,
+                "student_t_loc_ppm": -0.037919,
+                "student_t_scale_ppm": 1.142997,
+                "bucket_empirical_mean_ppm": -0.746029,
+                "bucket_empirical_sd_ppm": 2.460429
+              }
+            },
+            "sp-C": {
+              "n": 12,
+              "molecules": 8,
+              "mode": "pooled",
+              "slope": -0.8286917,
+              "intercept_ppm": 159.986738,
+              "train_mae_ppm": 2.0681,
+              "loocv_mae_ppm": 2.383,
+              "loocv_rmsd_ppm": 2.7203,
+              "max_abs_oof_ppm": 5.2711,
+              "error_dist": {
+                "source_pool": "NMR_acc:CDCl3:ALL",
+                "n_oof": 464,
+                "normal_mean_ppm": 0.002675,
+                "normal_sd_ppm": 1.446711,
+                "student_t_df": 5.0971,
+                "student_t_loc_ppm": -0.037919,
+                "student_t_scale_ppm": 1.142997,
+                "bucket_empirical_mean_ppm": 0.002067,
+                "bucket_empirical_sd_ppm": 2.841303
+              }
+            }
+          }
+        },
+        "DMSO": {
+          "summary": {
+            "n": 241,
+            "molecules": 54,
+            "train_mae_ppm": 1.1158,
+            "loocv_mae_ppm": 1.2131,
+            "loocv_rmsd_ppm": 1.7079,
+            "max_abs_oof_ppm": 8.7154
+          },
+          "solvent_error_pool": {
+            "source_pool": "NMR_acc:DMSO:ALL",
+            "n_oof": 241,
+            "normal_mean_ppm": -0.019095,
+            "normal_sd_ppm": 1.711335,
+            "student_t_df": 3.6549,
+            "student_t_loc_ppm": -0.020161,
+            "student_t_scale_ppm": 1.183748
+          },
+          "buckets": {
+            "sp3-CH3": {
+              "n": 48,
+              "molecules": 37,
+              "mode": "OLS",
+              "slope": -0.9019064,
+              "intercept_ppm": 169.017831,
+              "train_mae_ppm": 0.7965,
+              "loocv_mae_ppm": 0.8297,
+              "loocv_rmsd_ppm": 1.0767,
+              "max_abs_oof_ppm": 3.1389,
+              "error_dist": {
+                "source_pool": "NMR_acc:DMSO:sp3-CH3",
+                "n_oof": 48,
+                "normal_mean_ppm": 0.00388,
+                "normal_sd_ppm": 1.08812,
+                "student_t_df": 9.3369,
+                "student_t_loc_ppm": 0.018328,
+                "student_t_scale_ppm": 0.95735
+              }
+            },
+            "sp3-CH2/CH/C": {
+              "n": 47,
+              "molecules": 25,
+              "mode": "OLS",
+              "slope": -0.9148172,
+              "intercept_ppm": 168.605919,
+              "train_mae_ppm": 0.9987,
+              "loocv_mae_ppm": 1.0546,
+              "loocv_rmsd_ppm": 1.4367,
+              "max_abs_oof_ppm": 6.1597,
+              "error_dist": {
+                "source_pool": "NMR_acc:DMSO:sp3-CH2/CH/C",
+                "n_oof": 47,
+                "normal_mean_ppm": -0.017996,
+                "normal_sd_ppm": 1.452116,
+                "student_t_df": 4.3289,
+                "student_t_loc_ppm": -0.211726,
+                "student_t_scale_ppm": 1.032073
+              }
+            },
+            "sp2-CH2": {
+              "n": 2,
+              "molecules": 2,
+              "mode": "pooled",
+              "slope": -0.7210852,
+              "intercept_ppm": 155.997742,
+              "train_mae_ppm": 0.2946,
+              "loocv_mae_ppm": 0.5684,
+              "loocv_rmsd_ppm": 0.5686,
+              "max_abs_oof_ppm": 0.5803,
+              "error_dist": {
+                "source_pool": "NMR_acc:DMSO:ALL",
+                "n_oof": 241,
+                "normal_mean_ppm": -0.019095,
+                "normal_sd_ppm": 1.711335,
+                "student_t_df": 3.6549,
+                "student_t_loc_ppm": -0.020161,
+                "student_t_scale_ppm": 1.183748,
+                "bucket_empirical_mean_ppm": -0.011818,
+                "bucket_empirical_sd_ppm": 0.803899
+              }
+            },
+            "sp2-CH": {
+              "n": 57,
+              "molecules": 21,
+              "mode": "OLS",
+              "slope": -0.8992554,
+              "intercept_ppm": 170.337168,
+              "train_mae_ppm": 0.8643,
+              "loocv_mae_ppm": 0.9195,
+              "loocv_rmsd_ppm": 1.3479,
+              "max_abs_oof_ppm": 5.5325,
+              "error_dist": {
+                "source_pool": "NMR_acc:DMSO:sp2-CH",
+                "n_oof": 57,
+                "normal_mean_ppm": 5e-06,
+                "normal_sd_ppm": 1.359919,
+                "student_t_df": 2.0976,
+                "student_t_loc_ppm": -0.100958,
+                "student_t_scale_ppm": 0.720552
+              }
+            },
+            "sp2-C": {
+              "n": 48,
+              "molecules": 20,
+              "mode": "OLS",
+              "slope": -0.905543,
+              "intercept_ppm": 171.082508,
+              "train_mae_ppm": 1.4625,
+              "loocv_mae_ppm": 1.5047,
+              "loocv_rmsd_ppm": 1.8971,
+              "max_abs_oof_ppm": 5.3052,
+              "error_dist": {
+                "source_pool": "NMR_acc:DMSO:sp2-C",
+                "n_oof": 48,
+                "normal_mean_ppm": -0.00954,
+                "normal_sd_ppm": 1.917143,
+                "student_t_df": 23.0805,
+                "student_t_loc_ppm": 0.031852,
+                "student_t_scale_ppm": 1.814061
+              }
+            },
+            "C=O": {
+              "n": 7,
+              "molecules": 6,
+              "mode": "pooled",
+              "slope": -0.7733787,
+              "intercept_ppm": 170.96727,
+              "train_mae_ppm": 1.6865,
+              "loocv_mae_ppm": 2.3377,
+              "loocv_rmsd_ppm": 2.9904,
+              "max_abs_oof_ppm": 6.1509,
+              "error_dist": {
+                "source_pool": "NMR_acc:DMSO:ALL",
+                "n_oof": 241,
+                "normal_mean_ppm": -0.019095,
+                "normal_sd_ppm": 1.711335,
+                "student_t_df": 3.6549,
+                "student_t_loc_ppm": -0.020161,
+                "student_t_scale_ppm": 1.183748,
+                "bucket_empirical_mean_ppm": -0.280161,
+                "bucket_empirical_sd_ppm": 3.215778
+              }
+            },
+            "X-C=O": {
+              "n": 12,
+              "molecules": 10,
+              "mode": "pooled",
+              "slope": -0.7550924,
+              "intercept_ppm": 168.472703,
+              "train_mae_ppm": 1.4357,
+              "loocv_mae_ppm": 1.6615,
+              "loocv_rmsd_ppm": 1.7978,
+              "max_abs_oof_ppm": 2.838,
+              "error_dist": {
+                "source_pool": "NMR_acc:DMSO:ALL",
+                "n_oof": 241,
+                "normal_mean_ppm": -0.019095,
+                "normal_sd_ppm": 1.711335,
+                "student_t_df": 3.6549,
+                "student_t_loc_ppm": -0.020161,
+                "student_t_scale_ppm": 1.183748,
+                "bucket_empirical_mean_ppm": -0.000645,
+                "bucket_empirical_sd_ppm": 1.877723
+              }
+            },
+            "COOH": {
+              "n": 7,
+              "molecules": 7,
+              "mode": "pooled",
+              "slope": -0.8072819,
+              "intercept_ppm": 169.183749,
+              "train_mae_ppm": 1.4832,
+              "loocv_mae_ppm": 1.7236,
+              "loocv_rmsd_ppm": 2.4286,
+              "max_abs_oof_ppm": 5.5219,
+              "error_dist": {
+                "source_pool": "NMR_acc:DMSO:ALL",
+                "n_oof": 241,
+                "normal_mean_ppm": -0.019095,
+                "normal_sd_ppm": 1.711335,
+                "student_t_df": 3.6549,
+                "student_t_loc_ppm": -0.020161,
+                "student_t_scale_ppm": 1.183748,
+                "bucket_empirical_mean_ppm": 0.066239,
+                "bucket_empirical_sd_ppm": 2.622221
+              }
+            },
+            "sp-CH": {
+              "n": 3,
+              "molecules": 3,
+              "mode": "pooled",
+              "slope": -0.7097417,
+              "intercept_ppm": 148.374078,
+              "train_mae_ppm": 0.7341,
+              "loocv_mae_ppm": 1.1445,
+              "loocv_rmsd_ppm": 1.3454,
+              "max_abs_oof_ppm": 2.1439,
+              "error_dist": {
+                "source_pool": "NMR_acc:DMSO:ALL",
+                "n_oof": 241,
+                "normal_mean_ppm": -0.019095,
+                "normal_sd_ppm": 1.711335,
+                "student_t_df": 3.6549,
+                "student_t_loc_ppm": -0.020161,
+                "student_t_scale_ppm": 1.183748,
+                "bucket_empirical_mean_ppm": -0.738132,
+                "bucket_empirical_sd_ppm": 1.377618
+              }
+            },
+            "sp-C": {
+              "n": 10,
+              "molecules": 7,
+              "mode": "pooled",
+              "slope": -0.8286917,
+              "intercept_ppm": 160.872236,
+              "train_mae_ppm": 2.2072,
+              "loocv_mae_ppm": 2.539,
+              "loocv_rmsd_ppm": 3.539,
+              "max_abs_oof_ppm": 8.7154,
+              "error_dist": {
+                "source_pool": "NMR_acc:DMSO:ALL",
+                "n_oof": 241,
+                "normal_mean_ppm": -0.019095,
+                "normal_sd_ppm": 1.711335,
+                "student_t_df": 3.6549,
+                "student_t_loc_ppm": -0.020161,
+                "student_t_scale_ppm": 1.183748,
+                "bucket_empirical_mean_ppm": 0.025858,
+                "bucket_empirical_sd_ppm": 3.730348
+              }
+            }
+          }
+        },
+        "CD3OD": {
+          "summary": {
+            "n": 244,
+            "molecules": 51,
+            "train_mae_ppm": 1.0016,
+            "loocv_mae_ppm": 1.1027,
+            "loocv_rmsd_ppm": 1.5085,
+            "max_abs_oof_ppm": 6.8115
+          },
+          "solvent_error_pool": {
+            "source_pool": "NMR_acc:CD3OD:ALL",
+            "n_oof": 244,
+            "normal_mean_ppm": -0.005724,
+            "normal_sd_ppm": 1.511638,
+            "student_t_df": 4.5005,
+            "student_t_loc_ppm": -0.020331,
+            "student_t_scale_ppm": 1.14211
+          },
+          "buckets": {
+            "sp3-CH3": {
+              "n": 54,
+              "molecules": 36,
+              "mode": "OLS",
+              "slope": -0.915922,
+              "intercept_ppm": 171.815989,
+              "train_mae_ppm": 0.8308,
+              "loocv_mae_ppm": 0.8642,
+              "loocv_rmsd_ppm": 1.219,
+              "max_abs_oof_ppm": 4.0845,
+              "error_dist": {
+                "source_pool": "NMR_acc:CD3OD:sp3-CH3",
+                "n_oof": 54,
+                "normal_mean_ppm": -0.003983,
+                "normal_sd_ppm": 1.230449,
+                "student_t_df": 2.5755,
+                "student_t_loc_ppm": 0.11762,
+                "student_t_scale_ppm": 0.740734
+              }
+            },
+            "sp3-CH2/CH/C": {
+              "n": 65,
+              "molecules": 27,
+              "mode": "OLS",
+              "slope": -0.9219586,
+              "intercept_ppm": 171.395458,
+              "train_mae_ppm": 0.9523,
+              "loocv_mae_ppm": 0.9889,
+              "loocv_rmsd_ppm": 1.1807,
+              "max_abs_oof_ppm": 2.9266,
+              "error_dist": {
+                "source_pool": "NMR_acc:CD3OD:sp3-CH2/CH/C",
+                "n_oof": 65,
+                "normal_mean_ppm": -0.004611,
+                "normal_sd_ppm": 1.189848,
+                "student_t_df": 200.0,
+                "student_t_loc_ppm": -0.005617,
+                "student_t_scale_ppm": 1.176243
+              }
+            },
+            "sp2-CH2": {
+              "n": 4,
+              "molecules": 4,
+              "mode": "pooled",
+              "slope": -0.7210852,
+              "intercept_ppm": 157.324025,
+              "train_mae_ppm": 0.7064,
+              "loocv_mae_ppm": 1.1199,
+              "loocv_rmsd_ppm": 1.2883,
+              "max_abs_oof_ppm": 2.1124,
+              "error_dist": {
+                "source_pool": "NMR_acc:CD3OD:ALL",
+                "n_oof": 244,
+                "normal_mean_ppm": -0.005724,
+                "normal_sd_ppm": 1.511638,
+                "student_t_df": 4.5005,
+                "student_t_loc_ppm": -0.020331,
+                "student_t_scale_ppm": 1.14211,
+                "bucket_empirical_mean_ppm": 0.063651,
+                "bucket_empirical_sd_ppm": 1.485837
+              }
+            },
+            "sp2-CH": {
+              "n": 49,
+              "molecules": 17,
+              "mode": "OLS",
+              "slope": -0.8740735,
+              "intercept_ppm": 170.442458,
+              "train_mae_ppm": 0.7446,
+              "loocv_mae_ppm": 0.8011,
+              "loocv_rmsd_ppm": 1.0839,
+              "max_abs_oof_ppm": 2.4923,
+              "error_dist": {
+                "source_pool": "NMR_acc:CD3OD:sp2-CH",
+                "n_oof": 49,
+                "normal_mean_ppm": 0.013719,
+                "normal_sd_ppm": 1.095025,
+                "student_t_df": 8.159,
+                "student_t_loc_ppm": -0.039471,
+                "student_t_scale_ppm": 0.954404
+              }
+            },
+            "sp2-C": {
+              "n": 37,
+              "molecules": 19,
+              "mode": "OLS",
+              "slope": -0.8479978,
+              "intercept_ppm": 169.597873,
+              "train_mae_ppm": 1.4114,
+              "loocv_mae_ppm": 1.5027,
+              "loocv_rmsd_ppm": 2.0617,
+              "max_abs_oof_ppm": 6.8115,
+              "error_dist": {
+                "source_pool": "NMR_acc:CD3OD:sp2-C",
+                "n_oof": 37,
+                "normal_mean_ppm": 0.01876,
+                "normal_sd_ppm": 2.090071,
+                "student_t_df": 4.1776,
+                "student_t_loc_ppm": -0.126797,
+                "student_t_scale_ppm": 1.542422
+              }
+            },
+            "C=O": {
+              "n": 8,
+              "molecules": 7,
+              "mode": "pooled",
+              "slope": -0.7733787,
+              "intercept_ppm": 174.129595,
+              "train_mae_ppm": 1.1031,
+              "loocv_mae_ppm": 1.4272,
+              "loocv_rmsd_ppm": 1.8631,
+              "max_abs_oof_ppm": 3.6189,
+              "error_dist": {
+                "source_pool": "NMR_acc:CD3OD:ALL",
+                "n_oof": 244,
+                "normal_mean_ppm": -0.005724,
+                "normal_sd_ppm": 1.511638,
+                "student_t_df": 4.5005,
+                "student_t_loc_ppm": -0.020331,
+                "student_t_scale_ppm": 1.14211,
+                "bucket_empirical_mean_ppm": -0.079422,
+                "bucket_empirical_sd_ppm": 1.989963
+              }
+            },
+            "X-C=O": {
+              "n": 6,
+              "molecules": 6,
+              "mode": "pooled",
+              "slope": -0.7550924,
+              "intercept_ppm": 171.588782,
+              "train_mae_ppm": 1.7929,
+              "loocv_mae_ppm": 2.3006,
+              "loocv_rmsd_ppm": 2.521,
+              "max_abs_oof_ppm": 3.986,
+              "error_dist": {
+                "source_pool": "NMR_acc:CD3OD:ALL",
+                "n_oof": 244,
+                "normal_mean_ppm": -0.005724,
+                "normal_sd_ppm": 1.511638,
+                "student_t_df": 4.5005,
+                "student_t_loc_ppm": -0.020331,
+                "student_t_scale_ppm": 1.14211,
+                "bucket_empirical_mean_ppm": 0.03773,
+                "bucket_empirical_sd_ppm": 2.761282
+              }
+            },
+            "COOH": {
+              "n": 8,
+              "molecules": 8,
+              "mode": "pooled",
+              "slope": -0.8072819,
+              "intercept_ppm": 172.366165,
+              "train_mae_ppm": 0.656,
+              "loocv_mae_ppm": 0.8141,
+              "loocv_rmsd_ppm": 0.8854,
+              "max_abs_oof_ppm": 1.3798,
+              "error_dist": {
+                "source_pool": "NMR_acc:CD3OD:ALL",
+                "n_oof": 244,
+                "normal_mean_ppm": -0.005724,
+                "normal_sd_ppm": 1.511638,
+                "student_t_df": 4.5005,
+                "student_t_loc_ppm": -0.020331,
+                "student_t_scale_ppm": 1.14211,
+                "bucket_empirical_mean_ppm": 0.013539,
+                "bucket_empirical_sd_ppm": 0.946422
+              }
+            },
+            "sp-CH": {
+              "n": 3,
+              "molecules": 3,
+              "mode": "pooled",
+              "slope": -0.7097417,
+              "intercept_ppm": 147.382831,
+              "train_mae_ppm": 0.4269,
+              "loocv_mae_ppm": 1.3782,
+              "loocv_rmsd_ppm": 1.4387,
+              "max_abs_oof_ppm": 1.9401,
+              "error_dist": {
+                "source_pool": "NMR_acc:CD3OD:ALL",
+                "n_oof": 244,
+                "normal_mean_ppm": -0.005724,
+                "normal_sd_ppm": 1.511638,
+                "student_t_df": 4.5005,
+                "student_t_loc_ppm": -0.020331,
+                "student_t_scale_ppm": 1.14211,
+                "bucket_empirical_mean_ppm": -0.737773,
+                "bucket_empirical_sd_ppm": 1.512698
+              }
+            },
+            "sp-C": {
+              "n": 10,
+              "molecules": 7,
+              "mode": "pooled",
+              "slope": -0.8286917,
+              "intercept_ppm": 161.134473,
+              "train_mae_ppm": 1.9983,
+              "loocv_mae_ppm": 2.2913,
+              "loocv_rmsd_ppm": 2.9079,
+              "max_abs_oof_ppm": 6.0036,
+              "error_dist": {
+                "source_pool": "NMR_acc:CD3OD:ALL",
+                "n_oof": 244,
+                "normal_mean_ppm": -0.005724,
+                "normal_sd_ppm": 1.511638,
+                "student_t_df": 4.5005,
+                "student_t_loc_ppm": -0.020331,
+                "student_t_scale_ppm": 1.14211,
+                "bucket_empirical_mean_ppm": 0.001107,
+                "bucket_empirical_sd_ppm": 3.065235
+              }
+            }
+          }
+        }
+      }
+    },
+    "NMR_ctrl": {
+      "legacy_id": "M2",
+      "summary_clean_3solv": {
+        "n": 949,
+        "molecules": 98,
+        "train_mae_ppm": 1.2835,
+        "train_rmsd_ppm": 1.8064,
+        "loocv_mae_ppm": 1.4141,
+        "loocv_rmsd_ppm": 2.0268,
+        "max_abs_oof_ppm": 14.4524,
+        "bootstrap_A_minus_C_95ci_ppm": [
+          0.0687,
+          0.2105
+        ],
+        "bootstrap_B_minus_C_95ci_ppm": [
+          -0.0097,
+          0.0248
+        ]
+      },
+      "solvents": {
+        "CDCl3": {
+          "summary": {
+            "n": 464,
+            "molecules": 88,
+            "train_mae_ppm": 1.28,
+            "loocv_mae_ppm": 1.3881,
+            "loocv_rmsd_ppm": 1.9539,
+            "max_abs_oof_ppm": 11.5153
+          },
+          "solvent_error_pool": {
+            "source_pool": "NMR_ctrl:CDCl3:ALL",
+            "n_oof": 464,
+            "normal_mean_ppm": -0.000561,
+            "normal_sd_ppm": 1.956037,
+            "student_t_df": 3.3787,
+            "student_t_loc_ppm": -0.041516,
+            "student_t_scale_ppm": 1.324971
+          },
+          "buckets": {
+            "sp3-CH3": {
+              "n": 76,
+              "molecules": 53,
+              "mode": "OLS",
+              "slope": -0.9798217,
+              "intercept_ppm": 180.19405,
+              "train_mae_ppm": 0.9304,
+              "loocv_mae_ppm": 0.9599,
+              "loocv_rmsd_ppm": 1.2433,
+              "max_abs_oof_ppm": 3.5966,
+              "error_dist": {
+                "source_pool": "NMR_ctrl:CDCl3:sp3-CH3",
+                "n_oof": 76,
+                "normal_mean_ppm": 0.004495,
+                "normal_sd_ppm": 1.251562,
+                "student_t_df": 8.4109,
+                "student_t_loc_ppm": 0.004768,
+                "student_t_scale_ppm": 1.091858
+              }
+            },
+            "sp3-CH2/CH/C": {
+              "n": 177,
+              "molecules": 59,
+              "mode": "OLS",
+              "slope": -0.973647,
+              "intercept_ppm": 178.456781,
+              "train_mae_ppm": 0.9392,
+              "loocv_mae_ppm": 0.9474,
+              "loocv_rmsd_ppm": 1.1944,
+              "max_abs_oof_ppm": 3.1867,
+              "error_dist": {
+                "source_pool": "NMR_ctrl:CDCl3:sp3-CH2/CH/C",
+                "n_oof": 177,
+                "normal_mean_ppm": -0.002943,
+                "normal_sd_ppm": 1.197742,
+                "student_t_df": 200.0,
+                "student_t_loc_ppm": -0.002599,
+                "student_t_scale_ppm": 1.188767
+              }
+            },
+            "sp2-CH2": {
+              "n": 4,
+              "molecules": 4,
+              "mode": "pooled",
+              "slope": -0.8747333,
+              "intercept_ppm": 174.73565,
+              "train_mae_ppm": 0.6073,
+              "loocv_mae_ppm": 1.027,
+              "loocv_rmsd_ppm": 1.1121,
+              "max_abs_oof_ppm": 1.5899,
+              "error_dist": {
+                "source_pool": "NMR_ctrl:CDCl3:ALL",
+                "n_oof": 464,
+                "normal_mean_ppm": -0.000561,
+                "normal_sd_ppm": 1.956037,
+                "student_t_df": 3.3787,
+                "student_t_loc_ppm": -0.041516,
+                "student_t_scale_ppm": 1.324971,
+                "bucket_empirical_mean_ppm": 0.02617,
+                "bucket_empirical_sd_ppm": 1.283741
+              }
+            },
+            "sp2-CH": {
+              "n": 86,
+              "molecules": 36,
+              "mode": "OLS",
+              "slope": -0.8671229,
+              "intercept_ppm": 177.126551,
+              "train_mae_ppm": 1.418,
+              "loocv_mae_ppm": 1.4949,
+              "loocv_rmsd_ppm": 1.9633,
+              "max_abs_oof_ppm": 6.665,
+              "error_dist": {
+                "source_pool": "NMR_ctrl:CDCl3:sp2-CH",
+                "n_oof": 86,
+                "normal_mean_ppm": -0.000993,
+                "normal_sd_ppm": 1.974814,
+                "student_t_df": 3.7514,
+                "student_t_loc_ppm": -0.242236,
+                "student_t_scale_ppm": 1.439004
+              }
+            },
+            "sp2-C": {
+              "n": 53,
+              "molecules": 30,
+              "mode": "OLS",
+              "slope": -0.9269859,
+              "intercept_ppm": 181.871267,
+              "train_mae_ppm": 1.6113,
+              "loocv_mae_ppm": 1.7212,
+              "loocv_rmsd_ppm": 2.2506,
+              "max_abs_oof_ppm": 6.276,
+              "error_dist": {
+                "source_pool": "NMR_ctrl:CDCl3:sp2-C",
+                "n_oof": 53,
+                "normal_mean_ppm": 0.004349,
+                "normal_sd_ppm": 2.272145,
+                "student_t_df": 7.453,
+                "student_t_loc_ppm": -0.100599,
+                "student_t_scale_ppm": 1.94564
+              }
+            },
+            "C=O": {
+              "n": 24,
+              "molecules": 22,
+              "mode": "OLS",
+              "slope": -0.8652002,
+              "intercept_ppm": 182.196885,
+              "train_mae_ppm": 1.3643,
+              "loocv_mae_ppm": 1.631,
+              "loocv_rmsd_ppm": 2.128,
+              "max_abs_oof_ppm": 5.5909,
+              "error_dist": {
+                "source_pool": "NMR_ctrl:CDCl3:C=O",
+                "n_oof": 24,
+                "normal_mean_ppm": 0.1519,
+                "normal_sd_ppm": 2.168261,
+                "student_t_df": 15.1182,
+                "student_t_loc_ppm": 0.070535,
+                "student_t_scale_ppm": 1.981504
+              }
+            },
+            "X-C=O": {
+              "n": 22,
+              "molecules": 21,
+              "mode": "OLS",
+              "slope": -0.7853376,
+              "intercept_ppm": 179.824303,
+              "train_mae_ppm": 2.7641,
+              "loocv_mae_ppm": 3.0677,
+              "loocv_rmsd_ppm": 3.7382,
+              "max_abs_oof_ppm": 7.4825,
+              "error_dist": {
+                "source_pool": "NMR_ctrl:CDCl3:X-C=O",
+                "n_oof": 22,
+                "normal_mean_ppm": 0.123179,
+                "normal_sd_ppm": 3.824123,
+                "student_t_df": 200.0,
+                "student_t_loc_ppm": 0.130892,
+                "student_t_scale_ppm": 3.723956
+              }
+            },
+            "COOH": {
+              "n": 7,
+              "molecules": 7,
+              "mode": "pooled",
+              "slope": -0.8218024,
+              "intercept_ppm": 184.429163,
+              "train_mae_ppm": 0.9846,
+              "loocv_mae_ppm": 1.2113,
+              "loocv_rmsd_ppm": 1.4663,
+              "max_abs_oof_ppm": 2.8708,
+              "error_dist": {
+                "source_pool": "NMR_ctrl:CDCl3:ALL",
+                "n_oof": 464,
+                "normal_mean_ppm": -0.000561,
+                "normal_sd_ppm": 1.956037,
+                "student_t_df": 3.3787,
+                "student_t_loc_ppm": -0.041516,
+                "student_t_scale_ppm": 1.324971,
+                "bucket_empirical_mean_ppm": 0.010666,
+                "bucket_empirical_sd_ppm": 1.583725
+              }
+            },
+            "sp-CH": {
+              "n": 3,
+              "molecules": 3,
+              "mode": "pooled",
+              "slope": -0.767056,
+              "intercept_ppm": 155.647472,
+              "train_mae_ppm": 1.2915,
+              "loocv_mae_ppm": 3.8224,
+              "loocv_rmsd_ppm": 3.8748,
+              "max_abs_oof_ppm": 4.3386,
+              "error_dist": {
+                "source_pool": "NMR_ctrl:CDCl3:ALL",
+                "n_oof": 464,
+                "normal_mean_ppm": -0.000561,
+                "normal_sd_ppm": 1.956037,
+                "student_t_df": 3.3787,
+                "student_t_loc_ppm": -0.041516,
+                "student_t_scale_ppm": 1.324971,
+                "bucket_empirical_mean_ppm": -1.870869,
+                "bucket_empirical_sd_ppm": 4.155885
+              }
+            },
+            "sp-C": {
+              "n": 12,
+              "molecules": 8,
+              "mode": "pooled",
+              "slope": -0.8706629,
+              "intercept_ppm": 167.283513,
+              "train_mae_ppm": 3.5728,
+              "loocv_mae_ppm": 4.4117,
+              "loocv_rmsd_ppm": 5.1672,
+              "max_abs_oof_ppm": 11.5153,
+              "error_dist": {
+                "source_pool": "NMR_ctrl:CDCl3:ALL",
+                "n_oof": 464,
+                "normal_mean_ppm": -0.000561,
+                "normal_sd_ppm": 1.956037,
+                "student_t_df": 3.3787,
+                "student_t_loc_ppm": -0.041516,
+                "student_t_scale_ppm": 1.324971,
+                "bucket_empirical_mean_ppm": -0.095717,
+                "bucket_empirical_sd_ppm": 5.395992
+              }
+            }
+          }
+        },
+        "DMSO": {
+          "summary": {
+            "n": 241,
+            "molecules": 54,
+            "train_mae_ppm": 1.3922,
+            "loocv_mae_ppm": 1.5428,
+            "loocv_rmsd_ppm": 2.2212,
+            "max_abs_oof_ppm": 14.4524
+          },
+          "solvent_error_pool": {
+            "source_pool": "NMR_ctrl:DMSO:ALL",
+            "n_oof": 241,
+            "normal_mean_ppm": -0.037934,
+            "normal_sd_ppm": 2.22552,
+            "student_t_df": 3.3062,
+            "student_t_loc_ppm": -0.03381,
+            "student_t_scale_ppm": 1.45387
+          },
+          "buckets": {
+            "sp3-CH3": {
+              "n": 48,
+              "molecules": 37,
+              "mode": "OLS",
+              "slope": -0.9522538,
+              "intercept_ppm": 175.807639,
+              "train_mae_ppm": 1.0377,
+              "loocv_mae_ppm": 1.0827,
+              "loocv_rmsd_ppm": 1.3544,
+              "max_abs_oof_ppm": 3.9417,
+              "error_dist": {
+                "source_pool": "NMR_ctrl:DMSO:sp3-CH3",
+                "n_oof": 48,
+                "normal_mean_ppm": 0.008167,
+                "normal_sd_ppm": 1.368706,
+                "student_t_df": 43.3555,
+                "student_t_loc_ppm": 0.003263,
+                "student_t_scale_ppm": 1.322719
+              }
+            },
+            "sp3-CH2/CH/C": {
+              "n": 47,
+              "molecules": 25,
+              "mode": "OLS",
+              "slope": -0.9603956,
+              "intercept_ppm": 175.504983,
+              "train_mae_ppm": 1.2071,
+              "loocv_mae_ppm": 1.2782,
+              "loocv_rmsd_ppm": 1.6831,
+              "max_abs_oof_ppm": 6.5347,
+              "error_dist": {
+                "source_pool": "NMR_ctrl:DMSO:sp3-CH2/CH/C",
+                "n_oof": 47,
+                "normal_mean_ppm": -0.020624,
+                "normal_sd_ppm": 1.701167,
+                "student_t_df": 4.8817,
+                "student_t_loc_ppm": -0.228405,
+                "student_t_scale_ppm": 1.288616
+              }
+            },
+            "sp2-CH2": {
+              "n": 2,
+              "molecules": 2,
+              "mode": "pooled",
+              "slope": -0.8747333,
+              "intercept_ppm": 171.703608,
+              "train_mae_ppm": 0.6777,
+              "loocv_mae_ppm": 1.3736,
+              "loocv_rmsd_ppm": 1.3764,
+              "max_abs_oof_ppm": 1.4614,
+              "error_dist": {
+                "source_pool": "NMR_ctrl:DMSO:ALL",
+                "n_oof": 241,
+                "normal_mean_ppm": -0.037934,
+                "normal_sd_ppm": 2.22552,
+                "student_t_df": 3.3062,
+                "student_t_loc_ppm": -0.03381,
+                "student_t_scale_ppm": 1.45387,
+                "bucket_empirical_mean_ppm": -0.08782,
+                "bucket_empirical_sd_ppm": 1.942501
+              }
+            },
+            "sp2-CH": {
+              "n": 57,
+              "molecules": 21,
+              "mode": "OLS",
+              "slope": -0.9761414,
+              "intercept_ppm": 183.578762,
+              "train_mae_ppm": 0.9906,
+              "loocv_mae_ppm": 1.0661,
+              "loocv_rmsd_ppm": 1.4764,
+              "max_abs_oof_ppm": 5.3654,
+              "error_dist": {
+                "source_pool": "NMR_ctrl:DMSO:sp2-CH",
+                "n_oof": 57,
+                "normal_mean_ppm": -0.003636,
+                "normal_sd_ppm": 1.489477,
+                "student_t_df": 3.4935,
+                "student_t_loc_ppm": -0.061267,
+                "student_t_scale_ppm": 1.021701
+              }
+            },
+            "sp2-C": {
+              "n": 48,
+              "molecules": 20,
+              "mode": "OLS",
+              "slope": -0.9442668,
+              "intercept_ppm": 183.219947,
+              "train_mae_ppm": 1.6977,
+              "loocv_mae_ppm": 1.7324,
+              "loocv_rmsd_ppm": 2.1831,
+              "max_abs_oof_ppm": 5.6209,
+              "error_dist": {
+                "source_pool": "NMR_ctrl:DMSO:sp2-C",
+                "n_oof": 48,
+                "normal_mean_ppm": 0.005776,
+                "normal_sd_ppm": 2.206194,
+                "student_t_df": 200.0,
+                "student_t_loc_ppm": 0.01011,
+                "student_t_scale_ppm": 2.172441
+              }
+            },
+            "C=O": {
+              "n": 7,
+              "molecules": 6,
+              "mode": "pooled",
+              "slope": -0.7832181,
+              "intercept_ppm": 182.636101,
+              "train_mae_ppm": 2.0666,
+              "loocv_mae_ppm": 2.4944,
+              "loocv_rmsd_ppm": 3.267,
+              "max_abs_oof_ppm": 6.6702,
+              "error_dist": {
+                "source_pool": "NMR_ctrl:DMSO:ALL",
+                "n_oof": 241,
+                "normal_mean_ppm": -0.037934,
+                "normal_sd_ppm": 2.22552,
+                "student_t_df": 3.3062,
+                "student_t_loc_ppm": -0.03381,
+                "student_t_scale_ppm": 1.45387,
+                "bucket_empirical_mean_ppm": -0.267077,
+                "bucket_empirical_sd_ppm": 3.516942
+              }
+            },
+            "X-C=O": {
+              "n": 12,
+              "molecules": 10,
+              "mode": "pooled",
+              "slope": -0.7303402,
+              "intercept_ppm": 176.801686,
+              "train_mae_ppm": 2.171,
+              "loocv_mae_ppm": 2.479,
+              "loocv_rmsd_ppm": 3.0162,
+              "max_abs_oof_ppm": 5.8096,
+              "error_dist": {
+                "source_pool": "NMR_ctrl:DMSO:ALL",
+                "n_oof": 241,
+                "normal_mean_ppm": -0.037934,
+                "normal_sd_ppm": 2.22552,
+                "student_t_df": 3.3062,
+                "student_t_loc_ppm": -0.03381,
+                "student_t_scale_ppm": 1.45387,
+                "bucket_empirical_mean_ppm": -0.008591,
+                "bucket_empirical_sd_ppm": 3.150353
+              }
+            },
+            "COOH": {
+              "n": 7,
+              "molecules": 7,
+              "mode": "pooled",
+              "slope": -0.8218024,
+              "intercept_ppm": 178.761174,
+              "train_mae_ppm": 1.6182,
+              "loocv_mae_ppm": 1.8949,
+              "loocv_rmsd_ppm": 2.7892,
+              "max_abs_oof_ppm": 6.6133,
+              "error_dist": {
+                "source_pool": "NMR_ctrl:DMSO:ALL",
+                "n_oof": 241,
+                "normal_mean_ppm": -0.037934,
+                "normal_sd_ppm": 2.22552,
+                "student_t_df": 3.3062,
+                "student_t_loc_ppm": -0.03381,
+                "student_t_scale_ppm": 1.45387,
+                "bucket_empirical_mean_ppm": 0.027663,
+                "bucket_empirical_sd_ppm": 3.012497
+              }
+            },
+            "sp-CH": {
+              "n": 3,
+              "molecules": 3,
+              "mode": "pooled",
+              "slope": -0.767056,
+              "intercept_ppm": 157.12438,
+              "train_mae_ppm": 0.5567,
+              "loocv_mae_ppm": 2.028,
+              "loocv_rmsd_ppm": 2.8668,
+              "max_abs_oof_ppm": 4.8734,
+              "error_dist": {
+                "source_pool": "NMR_ctrl:DMSO:ALL",
+                "n_oof": 241,
+                "normal_mean_ppm": -0.037934,
+                "normal_sd_ppm": 2.22552,
+                "student_t_df": 3.3062,
+                "student_t_loc_ppm": -0.03381,
+                "student_t_scale_ppm": 1.45387,
+                "bucket_empirical_mean_ppm": -1.820264,
+                "bucket_empirical_sd_ppm": 2.71251
+              }
+            },
+            "sp-C": {
+              "n": 10,
+              "molecules": 7,
+              "mode": "pooled",
+              "slope": -0.8706629,
+              "intercept_ppm": 168.712769,
+              "train_mae_ppm": 3.6148,
+              "loocv_mae_ppm": 4.6552,
+              "loocv_rmsd_ppm": 5.8997,
+              "max_abs_oof_ppm": 14.4524,
+              "error_dist": {
+                "source_pool": "NMR_ctrl:DMSO:ALL",
+                "n_oof": 241,
+                "normal_mean_ppm": -0.037934,
+                "normal_sd_ppm": 2.22552,
+                "student_t_df": 3.3062,
+                "student_t_loc_ppm": -0.03381,
+                "student_t_scale_ppm": 1.45387,
+                "bucket_empirical_mean_ppm": -0.12194,
+                "bucket_empirical_sd_ppm": 6.217543
+              }
+            }
+          }
+        },
+        "CD3OD": {
+          "summary": {
+            "n": 244,
+            "molecules": 51,
+            "train_mae_ppm": 1.1828,
+            "loocv_mae_ppm": 1.3364,
+            "loocv_rmsd_ppm": 1.9607,
+            "max_abs_oof_ppm": 11.7399
+          },
+          "solvent_error_pool": {
+            "source_pool": "NMR_ctrl:CD3OD:ALL",
+            "n_oof": 244,
+            "normal_mean_ppm": -0.026402,
+            "normal_sd_ppm": 1.964595,
+            "student_t_df": 2.932,
+            "student_t_loc_ppm": -0.039929,
+            "student_t_scale_ppm": 1.220563
+          },
+          "buckets": {
+            "sp3-CH3": {
+              "n": 54,
+              "molecules": 36,
+              "mode": "OLS",
+              "slope": -0.9662659,
+              "intercept_ppm": 178.62828,
+              "train_mae_ppm": 1.0446,
+              "loocv_mae_ppm": 1.0847,
+              "loocv_rmsd_ppm": 1.4487,
+              "max_abs_oof_ppm": 4.612,
+              "error_dist": {
+                "source_pool": "NMR_ctrl:CD3OD:sp3-CH3",
+                "n_oof": 54,
+                "normal_mean_ppm": -0.001003,
+                "normal_sd_ppm": 1.462294,
+                "student_t_df": 4.5884,
+                "student_t_loc_ppm": 0.068792,
+                "student_t_scale_ppm": 1.11739
+              }
+            },
+            "sp3-CH2/CH/C": {
+              "n": 65,
+              "molecules": 27,
+              "mode": "OLS",
+              "slope": -0.9648173,
+              "intercept_ppm": 178.021477,
+              "train_mae_ppm": 1.1255,
+              "loocv_mae_ppm": 1.1677,
+              "loocv_rmsd_ppm": 1.406,
+              "max_abs_oof_ppm": 2.7829,
+              "error_dist": {
+                "source_pool": "NMR_ctrl:CD3OD:sp3-CH2/CH/C",
+                "n_oof": 65,
+                "normal_mean_ppm": -0.006625,
+                "normal_sd_ppm": 1.41688,
+                "student_t_df": 200.0,
+                "student_t_loc_ppm": -0.008519,
+                "student_t_scale_ppm": 1.401844
+              }
+            },
+            "sp2-CH2": {
+              "n": 4,
+              "molecules": 4,
+              "mode": "pooled",
+              "slope": -0.8747333,
+              "intercept_ppm": 173.129199,
+              "train_mae_ppm": 0.5205,
+              "loocv_mae_ppm": 0.9015,
+              "loocv_rmsd_ppm": 1.1013,
+              "max_abs_oof_ppm": 1.5412,
+              "error_dist": {
+                "source_pool": "NMR_ctrl:CD3OD:ALL",
+                "n_oof": 244,
+                "normal_mean_ppm": -0.026402,
+                "normal_sd_ppm": 1.964595,
+                "student_t_df": 2.932,
+                "student_t_loc_ppm": -0.039929,
+                "student_t_scale_ppm": 1.220563,
+                "bucket_empirical_mean_ppm": -0.091294,
+                "bucket_empirical_sd_ppm": 1.267305
+              }
+            },
+            "sp2-CH": {
+              "n": 49,
+              "molecules": 17,
+              "mode": "OLS",
+              "slope": -0.9486166,
+              "intercept_ppm": 183.5089,
+              "train_mae_ppm": 0.7509,
+              "loocv_mae_ppm": 0.82,
+              "loocv_rmsd_ppm": 1.2122,
+              "max_abs_oof_ppm": 4.5595,
+              "error_dist": {
+                "source_pool": "NMR_ctrl:CD3OD:sp2-CH",
+                "n_oof": 49,
+                "normal_mean_ppm": 0.013197,
+                "normal_sd_ppm": 1.224697,
+                "student_t_df": 2.3602,
+                "student_t_loc_ppm": -0.021804,
+                "student_t_scale_ppm": 0.702643
+              }
+            },
+            "sp2-C": {
+              "n": 37,
+              "molecules": 19,
+              "mode": "OLS",
+              "slope": -0.8892171,
+              "intercept_ppm": 181.054513,
+              "train_mae_ppm": 1.494,
+              "loocv_mae_ppm": 1.5976,
+              "loocv_rmsd_ppm": 2.1704,
+              "max_abs_oof_ppm": 6.4581,
+              "error_dist": {
+                "source_pool": "NMR_ctrl:CD3OD:sp2-C",
+                "n_oof": 37,
+                "normal_mean_ppm": 0.033425,
+                "normal_sd_ppm": 2.200092,
+                "student_t_df": 3.5342,
+                "student_t_loc_ppm": -0.14217,
+                "student_t_scale_ppm": 1.55507
+              }
+            },
+            "C=O": {
+              "n": 8,
+              "molecules": 7,
+              "mode": "pooled",
+              "slope": -0.7832181,
+              "intercept_ppm": 185.760976,
+              "train_mae_ppm": 1.1086,
+              "loocv_mae_ppm": 1.4233,
+              "loocv_rmsd_ppm": 1.8966,
+              "max_abs_oof_ppm": 3.9775,
+              "error_dist": {
+                "source_pool": "NMR_ctrl:CD3OD:ALL",
+                "n_oof": 244,
+                "normal_mean_ppm": -0.026402,
+                "normal_sd_ppm": 1.964595,
+                "student_t_df": 2.932,
+                "student_t_loc_ppm": -0.039929,
+                "student_t_scale_ppm": 1.220563,
+                "bucket_empirical_mean_ppm": -0.074648,
+                "bucket_empirical_sd_ppm": 2.025952
+              }
+            },
+            "X-C=O": {
+              "n": 6,
+              "molecules": 6,
+              "mode": "pooled",
+              "slope": -0.7303402,
+              "intercept_ppm": 179.958913,
+              "train_mae_ppm": 2.8161,
+              "loocv_mae_ppm": 3.4983,
+              "loocv_rmsd_ppm": 4.374,
+              "max_abs_oof_ppm": 7.5302,
+              "error_dist": {
+                "source_pool": "NMR_ctrl:CD3OD:ALL",
+                "n_oof": 244,
+                "normal_mean_ppm": -0.026402,
+                "normal_sd_ppm": 1.964595,
+                "student_t_df": 2.932,
+                "student_t_loc_ppm": -0.039929,
+                "student_t_scale_ppm": 1.220563,
+                "bucket_empirical_mean_ppm": 0.026433,
+                "bucket_empirical_sd_ppm": 4.791386
+              }
+            },
+            "COOH": {
+              "n": 8,
+              "molecules": 8,
+              "mode": "pooled",
+              "slope": -0.8218024,
+              "intercept_ppm": 182.009026,
+              "train_mae_ppm": 0.4496,
+              "loocv_mae_ppm": 0.5377,
+              "loocv_rmsd_ppm": 0.6285,
+              "max_abs_oof_ppm": 0.945,
+              "error_dist": {
+                "source_pool": "NMR_ctrl:CD3OD:ALL",
+                "n_oof": 244,
+                "normal_mean_ppm": -0.026402,
+                "normal_sd_ppm": 1.964595,
+                "student_t_df": 2.932,
+                "student_t_loc_ppm": -0.039929,
+                "student_t_scale_ppm": 1.220563,
+                "bucket_empirical_mean_ppm": -0.014607,
+                "bucket_empirical_sd_ppm": 0.671742
+              }
+            },
+            "sp-CH": {
+              "n": 3,
+              "molecules": 3,
+              "mode": "pooled",
+              "slope": -0.767056,
+              "intercept_ppm": 156.136398,
+              "train_mae_ppm": 0.8558,
+              "loocv_mae_ppm": 3.1175,
+              "loocv_rmsd_ppm": 3.2323,
+              "max_abs_oof_ppm": 3.9596,
+              "error_dist": {
+                "source_pool": "NMR_ctrl:CD3OD:ALL",
+                "n_oof": 244,
+                "normal_mean_ppm": -0.026402,
+                "normal_sd_ppm": 1.964595,
+                "student_t_df": 2.932,
+                "student_t_loc_ppm": -0.039929,
+                "student_t_scale_ppm": 1.220563,
+                "bucket_empirical_mean_ppm": -1.8194,
+                "bucket_empirical_sd_ppm": 3.272075
+              }
+            },
+            "sp-C": {
+              "n": 10,
+              "molecules": 7,
+              "mode": "pooled",
+              "slope": -0.8706629,
+              "intercept_ppm": 168.972571,
+              "train_mae_ppm": 3.2958,
+              "loocv_mae_ppm": 4.2687,
+              "loocv_rmsd_ppm": 5.1674,
+              "max_abs_oof_ppm": 11.7399,
+              "error_dist": {
+                "source_pool": "NMR_ctrl:CD3OD:ALL",
+                "n_oof": 244,
+                "normal_mean_ppm": -0.026402,
+                "normal_sd_ppm": 1.964595,
+                "student_t_df": 2.932,
+                "student_t_loc_ppm": -0.039929,
+                "student_t_scale_ppm": 1.220563,
+                "bucket_empirical_mean_ppm": -0.146177,
+                "bucket_empirical_sd_ppm": 5.444776
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

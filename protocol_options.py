@@ -3,8 +3,8 @@ import copy
 import math
 import re
 
-LAYOUT='dp4_dp4_sts_v4'
-DEFAULT_NMR_METHODS = ('01', '02', '03')
+LAYOUT='orca7_v5'
+DEFAULT_NMR_METHODS = ('NMR_fast', 'NMR_acc')
 
 
 def _nmr_preset(methods, *, ann_pra=False, coupling=False, ecd=False, dp5=False):
@@ -16,12 +16,10 @@ def _nmr_preset(methods, *, ann_pra=False, coupling=False, ecd=False, dp5=False)
 
 
 TASK_PRESETS = {
-    'ann_check': _nmr_preset(['04'], ann_pra=True),
-    'dp5_check': _nmr_preset(['02'], dp5=True),
-    'economy_nmr': _nmr_preset(['01', '03']),
-    'standard_nmr': _nmr_preset(['02', '03', '04'], ann_pra=True),
-    'full_nmr': _nmr_preset(['01', '02', '03', '04'], ann_pra=True, coupling=True, dp5=True),
-    'full_evidence': _nmr_preset(['01', '02', '03', '04'], ann_pra=True, coupling=True, ecd=True, dp5=True),
+    'economy_nmr': _nmr_preset(['NMR_fast']),
+    'standard_nmr': _nmr_preset(list(DEFAULT_NMR_METHODS)),
+    'full_nmr': _nmr_preset(list(DEFAULT_NMR_METHODS), coupling=True),
+    'full_evidence': _nmr_preset(list(DEFAULT_NMR_METHODS), coupling=True, ecd=True),
     'conformers_only': dict(base='conformers', conformer_weight='free_energy', methods=[],
                             ann_pra=False, coupling=False, ecd=False, spectra=False, dp5=False),
 }
@@ -86,11 +84,7 @@ BUDGET_PROFILES = {
     'flexible': {'max_conformers': 15, 'gfn2_energy_window_kcal': 5.0},
     'very_flexible': {'max_conformers': 25, 'gfn2_energy_window_kcal': 6.0},
 }
-NMR_PROFILES={
-    'legacy_pcm_g09':('IEFPCM','G09Defaults','IEFPCM + G09Defaults'),
-    'pcm_g16':('IEFPCM','G16','PCM/IEFPCM + G16默认值（版本差异对照）'),
-    'smd_g16':('SMD','G16','SMD + G16默认值（探索对照）'),
-}
+NMR_PROFILES={'orca7':('CPCM','ORCA7','ORCA 7.0.0 CPCM')}
 # Edis: Hartree energies are read by isostat; its -Edis option uses kcal/mol.
 # Gdis: RMSD/Angstrom. T: isostat population display temperature, not Shermo T.
 CLUSTERS={
@@ -113,27 +107,12 @@ CLUSTERS['gfn_coarse']['GFN2'].update(Edis=.3,Gdis=.2)
 
 
 def coupling_mode(cfg):
-    return cfg.get('coupling_mode', 'legacy_dj' if cfg.get('method_layout') is None else 'bally_du4')
+    return cfg.get('coupling_mode','JHH_fast')
 
 
 def method_map(cfg):
-    if cfg.get('method_layout')==LAYOUT:
-        methods = {'01':('B3LYP','6-31G(d)','dp4plus'),
-                '02':('mPW1PW91','6-311+G(d,p)','dp4plus'),
-                '03':('wB97XD','6-31G(d)','sts')}
-        methods['04'] = ('mPW1PW91','6-31G(d)','dp4plus')
-        return methods
-    if cfg.get('method_layout') is not None:raise ValueError('未知方法编号版本')
-    return {'01':('B3LYP','6-31G(d)','dp4plus'),
-            '02':('wB97XD','6-31G(d)','sts'),
-            '03':('mPW1PW91','6-311+G(d,p)','dp4plus'),
-            '04':('mPW1PW91','6-31G(d)','dp4plus')}
-
-
-def template_method(method,cfg):
-    # Resources in this release use v4 order. Missing layout means historic v2/v3.
-    method_map(cfg)
-    return method if cfg.get('method_layout')==LAYOUT else {'01':'01','02':'03','03':'02','04':'04'}[method]
+    from orca7 import SHIELD
+    return {mid:(*spec['route'].split()[:2],'dp4plus') for mid,spec in SHIELD.items()}
 
 
 def conformer_risk_warnings(cfg, config_dir):
@@ -184,69 +163,18 @@ def conformer_risk_warnings(cfg, config_dir):
             '可启用多氢键分层选帧；采用纯能量排序时可检查更宽预算的敏感性。']
 
 
-def apply_choices(cfg,nmr_profile='legacy_pcm_g09',clustering_profile='coarse'):
-    if nmr_profile not in NMR_PROFILES:raise ValueError('未知NMR方案：'+nmr_profile)
-    if clustering_profile not in CLUSTERS:raise ValueError('未知聚类档位：'+clustering_profile)
-    cfg['protocol']='Auto_ConfoNMR_V4.5'
-    from solvent_options import canonical_solvent, orca_model, sts_parameter_key, STS_SOLVENTS
-    cfg['solvent']=canonical_solvent(cfg.get('solvent','chloroform'))
-    cfg['method_layout']=LAYOUT
-    cfg['nmr_profile']=nmr_profile
-    model,defaults,_=NMR_PROFILES[nmr_profile]
-    cfg['nmr_settings']={'solvent_model':model,'gaussian_defaults':defaults}
-    cfg['clustering_profile']=clustering_profile
-    cfg['clustering']=copy.deepcopy(CLUSTERS[clustering_profile])
-    opt_engine=cfg.get('opt_engine','gaussian')
-    orca_names={'orca_b97_3c':'ORCA B97-3c','orca_r2scan_svp':'ORCA r2SCAN/def2-SVP-D4','orca_r2scan3c':'ORCA r2SCAN-3c'}
-    if opt_engine in orca_names:
-        opt_note='Geometry uses {} ({})'.format(orca_names[opt_engine],'CPCM '+cfg['solvent'] if cfg.get('opt_solvation','none')=='cpcm' else 'gas phase')+'; not original DP4+ B3LYP/6-31G(d) or STS B3LYP-D3BJ/TZVP'
-    else:
-        opt_note='Geometry uses gas B3LYP-D3BJ/6-31G(d); not original DP4+ B3LYP/6-31G(d) or STS solvent B3LYP-D3BJ/TZVP'
-    common=[opt_note,
-            'Weights use gas ORCA energies + Shermo quasi-RRHO; DP4+ originally uses corresponding NMR single-point energies at 298 K; STS uses solvent B3LYP-D3BJ/TZVP Gibbs energies',
-            'Fixed DFT budget and sampling protocol limit conformer coverage']
-    thermal = frequency_solvation_label(cfg)
-    if orca_model(cfg)=='CPCM':
-        common[1]=f'Weights use ORCA CPCM {cfg["solvent"]} single-point energies + Shermo thermal corrections from {thermal} frequencies; original DP4+/STS weighting protocols differ'
-    elif thermal != 'gas-phase':
-        common[1]=f'Weights use gas ORCA single-point energies + Shermo thermal corrections from {thermal} frequencies; original DP4+/STS weighting protocols differ'
-    sts_key=sts_parameter_key(cfg['solvent'])
-    dp4_diff=list(common)
-    sts_diff=list(common)
-    if cfg['solvent']!='chloroform':
-        dp4_diff.append('NMR solvent is '+cfg['solvent']+'; DP4+ calibration solvent conditions were not recalibrated: exploratory comparison only')
-        if cfg['solvent'] in STS_SOLVENTS:
-            sts_diff.append('STS uses matched '+sts_key+' calibration table (calibration solvent matched; geometry/weighting protocol differs)')
-        else:
-            sts_diff.append('NMR solvent is '+cfg['solvent']+'; STS calibration solvent conditions were not recalibrated (STS retains CDCl3 parameters): exploratory comparison only')
-    if model=='SMD':
-        dp4_diff.append('NMR uses SMD '+cfg['solvent']+'; calibration tables require PCM/IEFPCM')
-        sts_diff.append('NMR uses SMD '+cfg['solvent']+'; calibration tables require PCM/IEFPCM')
-    if defaults=='G16':
-        dp4_diff.append('Gaussian 16 defaults differ from Gaussian 09 reference calculations')
-        sts_diff.append('Gaussian 16 defaults differ from Gaussian 09 reference calculations')
-    from module_options import options
-    modules = options(cfg)
-    if modules['base'] == 'conformers':
-        cfg['methods'] = []
-    elif 'methods' not in cfg:
-        cfg['methods'] = list(DEFAULT_NMR_METHODS)
-    if (not modules['ann_pra'] and 'task_preset' not in cfg and
-            any(branch['method'] == '04' for branch in cfg.get('postprocessing', []))):
-        cfg['methods'] = [mid for mid in cfg['methods'] if mid != '04']
-    cfg['postprocessing']=[
-        {'kind':kind,'method':mid,'parameter_key':functional+'|PCM|'+basis if kind=='dp4plus' else sts_key,
-         'allow_exploratory':True,'differences':list(sts_diff if kind=='sts' else dp4_diff)}
-        for mid,(functional,basis,kind) in method_map(cfg).items() if mid != '04' and mid in cfg['methods']]
-    if modules['ann_pra'] and modules['base'] == 'nmr':
-        add_ann_pra_branch(cfg)
+def apply_choices(cfg,nmr_profile='orca7',clustering_profile='coarse'):
+    from solvent_options import canonical_solvent
+    from orca7 import branches
+    if nmr_profile!='orca7':
+        raise ValueError('Select orca7 for V5')
+    cfg.update(protocol='AutoConfoNMR_V5.0',method_layout=LAYOUT,nmr_profile=nmr_profile,
+               solvent=canonical_solvent(cfg.get('solvent','chloroform')),coupling_mode='JHH_fast',
+               nmr_settings={'solvent_model':'CPCM','engine':'ORCA 7.0.0'},
+               clustering_profile=clustering_profile,clustering=copy.deepcopy(CLUSTERS[clustering_profile]))
+    cfg.setdefault('methods',list(DEFAULT_NMR_METHODS))
+    cfg['postprocessing']=branches(cfg)
     return cfg
-
-
-FOURTH_SET = {'kind':'dp4plus','method':'04',
-              'parameter_key':'mPW1PW91|Gas Phase|6-31G(d)','allow_exploratory':True,
-              'differences':['Gas-phase GIAO mPW1PW91/6-31G(d) at the ANN-PRA training level; '
-                             'the geometry still differs from the MM/AM1/HF/3-21G training sets']}
 
 
 def frequency_solvation_label(cfg):
@@ -257,40 +185,7 @@ def frequency_solvation_label(cfg):
 
 
 def add_ann_pra_branch(cfg):
-    """One switch: ANN-PRA, its fourth NMR set and the extra DP4+ branch."""
-    if 'methods' in cfg and FOURTH_SET['method'] not in cfg['methods']:
-        cfg['methods']=list(cfg['methods'])+[FOURTH_SET['method']]
-    if not any(branch['method']==FOURTH_SET['method'] for branch in cfg['postprocessing']):
-        cfg['postprocessing'].append(copy.deepcopy(FOURTH_SET))
-    from solvent_options import metadata
-    weighting=metadata(cfg)
-    if weighting['model']=='CPCM':
-        note=(f'Shared conformer weights use ORCA CPCM {weighting["solvent"]} energies with Shermo '
-              f'thermal corrections from {frequency_solvation_label(cfg)} frequencies; method 04 shielding stays gas phase')
-        branch=next(b for b in cfg['postprocessing'] if b['method']=='04')
-        # Reconcile the note when an unstarted project changes solvent.
-        branch['differences']=[s for s in branch['differences'] if not s.startswith('Shared conformer weights use ORCA CPCM ')]+[note]
-    return cfg
-
-
-def nmr_text(text,cfg):
-    settings=cfg.get('nmr_settings')
-    if settings is None:
-        # Historical config semantics stay SMD/G16 even though v4 base templates
-        # now visibly contain the repaired default. Already historic text is exact.
-        if re.search(r'(?i)\bscrf\s*=?\s*\(smd\b',text) and not re.search(r'(?i)\bg09defaults\b',text):return text
-        settings={'solvent_model':'SMD','gaussian_defaults':'G16'}
-    model=settings['solvent_model'];defaults=settings['gaussian_defaults']
-    if model not in ('IEFPCM','SMD') or defaults not in ('G09Defaults','G16'):
-        raise ValueError('不支持的NMR溶剂模型/兼容设置')
-    pattern=r'(?i)\bscrf\s*=?\s*\([^\n)]*\)'
-    if len(re.findall(pattern,text))!=1:raise ValueError('NMR模板应只有一个SCRF配置')
-    from solvent_options import gaussian_solvent
-    text=re.sub(pattern,'SCRF=('+model+',Solvent='+gaussian_solvent(cfg)+')',text)
-    text=re.sub(r'(?i)\s+g09defaults\b','',text)
-    if defaults=='G09Defaults':
-        text=re.sub(r'(?m)^(#[^\n]*)$',r'\1 G09Defaults',text)
-    return text
+    raise ValueError('V5 has no ORCA7 ANN-PRA training profile')
 
 
 def cluster_options(cfg,stage):
@@ -303,15 +198,13 @@ def cluster_options(cfg,stage):
 
 
 def validate_choices(cfg):
-    method_map(cfg)
-    if cfg.get('method_layout')==LAYOUT and not {'nmr_settings','nmr_profile','clustering_profile'} <= set(cfg):
-        raise ValueError('v4缺少显式NMR或聚类方案，拒绝回退到历史默认值')
-    if 'nmr_settings' in cfg:
-        profile=cfg.get('nmr_profile')
-        if profile not in NMR_PROFILES:raise ValueError('未知NMR方案')
-        model,defaults,_=NMR_PROFILES[profile]
-        if cfg['nmr_settings']!={'solvent_model':model,'gaussian_defaults':defaults}:
-            raise ValueError('NMR方案与记录的实际参数不一致')
+    from orca7 import REG,branches
+    if (cfg.get('method_layout')!=LAYOUT or cfg.get('nmr_profile')!='orca7'
+        or cfg.get('nmr_settings')!={'solvent_model':'CPCM','engine':'ORCA 7.0.0'}
+        or cfg['solvent'] not in REG['cpcm_solvent_map']):
+        raise ValueError('V5 requires ORCA7 CPCM and a registered solvent')
+    if [dict(b,allow_exploratory=True) for b in cfg['postprocessing']]!=branches(cfg):
+        raise ValueError('V5 branch/profile mismatch')
     c=cfg['clustering']
     if set(c)=={'GFN1','GFN2','DFT'}:
         for stage in c:
@@ -327,75 +220,13 @@ def validate_choices(cfg):
 
 
 def overview(cfg, warnings=()):
-    modern = cfg.get('method_layout') == LAYOUT
-    lines=['# 本项目计算方案','', '编号版本：'+('V4.2 / '+LAYOUT if modern else '历史 v2/v3 编号'),
-           '后处理标定档：'+cfg.get('calibration', 'official'),
-           'NMR方案：'+NMR_PROFILES.get(cfg.get('nmr_profile'),('','','历史SMD方案'))[2],
-           '聚类档位：'+cfg.get('clustering_profile','历史固定阈值'),'',
-           '|编号|NMR泛函/基组|后处理|','|---|---|---|']
-    task = resolve_task_preset(cfg)
-    for mid in task['methods']:
-        f,b,k = method_map(cfg)[mid]
-        lines.append('|{}|{}/{}|{}|'.format(mid,f,b,'DP4+' if k=='dp4plus' else 'STS（仅13C）'))
-    lines+=['','## 聚类参数','', '|阶段|Edis/kcal mol-1|Gdis/Å|isostat T/K|Nout|Eout/kcal mol-1|','|---|---:|---:|---:|---:|---:|']
-    if modern:
-        pre = PRE_GFN2_CLUSTER
-        limit = cfg.get('sampling_gfn2_max_frames')
-        limit = 200 if limit is None else limit
-        lines.append('|GFN-FF 超帧粗聚类|{}|{}|{}|{}|{}|'.format(
-            pre['Edis'], pre['Gdis'], pre['T'], limit if limit else '关闭', pre['Eout']))
-    for stage,v in cfg['clustering'].items():
-        if modern and stage == 'GFN1':
-            continue  # Kept in the saved format for older fixed workflows.
-        if isinstance(v,dict):lines.append('|{}|{}|{}|{}|{}|{}|'.format(stage,v['Edis'],v['Gdis'],v['T'],v['Nout'],v['Eout']))
-    lines+=['','isostat的T只影响该工具布居显示；最终混合比例使用Shermo温度{} K。'.format(cfg['shermo']['T']),
-            '采样引擎：{}；采样溶剂化：{}；自动分档：{}；GFN2精修上限：{}；自动回退：{}；OpenConf轻量并池：{}（max_out={}）。'.format(
-                cfg.get('sampling_engine', 'crest_gff_gfn2'),
-                cfg.get('sampling_solvation', 'alpb'),
-                cfg.get('sampling_tier', 'auto'),
-                cfg.get('sampling_gfn2_max_frames', 200),
-                bool(cfg.get('sampling_auto_fallback', True)),
-                bool((cfg.get('openconf') or {}).get('enabled', True)),
-                (cfg.get('openconf') or {}).get('max_out', 50)),
-            '优化/频率引擎：{}（优化溶剂：{}）；构象预算档位：{}，最大构象数 {}，GFN2 窗口 {} kcal/mol；SP先于Freq：{}（窗口 {} kcal/mol）；NMR最低占比/ΔG窗：{}/{}；累计布居{}仅针对完成集合。'.format(
-                cfg.get('opt_engine', 'gaussian'), cfg.get('opt_solvation', 'none'),
-                cfg.get('budget_profile', 'custom'), cfg['max_conformers'],
-                cfg.get('gfn2_energy_window_kcal', '不限'),
-                bool(cfg.get('sp_before_freq', False)), cfg.get('sp_freq_window_kcal', '不限'),
-                cfg.get('nmr_min_weight', '不限'), cfg.get('nmr_energy_window_kcal', '不限'),
-                cfg['population_coverage']),
-            '耦合模式为 {}。'.format(coupling_mode(cfg)),
-            'DP4+/STS 输出注明自定义方案及校准差异。']
-    if cfg['postprocessing']:
-        lines += ['- '+difference for difference in cfg['postprocessing'][0]['differences']]
-    from solvent_options import metadata, canonical_solvent
-    solvation=metadata(cfg)
-    lines+=['','共用溶剂：'+canonical_solvent(cfg.get('solvent','chloroform'))+'（用于NMR 01–03）；方法04始终气相。',
-            'ORCA单点：'+solvation['model']+(' / '+solvation['solvent'] if solvation['solvent'] else '')+'；泛函和基组保持wB97M-V/def2-TZVP。']
-    if warnings:
-        lines += ['', '## 构象风险提示', '', *('- '+warning for warning in warnings)]
-    from module_options import options,analysis
-    m,a=options(cfg),analysis(cfg)
-    j_note = ('J 模块用独立的 Bally–Rablen 与 DU4 FC 输入。一般 H–H 使用 Bally–Rablen，'
-              '同碳 CH₂ 使用 DU4 类别标度。' if coupling_mode(cfg) == 'bally_du4' else
-              '历史 J 模块另算气相 B3LYP/6-31G(d,p) FC 与 GIAO 屏蔽，按原快照处理。')
-    lines+=['','## 模块选择','',
-            '任务预设：'+cfg.get('task_preset',infer_task_preset(cfg))+'；NMR 方法：'+(', '.join(task['methods']) or '无')+'。',
-            '基础模式：'+m['base']+'；构象布居：'+m['conformer_weight']+'；导出前 '+str(a['top_n'])+' 个构象。',
-            '耦合模块：'+str(m['coupling'])+'；ECD模块：'+str(m['ecd'])+'。',
-            '快速GFN2档使用GFN2电子能估算构象布居。',
-            j_note,
-            'ECD：'+('ORCA 7' if m.get('ecd_engine','orca')=='orca' else 'Gaussian')+' SMD '+m['ecd_solvent']+'，'+str(m['ecd_states'])+'态；方法 '+','.join(m['ecd_methods'])+'。',
-            'ECD方法编号与NMR编号属于不同表：01 PBE0/TZVP；02 CAM-B3LYP/6-311G*；03 B3LYP/6-311G*。',
-            'ECD使用独立的溶剂设置，以及共用优化几何和Shermo布居。']
-    lines+=['ANN-PRA：'+str(m['ann_pra'])+'；方法编号 '+task['annpra_method']+'，级别 '+a['annpra_level']
-            +'（training=用第4套核磁的屏蔽、与网络训练级别一致；nmr=沿用该分支、属外推），权重文件 '
-            +a['annpra_network']+'，严格模式 '+str(a['annpra_requires_network'])+'。',
-            '第4套核磁：随 ann_pra 一起开关，不单独配置；气相 GIAO mPW1PW91/6-31G(d) 单点（模板 resources/09_annpra_nmr.gjf），'
-            +'登记为方法 04 并作为一组 DP4+ 分支参与比较；TMS 参考取所选标定档的 mPW1PW91|Gas Phase|6-31G(d) 条目。',
-            'DP5：'+('启用，比较后复用方法 02 自动评分' if m['dp5'] else '未启用')+'。',
-            '模拟谱：'+str(m['spectra'])+'（默认开，每个计算级别各一套图）；分支 '+a['spectrum_method']+'，'+str(a['spectrum_field_mhz'])+' MHz，线宽 '+str(a['spectrum_linewidth_hz'])+' Hz，忽略 <'+str(a['spectrum_j_cutoff_hz'])+' Hz 的耦合。STS 分支只有¹³C、且需归属表分类。',
-            '外部谱迹线：'+('、'.join(x for x in a['anmr_files'].split(',') if x) or '未设置')
-            +'（读 anmr -plain 写出的两列采样谱，抽峰后与本流程迹线同轴叠加；外部级别不校验）。',
-            'ANN-PRA 和模拟谱用于 base=nmr。ANN-PRA 的2013版权重已随包内置（resources/annpra_13_{mm,am1,hf}_18.json），可换自备网络；缺权重时只导出描述符与残差门控。']
-    return '\n'.join(lines)+'\n'
+    from orca7 import SHIELD, J
+    lines=['# AutoConfoNMR V5.0','',f"ORCA 7.0.0 · {cfg['cores']} cores · {cfg['solvent']}",
+           f"Geometry {cfg['opt_engine']} · {cfg.get('opt_solvation')} · {cfg['shermo']['T']} K",
+           f"Conformer cap {cfg['max_conformers']} · coverage {cfg['population_coverage']:.1%}"]
+    for mid in cfg['methods']:
+        lines.append('- '+mid+' '+SHIELD[mid]['route'].format(solvent=cfg['solvent']))
+    if cfg.get('modules',{}).get('coupling'):
+        lines.append('- JHH_fast '+J['route']+' gas FC × 0.91559')
+    lines+=['- '+b['method']+' '+b['kind']+' '+', '.join(b['differences']) for b in cfg['postprocessing']]
+    return '\n'.join(lines+list(map(str,warnings)))+'\n'

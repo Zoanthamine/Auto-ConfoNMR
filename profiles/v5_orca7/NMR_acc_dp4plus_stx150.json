@@ -1,0 +1,168 @@
+{
+  "schema_version": "2.0",
+  "profile_id": "orca7_dp4_m4_pbe0_pcsseg2_b973c_chcl3_v1",
+  "status": "candidate",
+  "engine": {
+    "name": "orca",
+    "version": "7.0.0"
+  },
+  "geometry": {
+    "method": "B97-3c"
+  },
+  "property": {
+    "type": "shielding",
+    "route": "! PBE0 pcSseg-2 RIJCOSX AutoAux SmartSCF NoUseSym CPCM(chloroform) NMR",
+    "solvation": "CPCM",
+    "solvent": "chloroform",
+    "gauge": "GIAO"
+  },
+  "reference": {
+    "type": "TMS",
+    "sigma_C": 187.637,
+    "sigma_H": 31.597,
+    "range_C": 0.0,
+    "range_H": 0.0
+  },
+  "calibration": {
+    "dataset": "STX150",
+    "dataset_sha256": "56472b9b1eb7ee6ed22616f2285f507025c0731390afa1a40c9c0889f037509d",
+    "n_molecules": 150,
+    "n_C": 1157,
+    "n_H": 911,
+    "pairing_policy": "diastereotopic_ascending_v2",
+    "regression_policy": "stx150_global_train",
+    "loc_policy_default": "floc_zero_for_scaled",
+    "linear_fit": {
+      "C": {
+        "slope_delta_u_vs_exp": 1.087097,
+        "intercept": 1.700719
+      },
+      "H": {
+        "slope_delta_u_vs_exp": 1.098842,
+        "intercept": -0.144017
+      }
+    },
+    "distributions": {
+      "C_unscaled_sp2": {
+        "n": 606,
+        "df": 5.06467,
+        "loc": 13.098478,
+        "scale": 2.750306,
+        "sd": 3.535612,
+        "fix_loc_zero": false
+      },
+      "C_unscaled_sp3": {
+        "n": 551,
+        "df": 3.40642,
+        "loc": 4.837526,
+        "scale": 1.888316,
+        "sd": 2.938776,
+        "fix_loc_zero": false
+      },
+      "C_scaled": {
+        "n": 1157,
+        "df": 3.51612,
+        "loc": 0.0,
+        "scale": 1.410612,
+        "sd": 2.148189,
+        "fix_loc_zero": true
+      },
+      "H_unscaled_sp2": {
+        "n": 334,
+        "df": 3.61279,
+        "loc": 0.626571,
+        "scale": 0.117654,
+        "sd": 0.176092,
+        "fix_loc_zero": false
+      },
+      "H_unscaled_sp3": {
+        "n": 577,
+        "df": 4.80243,
+        "loc": 0.059347,
+        "scale": 0.103098,
+        "sd": 0.134962,
+        "fix_loc_zero": false
+      },
+      "H_scaled": {
+        "n": 911,
+        "df": 4.63468,
+        "loc": 0.0,
+        "scale": 0.096205,
+        "sd": 0.127597,
+        "fix_loc_zero": true
+      }
+    },
+    "distributions_compat_free_loc": {
+      "C_unscaled_sp2": {
+        "n": 606,
+        "df": 5.06467,
+        "loc": 13.098478,
+        "scale": 2.750306,
+        "sd": 3.535612,
+        "fix_loc_zero": false
+      },
+      "C_unscaled_sp3": {
+        "n": 551,
+        "df": 3.40642,
+        "loc": 4.837526,
+        "scale": 1.888316,
+        "sd": 2.938776,
+        "fix_loc_zero": false
+      },
+      "C_scaled": {
+        "n": 1157,
+        "df": 3.39282,
+        "loc": -0.11595,
+        "scale": 1.391415,
+        "sd": 2.171649,
+        "fix_loc_zero": false
+      },
+      "H_unscaled_sp2": {
+        "n": 334,
+        "df": 3.61279,
+        "loc": 0.626571,
+        "scale": 0.117654,
+        "sd": 0.176092,
+        "fix_loc_zero": false
+      },
+      "H_unscaled_sp3": {
+        "n": 577,
+        "df": 4.80243,
+        "loc": 0.059347,
+        "scale": 0.103098,
+        "sd": 0.134962,
+        "fix_loc_zero": false
+      },
+      "H_scaled": {
+        "n": 911,
+        "df": 4.56796,
+        "loc": 0.002866,
+        "scale": 0.095846,
+        "sd": 0.127833,
+        "fix_loc_zero": false
+      }
+    }
+  },
+  "metrics": {
+    "C": {
+      "uMAE": 9.482,
+      "uRMS": 10.8224,
+      "sMAE": 1.459,
+      "sRMS": 2.0504,
+      "loocv_sMAE": 1.4631,
+      "loocv_sRMS": 2.055,
+      "max_abs_sErr": 12.1109
+    },
+    "H": {
+      "uMAE": 0.2857,
+      "uRMS": 0.3921,
+      "sMAE": 0.0945,
+      "sRMS": 0.1401,
+      "loocv_sMAE": 0.0951,
+      "loocv_sRMS": 0.1409,
+      "max_abs_sErr": 1.4811
+    }
+  },
+  "protocol_hash": "2b85b510f0f447136e1c8556248417fd52911f461fdff8aeec181426399f1baa",
+  "artifact_hash": "3c46ed94f5c8fe3cbaa5f96bddbd80ab6a0b28d6e98763037e6726ec47300a13"
+}

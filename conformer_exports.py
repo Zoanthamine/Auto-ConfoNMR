@@ -28,10 +28,10 @@ def export_candidate(manifest,destination,top_n):
     key='electronic_energy_hartree' if manifest.get('weight_model')=='gfn2_electronic_energy' else 'gibbs_hartree'
     destination=Path(destination);destination.mkdir(parents=True,exist_ok=True)
     lowest=min(r[key] for r in records);ids={r['id'] for r in selected}
-    headers=['conformer','weight_model','relative_energy_kcal_mol','full_ensemble_percent','exported','selected_normalized_percent','selected_coverage_percent']
+    headers=['conformer','weight_model','relative_energy_kcal_mol','full_ensemble_percent','exported','selected_normalized_percent','selected_coverage_percent','property_weight_percent']
     with (destination/'populations.csv').open('w',encoding='utf-8-sig',newline='') as f:
         w=csv.DictWriter(f,fieldnames=headers);w.writeheader()
-        for r in records:w.writerow(dict(zip(headers,[r['id'],key,(r[key]-lowest)*627.509474,100*r['weight'],r['id'] in ids,100*r['weight']/coverage if r['id'] in ids else '',100*coverage])))
+        for r in records:w.writerow(dict(zip(headers,[r['id'],key,(r[key]-lowest)*627.509474,100*r['weight'],r['id'] in ids,100*r['weight']/coverage if r['id'] in ids else '',100*coverage,100*r['nmr_weight'] if r['id'] in manifest.get('nmr_ids',[]) and 'nmr_weight' in r else ''])))
     texts=[]
     for r in selected:
         text=xyz_text(r['geometry'],'{}; population={:.12f}; selected_share={:.12f}; model={}'.format(r['id'],r['weight'],r['weight']/coverage,key))
@@ -45,13 +45,16 @@ def export_candidate(manifest,destination,top_n):
              'ids':[r['id'] for r in selected],'temperature_K':manifest['config']['shermo']['T'],
              'scope':'GFN2 sampled cluster only' if key=='electronic_energy_hartree' else 'frequency-qualified computed DFT subset only',
              'warning':'Electronic-energy estimates omit thermal/entropy corrections' if key=='electronic_energy_hartree' else 'Finite sampling and DFT budget; not total conformational-space coverage'}
+    summary['property_coverage']=manifest.get('coverage_within_computed_ensemble') if manifest.get('nmr_ids') else None
+    summary['exclusions']=manifest.get('exclusions',[])
     save(destination/'summary.json',summary)
     return summary
 
 
-def export_all(cfg,output):
+def export_all(cfg,output,destination=None):
     from nmrflow import require,calculation_config,save,digest
-    parent=Path(output)/'module_exports';parent.mkdir(parents=True,exist_ok=True)
+    parent=Path(destination) if destination is not None else Path(output)/'module_exports'
+    parent.mkdir(parents=True,exist_ok=True)
     pending=Path(tempfile.mkdtemp(prefix='.conformers_pending_',dir=str(parent)))
     result={}
     for c in cfg['candidates']:

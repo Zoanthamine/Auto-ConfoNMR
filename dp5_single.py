@@ -131,19 +131,23 @@ def score(data, upstream, pins):
     model = dp5.kde_probs(isomers, model, 0.025)
     saturated_indices = set()
     if getattr(model, 'ScaledAtomProbs', None):
-        clamped_confs = []
-        for conf_probs in model.ScaledAtomProbs:
-            clamped_row = []
-            for idx, prob in enumerate(conf_probs):
-                val = float(prob)
-                if val > 1.0:
-                    saturated_indices.add(idx)
-                    val = 1.0
-                elif val < 0.0:
-                    val = 0.0
-                clamped_row.append(val)
-            clamped_confs.append(clamped_row)
-        model.ScaledAtomProbs = clamped_confs
+        # ScaledAtomProbs is [isomer][conformer][atom]; clamp atom-level values and keep the shape.
+        def clamp_row(values):
+            out = []
+            for idx, prob in enumerate(values):
+                if isinstance(prob, (list, tuple)) or (hasattr(prob, '__len__')
+                                                       and not isinstance(prob, (str, bytes))):
+                    out.append(clamp_row(prob))
+                else:
+                    val = float(prob)
+                    if val > 1.0:
+                        saturated_indices.add(idx)
+                        val = 1.0
+                    elif val < 0.0:
+                        val = 0.0
+                    out.append(val)
+            return out
+        model.ScaledAtomProbs = [clamp_row(isomer_probs) for isomer_probs in model.ScaledAtomProbs]
     model = dp5.BoltzmannWeight_DP5(isomers, model)
     model = dp5.Calculate_DP5(model)
     model = dp5.Rescale_DP5(model, SimpleNamespace(ScriptDir=upstream))
@@ -275,7 +279,7 @@ def auto_score(comparison, process_dir, candidates, *, independent_assignments=T
             continue
         name = f'dp5_single_{candidate}.json'
         try:
-            with tempfile.TemporaryDirectory(prefix='.dp5-', dir=comparison) as scratch:
+            with tempfile.TemporaryDirectory(prefix='.dp5-', dir=comparison, ignore_cleanup_errors=True) as scratch:
                 input_path, output_path = Path(scratch)/'input.json', Path(scratch)/name
                 input_path.write_text(json.dumps(data, allow_nan=False), encoding='utf-8')
                 _external_score(python, upstream, pins, input_path, output_path, timeout)

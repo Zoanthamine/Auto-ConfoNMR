@@ -24,9 +24,9 @@ PARAMETERS={'TMS':{'H':31.830572727272724,'C':192.29325},
 # Bally & Rablen, JOC 2011: recommended H-only decontraction/core augmentation,
 # FC terms multiplied by 0.9155 (Figure 4/probe-set protocol). This is NOT a
 # dedicated 2J fit or a calibrated correction for our ordinary 6-31G(d,p) jobs.
-BALLY_REFERENCE={'factor':.9155,'source':'https://doi.org/10.1021/jo200513q',
-                 'source_protocol':'B3LYP/6-31G(d,p)u+1s[H], FC-only, gas phase',
-                 'scope':'general_HH_reference_cross_basis_extrapolation_not_2J_specific'}
+from coupling_methods import BALLY_FACTOR
+BALLY_REFERENCE={'factor':BALLY_FACTOR,'source':'Bally–Rablen 165 / ORCA7 J2',
+                 'scope':'JHH_fast gas FC, B3LYP/G pcJ-1'}
 
 
 def parse_fc(text,natoms):
@@ -134,6 +134,7 @@ def add_scaled_j_sheet(book,raw_sheet,scheme='dj_dp4',basis_matched=False):
             '整张H–H矩阵数值标度，含²J/³J/长程J，由使用者自行挑选；这是总体H–H标度，不是²J专属拟合。',
             'CH2同碳²JHH请优先参考CH2_scaling_worksheet.csv中的DU4专用拟合；等价氢先平均原始带符号J。',
         ]
+    notes=['ORCA7 JHH_fast · B3LYP/G pcJ-1 gas FC','J = 0.91559 × signed FC','Bally–Rablen 165']
     last_column=len(atoms)+1
     for row,text in enumerate(notes,1):
         sheet.cell(row,1,text);sheet.merge_cells(start_row=row,start_column=1,end_row=row,end_column=last_column)
@@ -158,11 +159,11 @@ def add_scaled_j_sheet(book,raw_sheet,scheme='dj_dp4',basis_matched=False):
     for column in range(2,last_column+1):
         from openpyxl.utils import get_column_letter
         sheet.column_dimensions[get_column_letter(column)].width=12
-    return {'sheet':sheet.title,'raw_sheet':raw_sheet.title,'scope':'bally_u1s_matched_HH_reference' if (bally and basis_matched) else (BALLY_REFERENCE['scope'] if bally else 'all_HH_pairs_numerically_scaled_calibration_valid_for_3JHH_only'),
+    return {'sheet':sheet.title,'raw_sheet':raw_sheet.title,'scope':'JHH_fast' if (bally and basis_matched) else (BALLY_REFERENCE['scope'] if bally else 'all_HH_pairs_numerically_scaled_calibration_valid_for_3JHH_only'),
             'unique_pairs_scaled':included,'selection':'manual_by_user_no_connectivity_filter',
             'formula':'J_raw * factor' if bally else '(J_raw - j_intercept) / j_slope',
             'parameters':dict(BALLY_REFERENCE) if bally else {k:PARAMETERS[k] for k in ('j_slope','j_intercept')},
-            'status':'bally_u1s_custom_geometry_population' if (bally and basis_matched) else 'reference_only_custom_geometry_population','values':'numeric_once_scaled_signed_pairs'}
+            'status':'JHH_fast' if (bally and basis_matched) else 'reference_only_custom_geometry_population','values':'numeric_once_scaled_signed_pairs'}
 
 
 def add_bally_j_sheet(book,raw_sheet,basis_matched=False):
@@ -355,13 +356,9 @@ def _compare_bally_du4(cfg, output, pending, book, ej, mj, matrices, geometries,
             experimental = float(e['j_hz'])
             require(math.isfinite(experimental) and (mode != 'magnitude' or experimental >= 0),
                     'Experimental J must be finite and magnitude J must be nonnegative')
-            if bond_count == 2:
-                track = 'du4'
-                calculated = _du4_comparison(pairs, ch2, row, e, label)
-            else:
-                track = 'bally'
-                fc = group_average(matrix, a, b)
-                calculated = {'fc_raw_hz': fc, 'bally_j_hz': BALLY_REFERENCE['factor']*fc}
+            track = 'bally'
+            fc = group_average(matrix, a, b)
+            calculated = {'fc_raw_hz': fc, 'bally_j_hz': BALLY_REFERENCE['factor']*fc}
             key = track+'_j_hz'
             if mode == 'magnitude':
                 calculated[key] = abs(calculated[key])
@@ -409,7 +406,7 @@ def _evaluate_pair_j(mols, endpoints, matrices, inventory):
             return None
         count = next(iter(paths))
         cls = ''
-        if count == 2:
+        if count == 2 and inventory:
             entry = inventory.get((cid, pair_key(a[0], b[0])))
             if len(a) != 1 or len(b) != 1 or entry is None:
                 return None
@@ -474,7 +471,7 @@ def _diagnostic_rows(mols, alignment, explicit, matrices, du4_rows, basis_matche
                         f'{cid}:{sp_by_cid[cid][2]:.2f}' for cid in mols
                     ) + f' Hz (Δ{sp_diff:.2f})'
             seen.add(key)
-            model = 'DU4' if count == 2 else 'Bally–Rablen' if basis_matched else 'Bally–Rablen cross-basis'
+            model = 'JHH_fast'
             rows[count].append({
                 'signal': signal, 'track': '²J_HH' if count == 2 else '³J_HH',
                 'model': model, 'alignment_source': source, 'bond_distance': count,
@@ -538,7 +535,7 @@ def _export_diagnostics(cfg, output, config_dir, pending, matrices, geometries, 
 
 
 def export_all(cfg,output,config_dir,destination=None,*,evidence=None,shift_data=None):
-    from nmrflow import require,save,digest,gaussian_read,rms,manifest_matches_config
+    from nmrflow import require,save,digest,manifest_matches_config
     from postprocess import write_csv,table
     import openpyxl
     output,config_dir=Path(output),Path(config_dir);settings=analysis(cfg)
@@ -560,15 +557,10 @@ def export_all(cfg,output,config_dir,destination=None,*,evidence=None,shift_data
         matrices[cid]={};shifts[cid]={};geometries[cid]=chosen[0]['geometry']
         du4_frames[cid] = []
         for row in chosen:
-            parsed={}
-            for stage in tuple(s for s in ('coupling','coupling_du4','coupling_shielding') if s in row['coupling']):
-                log=Path(row['coupling'][stage]);receipt=json.loads((log.parent/'receipt.json').read_text(encoding='utf-8'))
-                require(receipt['output_sha256']==digest(log) and receipt['input_sha256']==digest(log.with_suffix('.gjf')) and receipt['stage']==stage,'J receipt/input/output hash mismatch')
-                parsed[stage]=gaussian_read(log,stage)
-                require(rms(parsed[stage]['geometry'],row['geometry'])<1e-4,'J/manifest geometry mismatch')
-                provenance.append({'candidate':cid,'conformer':row['id'],'stage':stage,'sha256':digest(log),'path':str(log)})
-            if 'coupling_du4' in parsed:
-                du4_frames[cid].append((row['id'], parsed['coupling_du4']['fc_hz'], row['nmr_weight']))
+            from orca7 import read
+            log=Path(row['coupling']['coupling'])
+            parsed={'coupling':read(log,cfg,'JHH_fast',row['geometry'])}
+            provenance.append({'candidate':cid,'conformer':row['id'],'stage':'JHH_fast','sha256':digest(log),'path':str(log)})
             for pair,value in parsed['coupling']['fc_hz'].items():
                 a,b=map(int,pair.split(','))
                 if a==b or row['geometry'][a-1][0]!='H' or row['geometry'][b-1][0]!='H':continue
@@ -581,7 +573,11 @@ def export_all(cfg,output,config_dir,destination=None,*,evidence=None,shift_data
         with (pending/(cid+'_J_result.csv')).open('w',encoding='utf-8-sig',newline='') as f:
             w=csv.writer(f);w.writerow(['H atom']+h)
             for a in h:w.writerow([a]+['X' if a==b else matrices[cid][pair_key(a,b)] for b in h])
-    du4_rows = _du4_inventory(output, pending, geometries, du4_frames, cfg)
+    du4_rows = []
+    signed=[dict(candidate=cid,pair=pair,weighted_fc_hz=value,JHH_fast_hz=BALLY_FACTOR*value)
+            for cid,pairs in matrices.items() for pair,value in pairs.items()]
+    if signed:
+        write_csv(pending/'weighted_JHH_fast.csv',list(signed[0]),signed)
     require(raw,'No H-H pairs available for coupling export')
     write_csv(pending/'per_conformer_J.csv',list(raw[0]),raw)
     write_csv(pending/'weights.csv',list(weights[0]),weights)
@@ -589,19 +585,19 @@ def export_all(cfg,output,config_dir,destination=None,*,evidence=None,shift_data
     if averaged:
         write_csv(pending/'weighted_dJ_shielding.csv',list(averaged[0]),averaged)
     mode = coupling_mode(cfg)
-    bally_du4_mode = mode == 'bally_du4'
+    require(mode=='JHH_fast','V5 requires JHH_fast')
+    bally_du4_mode = True
     status={'status':'raw_complete_experiment_or_assignment_required',
             'experiment_status':evidence['status'],
             'coupling_mode':mode,
-            'scientific_status':'bally_u1s_and_du4_orthogonal_validation' if bally_du4_mode else 'custom_geometry_population_exploratory',
-            'protocol_differences':['Custom geometry and ORCA/Shermo free-energy populations; Bally-Rablen H-only u+1s and DU4 CH2 geminal bases used directly'],
+            'scientific_status':'JHH_fast' if bally_du4_mode else 'custom_geometry_population_exploratory',
+            'protocol_differences':['Custom geometry and ORCA/Shermo free-energy populations; ORCA7 B3LYP/G pcJ-1 gas FC'],
             'parameters':BALLY_REFERENCE if bally_du4_mode else PARAMETERS,'provenance':provenance}
     book=openpyxl.Workbook();main=book.active;main.title='Main'
     expj=evidence['files'].get('j_experiment');mapj=evidence['files'].get('j_assignments')
     if evidence['status'] == 'unpaired_for_sample':
         status['status'] = 'unpaired_for_sample'
-        if bally_du4_mode:
-            write_csv(pending/'DU4_comparison.csv', ['status'], [{'status': 'unpaired_for_sample'}])
+
     if expj is not None and mapj is not None:
         status.update(experiment_sha256=digest(expj), assignments_sha256=digest(mapj))
     exps=config_dir/cfg['experiment'];maps=config_dir/cfg['assignments']
@@ -686,7 +682,7 @@ def export_all(cfg,output,config_dir,destination=None,*,evidence=None,shift_data
     sheet=book.create_sheet('Source_provenance');sheet.append(['candidate','conformer','stage','sha256','path'])
     for r in provenance:sheet.append(list(r.values()))
     if bally_du4_mode:
-        book.save(pending/'coupling_bally_du4.xlsx')
+        book.save(pending/'coupling_JHH_fast.xlsx')
     else:
         book.save(pending/'dJ_DP4_tables.xlsx')
     save(pending/'comparison_status.json',status)

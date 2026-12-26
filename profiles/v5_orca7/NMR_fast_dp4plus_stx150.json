@@ -1,0 +1,168 @@
+{
+  "schema_version": "2.0",
+  "profile_id": "orca7_dp4_m3_pbe0_pcsseg1_b973c_chcl3_v1",
+  "status": "candidate",
+  "engine": {
+    "name": "orca",
+    "version": "7.0.0"
+  },
+  "geometry": {
+    "method": "B97-3c"
+  },
+  "property": {
+    "type": "shielding",
+    "route": "! PBE0 pcSseg-1 RIJCOSX AutoAux SmartSCF NoUseSym CPCM(chloroform) NMR",
+    "solvation": "CPCM",
+    "solvent": "chloroform",
+    "gauge": "GIAO"
+  },
+  "reference": {
+    "type": "TMS",
+    "sigma_C": 187.727,
+    "sigma_H": 31.62,
+    "range_C": 0.0,
+    "range_H": 0.0
+  },
+  "calibration": {
+    "dataset": "STX150",
+    "dataset_sha256": "56472b9b1eb7ee6ed22616f2285f507025c0731390afa1a40c9c0889f037509d",
+    "n_molecules": 150,
+    "n_C": 1157,
+    "n_H": 911,
+    "pairing_policy": "diastereotopic_ascending_v2",
+    "regression_policy": "stx150_global_train",
+    "loc_policy_default": "floc_zero_for_scaled",
+    "linear_fit": {
+      "C": {
+        "slope_delta_u_vs_exp": 1.052976,
+        "intercept": 1.400652
+      },
+      "H": {
+        "slope_delta_u_vs_exp": 1.087904,
+        "intercept": -0.187794
+      }
+    },
+    "distributions": {
+      "C_unscaled_sp2": {
+        "n": 606,
+        "df": 9.5597,
+        "loc": 8.511319,
+        "scale": 2.525834,
+        "sd": 2.840369,
+        "fix_loc_zero": false
+      },
+      "C_unscaled_sp3": {
+        "n": 551,
+        "df": 2.4429,
+        "loc": 3.159891,
+        "scale": 1.171784,
+        "sd": 2.751989,
+        "fix_loc_zero": false
+      },
+      "C_scaled": {
+        "n": 1157,
+        "df": 2.9048,
+        "loc": 0.0,
+        "scale": 1.350853,
+        "sd": 2.420413,
+        "fix_loc_zero": true
+      },
+      "H_unscaled_sp2": {
+        "n": 334,
+        "df": 3.87689,
+        "loc": 0.474903,
+        "scale": 0.107858,
+        "sd": 0.155015,
+        "fix_loc_zero": false
+      },
+      "H_unscaled_sp3": {
+        "n": 577,
+        "df": 6.51082,
+        "loc": -0.008996,
+        "scale": 0.124845,
+        "sd": 0.149989,
+        "fix_loc_zero": false
+      },
+      "H_scaled": {
+        "n": 911,
+        "df": 5.58383,
+        "loc": 0.0,
+        "scale": 0.119071,
+        "sd": 0.148628,
+        "fix_loc_zero": true
+      }
+    },
+    "distributions_compat_free_loc": {
+      "C_unscaled_sp2": {
+        "n": 606,
+        "df": 9.5597,
+        "loc": 8.511319,
+        "scale": 2.525834,
+        "sd": 2.840369,
+        "fix_loc_zero": false
+      },
+      "C_unscaled_sp3": {
+        "n": 551,
+        "df": 2.4429,
+        "loc": 3.159891,
+        "scale": 1.171784,
+        "sd": 2.751989,
+        "fix_loc_zero": false
+      },
+      "C_scaled": {
+        "n": 1157,
+        "df": 2.88828,
+        "loc": -0.078395,
+        "scale": 1.346377,
+        "sd": 2.427791,
+        "fix_loc_zero": false
+      },
+      "H_unscaled_sp2": {
+        "n": 334,
+        "df": 3.87689,
+        "loc": 0.474903,
+        "scale": 0.107858,
+        "sd": 0.155015,
+        "fix_loc_zero": false
+      },
+      "H_unscaled_sp3": {
+        "n": 577,
+        "df": 6.51082,
+        "loc": -0.008996,
+        "scale": 0.124845,
+        "sd": 0.149989,
+        "fix_loc_zero": false
+      },
+      "H_scaled": {
+        "n": 911,
+        "df": 5.45266,
+        "loc": 0.004264,
+        "scale": 0.118465,
+        "sd": 0.148874,
+        "fix_loc_zero": false
+      }
+    }
+  },
+  "metrics": {
+    "C": {
+      "uMAE": 6.1744,
+      "uRMS": 7.1332,
+      "sMAE": 1.4795,
+      "sRMS": 2.1322,
+      "loocv_sMAE": 1.4835,
+      "loocv_sRMS": 2.137,
+      "max_abs_sErr": 10.9674
+    },
+    "H": {
+      "uMAE": 0.2459,
+      "uRMS": 0.3293,
+      "sMAE": 0.112,
+      "sRMS": 0.1563,
+      "loocv_sMAE": 0.1126,
+      "loocv_sRMS": 0.1571,
+      "max_abs_sErr": 1.3931
+    }
+  },
+  "protocol_hash": "faf7ba41ce02a2420bb811752e6f14e3773ba9ca407ee1e79d219e446e60914e",
+  "artifact_hash": "aae3ecfcb7430e6a85f4c97db8a7fdeda9eae0bef834ca501cdf3a84c3bcbe76"
+}

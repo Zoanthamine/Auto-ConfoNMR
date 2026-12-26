@@ -38,9 +38,11 @@ def parse_transitions(text):
     return [states[n] for n in sorted(states)]
 
 
+
 def parse_orca_transitions(text):
     from nmrflow import require
-    require('ORCA TERMINATED NORMALLY' in text, 'ORCA ECD calculation did not terminate normally')
+    require(re.search(r'Program Version\s+7\.0\.0\b',text),'Expected ORCA 7.0.0 ECD output')
+    require(text.count('ORCA TERMINATED NORMALLY') == 1, 'ORCA ECD calculation did not terminate normally')
     require('SCF NOT CONVERGED' not in text, 'ORCA ECD SCF did not converge')
 
     def _parse_cd_block(header_pat):
@@ -63,6 +65,7 @@ def parse_orca_transitions(text):
             n = int(m.group(1))
             nums = m.group(2).split()
             require(len(nums) >= 7, 'Unexpected ORCA CD row: ' + s)
+            # Rightmost 7 numeric fields: eV, cm-1, nm, R(1e40*cgs), MX, MY, MZ
             e_ev, _, nm, r_val = float(nums[-7]), float(nums[-6]), float(nums[-5]), float(nums[-4])
             require(n not in rows, 'Duplicate ORCA ECD state: ' + str(n))
             require(all(math.isfinite(v) for v in (e_ev, nm, r_val)), 'Nonfinite ORCA ECD value')
@@ -91,24 +94,25 @@ def parse_orca_transitions(text):
                 continue
             in_data = True
             nums = m.group(2).split()
-            if len(nums) >= 4:
-                try:
-                    fosc[int(m.group(1))] = float(nums[3])
-                except ValueError:
-                    pass
-
+            n=int(m.group(1))
+            require(n in vel and n not in fosc and len(nums)>=4,'Unexpected ORCA absorption state')
+            require(abs(float(nums[0])-vel[n][0])<1e-4,'ORCA absorption/CD energy mismatch')
+            fosc[n]=float(nums[3])
+            require(math.isfinite(fosc[n]) and fosc[n]>=0,'Invalid oscillator strength')
+    require(set(fosc)==set(vel),'Missing or ambiguous ORCA absorption spectrum')
     states = []
     for n in sorted(vel):
         e_ev, nm, r_vel = vel[n]
         e_el, nm_el, r_len = ele[n]
         require(abs(e_ev - e_el) < 1e-4, 'ORCA CD electric/velocity energy mismatch')
-        require(e_ev > 0 and nm > 0, 'Invalid ORCA TD transition')
+        require(e_ev > 0 and nm > 0 and abs(nm_el-nm)<0.051, 'Invalid ORCA TD transition')
+        # ORCA prints wavelength rounded to 0.1 nm; use 0.051 nm tolerance
         require(abs(nm - HC_EV_NM / e_ev) <= 0.051, 'ORCA TD energy/wavelength mismatch')
         states.append({
             'state': n,
             'energy_ev': e_ev,
             'wavelength_nm': nm,
-            'oscillator_strength': fosc.get(n, 0.0),
+            'oscillator_strength': fosc[n],
             'r_length': r_len,
             'r_velocity': r_vel,
         })
@@ -116,7 +120,7 @@ def parse_orca_transitions(text):
 
 
 def spectrum(transitions,wavelengths,fwhm_ev,gauge='velocity',energy_scale=1.0,shift_nm=0.0):
-    """Gaussian broadening, Δε in L mol^-1 cm^-1; Gaussian R unit is 10^-40 cgs.
+    """Gaussian broadening, Δε in L mol^-1 cm^-1; ORCA R unit is 10^-40 cgs.
 
     FWHM=2 sqrt(ln 2) width, where width is the half width at 1/e height.
     Nugroho & Morita, DOI 10.1007/s11418-013-0768-x, equation 1.
@@ -168,10 +172,12 @@ def plot(path,wavelengths,curves,exp=None,normalize=False,title='ECD',individual
 
 def export_all(cfg,output,config_dir,destination=None,*,evidence=None):
     import numpy as np
-    from nmrflow import require,save,digest,gaussian_read,rms,manifest_matches_config
+    from nmrflow import require,save,digest,orca_ecd_read,rms,manifest_matches_config,ROOT
+    from module_options import ecd_orca_text
+    from ecd_compare import compare
     from postprocess import write_csv
     output,config_dir=Path(output),Path(config_dir);a,m=analysis(cfg),options(cfg)
-    wavelengths=np.arange(a['ecd_min_nm'],a['ecd_max_nm']+a['ecd_step_nm']*.5,a['ecd_step_nm'])
+    wavelengths=np.arange(float(a['ecd_min_nm']),a['ecd_max_nm']+a['ecd_step_nm']*.5,a['ecd_step_nm'])
     from module_options import experimental_evidence
     evidence = experimental_evidence(cfg, config_dir, 'ecd', evidence)
     exp_path = evidence['files'].get('ecd_experiment')
@@ -180,12 +186,16 @@ def export_all(cfg,output,config_dir,destination=None,*,evidence=None):
     parent = final.parent
     parent.mkdir(parents=True, exist_ok=True)
     pending=Path(tempfile.mkdtemp(prefix='.ecd_pending_',dir=str(parent)))
-    allcurves={mid:{} for mid in m['ecd_methods']};provenance=[];coverage={}
+    allcurves={mid:{} for mid in m['ecd_methods']};provenance=[];coverage={};comparison={}
     for candidate in cfg['candidates']:
         cid=candidate['id'];manifest=output/cid/'conformers.json';state=json.loads(manifest.read_text(encoding='utf-8'))
         require(manifest_matches_config(state, cfg),
                 'ECD manifest/config mismatch for '+cid+'; finish pending calculations')
         chosen=[r for r in state['records'] if r['id'] in state['nmr_ids']]
+        methods={}
+        require(len(set(state['nmr_ids']))==len(chosen)==len(state['nmr_ids']) and
+                {r['id'] for r in chosen}==set(state['nmr_ids']) and
+                all(r['nmr_weight']>=0 for r in chosen),'Invalid ECD conformer set')
         require(chosen and abs(sum(r['nmr_weight'] for r in chosen)-1)<1e-8,'Invalid ECD weights')
         coverage[cid]=state['coverage_within_computed_ensemble']
         for mid in m['ecd_methods']:
@@ -193,18 +203,16 @@ def export_all(cfg,output,config_dir,destination=None,*,evidence=None):
             raw_curve=np.zeros_like(wavelengths);display=np.zeros_like(wavelengths);individual={};transitions=[]
             for row in chosen:
                 log=Path(row['ecd'][mid]);receipt=json.loads((log.parent/'receipt.json').read_text(encoding='utf-8'))
-                is_orca = receipt.get('engine') == 'orca' or (not log.with_suffix('.gjf').is_file() and log.with_suffix('.inp').is_file())
-                inp_path = log.with_suffix('.inp') if is_orca else log.with_suffix('.gjf')
+                require(receipt.get('engine')=='orca' and m['ecd_engine']=='orca','Expected ORCA ECD receipt')
+                inp_path=log.with_suffix('.inp')
+                template=(ROOT/'resources'/('07_orca_tem'+mid+'_ecd.inp')).read_text(encoding='utf-8')
+                require(inp_path.read_bytes()==ecd_orca_text(template,cfg,row['geometry']).encode('utf-8'),'ECD template/config mismatch')
                 require(receipt['output_sha256']==digest(log) and receipt['input_sha256']==digest(inp_path) and receipt['stage']=='ecd','ECD receipt/input/output hash mismatch')
-                if is_orca:
-                    from nmrflow import orca_ecd_read
-                    parsed=orca_ecd_read(log)
-                else:
-                    parsed=gaussian_read(log,'ecd')
+                parsed=orca_ecd_read(log)
                 require(rms(parsed['geometry'],row['geometry'])<1e-4,'ECD geometry/manifest mismatch')
                 expected_states = receipt.get('ecd_states', m['ecd_states'])
-                require(len(parsed['transitions'])==expected_states,'Unexpected ECD state count')
-                provenance.append({'candidate':cid,'method':mid,'conformer':row['id'],'sha256':digest(log),'path':str(log),'weight':row['nmr_weight']})
+                require(len(parsed['transitions'])==expected_states==m['ecd_states'],'Unexpected ECD state count')
+                provenance.append({'candidate':cid,'method':mid,'conformer':row['id'],'input_sha256':digest(inp_path),'sha256':digest(log),'path':str(log),'weight':row['nmr_weight']})
                 for t in parsed['transitions']:transitions.append(dict(t,conformer=row['id'],weight=row['nmr_weight']))
                 curve=spectrum(parsed['transitions'],wavelengths,a['ecd_fwhm_ev'],a['ecd_gauge'])
                 raw_curve+=row['nmr_weight']*curve;individual[row['id']]=curve
@@ -219,6 +227,8 @@ def export_all(cfg,output,config_dir,destination=None,*,evidence=None):
             if adjusted:plot(dest/'ecd_display',wavelengths,{'Raw':raw_curve,'Explicitly adjusted':display},exp,title=cid+' / explicit display correction')
             if a['ecd_normalize']:plot(dest/'ecd_normalized',wavelengths,{'Boltzmann average':display},exp,normalize=True,title=cid+' / independently normalized curves')
             allcurves[mid][cid]=raw_curve
+            methods[mid]=transitions
+        comparison[cid]=compare(pending/cid,cid,methods,exp,a)
     for mid,curves in allcurves.items():plot(pending/('all_candidates_method'+mid),wavelengths,curves,exp,title='ECD method '+mid+' / raw curves')
     if exp is not None:
         import shutil
@@ -227,13 +237,13 @@ def export_all(cfg,output,config_dir,destination=None,*,evidence=None):
     save(pending/'metadata.json',{'status':'unpaired_for_sample' if unpaired else 'ecd_exports_complete',
          'experiment_status':evidence['status'],
          'settings':dict(a, ecd_experiment=str(exp_path) if exp_path is not None else None),
-         'modules':m,'coverage':coverage,'provenance':provenance,
+         'comparison':comparison,'modules':m,'coverage':coverage,'provenance':provenance,
          'experimental_sha256':digest(exp_path) if exp is not None else None,
-         'units':'delta_epsilon: L mol^-1 cm^-1; Gaussian R: 10^-40 cgs',
+         'units':'delta_epsilon: L mol^-1 cm^-1; ORCA R: 10^-40 cgs',
          'protocol_difference':'Gas-phase optimized geometries and thermal corrections; ORCA weighting solvent is recorded separately; TDDFT uses its independent ECD solvent',
          'population_orca_solvation':cfg.get('orca_solvation',{'model':'gas'}),
          'population_solvent':cfg.get('solvent','chloroform') if cfg.get('orca_solvation') else None,
          'broadening_reference':'https://doi.org/10.1007/s11418-013-0768-x',
-         'notes':['No experimental clipping/smoothing/baseline replacement/mirroring','No automatic shift, scale or candidate probability fit','30 states may not cover the requested short-wavelength range; inspect transitions and convergence']})
+         'notes':['No experimental clipping/smoothing/baseline replacement/mirroring','No automatic shift, scale or candidate probability fit','Finite roots may not cover the requested short-wavelength range; inspect transitions and convergence']})
     if final.exists():final.rename(parent/('ecd_previous_'+time.strftime('%Y%m%d_%H%M%S')+'_'+pending.name[-6:]))
     pending.rename(final)

@@ -24,7 +24,8 @@ postprocessing. The worksheet records the suggestion, all formulas and the class
 """
 ROUTE = "#p B3LYP/Gen 6D NMR=(FCOnly) Int=NoBasisTransform G09Defaults"
 
-BALLY_FACTOR = 0.9155
+from orca7 import J
+BALLY_FACTOR = J['fc_global_origin_slope']
 BALLY_SOURCE = "https://doi.org/10.1021/jo200513q"
 DU4_SOURCE = "https://doi.org/10.1021/jo501781b"
 

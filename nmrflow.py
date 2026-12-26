@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Stage-isolated Huangjt NMR workflow. Python >=3.8; numpy required."""
+"""Stage-isolated AutoConfoNMR workflow. Python 3.12; numpy required."""
 import argparse
 import csv
 import errno
@@ -19,9 +19,8 @@ import tempfile
 import uuid
 from contextlib import ExitStack, contextmanager
 import annpra_nmr
-from protocol_options import cluster_options, coupling_mode, method_map, nmr_text, template_method, validate_choices
-from runtime_environment import orca_runtime
-from scheduler_backend import PBSBackend, get_backend, has_compute_allocation, resolve_scheduler_type
+from protocol_options import cluster_options, coupling_mode, method_map, validate_choices
+import orca7
 
 ROOT = Path(__file__).resolve().parent
 ELEMENTS = ('X H He Li Be B C N O F Ne Na Mg Al Si P S Cl Ar K Ca Sc Ti V Cr Mn '
@@ -34,11 +33,11 @@ CH2_SHIFT_CONFIDENCE_PPM = 0.20
 
 
 def select_primary_method(methods):
-    """Pick Method 02 as the common numbering/audit method when present, else the first sorted method."""
+    """Pick NMR_acc as the common numbering/audit method when present, else the first sorted method."""
     ordered = sorted(str(m) for m in methods)
     if not ordered:
         raise ValueError('No NMR methods available')
-    return '02' if '02' in ordered else ordered[0]
+    return 'NMR_acc' if 'NMR_acc' in ordered else ordered[0]
 
 
 def parse_locked_ch2_carbons(spec):
@@ -101,32 +100,7 @@ def require(ok, message):
         raise ValueError(message)
 
 
-def _allocated_runtime():
-    """An explicit manual-compute opt-in is not scheduler allocation evidence."""
-    if not has_compute_allocation({}):
-        return {}
-    return get_backend(resolve_scheduler_type()).current_runtime_context()
-
-
-def _linux_start_ticks(pid):
-    """Return Linux process identity, or None if /proc cannot establish it."""
-    if not sys.platform.startswith('linux') or type(pid) is not int or pid <= 0:
-        return None
-    try:
-        stat = Path('/proc')/str(pid)/'stat'
-        line = stat.read_text(encoding='ascii', errors='replace')
-        close = line.rfind(')')
-        if close < 0 or not line.startswith(f'{pid} ('):
-            return None
-        ticks = int(line[close+1:].split()[19])
-        return ticks if ticks >= 0 else None
-    except (OSError, ValueError, IndexError):
-        return None
-
-
-def _process_alive(pid, expected_start_ticks=None):
-    if type(pid) is not int or pid <= 0 or pid > 2**31-1:
-        return None
+def _process_alive(pid):
     if os.name=='nt':
         # os.kill(pid,0) is NOT a probe on Windows: signal 0 is CTRL_C_EVENT and
         # GenerateConsoleCtrlEvent(0,pid) broadcasts Ctrl+C to that process group,
@@ -151,26 +125,45 @@ def _process_alive(pid, expected_start_ticks=None):
     except ProcessLookupError:
         return False
     except PermissionError:
-        # Signal permission and procfs readability are independent. A
-        # different verified start tick proves PID reuse without signaling.
-        if type(expected_start_ticks) is int and expected_start_ticks >= 0:
-            actual = _linux_start_ticks(pid)
-            if actual is not None and actual != expected_start_ticks:
-                return False
-        return None
+        return True
     except OSError:
         return None
-    if expected_start_ticks is not None:
-        actual = _linux_start_ticks(pid)
-        if actual is None or type(expected_start_ticks) is not int or expected_start_ticks < 0:
-            return None
-        return actual == expected_start_ticks
     return True
 
 
 def _pbs_job_state(pbs_job_id):
-    """Compatibility entry for PBS-only lock metadata in existing projects."""
-    return PBSBackend().job_state(pbs_job_id)
+    """'running' / 'finished' when the scheduler answers, None when it cannot be asked.
+
+    A crashed PBS job leaves its atomic gate behind, and the next submission would
+    be refused forever. Only a definite scheduler answer unblocks the project;
+    "cannot connect" must never be read as "job finished".
+    """
+    if not pbs_job_id:
+        return None
+    qstat = shutil.which('qstat')
+    if not qstat:
+        fallback = Path('/opt/gridview/pbs/dispatcher/bin/qstat')
+        if fallback.is_file() and os.access(fallback, os.X_OK):
+            qstat = str(fallback)
+    if not qstat:
+        return None
+    job_str = str(pbs_job_id)
+    env = os.environ.copy()
+    if '.' in job_str and 'PBS_SERVER' not in env:
+        env['PBS_SERVER'] = job_str.split('.', 1)[1].split('.', 1)[0]
+    try:
+        done = subprocess.run([qstat, '-f', job_str], capture_output=True, text=True, timeout=15, env=env)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    text = (done.stdout or '') + (done.stderr or '')
+    state_match = re.search(r'job_state\s*=\s*(\w+)', text)
+    if state_match:
+        return 'finished' if state_match.group(1).upper() in ('C', 'F') else 'running'
+    if re.search(r'Unknown Job|Invalid Job', text, re.I):
+        return 'finished'
+    if re.search(r'cannot connect|Connection refused|Unauthorized', text, re.I):
+        return None
+    return 'running' if done.returncode == 0 else None
 
 
 def _guard_owner(path):
@@ -187,38 +180,11 @@ def guard_is_stale(owner):
     Unreadable owners stay authoritative: an unscheduled process may still be
     writing its record, so the gate is released only by evidence.
     """
-    if not owner or type(owner.get('pid')) is not int or owner['pid'] <= 0:
+    if not owner or not isinstance(owner.get('pid'),int):
         return False
-    if owner.get('scheduler') == 'local':
-        # Equal hostnames are not sufficient across containers/PID namespaces.
-        # Only the project's scoped local registration can prove termination.
-        workdir = owner.get('workdir')
-        job_id = owner.get('job_id')
-        if not isinstance(workdir, str) or not workdir or not isinstance(job_id, str) or not job_id:
-            return False
-        try:
-            return get_backend('local').job_state(job_id, {'project': workdir}) == 'finished'
-        except (OSError, ValueError, subprocess.SubprocessError, NotImplementedError):
-            return False
     if owner.get('host')==socket.gethostname():
-        alive = _process_alive(owner['pid'], owner.get('start_ticks'))
-        if alive is not None:
-            return alive is False
-        # Only explicit scheduler evidence can settle an unreadable PID.
-    scheduler = owner.get('scheduler')
-    job_id = owner.get('job_id')
-    if scheduler is None and owner.get('pbs_job_id'):
-        scheduler = 'pbs'
-    if scheduler == 'pbs' and job_id is None:
-        job_id = owner.get('pbs_job_id')
-    if not isinstance(job_id, str) or not job_id:
-        return False
-    try:
-        state = (_pbs_job_state(job_id) if scheduler == 'pbs'
-                 else get_backend(scheduler).job_state(job_id, meta=owner))
-    except (OSError, ValueError, subprocess.SubprocessError, NotImplementedError):
-        return False
-    return state == 'finished'
+        return _process_alive(owner['pid']) is False
+    return _pbs_job_state(owner.get('pbs_job_id'))=='finished'
 
 
 def reclaim_stale_guard(guard):
@@ -248,10 +214,6 @@ def reclaim_stale_guard(guard):
 @contextmanager
 def output_lock(output, guard_name='.workflow.guard'):
     """One atomic shared gate on every node; kernel locks provide an extra check."""
-    runtime = _allocated_runtime()
-    scheduler = runtime.get('scheduler')
-    job_id = runtime.get('job_id')
-    pid = os.getpid()
     output.mkdir(parents=True, exist_ok=True)
     guard=output/guard_name
     try:
@@ -269,11 +231,9 @@ def output_lock(output, guard_name='.workflow.guard'):
             raise ValueError('Another workflow/postprocessor is using '+str(output)+'; inspect '
                              +str(guard/'owner.json')) from retry_exc
     owner_path=guard/'owner.json'
-    owner={'token':uuid.uuid4().hex,'pid':pid,'host':socket.gethostname(),
-           'guard_name':guard_name,'start_ticks':_linux_start_ticks(pid),
-           'scheduler':scheduler,'job_id':job_id,'pbs_job_id':job_id if scheduler == 'pbs' else None,
-           'workdir':runtime.get('workdir') if scheduler == 'local' else None,
-           'started':time.strftime('%Y-%m-%d %H:%M:%S'),
+    owner={'token':uuid.uuid4().hex,'pid':os.getpid(),'host':socket.gethostname(),
+           'guard_name':guard_name,
+           'pbs_job_id':os.environ.get('PBS_JOBID'),'started':time.strftime('%Y-%m-%d %H:%M:%S'),
            'mechanism':'atomic_directory_and_kernel','kernel_lock_errno':None}
     try:
         save(owner_path,owner)
@@ -518,7 +478,7 @@ def geometry_text(geom):
 
 
 def gaussian_read(path, stage):
-    text = Path(path).read_text(encoding='utf-8', errors='replace')
+    text = Path(path).read_text(errors='replace')
     require('Normal termination of Gaussian' in text and 'Error termination' not in text,
             '{}: Gaussian did not terminate normally'.format(path))
     energies = re.findall(r'SCF Done:.*?=\s*(' + NUMBER + ')', text)
@@ -608,7 +568,8 @@ def _orca_frequencies(text, natoms):
 
 
 def orca_read(path, stage, xyz_path=None):
-    text = Path(path).read_text(encoding='utf-8', errors='replace')
+    text = Path(path).read_text(errors='replace')
+    require(re.search(r'Program Version\s+7\.0\.0\b',text), 'ORCA 7.0.0 required')
     require('ORCA TERMINATED NORMALLY' in text and 'aborting the run' not in text.lower(),
             '{}: ORCA did not terminate normally'.format(path))
     energies = re.findall(r'FINAL SINGLE POINT ENERGY\s+(' + NUMBER + ')', text)
@@ -705,7 +666,7 @@ class RejectedOptimization(ValueError):
 
 
 def reject_optimization(receipt, log, signature, exc, *, normal_termination, **artifacts):
-    require(normal_termination in log.read_text(encoding='utf-8', errors='replace'),
+    require(normal_termination in log.read_text(errors='replace'),
             'Unfinished {}stage {}; archive it before retrying'.format(
                 'ORCA ' if normal_termination.startswith('ORCA') else '', log.parent))
     save(receipt, {'input_sha256': signature, 'output_sha256': digest(log), 'stage': 'opt',
@@ -715,83 +676,17 @@ def reject_optimization(receipt, log, signature, exc, *, normal_termination, **a
 
 def verify_stage_receipt(receipt, inp, log, signature, label):
     old = json.loads(receipt.read_text(encoding='utf-8'))
-    require(old['input_sha256'] == signature and inp.is_file() and digest(inp) == signature
+    expected_inp = old.get('actual_input_sha256', signature)
+    require(old['input_sha256'] == signature and inp.is_file() and digest(inp) == expected_inp
             and log.is_file() and digest(log) == old['output_sha256'],
             'Changed {}input/output in {}; choose a new run directory'.format(label, log.parent))
     return old
 
 
-@contextmanager
-def _gaussian_scratch(directory):
-    root = os.environ.get('CONFONMR_SCRATCH_DIR')
-    if root:
-        # Scheduler scratch roots are shared by stages and can be shared by jobs.
-        # Only clean up the private child created by this invocation.
-        with tempfile.TemporaryDirectory(prefix='confonmr-gaussian-', dir=Path(root).resolve()) as scratch:
-            yield Path(scratch)
-    else:
-        scratch = directory/'scratch'
-        scratch.mkdir(exist_ok=True)
-        yield scratch.resolve()
-
-
-def quantum(template, geom, cfg, directory, stage):
-    directory.mkdir(parents=True, exist_ok=True)
-    text = Path(template).read_text(encoding='utf-8')
-    if stage == 'nmr':
-        text = nmr_text(text,cfg)
-    if stage=='ecd':
-        from module_options import ecd_text
-        text=ecd_text(text,cfg)
-    text = re.sub(r'%mem=.*', '%mem={}GB'.format(cfg['memory_gb']), text, flags=re.I)
-    text = re.sub(r'%nprocshared=.*', '%nprocshared={}'.format(cfg['cores']), text, flags=re.I)
-    text = re.sub(r'^[ \t]*0[ \t]+1[ \t]*$', '{} {}'.format(cfg['charge'], cfg['multiplicity']), text, flags=re.M)
-    text = text.replace('[GEOMETRY]', geometry_text(geom))
-    if stage == 'annpra_nmr':
-        # Gaussian requires an empty line after the Cartesian coordinates.
-        text = text.rstrip('\r\n') + '\n\n'
-    if '[BASIS]' in text:
-        from coupling_methods import basis_block
-        kind = 'du4' if stage == 'coupling_du4' else 'bally'
-        block, borrowed = basis_block(kind, [atom[0] for atom in geom])
-        text = text.replace('[BASIS]', block)
-        if borrowed:
-            print('coupling basis: fallback basis borrowed for ' + ','.join(borrowed), flush=True)
-    stem = artifact_stem(directory, cfg, 'Gau', stage)
-    text = '%chk='+stem+'.chk\n' + re.sub(r'^%chk=.*\n', '', text, flags=re.M | re.I)
-    inp, log, receipt = directory/(stem+'.gjf'), directory/(stem+'.log'), directory/'receipt.json'
-    signature = hashlib.sha256(text.encode()).hexdigest()
-    if receipt.exists():
-        old = verify_stage_receipt(receipt, inp, log, signature, '')
-        if stage == 'opt' and old.get('status') == 'rejected_opt':
-            raise RejectedOptimization(old['reason'])
-        result=gaussian_read(log, stage)
-        if stage=='ecd':
-            from module_options import options
-            require(len(result['transitions'])==options(cfg)['ecd_states'],'Incomplete/unexpected ECD state count')
-        return result
-    require(not log.exists(), 'Unfinished stage {}; archive it before retrying'.format(directory))
-    # Receipts hash these exact UTF-8/LF bytes on Windows and Linux alike.
-    with inp.open('w',encoding='utf-8',newline='\n') as handle:handle.write(text)
-    env = os.environ.copy()
-    env['NMR_DETAIL_LOG'] = '0'
-    with _gaussian_scratch(directory) as scratch:
-        env['GAUSS_SCRDIR'] = str(scratch)
-        command([cfg['software']['g16']], directory, log, env=env, stdin=text)
-    try:
-        result = gaussian_read(log, stage)
-        require(rms(geom, result['geometry']) < (100 if stage == 'opt' else 1e-4), 'Single-point geometry changed')
-    except ValueError as exc:
-        if stage == 'opt':
-            reject_optimization(receipt, log, signature, exc, normal_termination='Normal termination of Gaussian')
-        if stage == 'freq' and 'imaginary/zero frequencies' in str(exc):
-            save(receipt, {'input_sha256':signature,'output_sha256':digest(log),'stage':stage,'status':'rejected_frequency'})
-        raise
-    if stage=='ecd':
-        from module_options import options
-        require(len(result['transitions'])==options(cfg)['ecd_states'],'Incomplete/unexpected ECD state count')
-    save(receipt, {'input_sha256': signature, 'output_sha256': digest(log), 'stage': stage})
-    return result
+GAUSSIAN_SCF_FALLBACKS = (
+    'SCF=(XQC,MaxCycle=256)',
+    'SCF=(XQC,MaxCycle=256,Conver=7)',
+)
 
 
 def orca_input(cfg, geom=None, template=None):
@@ -849,28 +744,15 @@ def orca_opt_freq_input(template, cfg, geom=None):
     return text
 
 
-def _orca_runtime(cfg):
-    # Site-only policy must not be added to cfg, which is fingerprinted for receipts.
-    try:
-        site = json.loads((ROOT/'config/cluster.json').read_text(encoding='utf-8-sig'))
-    except FileNotFoundError:
-        site = {}
-    return orca_runtime(cfg['software'], overrides=site.get('orca_mpi_env'))
-
-
 def _orca_env(cfg):
-    return _orca_runtime(cfg).env
-
-
-def _run_orca(cfg, inp, directory, log):
-    runtime = _orca_runtime(cfg)
-    # The check command validates resolution up front. Retain the configured
-    # command as a fallback for callers that inject their own command runner.
-    executable = runtime.executable or cfg['software'].get('orca')
-    require(executable, 'Missing orca in software')
-    if cfg['software'].get('openmpi') == 'auto':
-        require(runtime.mpirun, 'Missing openmpi: openmpi=auto requires mpirun on PATH')
-    command([executable, inp.name], directory, log, env=runtime.env)
+    env = os.environ.copy()
+    env['NMR_DETAIL_LOG'] = '0'
+    mpi = cfg['software']['openmpi']
+    orca_dir = str(Path(cfg['software']['orca']).parent)
+    env['PATH'] = mpi + '/bin:' + orca_dir + ':/usr/bin:/bin'
+    env['LD_LIBRARY_PATH'] = mpi + '/lib:' + orca_dir + ':' + env.get('LD_LIBRARY_PATH', '')
+    env.update(OMP_NUM_THREADS='1', OPENBLAS_NUM_THREADS='1', MKL_NUM_THREADS='1', OMPI_MCA_btl='self,vader,tcp')
+    return env
 
 
 def orca_opt_freq(template, geom, cfg, directory, stage):
@@ -895,7 +777,7 @@ def orca_opt_freq(template, geom, cfg, directory, stage):
     require(not log.exists(), 'Unfinished ORCA stage {}; archive it before retrying'.format(directory))
     with inp.open('w', encoding='utf-8', newline='\n') as handle:
         handle.write(text)
-    _run_orca(cfg, inp, directory, log)
+    command([cfg['software']['orca'], inp.name], directory, log, env=_orca_env(cfg))
     artifacts = {'xyz_sha256': digest(xyz_out) if xyz_out.is_file() else None} if stage == 'opt' else {}
     try:
         result = orca_read(log, stage, xyz_path=xyz_path)
@@ -916,6 +798,7 @@ def orca_opt_freq(template, geom, cfg, directory, stage):
                    **artifacts})
     _cleanup_orca_scratch(directory)
     return result
+
 
 
 def orca_ecd_read(log_path):
@@ -943,9 +826,8 @@ def orca_ecd(template_path, geom, cfg, directory):
         return result
     if log.exists():
         require(False, 'Unfinished ORCA ECD stage {}; archive it before retrying'.format(directory))
-    with inp.open('w', encoding='utf-8', newline='\n') as stream:
-        stream.write(text)
-    _run_orca(cfg, inp, directory, log)
+    inp.write_bytes(text.encode('utf-8'))
+    command([cfg['software']['orca'], inp.name], directory, log, env=_orca_env(cfg))
     result = orca_ecd_read(log)
     require(rms(geom, result['geometry']) < 1e-4, 'ORCA ECD geometry changed')
     require(len(result['transitions']) == expected_states, 'Incomplete/unexpected ORCA ECD state count')
@@ -960,6 +842,7 @@ def orca_ecd(template_path, geom, cfg, directory):
     return result
 
 
+
 def orca_sp(geom, cfg, directory):
     directory.mkdir(parents=True, exist_ok=True)
     text = orca_input(cfg,geom)
@@ -969,14 +852,14 @@ def orca_sp(geom, cfg, directory):
     signature = hashlib.sha256(text.encode()).hexdigest()
     cached = receipt.is_file()
     if cached:
-        old = json.loads(receipt.read_text(encoding='utf-8'))
+        old = json.loads(receipt.read_text())
         require(old['input_sha256'] == signature and old['output_sha256'] == digest(log)
                 and inp.is_file() and digest(inp)==signature, 'ORCA stage changed')
     else:
         require(not log.exists(), 'Unfinished ORCA stage {}; archive before retry'.format(directory))
         with inp.open('w',encoding='utf-8',newline='\n') as stream:stream.write(text)
-        _run_orca(cfg, inp, directory, log)
-    output = log.read_text(encoding='utf-8', errors='replace')
+        command([cfg['software']['orca'], inp.name], directory, log, env=_orca_env(cfg))
+    output = log.read_text(errors='replace')
     values = re.findall(r'FINAL SINGLE POINT ENERGY\s+('+NUMBER+')', output)
     require('ORCA TERMINATED NORMALLY' in output and len(values) == 1, 'ORCA output invalid')
     energy = float(values[0])
@@ -989,8 +872,7 @@ def orca_sp(geom, cfg, directory):
 
 
 def shermo_gibbs(log):
-    matches = re.findall(r'Sum of electronic energy and thermal correction to G:\s*('+NUMBER+')',
-                         log.read_text(encoding='utf-8'))
+    matches = re.findall(r'Sum of electronic energy and thermal correction to G:\s*('+NUMBER+')', log.read_text())
     require(len(matches) == 1, 'Expected one Shermo Gibbs energy: '+str(log))
     energy = float(matches[0].replace('D','E').replace('d','e'))
     require(math.isfinite(energy), 'Nonfinite Shermo Gibbs energy')
@@ -1000,7 +882,7 @@ def shermo_gibbs(log):
 def populations(records, cfg, directory, previous=None):
     directory.mkdir(parents=True, exist_ok=True)
     sher = cfg['shermo']
-    settings = (ROOT/'resources/shermo_settings.ini').read_text(encoding='utf-8')
+    settings = (ROOT/'resources/shermo_settings.ini').read_text()
     allowed = {'T','P','ilowfreq','intpvib','ravib','sclZPE','sclheat','sclS','sclCV','conc','imode','defmass'}
     for key, val in sher.items():
         require(key in allowed, 'Unsupported Shermo setting: '+key)
@@ -1012,9 +894,9 @@ def populations(records, cfg, directory, previous=None):
         else:
             settings = line+'\n'+settings
     settings_path = directory/'settings.ini'
-    old_settings_match = settings_path.is_file() and settings_path.read_text(encoding='utf-8') == settings
+    old_settings_match = settings_path.is_file() and settings_path.read_text() == settings
     if not old_settings_match:
-        settings_path.write_text(settings, encoding='utf-8')
+        settings_path.write_text(settings)
     legacy = {row['id']: row for row in (previous or {}).get('records', [])}
     # Run individually: explicit ID-to-energy mapping, never parse sorted percentages.
     for row in records:
@@ -1174,10 +1056,8 @@ def run_candidate(candidate, cfg, run, config_dir=None):
             for row, (_, comment, _) in zip(selection_audit['selected'], selected):
                 row['relative_gfn2_kcal'] = (ensemble_energy(comment)-low)*627.509474
         save(sampling_dir/'hbond_selection.json', selection_audit)
-    opt_engine = cfg.get('opt_engine', 'gaussian')
-    opt_templates = (('03_orca_opt_tem1.inp', '03_orca_opt_tem2.inp')
-                     if opt_engine in ORCA_OPT_ENGINES
-                     else ('03_tem1.gjf', '03_tem2.gjf', '03_tem3.gjf'))
+    opt_engine = cfg.get('opt_engine', 'orca_b97_3c')
+    opt_templates = ('03_orca_opt_tem1.inp', '03_orca_opt_tem2.inp')
     opt_rows, exclusions = [], []
     for index, comment, geom in selected:
         cid = 'c{:04d}'.format(index)
@@ -1190,10 +1070,7 @@ def run_candidate(candidate, cfg, run, config_dir=None):
         for attempt, template_name in enumerate(opt_templates, 1):
             attempt_dir = work/('opt'+str(attempt))
             try:
-                if opt_engine in ORCA_OPT_ENGINES:
-                    candidate_opt = orca_opt_freq(ROOT/'resources'/template_name, current_geom, cfg, attempt_dir, 'opt')
-                else:
-                    candidate_opt = quantum(ROOT/'resources'/template_name, current_geom, cfg, attempt_dir, 'opt')
+                candidate_opt = orca_opt_freq(ROOT/'resources'/template_name, current_geom, cfg, attempt_dir, 'opt')
             except ValueError as exc:
                 if not isinstance(exc, RejectedOptimization) and (
                         (attempt_dir/'receipt.json').exists() or 'Unfinished ORCA stage' in str(exc)
@@ -1251,17 +1128,14 @@ def run_candidate(candidate, cfg, run, config_dir=None):
                 continue
         work = run/'conformers'/row['id']
         try:
-            if opt_engine in ORCA_OPT_ENGINES:
-                freq = orca_opt_freq(ROOT/'resources/04_orca_freq_tem.inp', row['geometry'], cfg, work/'freq', 'freq')
-            else:
-                freq = quantum(ROOT/'resources/04_tem.gjf', row['geometry'], cfg, work/'freq', 'freq')
+            freq = orca_opt_freq(ROOT/'resources/04_orca_freq_tem.inp', row['geometry'], cfg, work/'freq', 'freq')
         except ValueError as exc:
             if 'imaginary/zero frequencies' not in str(exc):
                 raise
             exclusions.append({'id': row['id'], 'reason': str(exc)})
             continue
         freq_dir = work/'freq'
-        freq_sw = 'Orca' if opt_engine in ORCA_OPT_ENGINES else 'Gau'
+        freq_sw = 'Orca'
         row.update(frequency=str(freq_dir/(artifact_stem(freq_dir,cfg,freq_sw,'freq')+'.log')), geometry=freq['geometry'])
         if not sp_before_freq:
             row['sp_energy'] = orca_sp(row['geometry'], cfg, work/'sp')
@@ -1298,40 +1172,18 @@ def run_candidate(candidate, cfg, run, config_dir=None):
     for row in chosen:
         row['nmr_weight'] = row['weight']/covered
         row['nmr'] = {}
-        for method in ([mid for mid in cfg['methods'] if mid != annpra_nmr.NUMBER]
-                       if modules['base']=='nmr' else []):
+        for method in cfg['methods']:
             directory = run/'conformers'/row['id']/('nmr'+method)
-            quantum(ROOT/'resources'/('06_tem'+template_method(method,cfg)+'_nmr.gjf'), row['geometry'], cfg, directory, 'nmr')
-            row['nmr'][method] = str(directory/(artifact_stem(directory,cfg,'Gau',directory.name)+'.log'))
-        if modules['ann_pra'] and modules['base']=='nmr':
-            # The fourth set is part of the ANN-PRA switch: gas-phase GIAO at the training
-            # level, stored as method 04 so DP4+, the exports and the spectra treat it as a
-            # branch of its own.  It runs through a dedicated template because nmr_text()
-            # insists on exactly one SCRF line and this level is deliberately gas phase.
-            directory = run/'conformers'/row['id']/('nmr'+annpra_nmr.NUMBER)
-            quantum(ROOT/annpra_nmr.TEMPLATE, row['geometry'], cfg, directory, 'annpra_nmr')
-            row['nmr'][annpra_nmr.NUMBER] = str(
-                directory/(artifact_stem(directory,cfg,'Gau','annpra_nmr')+'.log'))
+            row['nmr'][method] = orca7.run(directory,cfg,method,row['geometry'])
         if modules['coupling']:
-            row['coupling']={}
-            c_stages = [('coupling','08_coupling_fc.gjf'),('coupling_du4','08_coupling_du4.gjf')]
-            if coupling_mode(cfg) == 'legacy_dj':
-                c_stages.append(('coupling_shielding','08_coupling_shielding.gjf'))
-            for stage,template in c_stages:
-                directory=run/'conformers'/row['id']/stage
-                quantum(ROOT/'resources'/template,row['geometry'],cfg,directory,stage)
-                row['coupling'][stage]=str(directory/(artifact_stem(directory,cfg,'Gau',directory.name)+'.log'))
+            directory = run/'conformers'/row['id']/'coupling'
+            row['coupling']={'coupling':orca7.run(directory,cfg,'JHH_fast',row['geometry'])}
         if modules['ecd']:
             row['ecd']={}
-            use_orca_ecd = modules.get('ecd_engine', 'orca') == 'orca'
             for method in modules['ecd_methods']:
                 directory=run/'conformers'/row['id']/('ecd'+method)
-                if use_orca_ecd:
-                    orca_ecd(ROOT/'resources'/('07_orca_tem'+method+'_ecd.inp'),row['geometry'],cfg,directory)
-                    row['ecd'][method]=str(directory/(artifact_stem(directory,cfg,'Orca',directory.name)+'.log'))
-                else:
-                    quantum(ROOT/'resources'/('07_tem'+method+'_ecd.gjf'),row['geometry'],cfg,directory,'ecd')
-                    row['ecd'][method]=str(directory/(artifact_stem(directory,cfg,'Gau',directory.name)+'.log'))
+                orca_ecd(ROOT/'resources'/('07_orca_tem'+method+'_ecd.inp'),row['geometry'],cfg,directory)
+                row['ecd'][method]=str(directory/(artifact_stem(directory,cfg,'Orca',directory.name)+'.log'))
     save(run/'conformers.json', {'candidate': candidate['id'], 'config': cfg, 'ensemble_total': len(blocks),
          'dft_selected': len(selected), 'coverage_within_computed_ensemble': covered,
          'target_population_coverage': cfg['population_coverage'], 'actual_nmr_coverage': covered,
@@ -1431,13 +1283,14 @@ def validate_input_structure(path, cfg):
 
 
 def validate_optimization(cfg):
-    opt_engine = cfg.get('opt_engine', 'gaussian')
-    require(opt_engine in (('gaussian',) + tuple(ORCA_OPT_ENGINES)),
-            'opt_engine must be one of gaussian, ' + ', '.join(ORCA_OPT_ENGINES))
+    opt_engine = cfg.get('opt_engine', 'orca_b97_3c')
+    require(opt_engine in ORCA_OPT_ENGINES,'V5 requires an ORCA optimization engine')
+    if cfg['methods']:
+        require(opt_engine=='orca_b97_3c' and (cfg.get('opt_solvation','none')=='none' or cfg.get('hbond_profile')=='polyol'),
+                'V5 STX150 requires gas B97-3c geometry')
     opt_solvation = cfg.get('opt_solvation', 'none')
     require(opt_solvation in ('none', 'cpcm'), 'opt_solvation must be none or cpcm')
-    require(opt_engine != 'gaussian' or opt_solvation != 'cpcm',
-            'Gaussian geometry optimization does not support opt_solvation=cpcm')
+
 
 
 def validate_config(cfg):
@@ -1482,9 +1335,7 @@ def validate_config(cfg):
         require(isinstance(mw, (int, float)) and not isinstance(mw, bool) and math.isfinite(mw) and 0 <= mw < 1,
                 'nmr_min_weight must be in [0, 1)')
     mode = coupling_mode(cfg)
-    require(mode in ('legacy_dj', 'bally_du4'), 'coupling_mode must be legacy_dj or bally_du4')
-    require(mode != 'legacy_dj' or cfg.get('method_layout') is None,
-            'legacy_dj is only supported for historical projects without method_layout; use bally_du4')
+    require(mode=='JHH_fast','Only JHH_fast is supported')
     sampling_engine = cfg.get('sampling_engine', 'crest_gff_gfn2')
     require(sampling_engine in ('crest_gff_gfn2', 'crest_gfn2_quick'),
             'sampling_engine must be crest_gff_gfn2 or crest_gfn2_quick')
@@ -1542,17 +1393,6 @@ def validate_config(cfg):
         group = {'dp4':'dp4_classic','dp4plus':'dp4','sts':'sts'}[kind]
         require(branch['parameter_key'] in parameters[group], 'Unknown calibration parameter key')
         require(isinstance(branch.get('allow_exploratory',False),bool), 'allow_exploratory must be a boolean')
-        if kind == 'dp4plus' and method == annpra_nmr.NUMBER:
-            require(branch['parameter_key'] == annpra_nmr.parameter_key(),
-                    'The fourth set uses the gas-phase mPW1PW91/6-31G(d) parameters')
-        elif kind == 'dp4plus':
-            expected = {mid:f+'|PCM|'+b for mid,(f,b,k) in method_map(cfg).items() if k=='dp4plus'}
-            require(branch['parameter_key'] == expected.get(method), 'DP4+ parameter does not match this NMR template')
-        if kind == 'sts':
-            from solvent_options import sts_parameter_key
-            expected_sts = sts_parameter_key(cfg.get('solvent', 'chloroform'))
-            require(method_map(cfg)[method][2] == 'sts' and branch['parameter_key'] in (expected_sts, 'CDCl3'),
-                    'STS requires the wB97XD branch and a matching STS solvent parameter key')
     for c in cfg['candidates']:
         require(re.fullmatch(r'[A-Za-z0-9_-]+', c['id']) is not None, 'Unsafe candidate ID')
     require(len(set(c['id'] for c in cfg['candidates'])) == len(cfg['candidates']), 'Duplicate candidate ID')
@@ -1563,7 +1403,7 @@ def module_preflight(cfg, config_dir, modules):
     from module_options import analysis
     settings = analysis(cfg)
     if modules['spectra']:
-        require((ROOT/'calibration.json').is_file(), 'Missing calibration table for spectra')
+        require(calibration_profiles.profile_path(cfg,ROOT).is_file(), 'Missing ORCA7 profiles')
         from module_options import spectrum_methods
         spectrum_methods(settings['spectrum_method'], cfg['methods'])
         for name in [item.strip() for item in str(settings.get('anmr_files') or '').split(',') if item.strip()]:
@@ -1663,42 +1503,26 @@ def main():
         modules=options(cfg)
         quick=modules['base']=='conformers' and modules['conformer_weight']=='gfn2_energy'
         pdb=any(not c['input'].lower().endswith('.xyz') for c in cfg['candidates'])
-        runtime = None if quick else _orca_runtime(cfg)
-        required_sw = ('g16', 'formchk', 'orca', 'openmpi', 'crest', 'shermo', 'obabel')
+        required_sw = ('orca', 'openmpi', 'crest', 'shermo', 'obabel')
         for name in required_sw:
             if quick and (not pdb or name in ('orca','openmpi','shermo')):continue
             path = cfg['software'].get(name)
             require(bool(path), 'Missing {}: {}'.format(name,path))
-            if name == 'orca':
-                resolved = runtime.executable
-            elif name == 'openmpi':
-                message = ('openmpi=auto requires mpirun on PATH' if path == 'auto'
-                           else 'configured OpenMPI requires executable bin/mpirun')
-                require(runtime.mpirun, 'Missing openmpi: '+message)
-                continue
-            else:
-                resolved = path if Path(path).is_absolute() else shutil.which(path)
+            resolved = path if Path(path).is_absolute() else shutil.which(path)
             require(resolved and Path(resolved).exists(), 'Missing {}: {}'.format(name,path))
-            require(os.access(resolved,os.X_OK), 'Software not executable: '+path)
+            if name != 'openmpi':
+                require(os.access(resolved,os.X_OK), 'Software not executable: '+path)
         import numpy
         import openpyxl
         if modules['ecd']:
             import matplotlib
-        opt_engine = cfg.get('opt_engine', 'gaussian')
+        opt_engine = cfg.get('opt_engine', 'orca_b97_3c')
         req_templates = ['05_tem.inp','isostat','shermo_settings.ini']
-        if modules['base'] == 'nmr':
-            req_templates += ['06_tem'+template_method(mid,cfg)+'_nmr.gjf' for mid in cfg['methods']
-                              if mid != annpra_nmr.NUMBER]
-        if opt_engine in ORCA_OPT_ENGINES:
-            req_templates += ['03_orca_opt_tem1.inp','03_orca_opt_tem2.inp','04_orca_freq_tem.inp']
-        else:
-            req_templates += ['03_tem1.gjf','03_tem2.gjf','03_tem3.gjf','04_tem.gjf']
+        req_templates += ['03_orca_opt_tem1.inp','03_orca_opt_tem2.inp','04_orca_freq_tem.inp']
         for filename in req_templates:
             require((ROOT/'resources'/filename).exists(), 'Missing workflow resource '+filename)
-        c_templates = ['08_coupling_fc.gjf', '08_coupling_du4.gjf'] if modules['coupling'] else []
-        if modules['coupling'] and coupling_mode(cfg) == 'legacy_dj':
-            c_templates.append('08_coupling_shielding.gjf')
-        ecd_tpls = ([('07_orca_tem'+m+'_ecd.inp' if modules.get('ecd_engine','orca')=='orca' else '07_tem'+m+'_ecd.gjf') for m in modules['ecd_methods']] if modules['ecd'] else [])
+        c_templates = []
+        ecd_tpls = (['07_orca_tem'+m+'_ecd.inp' for m in modules['ecd_methods']] if modules['ecd'] else [])
         for filename in c_templates + ecd_tpls:
             require((ROOT/'resources'/filename).exists(),'Missing module template '+filename)
         module_preflight(cfg, config_path.parent, modules)
@@ -1727,7 +1551,7 @@ def main():
         print('Configuration and input checks passed; no computation submitted')
         return
     project = config_path.parent
-    auto_post = (args.action == 'run' and not args.candidate and bool(_allocated_runtime().get('job_id'))
+    auto_post = (args.action == 'run' and not args.candidate and bool(os.environ.get('PBS_JOBID'))
                  and config_path.name == 'job.json' and (project/'project.ini').is_file())
     output = Path(cfg['output'])
     execute(args.action, cfg, output, project, candidate_id=args.candidate,
@@ -1739,10 +1563,18 @@ def main():
 
 def execute(action,cfg,output,config_dir,candidate_id=None,candidate_ids=None,*,project_post=False):
     if action == 'run':
-        require(has_compute_allocation(cfg), 'Computations require a compute allocation')
-        runtime = _allocated_runtime()
-        if runtime.get('job_id'):
-            get_backend(runtime['scheduler']).check_allocation(cfg)
+        require(bool(os.environ.get('PBS_JOBID')) or cfg.get('allow_local_compute') is True,
+                'Computations require a PBS allocation')
+        if os.environ.get('PBS_JOBID'):
+            nodefile = Path(os.environ.get('PBS_NODEFILE','/nonexistent-pbs-nodefile'))
+            require(nodefile.is_file(), 'PBS_NODEFILE is required to verify the actual single-node allocation')
+            slots = [line.strip() for line in nodefile.read_text().splitlines() if line.strip()]
+            require(slots and len(set(slots)) == 1 and cfg['cores'] <= len(slots),
+                    'This workflow requires enough allocated CPU slots on one node')
+            if Path('/proc/meminfo').exists():
+                available = re.search(r'^MemAvailable:\s+(\d+)',Path('/proc/meminfo').read_text(),re.M)
+                require(available and int(available[1]) > (cfg['memory_gb']+4)*1024*1024,
+                        'Node available memory is below application memory plus safety margin')
         selected = [candidate_id] if candidate_id else list(candidate_ids or [])
         targets = [c for c in cfg['candidates'] if c['id'] in selected] if selected else cfg['candidates']
         with candidate_locks(output, [candidate['id'] for candidate in targets]):

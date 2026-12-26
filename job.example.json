@@ -1,24 +1,24 @@
 {
-  "protocol": "Auto_ConfoNMR_V4.5",
-  "calibration": "b97_3c_stx150",
+  "protocol": "AutoConfoNMR_V5.0",
+  "calibration": "orca7_stx150_schemeC",
   "exclude_exchangeable_h": true,
   "charge": 0,
   "multiplicity": 1,
   "solvent": "chloroform",
   "opt_engine": "orca_b97_3c",
   "opt_solvation": "none",
-  "budget_profile": "rigid",
-  "cores": 16,
+  "budget_profile": "custom",
+  "cores": 8,
   "memory_gb": 60,
   "orca_maxcore_mb": 3000,
-  "max_conformers": 10,
+  "max_conformers": 6,
   "gfn2_energy_window_kcal": 5.0,
   "sp_before_freq": true,
   "sp_freq_window_kcal": 3.5,
   "nmr_min_weight": 0.02,
   "nmr_energy_window_kcal": 3.0,
   "population_coverage": 0.99,
-  "coupling_mode": "bally_du4",
+  "coupling_mode": "JHH_fast",
   "sampling_engine": "crest_gff_gfn2",
   "sampling_solvation": "alpb",
   "sampling_tier": "auto",
@@ -67,9 +67,8 @@
     "defmass": 3
   },
   "methods": [
-    "01",
-    "02",
-    "03"
+    "NMR_fast",
+    "NMR_acc"
   ],
   "candidates": [
     {
@@ -87,52 +86,55 @@
   "postprocessing": [
     {
       "kind": "dp4plus",
-      "method": "01",
-      "parameter_key": "B3LYP|PCM|6-31G(d)",
-      "allow_exploratory": false,
+      "method": "NMR_fast",
+      "parameter_key": "NMR_fast",
+      "allow_exploratory": true,
       "differences": [
-        "Geometry uses ORCA B97-3c (gas phase); not original DP4+ B3LYP/6-31G(d) or STS B3LYP-D3BJ/TZVP",
-        "Weights use ORCA CPCM chloroform single-point energies + gas-phase Shermo thermal corrections; original DP4+/STS weighting protocols differ",
-        "Conformational sampling uses CREST iMTD-GC (GFN-FF/ALPB + GFN2 refinement) with OpenConf torsional pool augmentation"
-      ]
-    },
-    {
-      "kind": "dp4plus",
-      "method": "02",
-      "parameter_key": "mPW1PW91|PCM|6-311+G(d,p)",
-      "allow_exploratory": false,
-      "differences": [
-        "Geometry uses ORCA B97-3c (gas phase); not original DP4+ B3LYP/6-31G(d) or STS B3LYP-D3BJ/TZVP",
-        "Weights use ORCA CPCM chloroform single-point energies + gas-phase Shermo thermal corrections; original DP4+/STS weighting protocols differ",
-        "Conformational sampling uses CREST iMTD-GC (GFN-FF/ALPB + GFN2 refinement) with OpenConf torsional pool augmentation"
+        "B97-3c geometry and normalized selected populations; comparison within candidates only"
       ]
     },
     {
       "kind": "sts",
-      "method": "03",
-      "parameter_key": "CDCl3",
-      "allow_exploratory": false,
+      "method": "NMR_fast",
+      "parameter_key": "NMR_fast",
+      "allow_exploratory": true,
       "differences": [
-        "Geometry uses ORCA B97-3c (gas phase); not original DP4+ B3LYP/6-31G(d) or STS B3LYP-D3BJ/TZVP",
-        "Weights use ORCA CPCM chloroform single-point energies + gas-phase Shermo thermal corrections; original DP4+/STS weighting protocols differ",
-        "Conformational sampling uses CREST iMTD-GC (GFN-FF/ALPB + GFN2 refinement) with OpenConf torsional pool augmentation"
+        "B97-3c geometry and normalized selected populations; comparison within candidates only",
+        "Scheme C, CDCl3, no refit or multiplication with DP4+"
+      ]
+    },
+    {
+      "kind": "dp4plus",
+      "method": "NMR_acc",
+      "parameter_key": "NMR_acc",
+      "allow_exploratory": true,
+      "differences": [
+        "B97-3c geometry and normalized selected populations; comparison within candidates only"
+      ]
+    },
+    {
+      "kind": "sts",
+      "method": "NMR_acc",
+      "parameter_key": "NMR_acc",
+      "allow_exploratory": true,
+      "differences": [
+        "B97-3c geometry and normalized selected populations; comparison within candidates only",
+        "Scheme C, CDCl3, no refit or multiplication with DP4+"
       ]
     }
   ],
   "software": {
-    "g16": "/CHANGE_ME/gaussian/g16/g16",
-    "formchk": "/CHANGE_ME/gaussian/g16/formchk",
-    "orca": "/CHANGE_ME/orca/orca",
+    "orca": "/CHANGE_ME/software/orca7_wrap",
     "openmpi": "/CHANGE_ME/openmpi",
-    "crest": "/CHANGE_ME/crest/bin/crest",
-    "shermo": "/CHANGE_ME/Shermo/Shermo",
+    "crest": "/CHANGE_ME/software/crest3/crest",
+    "shermo": "/CHANGE_ME/Auto_ConfoNMR/confonmr-resources/bin/Shermo",
     "obabel": "/CHANGE_ME/conda/envs/confonmr/bin/obabel"
   },
-  "method_layout": "dp4_dp4_sts_v4",
-  "nmr_profile": "legacy_pcm_g09",
+  "method_layout": "orca7_v5",
+  "nmr_profile": "orca7",
   "nmr_settings": {
-    "solvent_model": "IEFPCM",
-    "gaussian_defaults": "G09Defaults"
+    "solvent_model": "CPCM",
+    "engine": "ORCA 7.0.0"
   },
   "clustering_profile": "coarse",
   "orca_solvation": {

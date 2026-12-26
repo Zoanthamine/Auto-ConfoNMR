@@ -11,7 +11,7 @@ from nmrflow import digest
 from project_views import atomic_text
 
 ROOT = Path(__file__).resolve().parent
-PREVIEW = 'V4.3-local-preview'
+PREVIEW = 'V5.0-ORCA7'
 
 
 def _read_json(path):

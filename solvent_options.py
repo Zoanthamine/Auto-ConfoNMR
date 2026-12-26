@@ -32,7 +32,8 @@ CREST_ALPB_SOLVENTS = {
 
 
 def sts_parameter_key(solvent='chloroform'):
-    return STS_SOLVENTS.get(canonical_solvent(solvent), 'CDCl3')
+    from orca7 import REG
+    return REG['solvent_transfer'][canonical_solvent(solvent)]
 
 
 def crest_alpb_solvent(cfg):
@@ -45,7 +46,11 @@ def crest_alpb_solvent(cfg):
 def canonical_solvent(value='chloroform'):
     if not isinstance(value,str):
         raise ValueError('溶剂名称必须是字符串')
-    text=value.strip().lower()
+    text=value.strip().lower().replace('–','-').replace('₆','6').replace('₃','3').replace('₂','2')
+    text={'benzene-d6':'benzene','chloroform-d':'chloroform','dichloromethane-d2':'dichloromethane',
+          'acetonitrile-d3':'acetonitrile','(cd3)2co':'acetone','(cd3)2so':'dmso','dmsod6':'dmso',
+          '氘代氯仿':'chloroform','重水':'water','氘代丙酮':'acetone','氘代甲醇':'methanol',
+          '氘代苯':'benzene','氘代乙腈':'acetonitrile','氘代吡啶':'pyridine'}.get(text,text)
     if not text:
         return 'chloroform'
     for name,(_,_,_,aliases) in SOLVENTS.items():
@@ -80,7 +85,8 @@ def orca_text(text,cfg):
         raise ValueError('ORCA模板有重复CPCM设置')
     # The historical default route ended in one space; retain its exact bytes
     # when a legacy job is rendered against the new default template.
-    keyword=' CPCM('+SOLVENTS[name][2]+')' if model=='CPCM' else ' '
+    from orca7 import REG
+    keyword=' CPCM('+REG['cpcm_solvent_map'][name]+')' if model=='CPCM' else ' '
     if matches:
         return re.sub(pattern,lambda _:keyword,text)
     if model=='gas':

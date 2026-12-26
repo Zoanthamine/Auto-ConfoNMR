@@ -661,9 +661,8 @@ def sample(source, cfg, work):
         xyz_read(final)
         return final
 
-    from scheduler_backend import has_compute_allocation
     require(
-        has_compute_allocation(cfg),
+        bool(os.environ.get('PBS_JOBID')) or cfg.get('allow_local_compute') is True,
         'CREST sampling requires a compute allocation',
     )
     require(

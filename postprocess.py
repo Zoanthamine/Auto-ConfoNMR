@@ -2,12 +2,13 @@
 import csv
 import json
 import calibration_profiles
+import orca7
 import math
 from pathlib import Path
 import tempfile
 import time
 
-from nmrflow import (ROOT, require, save, digest, gaussian_read, rms, manifest_matches_config,
+from nmrflow import (ROOT, require, save, digest, rms, manifest_matches_config,
                      parse_locked_ch2_carbons, resolve_ch2_pairing, select_primary_method)
 
 
@@ -29,10 +30,10 @@ def verify_nmr_source(log, method=None):
     receipt=log.parent/'receipt.json'
     require(receipt.is_file(), 'NMR stage receipt/hash mismatch')
     record=json.loads(receipt.read_text(encoding='utf-8'))
-    expected_stage = 'annpra_nmr' if method == '04' else 'nmr'
+    expected_stage = method
     require(record.get('stage')==expected_stage and record.get('output_sha256')==digest(log)
-            and log.with_suffix('.gjf').is_file()
-            and record.get('input_sha256')==digest(log.with_suffix('.gjf')),
+            and log.with_suffix('.inp').is_file()
+            and record.get('input_sha256')==digest(log.with_suffix('.inp')),
             'NMR stage receipt/input/output hash mismatch')
 
 
@@ -175,7 +176,7 @@ def _branch_fits(kind, data, params):
             try:
                 if kind == 'sts':
                     shifts = _sts_predictions(subset, params)
-                    slope, intercept = linear_fit(shifts, exp)
+                    slope, intercept = 1., 0.  # Scheme C is already calibrated
                 else:
                     slope, intercept = linear_fit(exp, shifts)
             except FitUnavailable as exc:
@@ -214,7 +215,7 @@ def dp4plus(data, params, *, assessment=None):
                 error_s = (u-intercept)/slope-row['experimental_ppm']
                 # Excel's legacy TDIST truncates degrees of freedom to integers.
                 lpu, u_clamped = log_student_tail((error_u-mu)/sigma, df if params.get('use_fractional_df') else int(df))
-                lps, s_clamped = log_student_tail(error_s/s_sigma,int(s_df))
+                lps, s_clamped = log_student_tail(error_s/s_sigma,s_df)
                 underflow_count += int(u_clamped) + int(s_clamped)
                 scores[element+'_unscaled'] += lpu
                 scores[element+'_scaled'] += lps
@@ -276,8 +277,9 @@ def sts(data, params, *, assessment=None):
         errors = [f-e for f,e in zip(fitted,exp)]
         logs = []
         for row,error in zip(subset,errors):
-            sigma,df = params['error'][row['carbon_type']]
-            log_tail, clamped = log_student_tail(error/sigma, df)
+            dist = params['buckets'][row['carbon_type']]['error_dist']
+            z = (error-dist['student_t_loc_ppm'])/dist['student_t_scale_ppm']
+            log_tail, clamped = log_student_tail(z,dist['student_t_df'])
             underflow_count += int(clamped)
             logs.append(math.log(2.0) + log_tail)
         logp[cid] = sum(logs)
@@ -287,7 +289,9 @@ def sts(data, params, *, assessment=None):
                        'underflow_asymptotic_count':underflow_count,
                        'calibrated_residuals': [
                            {'signal': row.get('signal', 'C{}'.format(index)), 'nucleus': 'C', 'experimental_ppm': observed,
-                            'fitted_ppm': predicted, 'residual_ppm': error}
+                            'fitted_ppm': predicted, 'residual_ppm': error, 'atoms':row['atoms'],
+                            'bucket':row['carbon_type'], 'p_two_sided':math.exp(logs[index-1]),
+                            'source_pool':params['buckets'][row['carbon_type']]['error_dist']['source_pool']}
                            for index, (row, observed, predicted, error) in enumerate(zip(subset, exp, fitted, errors), 1)
                        ]}
     relative = normalize(logp)
@@ -832,9 +836,7 @@ def export(cfg, output, config_dir, destination=None, *, run_dp5=True):
             for row in chosen:
                 require((row.get('nmr') or {}).get(method),
                         'Missing NMR method '+method+' for '+cid+'/'+row['id']+'; finish pending calculations')
-                parsed = gaussian_read(row['nmr'][method], 'nmr')
-                verify_nmr_source(row['nmr'][method], method)
-                require(rms(parsed['geometry'],row['geometry']) < 1e-4, 'NMR geometry/manifest mismatch')
+                parsed = orca7.read(row['nmr'][method],cfg,method,row['geometry'])
                 current = {i:el for i,(el,_) in parsed['shielding'].items()}
                 if identity is None:
                     identity = current
@@ -865,6 +867,11 @@ def export(cfg, output, config_dir, destination=None, *, run_dp5=True):
     average_rows = [{'candidate':c,'method':m,'atom':a,'element':el,'shielding_ppm':s}
                     for c,methods in averaged.items() for m,atoms in methods.items() for a,(el,s) in atoms.items()]
     write_csv(exports/'weighted_shielding.csv',list(average_rows[0]),average_rows)
+    policies={mid:orca7.provenance(cfg['solvent'],mid) for mid in cfg['methods']}
+    save(exports/'solvent_provenance.json',policies)
+    for mid,policy in policies.items():
+        if any(policy[k] for k in ('TMS_transfer','DP4_transfer','STS_transfer')):
+            coverage_warnings.append(f"{mid} · CPCM {policy['cpcm']} · TMS {policy['TMS_source']} · DP4+ STX150 (CDCl3) · STS C {policy['STS_source']}。跨溶剂项仅作探索性比较。")
     mols = {}
     try:
         from isomer_align import load_candidate_mol
@@ -1008,6 +1015,9 @@ def export(cfg, output, config_dir, destination=None, *, run_dp5=True):
         method, kind = branch['method'], branch['kind']
         require(method in assembled, 'Postprocessing branch needs disabled method '+method)
         data = assembled[method]
+        if kind=='sts' and any(r['nucleus']=='C' and r.get('heavy_atom') not in (None,'','None') for rows in data.values() for r in rows):
+            statistics[kind+'_'+method]=dict(status='unsupported_heavy_atom',note='No Scheme C heavy-atom correction')
+            continue
         sized = comparison_rows(kind, data)
         if sized and len(data) > 1:
             validate_branch_data(branch, sized, parameters)
@@ -1019,6 +1029,11 @@ def export(cfg, output, config_dir, destination=None, *, run_dp5=True):
         statistics[kind+'_'+method] = record
         if not eligible and (len(data) > 1 or kind == 'sts'):
             record.update(status='insufficient_signals', note=insufficient_signals_note(kind))
+        elif len(data) < 2 and kind=='sts':
+            result=score(data,params,assessment=(eligible,states))
+            for item in result.values():
+                item.pop('Prel_percent',None)
+            record.update(status='single_candidate_absolute_only',result=result)
         elif len(data) < 2:
             record.update(status='single_candidate_relative_comparison_not_applicable',
                           note='Raw shieldings and descriptive errors exported; relative probabilities need at least two candidates.')
@@ -1059,7 +1074,7 @@ def export(cfg, output, config_dir, destination=None, *, run_dp5=True):
     save(exports/'comparison_results.json', {'protocol':cfg['protocol'],'statistics':statistics,
          'charge': cfg.get('charge', 0),
          'methods': cfg['methods'],
-         'assignment_mode':assignment_mode,
+         'solvent_provenance':policies,'assignment_mode':assignment_mode,
          'ch2_pairing': ch2_mode,
          'locked_ch2_carbons': layout.get('locked_ch2_carbons', sorted(locked_carbons)) if layout else sorted(locked_carbons),
          'ch2_shift_audit_rows':len(ch2_audit),
@@ -1078,12 +1093,14 @@ def export(cfg, output, config_dir, destination=None, *, run_dp5=True):
          'hala_warnings':hala_warnings,
          'dp4plus_sensitivity_excluding_alpha_Br':dp4plus_sensitivity,
          'descriptive_fits':descriptive,
-         'provenance':provenance,'calibration_sha256':digest(ROOT/'calibration.json'),
+         'provenance':provenance,'calibration_sha256':digest(calibration_profiles.profile_path(cfg,ROOT)),
+         'profile_hashes':{p.name:digest(p) for p in orca7.ROOT.glob('*.json')},
          'calibration':cfg.get('calibration', 'official'),
          'calibration_profile_sha256':digest(calibration_profiles.profile_path(cfg, ROOT)),
          'assignments_sha256':digest(assignments_source),'experiment_sha256':digest(experiments),
          'interpretation':'Relative comparisons within the supplied candidates; custom protocol is not a validated standard probability.'})
-    workbook_exports(cfg,assembled,exports,statistics)
+    from v5_workbook import workbook_exports as export_v5
+    export_v5(cfg,assembled,exports,statistics)
     if modules['dp5'] and run_dp5:
         from dp5_single import auto_score
         auto_score(exports, output, manifest_states, independent_assignments=auto is None)

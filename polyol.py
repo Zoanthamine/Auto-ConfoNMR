@@ -6,14 +6,14 @@ import math
 PROFILE = 'polyol'
 DEFAULT_CAP = 15
 DEFAULT_WINDOW = 5.0
-DEFAULT_SP_WINDOW = 4.5
+DEFAULT_SP_WINDOW = 3.5
 HEAVY_RMSD = 0.25
 
 
 def configure(cfg):
     """Apply the explicit profile while respecting the project budget."""
     cfg.update(hbond_profile=PROFILE, opt_engine='orca_b97_3c', opt_solvation='cpcm',
-               orca_solvation={'model': 'CPCM'}, nmr_profile='legacy_pcm_g09', sp_before_freq=True)
+               orca_solvation={'model': 'CPCM'}, nmr_profile='orca7', sp_before_freq=True)
     cfg.setdefault('sp_freq_window_kcal', DEFAULT_SP_WINDOW)
     cfg['shermo'].update(T=298.15, ilowfreq=2, intpvib=100)
 
@@ -26,8 +26,8 @@ def validate(cfg):
         return
     if (cfg.get('opt_engine') != 'orca_b97_3c' or cfg.get('opt_solvation') != 'cpcm'
             or cfg.get('orca_solvation') != {'model': 'CPCM'}
-            or cfg.get('nmr_profile') != 'legacy_pcm_g09'):
-        raise ValueError('polyol requires ORCA B97-3c/CPCM and legacy_pcm_g09 NMR')
+            or cfg.get('nmr_profile') != 'orca7'):
+        raise ValueError('polyol requires ORCA B97-3c/CPCM and orca7 NMR')
     if cfg.get('max_conformers', 0) <= 0 or cfg.get('gfn2_energy_window_kcal') is None:
         raise ValueError('polyol requires a positive conformer cap and finite GFN2 energy window')
     slots = cfg.get('hbond_reserve_slots')
@@ -132,17 +132,18 @@ def assess_weights(assembled, states, raw, statistics, parameters, rerank_pairs,
     import numpy as np
     from postprocess import dp4plus, linear_fit, sts
 
-    dp = statistics.get('dp4plus_02', {})
-    st = statistics.get('sts_03', {})
+    tier = next((m for m in ('NMR_acc','NMR_fast','NMR_ctrl') if m in assembled),None)
+    dp = statistics.get('dp4plus_'+str(tier), {})
+    st = statistics.get('sts_'+str(tier), {})
     probabilities = dp.get('result', {}).get('probabilities_percent', {})
     if not independent or len(states) < 2 or 'C_combined' not in probabilities or not st.get('result'):
-        return {'status': 'not_evaluated', 'reason': '需要独立归属、至少两个候选及可评分的 02 DP4+ 和 03 STS'}
+        return {'status': 'not_evaluated', 'reason': '需要独立归属、至少两个候选及可评分的 同档 ORCA DP4+ 和 STS'}
     h_available = {'C', 'H'} <= {key for key, state in dp.get('nuclei', {}).items()
                                    if state['status'] == 'scoreable'}
     metric = 'all_combined' if h_available else 'C_combined'
     dp_params, st_params = parameters['dp4'][dp['parameter_key']], parameters['sts'][st['parameter_key']]
     by_atom = {(r['candidate'], r['conformer'], r['method'], r['atom']): r['shielding_ppm']
-               for r in raw if r['method'] in ('02', '03')}
+               for r in raw if r['method'] in (tier,)}
     everything = {}
     for cid, state in sorted(states.items()):
         records = state['records']
@@ -153,7 +154,7 @@ def assess_weights(assembled, states, raw, statistics, parameters, rerank_pairs,
         if not np.isfinite(energies).all() or not mask.any():
             return {'status': 'not_evaluated', 'reason': f'{cid} 缺少可核对的 Gibbs／单点电子能'}
         matrices, pairs = {}, {}
-        for method in ('02', '03'):
+        for method in (tier,):
             rows = assembled[method][cid]
             index = {row['signal']: i for i, row in enumerate(rows)}
             pairs[method] = [(index[a], index[b]) for a, b in rerank_pairs.get(method, ())
@@ -166,7 +167,7 @@ def assess_weights(assembled, states, raw, statistics, parameters, rerank_pairs,
                            mask, matrices, pairs)
 
     def score(weights):
-        data = {'02': {}, '03': {}}
+        data = {tier: {}}
         coverage = {}
         for cid, (energies, mask, matrices, pairs) in everything.items():
             energy = weights(cid, energies)
@@ -182,11 +183,11 @@ def assess_weights(assembled, states, raw, statistics, parameters, rerank_pairs,
                     values[a], values[b] = sorted((values[a], values[b]))
                 data[method][cid] = [dict(row, shielding=float(value))
                                      for row, value in zip(assembled[method][cid], values)]
-        if len(data['02']) != len(everything):
+        if len(data[tier]) != len(everything):
             return {}, {}, coverage
-        tables = dp4plus(data['02'], dp_params)['probabilities_percent']
+        tables = dp4plus(data[tier], dp_params)['probabilities_percent']
         dp_scores = tables.get(metric, {}) if not h_available or 'H_combined' in tables else {}
-        st_scores = {cid: row['Prel_percent'] for cid, row in sts(data['03'], st_params).items()
+        st_scores = {cid: row['Prel_percent'] for cid, row in sts(data[tier], st_params).items()
                      if 'Prel_percent' in row}
         return dp_scores, st_scores, coverage
 
@@ -208,7 +209,7 @@ def assess_weights(assembled, states, raw, statistics, parameters, rerank_pairs,
     original_dp = leader(probabilities[metric])
     original_st = leader({cid: r['Prel_percent'] for cid, r in st['result'].items() if 'Prel_percent' in r})
     mae = {}
-    for cid, rows in assembled['02'].items():
+    for cid, rows in assembled[tier].items():
         carbon = [row for row in rows if row['nucleus'] == 'C']
         shieldings = [row['shielding'] for row in carbon]
         observed = [row['experimental_ppm'] for row in carbon]
@@ -231,12 +232,12 @@ def assess_weights(assembled, states, raw, statistics, parameters, rerank_pairs,
     if assessable == 0 or min(dp_win_rate, st_win_rate) < .80:
         flags.append('至少一个评分分支的扰动胜率低于 80%')
     if relative_gap is not None and relative_gap < .25:
-        notes.append('方法 02 线性拟合碳 MAE 的相对领先幅度低于 25%，可核对已归属 ¹H、J 与 NOE')
+        notes.append(tier+' 线性拟合碳 MAE 的相对领先幅度低于 25%，可核对已归属 ¹H、J 与 NOE')
     c_scaled_top = leader(probabilities.get('C_scaled', {}))
     c_combined_top = leader(probabilities.get('C_combined', {}))
     scaled_combined_conflict = bool(c_scaled_top and c_combined_top and c_scaled_top != c_combined_top)
     if scaled_combined_conflict:
-        notes.append('方法 02 碳谱标定项（C_scaled）与含未标定项（C_combined）头名不一致，强极性溶剂下系统偏移可能影响未标定分数，请结合线性拟合 MAE、STS 及 ¹H/J/NOE 复核')
+        notes.append(tier+' 碳谱标定项（C_scaled）与含未标定项（C_combined）头名不一致，强极性溶剂下系统偏移可能影响未标定分数，请结合线性拟合 MAE、STS 及 ¹H/J/NOE 复核')
     h_counts = dp['nuclei'].get('H', {}).get('candidates', {})
     return {'status': 'warning' if flags else 'pass', 'flags': flags, 'notes': notes,
             'dp4_metric': metric, 'h_signal_count': {c: row['signal_count'] for c, row in h_counts.items()},
@@ -248,4 +249,4 @@ def assess_weights(assembled, states, raw, statistics, parameters, rerank_pairs,
                            'sts_percent': elec_st, 'shielding_coverage': electronic_mass},
             'perturbation': {'draws': draws, 'usable_draws': assessable, 'sigma_kcal': sigma, 'seed': seed,
                              'dp4_win_rate': dp_win_rate, 'sts_win_rate': st_win_rate},
-            'method02_fitted_carbon_mae_ppm': mae, 'relative_mae_gap': relative_gap}
+            'method': tier, 'fitted_carbon_mae_ppm': mae, 'relative_mae_gap': relative_gap}

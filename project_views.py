@@ -100,10 +100,10 @@ def collect(project,copy_logs=False):
     index=[];weights=[];summary=[]
     from protocol_options import method_map
     stages={'opt':'01_优化','opt1':'01_优化_尝试1','opt2':'01_优化_尝试2','opt3':'01_优化_尝试3','freq':'02_频率'}
-    stages.update({'nmr'+mid:'{:02d}_NMR_{}_{}'.format(int(mid)+2,mid,f) for mid,(f,_,_) in method_map(cfg).items()})
+    stages.update({'nmr'+mid:'{:02d}_NMR_{}_{}'.format(i,mid,f) for i,(mid,(f,_,_)) in enumerate(method_map(cfg).items(),3)})
     stages.update({'opt1':'01_优化尝试1','opt2':'01_优化尝试2','opt3':'01_优化尝试3',
                    'coupling':'06_J_FC','coupling_shielding':'06_J_屏蔽',
-                   'ecd01':'07_ECD_PBE0','ecd02':'08_ECD_CAM_B3LYP','ecd03':'09_ECD_B3LYP'})
+                   'ecd01':'07_ECD_CAM_B3LYP_ma_TZVP','ecd02':'08_ECD_PBE0_ma_TZVP','ecd03':'09_ECD_CAM_B3LYP_SVPD'})
     light={'.log','.out','.gjf','.inp','.json','.txt','.csv','.mdp','.tcl','.top','.itp','.chg','.xyz','.pdb','.gro','.png','.svg','.pdf','.xlsx'}
     def expose(src,dst,label):
         if direct:

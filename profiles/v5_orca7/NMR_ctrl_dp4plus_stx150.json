@@ -1,0 +1,168 @@
+{
+  "schema_version": "2.0",
+  "profile_id": "orca7_dp4_m2_revtpss_pcsseg1_b973c_chcl3_v1",
+  "status": "candidate",
+  "engine": {
+    "name": "orca",
+    "version": "7.0.0"
+  },
+  "geometry": {
+    "method": "B97-3c"
+  },
+  "property": {
+    "type": "shielding",
+    "route": "! revTPSS pcSseg-1 RIJCOSX AutoAux SmartSCF defgrid3 NoUseSym CPCM(chloroform) NMR",
+    "solvation": "CPCM",
+    "solvent": "chloroform",
+    "gauge": "GIAO"
+  },
+  "reference": {
+    "type": "TMS",
+    "sigma_C": 186.05,
+    "sigma_H": 31.894,
+    "range_C": 0.0,
+    "range_H": 0.0
+  },
+  "calibration": {
+    "dataset": "STX150",
+    "dataset_sha256": "56472b9b1eb7ee6ed22616f2285f507025c0731390afa1a40c9c0889f037509d",
+    "n_molecules": 150,
+    "n_C": 1157,
+    "n_H": 911,
+    "pairing_policy": "diastereotopic_ascending_v2",
+    "regression_policy": "stx150_global_train",
+    "loc_policy_default": "floc_zero_for_scaled",
+    "linear_fit": {
+      "C": {
+        "slope_delta_u_vs_exp": 0.989578,
+        "intercept": 3.379153
+      },
+      "H": {
+        "slope_delta_u_vs_exp": 1.037958,
+        "intercept": -0.069915
+      }
+    },
+    "distributions": {
+      "C_unscaled_sp2": {
+        "n": 606,
+        "df": 5.77151,
+        "loc": 1.333564,
+        "scale": 2.2716,
+        "sd": 2.810082,
+        "fix_loc_zero": false
+      },
+      "C_unscaled_sp3": {
+        "n": 551,
+        "df": 2.13482,
+        "loc": 3.327087,
+        "scale": 1.057553,
+        "sd": 4.208324,
+        "fix_loc_zero": false
+      },
+      "C_scaled": {
+        "n": 1157,
+        "df": 3.76205,
+        "loc": 0.0,
+        "scale": 1.884566,
+        "sd": 2.753688,
+        "fix_loc_zero": true
+      },
+      "H_unscaled_sp2": {
+        "n": 334,
+        "df": 3.84007,
+        "loc": 0.217561,
+        "scale": 0.111595,
+        "sd": 0.161211,
+        "fix_loc_zero": false
+      },
+      "H_unscaled_sp3": {
+        "n": 577,
+        "df": 4.86919,
+        "loc": 0.010472,
+        "scale": 0.108779,
+        "sd": 0.141708,
+        "fix_loc_zero": false
+      },
+      "H_scaled": {
+        "n": 911,
+        "df": 4.67895,
+        "loc": 0.0,
+        "scale": 0.109219,
+        "sd": 0.144341,
+        "fix_loc_zero": true
+      }
+    },
+    "distributions_compat_free_loc": {
+      "C_unscaled_sp2": {
+        "n": 606,
+        "df": 5.77151,
+        "loc": 1.333564,
+        "scale": 2.2716,
+        "sd": 2.810082,
+        "fix_loc_zero": false
+      },
+      "C_unscaled_sp3": {
+        "n": 551,
+        "df": 2.13482,
+        "loc": 3.327087,
+        "scale": 1.057553,
+        "sd": 4.208324,
+        "fix_loc_zero": false
+      },
+      "C_scaled": {
+        "n": 1157,
+        "df": 3.63182,
+        "loc": -0.163932,
+        "scale": 1.860002,
+        "sd": 2.774849,
+        "fix_loc_zero": false
+      },
+      "H_unscaled_sp2": {
+        "n": 334,
+        "df": 3.84007,
+        "loc": 0.217561,
+        "scale": 0.111595,
+        "sd": 0.161211,
+        "fix_loc_zero": false
+      },
+      "H_unscaled_sp3": {
+        "n": 577,
+        "df": 4.86919,
+        "loc": 0.010472,
+        "scale": 0.108779,
+        "sd": 0.141708,
+        "fix_loc_zero": false
+      },
+      "H_scaled": {
+        "n": 911,
+        "df": 4.60277,
+        "loc": 0.003459,
+        "scale": 0.108762,
+        "sd": 0.144633,
+        "fix_loc_zero": false
+      }
+    }
+  },
+  "metrics": {
+    "C": {
+      "uMAE": 2.917,
+      "uRMS": 3.6452,
+      "sMAE": 1.8993,
+      "sRMS": 2.6656,
+      "loocv_sMAE": 1.9057,
+      "loocv_sRMS": 2.6729,
+      "max_abs_sErr": 13.731
+    },
+    "H": {
+      "uMAE": 0.1506,
+      "uRMS": 0.2053,
+      "sMAE": 0.1066,
+      "sRMS": 0.1541,
+      "loocv_sMAE": 0.1072,
+      "loocv_sRMS": 0.1549,
+      "max_abs_sErr": 1.4666
+    }
+  },
+  "protocol_hash": "8013274c1113fb5704f1dea9bfe78e56350e169ad16c8017170743ffd86a7d01",
+  "artifact_hash": "313b593386bfaf4c2f3da796932ebbb72ac967c90050c51d12d9bb8036e66fa4"
+}
