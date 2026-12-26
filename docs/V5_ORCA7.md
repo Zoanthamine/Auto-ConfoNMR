@@ -4,7 +4,7 @@
 
 在 Linux 计算环境中使用本目录代码。已有项目保留建项时的 workflow 快照。请勿把新的 job.json 覆盖到旧版计算目录。
 
-1. 核实 config/cluster.json 中的 Python、ORCA 7.0.0 包装器、OpenMPI、CREST、Shermo、Open Babel、resource_bundle/isostat 和 PBS。示例配置为 config/cluster.example.json。无需 g16、formchk 或旧版工作簿。实际提交使用 pub_cpu，默认单节点 8 核，不写 PBS mem。
+1. 核实 config/cluster.json 中的 Python、ORCA 7.0.0 包装器、OpenMPI、CREST、Shermo、Open Babel、resource_bundle/isostat 和 PBS。示例配置为 config/cluster.example.json。无需 g16、formchk 或旧版工作簿。示例队列为 pub_cpu，默认单节点 8 核，不写 PBS mem。
 2. 以保留立体化学和显式氢的三维 SDF 建项。例子中的上限是每候选 6 个初选构象。standard_nmr 启用快速与精确两档，full_nmr 加算 JHH_fast，economy_nmr 仅快速档。NMR_ctrl 需显式选择。
 3. 建项后核对计算方案、project.ini、参数预览和 input_hydrogen_alignment.json。单候选没有跨候选对齐文件。核对波谱的实验编号、候选编号和计算原子号，特别是甲撑氢和等价氢组。实验表和归属表格式沿用项目根目录的模板。实验归属从 1 开始，ORCA 的 0 基编号只在输入输出适配时转换一次。
 4. 按项目授权及队列情况另行提交。普通后处理无需重跑量化。已知物理归属时选择 strict_assigned，或用 locked_ch2_sites 锁定个别碳。默认 shift_rank 允许每个方法独立按位移排序，保留 model_numbering.json 和 assignment_snapshot.csv 供复核。自动归属仅作探索。
@@ -35,14 +35,14 @@ bash 04_collect.sh
 |乙腈、DMF|DMSO|DMSO 代理|
 |水|CD3OD|甲醇代理|
 
-这是可调整的经验分类，未在其余八种溶剂独立验证。尤其要注意水相质子交换、离子化及吡啶的特异相互作用。代理参照仅用于探索。NMR_ctrl 仅有氯仿 TMS，不借用其他基组的 TMS。DP4+ 的 STX150 误差模型均来自氯仿。优先使用目标溶剂同档 TMS，缺失时依次选择同类溶剂和同档氯仿。调整映射见 profiles/v5_orca7/v5_registry.json 的 solvent_transfer。新增同档 TMS 需保留原始日志哈希。修改后应新建快照并重新核对参数。
+这是可调整的经验分类，未在其余八种溶剂独立验证。尤其要注意水相质子交换、离子化及吡啶的特异相互作用。代理参照仅用于探索。NMR_ctrl 仅有氯仿 TMS，不借用其他基组的 TMS。DP4+ 的误差模型来自氯仿中 150 个分子的实验位移基准（项目简称 STX150）。优先使用目标溶剂同档 TMS，缺失时依次选择同类溶剂和同档氯仿。调整映射见 profiles/v5_orca7/v5_registry.json 的 solvent_transfer。新增同档 TMS 需保留原始日志哈希。修改后应新建快照并重新核对参数。
 
 ## 报告复核
 
 - v5_candidates.csv 和分档工作簿并列显示 DP4+ 分核与合计概率、STS Pmean、Prel、MAE 和 RMSD。DP4+ 与 STS 共享屏蔽，禁止相乘。单候选不输出相对排名。
 - v5_signals.csv 区分原始 σ、δu、STX150 全局预测、候选内 DP4+ 拟合、STS C 预测和各自残差。STS C 按 ¹³C 桶直接使用 slope × σ + intercept，误差取预测减实验，按折外 Student-t 的位置、尺度和自由度计算双侧概率。候选间仅比较共同可评分的核种。缺少重原子修正时该 STS 分支跳过。方案 A 仅作存档，无自动混用。
 - solvent_provenance.json 和 comparison_results.json 保留参数来源。检查 per_conformer_shielding.csv、weighted_shielding.csv、模块内 weighted_JHH_fast.csv，以及 results 下每个样品的独立 HTML 报告。信号误差.csv 是描述性回归残差，不能代替外部预测误差。
-- V5 未给旧 ANN-PRA、DP5 建立 ORCA 7 匹配标定，两项关闭。旧文档和历史读取代码仅供追溯。
+- 本项目早期试用中 ANN-PRA 与 DP5 的区分效果不稳定。ANN-PRA 缺少针对当前 ORCA 特征训练并验证的权重，DP5 的局部环境误差模型也未在当前方法下验证，V5 不采用这两项。旧文档和历史读取代码仅供追溯。
 
 ## 离线验证
 
@@ -60,4 +60,4 @@ bash 04_collect.sh
 
 ecd_cotton_effects.csv 按每个同号区间保留最强内部峰，排除边界最大值。实验和理论阈值分别取各自绝对最大值的 20% 与 5%，最小间距 8 nm。按最近实验峰分区，从 ±20 nm 内选择最强显示谱峰，不按符号择峰。这些阈值仅作初筛。双方法异号标记构型证据不足，缺峰或重叠峰需人工核查。禁止自动翻号、按最高 r 挑选泛函或与 NMR 概率相乘。
 
-python test_ecd_v5.py 在临时目录测试模拟日志和报告。归档回放与差异见交接目录 P5_ECD_validation/README.md。
+python test_ecd_v5.py 在临时目录测试模拟日志和报告。

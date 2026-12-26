@@ -1,23 +1,100 @@
 # AutoConfoNMR V5.0.0-rc1
 
-从三维候选结构出发，计算构象布居、¹³C / ¹H 化学位移、JHH、NOE 有效距离与 ECD。V5 将 V4.7 中仍需 Gaussian 的屏蔽和自旋耦合步骤迁移到 **ORCA 7.0.0**，重新拟合各档统计参数。常规计算与报告均无需 Gaussian、formchk 或旧版 Excel 宏。
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
-本分支是 **Linux / PBS 候选版**。离线联合测试已覆盖建项、原子对齐、实验归属与报告。完整集群实算仍在验收。旧项目请保留原 workflow 快照。需要旧版多调度器接口时可查阅 [V4.7.0](https://github.com/Zoanthamine/Auto-ConfoNMR/tree/V4.7.0)。
+**给出一个或多个候选结构，预测它们在溶液中的谱学表现，再用实测数据逐位点检查结构。** 你可以在中英双语 Web Studio 里准备结构、枚举立体异构体、核对原子编号，随后在 Linux / PBS 集群计算。离线诊断报告把构象、¹³C 和 ¹H 位移、氢氢耦合常数（JHH）、核奥弗豪泽效应（NOE）距离和电子圆二色谱（ECD）放在一起。
 
-## 从 V4 升级到 V5
+**V5 的主要变化**　核磁屏蔽和氢氢耦合已迁入 ORCA 7。与旧版 Gaussian 16 的 mPW1PW91/6-311+G(d,p) 相比，精确档在 150 个分子的屏蔽基准上节省 40.2% 核时，碳位移平均绝对误差同为 1.459 ppm，氢从 0.100 降到 0.095 ppm。两组使用的核数不同，实际累计墙钟时间有所增加。
 
-|环节|V5 的处理|
-|---|---|
-|构象与权重|CREST 3、可选 OpenConf 补充采样、GFN2 与几何筛选。默认气相 B97-3c 优化和频率，ωB97M-V/def2-TZVP CPCM 单点，Shermo 自由能布居。|
-|NMR|默认并行报告 NMR_fast 与 NMR_acc，NMR_ctrl 为可选对照。每档的同一份屏蔽同时用于 DP4+ 和 STS，节省重复计算。|
-|标定|STX150 的 C/H 分布、STS 2020 方案 C 的十类碳参数、JHH 过原点标度均与方法绑定。ANN-PRA 和 DP5 缺少匹配的 ORCA 标定，暂时关闭。|
-|JHH 与 NOE|逐对列出带符号或绝对值 J、实验误差及 NOE 距离。按原子映射处理甲基和非等价氢，连接方式不同的候选只对齐可确认的部分。|
-|ECD|CAM-B3LYP 与 PBE0 / ma-def2-TZVP，SMD 独立选溶剂，全 TDDFT 50 态。默认速度规范、0.35 eV 半高全宽。原始、用户平移、探索扫描分别列出，异号关键峰提示复核。|
-|诊断报告|构象布居与筛选记录、2D 位点残差、3D 结构、模拟谱、分档评分、逐对 JHH 和 NOE、ECD 叠图。配套 CSV、XYZ 和 Excel。|
+只有一个结构也能预测谱图、检查残差。比较两个以上候选时，还可以看哪些信号支持哪种结构。实验数据可后补，已有量化结果可反复用于比较。
+
+[工作台与报告](#从工作台到诊断报告) · [升级内容](#从-v47-到-v5) · [构象与权重](#计算流程) · [精度与成本](#与旧版-gaussian-的同口径比较) · [标定方法](#新参数如何拟合) · [安装](#安装与迁移配置) · [建项](#建立项目) · [提交与续算](#提交比较与收集) · [实验表](#实验数据与原子归属) · [参考与许可](#参考与许可)
+
+> **版本范围**　本候选版的计算入口支持 Linux / PBS。离线测试覆盖建项、原子对齐、实验归属和联合报告，完整集群实算仍在验收。旧项目请保留建项时的 workflow 快照。V4 的 Slurm 和本机计算命令不适用于本分支。
+
+## 从工作台到诊断报告
+
+1. **准备候选。** 在工作台输入 SMILES 或导入 MOL / SDF。检查键级、形式电荷和立体化学。枚举时可指定手性中心、桥环联动关系、双键 E/Z 或顺反关系。连接位置不同的候选也可分别导入。
+2. **核对编号。** 对照二维标号和三维结构，沿 C↔H 关系检查甲基、非等价甲撑氢和实验峰。可粘贴核磁文本，再逐项核对解析结果。连接方式不同的候选只沿用能确认的对应关系，其余位点分别归属。
+3. **选任务。** 根据候选数、柔性、氢键供体和溶剂查看预算建议。只需判断主要构象时先做构象任务。比较相对构型时可加 JHH 和 NOE，有实测 ECD 时再选相应溶剂和激发态数。
+4. **导出并计算。** 工作台可预览报告。将整个导出目录复制到集群，按下文建项、预检和提交。启动工作台本身不会提交作业。
+5. **读报告。** 先检查入选构象覆盖了多少布居，再比较不同方法的排名，最后点击或对照 2D 标号、3D 构象和逐信号残差，定位造成差异的位点。未配对的理论谱只供预测。
+
+## 从 V4.7 到 V5
+
+V4.7 已用 ORCA 7 做优化、频率、单点和 ECD。V5 把剩余的 **GIAO 核磁屏蔽和自旋耦合** 也迁入 ORCA 7.0.0。正常计算与出报告无需 Gaussian、formchk 或旧版 Excel 宏。
+
+|要解决的问题|V4.7 的做法|V5 的做法与影响|
+|---|---|---|
+|从屏蔽预测位移|Gaussian 16 用 B3LYP/6-31G(d) 或 mPW1PW91/6-311+G(d,p) 做 DP4+，另算 ωB97X-D/6-31G(d) 做 STS|默认算两套 PBE0 屏蔽。**每套屏蔽同时给出 DP4+ 和 STS**，无需为 STS 再跑一套量化任务。|
+|判断位移误差有多大|各方法使用原有参照和误差参数|按 ORCA 方法分别重算 TMS 参照、拟合碳氢位移及误差分布。十类碳的预测在数据稀少时跨溶剂共享斜率，保留各溶剂截距。|
+|比较氢氢耦合|Gaussian B3LYP/Gen，氢用专门处理的基组，同碳双氢另走 DU4|气相 B3LYP/G 配 pcJ-1，只算费米接触项。统一用实验氢对重新拟合比例系数，报告逐对保留符号及误差。|
+|复核结构|工作台、构象筛选、模拟谱、NOE 和双方法 ECD|保留这些功能，按方法追踪位移标度、实验归属、溶剂参数来源和构象覆盖率，可回查到单个原子或氢对。|
+
+**为何不采用 ANN-PRA 和 DP5？** 在本项目此前的试用中，两者都没有稳定改善候选区分。ANN-PRA 缺少针对当前 ORCA 输入特征训练并验证的网络权重。DP5 依赖独立的局部环境误差模型，旧模型在这套计算条件下也未经验证。V5 不运行这两项，也不把它们计入排名。单候选请检查位移预测、异常位点与独立谱学证据。
+
+### 三档核磁屏蔽如何选
+
+|用途与配置名|ORCA 7 GIAO 计算级别|选择依据|
+|---|---|---|
+|快速档 `NMR_fast`|PBE0/pcSseg-1，CPCM|默认。适合多候选初筛，预算有限时可单用。|
+|精确档 `NMR_acc`|PBE0/pcSseg-2，CPCM|默认。扩大屏蔽基组，在下方基准中氢位移误差最小。|
+|对照档 `NMR_ctrl`|revTPSS/pcSseg-1，CPCM，DEFGRID3|按需开启。换泛函检查结论是否敏感，尤其留意碳位移误差。|
+
+三档均使用 RIJCOSX、AutoAux、SmartSCF、NoUseSym。每档独立使用自己的参照和统计参数。若两档排序相反，先查主导差异的氢归属、构象权重和溶剂外推，再决定是否补算对照。
+
+## 计算流程
+
+~~~mermaid
+flowchart TD
+  A["候选结构与原子编号"] --> B["CREST 3 搜索"]
+  A --> C["可选 OpenConf 补充"]
+  B --> D["GFN2-xTB 与几何检查、聚类去重"]
+  C --> D
+  D --> E["按预算选帧 → B97-3c 优化 → 去重"]
+  E --> F["溶液单点能筛选 → 频率检查 → Shermo 自由能"]
+  F --> G["每个候选的完整构象布居"]
+  G --> H["低能构象入选并重新归一化"]
+  G --> I["NOE 有效距离"]
+  H --> J["核磁屏蔽 → DP4+ 与 STS"]
+  H --> K["可选 JHH 与 ECD"]
+  I --> L["实验归属、诊断报告与数据导出"]
+  J --> L
+  K --> L
+~~~
+
+### CREST 怎样找构象
+
+**CREST 负责探索构象空间，最终布居来自后面的自由能计算。** 默认使用 CREST 3 的 iMTD-GC 搜索，先用 GFN-FF 和适用的 ALPB 隐式溶剂。可旋转键不超过 4 且重原子不超过 45 时走刚性设置，其他走柔性设置。
+
+|搜索设置|初搜能窗|初搜失败或合格比例低于 20% 时|
+|---|---:|---|
+|刚性|6 kcal/mol|GFN2-xTB 快速搜索，5 kcal/mol|
+|柔性|8 kcal/mol|GFN2-xTB 快速搜索，6 kcal/mol|
+
+超过 200 帧时先用 isostat 预聚类。可选的 OpenConf 默认开启，最多补充 50 帧，独立经过 GFN2-xTB 的 `-mdopt` 处理。检查连接、立体化学与几何合理性后合并去重。保留采样记录和原子映射，防止不同构象的氢编号错位。
+
+**送入 DFT 的预算另设。** 下表是每个候选的初选上限，和 CREST 搜索能窗分开控制。建项时可用 `--cap 6` 将上限改为 6 帧。
+
+|预算|初选能窗 kcal/mol|最多送优化的帧数|
+|---|---:|---:|
+|极刚性 `ultra_rigid`|4|6|
+|刚性 `rigid`（默认）|5|10|
+|柔性 `flexible`|5|15|
+|高柔性 `very_flexible`|6|25|
+
+### 从优化到谱学权重
+
+1. 默认在气相做 B97-3c 优化，去重后以 **ωB97M-V/def2-TZVP + CPCM（目标溶剂）** 算单点。按单点能顺序做 B97-3c 频率检查，剔除有虚频的结构。以首个通过检查的构象为能量基准，超过 3.5 kcal/mol 的高能构象跳过后续频率计算。
+2. Shermo 在 298.15 K 处理热校正和低频振动（`ilowfreq=2`，`intpvib=100`）。单点电子能加热力学校正得到 G。**每个候选内部**按 `wᵢ = exp(−ΔGᵢ/RT) / Σⱼ exp(−ΔGⱼ/RT)` 求布居。不同候选之间不共用分母。
+3. 保留最低自由能构象，按布居依次纳入 ΔG ≤ 3 kcal/mol 且布居 ≥ 2% 的其余构象，累计到 99% 即可停止。阈值可能使实际覆盖率低于 99%。NMR、JHH 和 ECD 用入选构象重新归一化的权重，NOE 用完整有效系综。`top_n` 只控制 XYZ 导出。
+4. 例如完整布居为 80%、19%、1%，前两帧通过筛选。位移按 80/99 和 19/99 加权，NOE 仍计入第三帧，因为偶尔出现的短距离也可能明显影响结果。
+
+**多羟基和分子内氢键。** 加 `--hbond-profile polyol` 可按不同氢键拓扑补帧，默认在 5 kcal/mol 内安排 15 帧，B97-3c 优化和频率改用 CPCM，仍按 3.5 kcal/mol 单点能窗筛选。几何条件偏离默认标定，建议对照气相方案检查布居与关键位点。
 
 ## 与旧版 Gaussian 的同口径比较
 
-STX150 共 150 个分子，另计 TMS。采用相同的 B97-3c 几何及清洗后的 1,157 条碳信号、911 条氢信号。下表的 MAE 是全样本线性标度后的平均绝对误差，单位 ppm。时间仅统计这一组屏蔽计算。
+项目把氯仿中 150 个分子的实验位移数据集简称为 STX150，另计四甲基硅烷（TMS）参照。采用相同的 B97-3c 几何及清洗后的 1,157 条碳信号、911 条氢信号。下表的 MAE 是全样本线性标度后的平均绝对误差，单位 ppm。时间仅统计这一组屏蔽计算。
 
 |引擎与方法|核数|¹³C MAE|¹H MAE|累计墙钟 min|核时|
 |---|---:|---:|---:|---:|---:|
@@ -33,9 +110,11 @@ STX150 共 150 个分子，另计 TMS。采用相同的 B97-3c 几何及清洗�
 
 ## 新参数如何拟合
 
-### DP4+ 与 STX150
+用户直接使用[随程序发布的参数](profiles/v5_orca7/v5_registry.json)，无需准备训练集。这里分开回答三个问题——屏蔽怎样换成位移、给定碳环境通常能预测多准、计算出的耦合要缩放多少。下文的分子留一验证每次剔除一个分子的**全部信号**，重新拟合后再预测该分子。
 
-用同档 TMS 屏蔽均值减去目标核的加权屏蔽，得到 δᵤ。按核种拟合 δᵤ = m × δ实验 + b，使用 δₛ = (δᵤ − b) / m 作全局标定预测。下表最后一列每次留出一个分子的全部信号后重新拟合。
+### ¹³C 和 ¹H 位移及 DP4+ 误差分布
+
+四甲基硅烷（TMS）提供零点。用同一计算级别的 TMS 平均屏蔽减去目标核的布居加权屏蔽，得到未标度位移 δᵤ。以氯仿中 150 个已知分子的实测位移为基准，分别拟合碳、氢的 `δᵤ = m × δ实验 + b`。新结构无需实测数据也能用 `(δᵤ − b) / m` 得到全局预测。
 
 |档位|碳 m / b|氢 m / b|分子留一 MAE，碳 / 氢 ppm|
 |---|---|---|---|
@@ -43,11 +122,22 @@ STX150 共 150 个分子，另计 TMS。采用相同的 B97-3c 几何及清洗�
 |NMR_acc|1.087097 / 1.700719|1.098842 / −0.144017|1.463 / 0.095|
 |NMR_ctrl|0.989578 / 3.379153|1.037958 / −0.069915|1.906 / 0.107|
 
-每档分别拟合碳、氢的未标度 sp²、未标度 sp³ 和已标度总体误差，共六组 Student-t 分布。已标度组的位置固定为零，保留拟合的非整数自由度。报告把全局预测、候选内拟合和残差分列。DP4+ 的相对概率取决于候选集合。
+**报告中的 DP4+ 另做候选内回归。** 有实验归属时，程序按候选、核种拟合计算与实验的关系，比较标度前后的误差。全局预测用于检查绝对偏差，候选内回归用于检验这一组归属的一致性。两列数值可以不同。
 
-### STS 2020 方案 C
+每档在基准上拟合六组 Student-t 误差分布。¹³C、¹H 各有未标度 sp²、未标度 sp³ 和标度后三组，保存位置、尺度和自由度，标度后位置固定为零。DP4+ 用这些分布衡量各信号误差，按候选间共同可评分的核种合并并归一化。增加或删减候选会改变相对概率。
 
-按 [STS 2020](https://doi.org/10.1021/acs.joc.0c01451) 的十类碳环境处理 98 个化合物、949 条清洗后信号。CDCl₃、DMSO、CD₃OD 各自保留截距。桶内至少有 15 条信号、6 个分子且屏蔽标准差 ≥ 4 ppm 时独立拟合。稀疏桶先在各溶剂内中心化，再跨溶剂共享同类碳斜率，回算各自截距。预测式为 δ = a × σ + b。
+### 十类碳的位移预测与 STS 评分
+
+[STS 2020](https://doi.org/10.1021/acs.joc.0c01451) 数据集清洗后保留 98 个化合物的 949 条已归属 ¹³C 信号。V5 直接从屏蔽预测 `δ = a × σ + b`，不对待测分子重新拟合。按下表为 `assignments.csv` 选择 `carbon_type`。
+
+|碳环境|表中填写的类型|
+|---|---|
+|饱和甲基，其他饱和碳|`sp3-CH3`，`sp3-CH2/CH/C`|
+|双键或芳香碳，按连接 2、1、0 个氢区分|`sp2-CH2`，`sp2-CH`，`sp2-C`|
+|醛酮羰基，酯或酰胺等羰基，羧酸碳|`C=O`，`X-C=O`，`COOH`|
+|带氢、不带氢的 sp 碳|`sp-CH`，`sp-C`|
+
+**方案 C 如何处理少见碳环境？** 在某一溶剂中，同类碳至少有 15 条信号、来自至少 6 个分子且屏蔽标准差 ≥ 4 ppm 时，独立做最小二乘拟合。样本不足时，先减去各溶剂内的均值，再跨溶剂拟合同类碳的共同斜率，最后分别恢复截距。这样可以减少少数点决定整条直线的风险。三档方法各自拟合，三种溶剂共保留 90 组参数。
 
 |档位|方案 C 分子留一 MAE / RMSD，ppm|相对方案 A 的 MAE 降幅，ppm|
 |---|---|---|
@@ -55,44 +145,205 @@ STX150 共 150 个分子，另计 TMS。采用相同的 B97-3c 几何及清洗�
 |NMR_acc|1.116 / 1.532|0.132，95% CI 0.074–0.201|
 |NMR_ctrl|1.414 / 2.027|未列出|
 
-区间来自 5,000 次按分子配对的 Bootstrap。这里的方案 A 是旧 STS 拟合策略。参数包保留折外正态和 Student-t 分布，评分采用后者的双侧概率。Pmean 是信号概率的几何平均，Prel 在同档候选间归一。**DP4+ 与 STS 共享屏蔽，禁止将两者相乘。**
+区间来自按分子配对的 5,000 次 Bootstrap。方案 A 是同一 ORCA 数据上的原 STS 拟合策略。精确档在 CDCl₃、DMSO、CD₃OD 的分子留一 MAE 分别为 1.073、1.213、1.103 ppm。此验证采用固定归属及 298.15 K 下的 B97-3c 电子能布居，实际项目默认采用 Shermo 自由能布居。
 
-[参数注册表](profiles/v5_orca7/v5_registry.json) · [方案 C 参数](profiles/v5_orca7/sts2020_schemeC_profiles.json) · [参数导出脚本](profiles/v5_orca7/export_sts_schemeC_profile.py)。使用随附参数无需重新拟合。重新导出需自备 S4/S5 表，用环境变量 AUTOCONFONMR_SI_TABLES 指定目录。其他溶剂保留真实 CPCM，采用同档 TMS 和分类迁移，具体来源及外推限制见[溶剂表](docs/V5_ORCA7.md)。
+每类保存留出预测误差（预测减实验）的正态和 Student-t 参数，评分取后者的双侧概率。`Pmean` 是各信号概率的几何平均，`Prel` 将概率乘积在同档候选之间归一化。**DP4+ 与 STS 使用相同屏蔽，不能相乘当作独立证据。**
 
-### JHH_fast
+[方案 C 参数](profiles/v5_orca7/sts2020_schemeC_profiles.json) · [方案 A 存档](profiles/v5_orca7/sts2020_v2_profiles.json) · [导出脚本](profiles/v5_orca7/export_sts_schemeC_profile.py)。仅重新导出时需自备 S4/S5 表并用 `AUTOCONFONMR_SI_TABLES` 指定目录。
 
-B3LYP/G / pcJ-1 气相 Fermi contact 项按布居加权，保留符号。在 Bally–Rablen 165 条实验耦合上做过原点拟合，J = 0.91559 × J_FC。留一 MAE 0.4157 Hz，RMSD 0.5984 Hz。Gaussian 文献参考的留一 MAE 为 0.3673 Hz，V5 此项误差略大。DU4 上与 pcJ-2 预测的 RMS 差 0.0570 Hz 只衡量两种预测的一致性。NOE 使用完整构象系综的 ⟨r⁻⁶⟩⁻¹⁄⁶，等价端点取平均。
+### 非标定溶剂怎样处理
 
-## 快速开始
+溶液单点和核磁屏蔽仍用目标溶剂的 CPCM。下表只决定后处理用哪组碳参数和 TMS 零点。DP4+ 的碳氢误差分布均来自氯仿。
 
-建议 Python 3.12。请自行安装并核对 ORCA 7.0.0、兼容的 OpenMPI、CREST、xTB、Open Babel、Shermo、isostat 和 PBS。ORCA 需要独立许可。按站点修改配置模板中的路径、模块、队列和资源。不要提交实际集群配置或数据。
+|实验溶剂|STS 参数|快速档和精确档的 TMS|
+|---|---|---|
+|氯仿、DMSO、甲醇|各自标定|各自实算|
+|二氯甲烷、苯|氯仿|各自实算|
+|丙酮、吡啶|DMSO|各自实算|
+|THF|氯仿|氯仿代理|
+|乙腈、DMF|DMSO|DMSO 代理|
+|水|甲醇|甲醇代理|
+
+对照档仅有同档氯仿 TMS。上述八种外推溶剂未独立验证，特别留意交换、离子化和特异氢键。吡啶的 CREST 搜索走气相。可在 `solvent_provenance.json` 核对实际参照。
+
+### 氢氢耦合常数如何标定
+
+`JHH_fast` 使用 **ORCA 7 气相 B3LYP/G，pcJ-1 基组**，启用 TightSCF、DEFGRID3、RIJCOSX 和 AutoAux。只求费米接触项（FC，`ssfc`），没有显式计算其余自旋耦合贡献。
+
+- **对实验拟合。** 在 Bally–Rablen 的 66 个分子、165 个实验氢对上，以计算 FC 为 x、实测 J 为 y，令截距为零，最小二乘斜率 `Σxy / Σx² = 0.91559`。对每个氢对先按构象布居平均带符号的 FC，再算 `J预测 = 0.91559 × ⟨FC⟩`。只标度一次。留一 MAE 为 0.4157 Hz，RMSD 为 0.5984 Hz。原 Gaussian 文献参考留一 MAE 为 0.3673 Hz，这项误差略有增加。
+- **为什么选 pcJ-1？** 另在 DU4 的 31 个天然产物构型、8,157 个氢对上比较同一泛函的 pcJ-2 和 pcJ-1。8 核累计用时从 15.243 h 降至 3.374 h，约快 4.52 倍。两套预测的均方根差为 0.0570 Hz，这个数只说明基组间一致性。生产流程不再单独跑 pcJ-2 或按 DU4 分类二次拟合。
+
+### NOE 距离与 ECD 曲线
+
+**NOE** 在每个构象内对两个端点所含氢的所有组合取 `r⁻⁶` 的平均，再按完整布居加权，最后取 −1/6 次幂得到有效距离。甲基使用映射到该甲基的三个氢，非等价甲撑氢分别指定。该静态距离模型不包含完整弛豫动力学。
+
+**ECD** 对闭壳层单重态默认计算 CAM-B3LYP 和 PBE0 两种泛函，均用 ma-def2-TZVP、def2/J、RIJCOSX、SmartSCF 和 SMD。全 TDDFT（`TDA false`）取 50 态，默认甲醇，可独立选择溶剂。用速度规范旋光强度和 0.35 eV 半高全宽展宽，默认 190–400 nm、步长 1 nm。
+
+比较原始谱、用户指定平移谱和 −20 至 +20 nm 探索扫描时，优先检查关键 Cotton 效应的正负号及短波覆盖。扫描按固定实验点计算相关系数，结果不会自动应用。两种泛函给出异号峰时应复核构型和构象，不能自动翻号或仅凭最高相关系数挑选方法。
+
+## 安装与迁移配置
+
+### 本机工作台与离线测试
+
+推荐 Python 3.12。以下为 Bash 示例。Windows 可在已激活的 Python 环境中运行相同的 pip 和工作台命令。只做结构编辑和导出时无需安装集群软件。
 
 ~~~bash
+git clone --branch codex/v5.0-rc1 --single-branch https://github.com/Zoanthamine/Auto-ConfoNMR.git
+cd Auto-ConfoNMR
+python3.12 -m venv ../confonmr-env
+source ../confonmr-env/bin/activate
 python -m pip install -r requirements.txt
-cp config/cluster.example.json config/cluster.json
-# 配好站点后，从带显式氢和立体化学的 3D SDF 建项
+python -m pip install scipy
+python web_studio.py
+~~~
+
+无桌面时可用 `python web_studio.py --no-browser --port 8765`，在同一台机器访问 `http://127.0.0.1:8765`。要先看联合报告，停止工作台或新开终端，在相同环境和源码目录运行下列命令。示例输出目录须尚不存在。
+
+~~~bash
+python test_gaussian_disabled.py
+python test_ecd_v5.py
+python test_gaussian_disabled.py --joint ../v5-demo-report
+~~~
+
+测试使用模拟量化日志，不提交 PBS。它能检查软件流程和报告，不能验证集群上的量化软件、MPI 或计算精度。
+
+### Linux 计算节点
+
+在登录节点准备以上源码和 Python 环境，复制模板 `cp config/cluster.example.json config/cluster.json`，逐项替换 [config/cluster.example.json](config/cluster.example.json) 中的 `/CHANGE_ME`。
+
+|配置|迁移时检查|
+|---|---|
+|`python`、`projects_root`、`scratch_root`|指向环境内 Python、项目根目录和临时目录。计算节点应能访问程序和输入，并能写入工作目录。|
+|`software.orca`、`software.openmpi`|ORCA 7.0.0 启动包装器和匹配的 OpenMPI 根目录。按许可独立安装 ORCA。|
+|`software.crest`、`software.shermo`、`software.obabel`|独立安装的 CREST 3、Shermo、Open Babel 可执行文件。确认计算节点也能找到 xTB。|
+|`resource_bundle`、`modules`、`path_prepend`、`ld_library_path_prepend`|核对资源包中的 isostat、执行权限、站点模块、程序和动态库路径。|
+|`scheduler`|核对 PBS 队列、墙钟和节点资源。模板为 `pub_cpu`、72 h、单节点，默认每作业 8 核，不写 PBS mem。|
+
+运行 `python cluster_config.py check` 检查基础配置。若登录节点能运行而作业失败，先对比计算节点的路径、模块、MPI 和执行权限。不要把真实集群配置、实验数据或计算日志提交到公共仓库。
+
+## 建立项目
+
+每个候选准备一个保留立体化学和显式氢的三维 SDF，也可用元素列和键连正确的含氢 PDB。用字母开头的文件名作为候选 ID，仅含英文字母、数字、下划线和短横线。候选共用电荷与多重度。以下示例用中性单重态，在源码目录外建立尚不存在的项目目录。
+
+|`--task-preset`|启用的任务|
+|---|---|
+|`standard_nmr`|快速档和精确档、模拟谱、NOE，适合常规比较|
+|`economy_nmr`|仅快速档核磁、模拟谱、NOE，适合初筛|
+|`full_nmr`|在常规比较上增加 JHH|
+|`full_evidence`|在完整核磁任务上增加 ECD|
+|`conformers_only`|只做构象分析。可选自由能精修或用 `--conformer-weight gfn2_energy` 快筛。需加 JHH 或 ECD 时用自由能权重。|
+
+**三种入口任选其一。** 工作台导出要保留 PDB、SDF、实验表与 `studio_export.json` 的相对位置。交互方式准备好 PDB 目录，按提示选择任务和预算。直接建项示例用氯仿测核磁、甲醇测 ECD。
+
+~~~bash
+# 方式一，导入完整工作台导出包
+bash 00_new_project.sh /path/to/V5_demo --from-export /path/to/export/studio_export.json
+
+# 方式二，交互选择
+bash 00_new_project.sh
+
+# 方式三，两个候选联合计算
 bash 00_new_project.sh /path/to/V5_demo --inputs /path/A.sdf /path/B.sdf \
-  --solvent chloroform --task-preset full_evidence --ecd-solvent methanol
+  --charge 0 --multiplicity 1 --solvent chloroform --budget-profile rigid \
+  --task-preset full_evidence --ecd-solvent methanol --ecd-methods 01,02 --ecd-states 50
+~~~
+
+需对照档可加 `--nmr-methods NMR_fast,NMR_acc,NMR_ctrl`。采样只用 CREST 可加 `--no-openconf`。建项会保存程序快照，尚未排队。核对 `计算方案.md`、`参数预览/`、`project.ini` 和多候选的 `input_hydrogen_alignment.json`。项目目录名用于生成 PBS 作业名，最多 15 个字符，建议在开头区分样品。
+
+## 提交、比较与收集
+
+以下命令在**项目目录**运行。若希望两个候选共用一个 12 核作业，提交前在 `project.ini` 把 `cores` 改为 12，再按下例将两者放进同一批。批内按顺序计算，共享同一份核数配额。默认每批 4 个候选，超过批大小会拆成多个作业。
+
+~~~bash
 cd /path/to/V5_demo
-# 先核对 project.ini、计算方案和参数预览。两个候选合并为一批
+python workflow/nmrflow.py check job.json
+qstat -u "$USER"
 bash 01_submit.sh --batch-size 2
 bash 02_status.sh
-# 已有计算结果时，补齐实验表和归属表后可独立重出报告
+~~~
+
+全部候选成功后自动生成报告。待原子映射已生成，补齐下节的实验与归属表后，可独立检查和重新比较。
+
+~~~bash
 bash 03_compare.sh --check-only
 bash 03_compare.sh
 bash 04_collect.sh
 ~~~
 
-项目目录名用于生成 PBS 作业名，最多 15 个字符。默认每作业 8 核，修改 project.ini 的 cores 后在提交时同步。要加入对照档，在建项时附加 `--nmr-methods NMR_fast,NMR_acc,NMR_ctrl`。Web Studio 可用 `python web_studio.py` 启动。缺少配套实验数据时，理论谱和距离仅作预测。
+|情况|处理方法|
+|---|---|
+|提交后终端中断|先用 `qstat`、`02_status.sh`、`提交记录.json` 和 `workflow/submissions.tsv` 确认 PBS 是否收单，避免重复提交。|
+|中途失败|从 `运行日志/run_*.log` 定位候选和阶段，检查 `过程文件/<候选>/conformers/` 内的程序日志及正常终止标志。修复环境问题、确认无在队任务后重新执行 `bash 01_submit.sh`。|
+|初筛后要补精确档|结构、溶剂、采样、优化和权重均不变时，在空闲项目运行 `bash 01_submit.sh --append-methods NMR_acc`。补 JHH 或 ECD 时先修改 `project.ini` 的模块选择，再提交。|
+|只改实验归属、NOE 表或导出数量|重跑 `03_compare.sh` 和 `04_collect.sh`，无需重算量化。|
+|改结构、溶剂、几何协议或权重方案|新建项目，保留旧快照和回执供复核。不要把新 `job.json` 覆盖到旧项目中。|
 
-### 不提交计算的验收
+## 实验数据与原子归属
 
-~~~bash
-python -m pip install scipy
-python test_gaussian_disabled.py
-python test_ecd_v5.py
-# 输出目录须尚不存在
-python test_gaussian_disabled.py --joint ../v5-demo-report
+在项目根目录编辑 UTF-8 CSV。单样品使用下列文件名。多样品给同组文件加相同后缀，例如 `experiment_S1.csv`、`assignments_S1.csv`、`experiment_j_S1.csv`、`assignments_j_S1.csv`。`signal` 是实验信号的唯一标签，`candidate` 必须匹配候选 ID。
+
+### 核磁位移
+
+`experiment.csv` 示例（ppm）
+
+~~~csv
+signal,nucleus,ppm
+C1,C,21.4
+C2,C,72.8
+C3,C,174.2
+H1,H,1.23
 ~~~
 
-测试采用模拟量化日志。真实项目应检查正常终止、原子编号、构象覆盖率、回执哈希及实验配对情况。详见[操作说明](docs/V5_ORCA7.md)、[方法来源](docs/REFERENCES.md)和[第三方许可](LICENSE_NOTICE.md)。
+`assignments.csv` 示例。假设两个候选中同一个甲基的计算编号不同，实验标签仍保持一致。请用自己的映射替换示例编号。
+
+~~~csv
+candidate,signal,atoms,hybridization,carbon_type,heavy_atom
+A,C1,1,sp3,sp3-CH3,None
+A,C2,2,sp3,sp3-CH2/CH/C,None
+A,C3,3,sp2,X-C=O,None
+A,H1,9;10;11,sp3,,None
+B,C1,2,sp3,sp3-CH3,None
+B,C2,1,sp3,sp3-CH2/CH/C,None
+B,C3,3,sp2,X-C=O,None
+B,H1,12;13;14,sp3,,None
+~~~
+
+- 在 `过程文件/<候选>/sampling/atom_map.json` 核实 **从 1 开始**的计算原子号，等价原子用分号分隔。无需手工转换成 ORCA 的零基编号。每个候选应覆盖相同实验信号。
+- DP4+ 填 `sp2` 或 `sp3`。氢的碳类型留空。无重原子修正填 `None`，需要修正但参数不支持时检查 STS 跳过原因。易交换氢通常排除，稳定螯合的酚羟基需单独核实。
+- 同一 CH₂ 的两颗氢分别建行。默认 `shift_rank` 在每个方法内把高位移记作 Ha、低位移记作 Hb，标签本身不能证明空间朝向。有独立归属时选 `strict_assigned` 或用 `locked_ch2_sites` 锁定特定位点，再核对 J 和 NOE 的氢对。
+- 每个参与评分的核种至少需 3 条有效信号。示例只有 1 条氢信号，不能据此做氢 DP4+。碳不足时跳过 STS，仍可用充足的氢数据。单候选可检查误差，无法进行候选间排名。
+
+### JHH、NOE 和 ECD
+
+|文件|CSV 表头|
+|---|---|
+|`experiment_j.csv`|`signal,j_hz,mode,bond_count,du4_class`|
+|`assignments_j.csv`|`candidate,signal,atoms_a,atoms_b,du4_class`|
+|`experiment_noe.csv`|`signal,intensity,is_reference,ref_distance_angstrom`|
+|`assignments_noe.csv`|`candidate,signal,atoms_a,atoms_b`|
+|`experiment_ecd.csv`|`wavelength_nm,delta_epsilon`|
+
+- **JHH**　已知符号可填 `J1,-12.4,signed,2,`，仅测得大小可填 `J2,7.2,magnitude,3,`。同碳双氢为 2 键，邻位为 3 键。对应归属如 `A,J1,7,8,`。兼容列 `du4_class` 可留空。先做带符号平均，选择 magnitude 时再比较绝对值。
+- **NOE**　两端均用映射后的氢编号，例如 `A,N1,9;10;11,8` 表示甲基与 H8。强度取正值，每个样品最多指定一个参考对，参考距离填 Å。无可靠参考时优先看预测距离和相对趋势。
+- **ECD**　按波长 nm 和 Δε（L mol⁻¹ cm⁻¹）填两列，保留正负号。缺少实验曲线时只检查理论谱。少于五个有效点或曲线恒定时不报告相关系数。
+
+## 如何复核结果
+
+从 `results/comparison_<时间>/<样品>/诊断报告.html` 打开离线报告，可切换中文和英文。实验数据未齐时先看预测预览。不同任务只输出相应模块的文件。
+
+|想确认什么|查看哪里|
+|---|---|
+|哪些构象进入了平均，去掉了多少布居|`sampling/sampling.json`、`conformers.json`、报告中的能量和布居表，以及 XYZ 构象|
+|候选优势来自碳还是氢|`v5_candidates.csv` 与分档 Excel，分别读碳、氢、合计 DP4+ 和 STS 的 Pmean、Prel、MAE、RMSD|
+|某个异常位点是屏蔽问题还是归属问题|2D 残差图、3D 构象、`v5_signals.csv`、`assignment_snapshot.csv` 和 `model_numbering.json`。逐列区分原始屏蔽、TMS 位移、全局预测、候选内回归和 STS 预测。|
+|能否回查单个构象或氢对|`per_conformer_shielding.csv`、`weighted_shielding.csv`、`weighted_JHH_fast.csv` 以及逐对 JHH 和 NOE 表。模拟 ¹H 谱可用已有 J 生成一级裂分。|
+|ECD 的结论是否依赖平移|`ecd_methods.svg`、`ecd_metrics.csv`、`ecd_shift_scan.csv` 和 `ecd_cotton_effects.csv`，对照原始峰、平移后峰和异号提示|
+|复现本次比较|保存 `comparison_results.json`、`solvent_provenance.json`、`module_exports/`、实验表、项目快照和计算回执。`信号误差.csv` 的回归残差不能代替外部预测误差。|
+
+更多核查步骤见 [V5 操作说明](docs/V5_ORCA7.md)。
+
+## 参考与许可
+
+- 位移、耦合与谱图方法见 [DP4+](https://doi.org/10.1021/acs.joc.5b02396)、[STS](https://doi.org/10.1021/acs.joc.0c01451)、[Bally–Rablen](https://doi.org/10.1021/jo200513q)、[DU4](https://doi.org/10.1021/jo501781b) 和 [ECD 展宽](https://doi.org/10.1007/s11418-013-0768-x)。
+- 历史方法与上游资料见 [DP5](https://doi.org/10.1039/d1sc04406k)、[ANN-PRA](https://doi.org/10.1039/c3ob40843d)、[EasyCalcNMR](https://github.com/chemicalchange/EasyCalcNMR_for_OrgSynLab/tree/095dbc16db04b40371edfaa61a03aa581e5c7d93) 和 [参考文献清单](docs/REFERENCES.md)。其中旧版计算命令和工作簿仅供追溯。
+- 自编程序、文档和模板采用 [MIT License](LICENSE)。第三方软件、参数和资源按各自许可使用，详见[资源清单](confonmr-resources/README.md)及[第三方许可说明](LICENSE_NOTICE.md)。
