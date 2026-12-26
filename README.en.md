@@ -184,6 +184,10 @@ For NOE, `A,N1,9;10;11,8` maps a methyl group to H8. Use positive intensities an
 
 Open `results/comparison_<timestamp>/<sample>/诊断报告.html` locally. The **fus_revised** input contains 13 carbon and seven proton signals before filtering. Only NMR shifts have matching experiments. JHH, NOE and ECD are predictions for this sample. The cluster acceptance run additionally checks the calibrated reserve method.
 
+![Local diagnostic report showing DP4+ and STS for both candidates](docs/images/fus-report-en.png)
+
+The 12-core run ranked **fus_01** first by both scores at all three levels. Its STS carbon MAE was 0.705 ppm with NMR_fast and 0.730 ppm with NMR_acc, compared with 4.743 and 4.665 ppm for fus_02. The report flags custom geometry and populations as exploratory. The selected conformers covered 96.32% of the population for fus_01, below the 99% target. A displayed 100.0000% is rounded within this candidate set. Expand each method to inspect individual signals.
+
 |Question|Where to look|
 |---|---|
 |Which structures entered the average?|`sampling/sampling.json`, `conformers.json`, population tables and XYZ exports|

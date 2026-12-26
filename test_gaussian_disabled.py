@@ -193,6 +193,9 @@ def main(root,full=False):
     dest=project/result['samples'][0]['result']
     assert (dest/'v5_candidates.csv').exists() and (dest/'诊断报告.html').exists()
     if full: check_full(dest)
+    import project_views
+    project_views.collect(project, True)
+    assert (project/"文件索引.csv").is_file()
     bad=Path(j)
     bad.write_text('changed')
     try:o.read(j,cfg,'JHH_fast',geom)

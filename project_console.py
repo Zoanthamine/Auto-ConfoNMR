@@ -782,18 +782,10 @@ def publish_dp5_input_status(project, reason):
 
 def compare(project,check_only=False,annpra_only=False,experiment=None,assignments=None,annpra_method='04',auto_assign=False,*,dp5=None,calibration=None):
     if not check_only:queue_guard(project)
-    if annpra_only:
-        path,cfg,_=load_config(project)
-        settings=configparser.ConfigParser(interpolation=None)
-        settings.read(Path(project)/'project.ini',encoding='utf-8-sig')
-        cfg['calibration']=calibration or settings.get('对比','calibration',fallback=cfg.get('calibration','official'))
-        calibration_profiles.profile_path(cfg)
-        from annpra_posthoc import run,collect as collect_annpra
-        result=run(project,cfg,settings,check_only,experiment,assignments,annpra_method)
-        if not check_only:collect_annpra(project)
-        return result
-    if experiment or assignments or annpra_method!='04':
-        raise ValueError('单独指定实验表/ANN-PRA方法时，请同时使用--annpra-only')
+    if annpra_only or annpra_method!='04':
+        raise ValueError('ANN-PRA is unavailable in V5.')
+    if experiment or assignments:
+        raise ValueError('Use the project experiment and assignment files for V5 batch comparison.')
     _,cfg,p=sync(project,write=False) if check_only else sync(project)
     if calibration:
         cfg['calibration']=calibration
