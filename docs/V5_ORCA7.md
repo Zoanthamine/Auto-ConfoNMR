@@ -5,7 +5,7 @@
 在 Linux 计算环境中使用本目录代码。已有项目保留建项时的 workflow 快照。请勿把新的 job.json 覆盖到旧版计算目录。
 
 1. 核实 config/cluster.json 中的 Python、ORCA 7.0.0 包装器、OpenMPI、CREST、Shermo、Open Babel、resource_bundle/isostat 和 PBS。示例配置为 config/cluster.example.json。无需 g16、formchk 或旧版工作簿。示例队列为 pub_cpu，默认单节点 8 核，不写 PBS mem。
-2. 以保留立体化学和显式氢的三维 SDF 建项。例子中的上限是每候选 6 个初选构象。standard_nmr 启用快速与精确两档，full_nmr 加算 JHH_fast，economy_nmr 仅快速档。NMR_ctrl 需显式选择。
+2. 以保留立体化学和显式氢的三维 SDF 建项。例子中的上限是每候选 6 个初选构象。standard_nmr 启用快速与精确两档，full_nmr 加算 JHH_fast，economy_nmr 仅快速档。NMR_ctrl 是已标定的备用档，默认关闭，后续文章补充计算不使用该档。
 3. 建项后核对计算方案、project.ini、参数预览和 input_hydrogen_alignment.json。单候选没有跨候选对齐文件。核对波谱的实验编号、候选编号和计算原子号，特别是甲撑氢和等价氢组。实验表和归属表格式沿用项目根目录的模板。实验归属从 1 开始，ORCA 的 0 基编号只在输入输出适配时转换一次。
 4. 按项目授权及队列情况另行提交。普通后处理无需重跑量化。已知物理归属时选择 strict_assigned，或用 locked_ch2_sites 锁定个别碳。默认 shift_rank 允许每个方法独立按位移排序，保留 model_numbering.json 和 assignment_snapshot.csv 供复核。自动归属仅作探索。
 

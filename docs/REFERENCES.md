@@ -16,7 +16,7 @@ Li, J.; Liu, J.-K.; Wang, W.-X. **GIAO 13C NMR Calculation with Sorted Training 
 
 ## 上游实现
 
-[chemicalchange/EasyCalcNMR_for_OrgSynLab](https://github.com/chemicalchange/EasyCalcNMR_for_OrgSynLab)，核对固定提交 [095dbc16db04b40371edfaa61a03aa581e5c7d93](https://github.com/chemicalchange/EasyCalcNMR_for_OrgSynLab/tree/095dbc16db04b40371edfaa61a03aa581e5c7d93)。参考其DP4+/STS表格与对接方式。本版calibration.json保留提取来源与工作簿哈希，仓库及运行包中的接口表位于confonmr-resources/upstream。上游也有自己的加速/权重近似；不能把其CENSO出现的SMD误判为NMR屏蔽步骤遗漏PCM/G09。
+[chemicalchange/EasyCalcNMR_for_OrgSynLab](https://github.com/chemicalchange/EasyCalcNMR_for_OrgSynLab)，核对固定提交 [095dbc16db04b40371edfaa61a03aa581e5c7d93](https://github.com/chemicalchange/EasyCalcNMR_for_OrgSynLab/tree/095dbc16db04b40371edfaa61a03aa581e5c7d93)。参考其DP4+/STS表格与对接方式。旧版工作簿仅作历史来源。V5 直接使用 [ORCA 7 标定参数](../profiles/v5_orca7/)。上游也有自己的加速/权重近似；不能把其CENSO出现的SMD误判为NMR屏蔽步骤遗漏PCM/G09。
 
 该固定版本的NMR屏蔽采用PCM/G09兼容设置；CENSO阶段的SMD设置属于另一计算步骤。
 
@@ -30,17 +30,12 @@ Li, J.; Liu, J.-K.; Wang, W.-X. **GIAO 13C NMR Calculation with Sorted Training 
 
 |组件|官方资料|
 |---|---|
-|Gaussian|[官方默认值与版本说明](https://gaussian.com/relnotes/)、[NMR](https://gaussian.com/nmr/)、[SCRF](https://gaussian.com/scrf/)|
-|ORCA|[FACCTs ORCA手册](https://www.faccts.de/docs/orca/6.1/manual/)|
+|ORCA|按实际安装的 ORCA 7.0.0 输出和随附手册引用|
 |CREST|[CREST官方文档](https://crest-lab.github.io/crest-docs/)|
 |xTB|[xTB官方文档](https://xtb-docs.readthedocs.io/en/latest/)|
-|GROMACS|[官方手册](https://manual.gromacs.org/)|
 |Open Babel|[官方文档](https://openbabel.org/docs/)|
-|VMD|[官方用户指南](https://www.ks.uiuc.edu/Research/vmd/current/ug/)|
 |Molclus/isostat|[开发者页面](http://www.keinsci.com/research/molclus.html)|
-|Sobtop|[开发者页面](http://www.keinsci.com/research/sobtop.html)|
 |Shermo|[开发者页面](http://www.keinsci.com/research/shermo.html)|
-|Multiwfn|[开发者页面](http://sobereva.com/multiwfn/)|
 
 引用计算研究时还应明确报告实际采样、优化、单点、布居、NMR和统计条件，包括与训练协议的差异。仅写“使用ConfoNMR”不足以描述方法。
 

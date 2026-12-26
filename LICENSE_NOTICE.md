@@ -1,9 +1,15 @@
-# 许可与第三方资源
+# V5 许可与第三方资源 · Licensing and third-party resources
 
-Auto ConfoNMR 自编代码、文档和自编输入模板采用 [MIT License](LICENSE)，版权归属为 Copyright (c) 2026 Zoanthamine。使用、修改和再分发这些内容时，请保留许可证中的版权声明和许可文本。
+AutoConfoNMR 自编代码、文档和输入模板采用 [MIT License](LICENSE)，Copyright (c) 2026 Zoanthamine。再分发时请保留版权和许可文本。第三方软件和数据各自适用上游许可。
 
-随附第三方程序、参数、工作簿及来自上游的数据不因本项目采用 MIT 而改变许可。`confonmr-resources/` 包含 CREST、xTB、Shermo、Multiwfn、Molclus/Sobtop 工具、参数和 DP4+/STS 接口工作簿；版本、来源、引用及原始许可见 [资源说明](confonmr-resources/README.md)。CREST/xTB 对应版本源码和许可随资源包提供。
+The MIT license covers original AutoConfoNMR code, documentation and templates. Preserve the copyright and license notices. Third-party components and data retain their own terms.
 
-`calibration.json` 等文件中整理的文献统计参数保留其来源记录；第三方数据和工作簿仍按原作者的许可与使用要求处理。引用方法和软件时，请参照 [REFERENCES.md](docs/REFERENCES.md)。
+|随附资源 · Bundled resource|用途 · Purpose|上游说明 · Notices|
+|---|---|---|
+|xTB 6.6.1|构象预筛 · Conformer screening|[许可](confonmr-resources/licenses/xtb-6.6.1/) · [对应源码](confonmr-resources/sources/)|
+|Shermo 2.4.1|热力学校正 · Thermochemistry|[Shermo](confonmr-resources/notices/Shermo_LICENSE.txt)|
+|isostat（Molclus 工具）|聚类去重 · Clustering|[Molclus](confonmr-resources/notices/Molclus_LICENSE.txt)|
 
-Gaussian、ORCA 等完整安装需另行准备，不随包提供。私有集群配置、凭据和实际研究数据不随包发布。
+ORCA 7、匹配的 OpenMPI、CREST 3、Open Babel 和 PBS 由站点另行安装。Python 依赖按各自许可使用。计算使用 [V5 参数](profiles/v5_orca7/)，不需要旧版 Excel 工作簿。引用数据和方法请参阅[参考文献](docs/REFERENCES.md)。
+
+Install ORCA 7, compatible OpenMPI, CREST 3, Open Babel and PBS separately. Python packages are subject to their own licenses. V5 reads its calibration profiles directly. See the [resource inventory](confonmr-resources/README.md) for source and checksum records.

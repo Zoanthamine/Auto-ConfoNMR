@@ -982,7 +982,7 @@ def main():
     p.add_argument('--clustering-profile',choices=list(CLUSTERS),default='coarse')
     p.add_argument('--task-preset',choices=[*TASK_PRESETS,'custom'])
     p.add_argument('--nmr-methods',help='NMR方法编号，逗号分隔，例如 NMR_fast,NMR_acc')
-    p.add_argument('--append-methods',help='submit 时保留旧方法并追加指定方法，例如 NMR_ctrl')
+    p.add_argument('--append-methods',help='submit 时保留旧方法并追加指定方法，例如 NMR_acc（NMR_ctrl 为可选备用档）')
     p.add_argument('--base',choices=['nmr','conformers'])
     p.add_argument('--conformer-weight',choices=['free_energy','gfn2_energy'])
     p.add_argument('--coupling',action='store_true',default=None);p.add_argument('--ecd',action='store_true',default=None)

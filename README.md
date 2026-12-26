@@ -1,5 +1,7 @@
 # AutoConfoNMR V5.0.0-rc1
 
+**简体中文** · [English](README.en.md)
+
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
 **给出一个或多个候选结构，预测它们在溶液中的谱学表现，再用实测数据逐位点检查结构。** 你可以在中英双语 Web Studio 里准备结构、枚举立体异构体、核对原子编号，随后在 Linux / PBS 集群计算。离线诊断报告把构象、¹³C 和 ¹H 位移、氢氢耦合常数（JHH）、核奥弗豪泽效应（NOE）距离和电子圆二色谱（ECD）放在一起。
@@ -8,7 +10,7 @@
 
 只有一个结构也能预测谱图、检查残差。比较两个以上候选时，还可以看哪些信号支持哪种结构。实验数据可后补，已有量化结果可反复用于比较。
 
-[工作台与报告](#从工作台到诊断报告) · [升级内容](#从-v47-到-v5) · [构象与权重](#计算流程) · [精度与成本](#与旧版-gaussian-的同口径比较) · [标定方法](#新参数如何拟合) · [安装](#安装与迁移配置) · [建项](#建立项目) · [提交与续算](#提交比较与收集) · [实验表](#实验数据与原子归属) · [参考与许可](#参考与许可)
+[工作台实操](#工作台实操) · [升级内容](#从-v47-到-v5) · [安装](#安装与迁移配置) · [建项](#建立项目) · [提交与续算](#提交比较与收集) · [实验表](#实验数据与原子归属) · [读报告](#如何复核结果) · [构象与权重](#计算流程) · [精度与成本](#与旧版-gaussian-的同口径比较) · [标定方法](#新参数如何拟合) · [参考与许可](#参考与许可)
 
 > **版本范围**　本候选版的计算入口支持 Linux / PBS。离线测试覆盖建项、原子对齐、实验归属和联合报告，完整集群实算仍在验收。旧项目请保留建项时的 workflow 快照。V4 的 Slurm 和本机计算命令不适用于本分支。
 
@@ -19,6 +21,20 @@
 3. **选任务。** 根据候选数、柔性、氢键供体和溶剂查看预算建议。只需判断主要构象时先做构象任务。比较相对构型时可加 JHH 和 NOE，有实测 ECD 时再选相应溶剂和激发态数。
 4. **导出并计算。** 工作台可预览报告。将整个导出目录复制到集群，按下文建项、预检和提交。启动工作台本身不会提交作业。
 5. **读报告。** 先检查入选构象覆盖了多少布居，再比较不同方法的排名，最后点击或对照 2D 标号、3D 构象和逐信号残差，定位造成差异的位点。未配对的理论谱只供预测。
+
+## 工作台实操
+
+以下截图来自本地 Web Studio 的 `V5A_fus` 双档建项示例。两个候选均为 C₁₃H₁₆O₅，连接方式不同。导入规范化的 `fus_01.sdf` 与 `fus_02.sdf` 后，先查看各自的原子编号，再核对可以共享的实验归属。
+
+![工作台中两个连接异构候选及其原子编号](docs/images/fus-candidates-zh.png)
+
+**选择完整任务。** 勾选快速档和精确档，启用 JHH、NOE、模拟核磁谱和 ECD。此例的 ECD 采用氯仿、50 态、两种泛函。右上角可切换界面语言。导出 ZIP 后可在工作台恢复，也可在集群导入建项。
+
+![V5 工作台选择双档核磁、JHH、NOE 和 ECD](docs/images/fus-methods-zh.png)
+
+### 诊断报告实例
+
+`fus_revised` 有 13 条碳和 7 条氢实验信号，最终计分数以归属和过滤记录为准。该样品的 JHH、NOE 与 ECD 只有理论预测。集群验收作业额外计算了备用档，用于核对软件输出。下文的[报告阅读指南](#如何复核结果)列出需要逐项检查的结果。
 
 ## 从 V4.7 到 V5
 
@@ -33,15 +49,179 @@ V4.7 已用 ORCA 7 做优化、频率、单点和 ECD。V5 把剩余的 **GIAO �
 
 **为何不采用 ANN-PRA 和 DP5？** 在本项目此前的试用中，两者都没有稳定改善候选区分。ANN-PRA 缺少针对当前 ORCA 输入特征训练并验证的网络权重。DP5 依赖独立的局部环境误差模型，旧模型在这套计算条件下也未经验证。V5 不运行这两项，也不把它们计入排名。单候选请检查位移预测、异常位点与独立谱学证据。
 
-### 三档核磁屏蔽如何选
+### 两档常规核磁与一个备用档
 
 |用途与配置名|ORCA 7 GIAO 计算级别|选择依据|
 |---|---|---|
 |快速档 `NMR_fast`|PBE0/pcSseg-1，CPCM|默认。适合多候选初筛，预算有限时可单用。|
 |精确档 `NMR_acc`|PBE0/pcSseg-2，CPCM|默认。扩大屏蔽基组，在下方基准中氢位移误差最小。|
-|对照档 `NMR_ctrl`|revTPSS/pcSseg-1，CPCM，DEFGRID3|按需开启。换泛函检查结论是否敏感，尤其留意碳位移误差。|
+|备用档 `NMR_ctrl`|revTPSS/pcSseg-1，CPCM，DEFGRID3|已标定，默认关闭。仅在需要更换泛函做敏感性检查时手动勾选。|
 
-三档均使用 RIJCOSX、AutoAux、SmartSCF、NoUseSym。每档独立使用自己的参照和统计参数。若两档排序相反，先查主导差异的氢归属、构象权重和溶剂外推，再决定是否补算对照。
+**本项目后续文章的补充 NMR 计算只采用快速档和精确档，未使用备用档。** 常规复现无需开启 `NMR_ctrl`。
+
+三种方法均使用 RIJCOSX、AutoAux、SmartSCF、NoUseSym。每档独立使用自己的参照和统计参数。若两档排序相反，先查主导差异的氢归属、构象权重和溶剂外推，再决定是否补算对照。
+
+## 安装与迁移配置
+
+### 本机工作台与离线测试
+
+推荐 Python 3.12。以下为 Bash 示例。Windows 可在已激活的 Python 环境中运行相同的 pip 和工作台命令。只做结构编辑和导出时无需安装集群软件。
+
+~~~bash
+git clone --branch main --single-branch https://github.com/Zoanthamine/Auto-ConfoNMR.git
+cd Auto-ConfoNMR
+python3.12 -m venv ../confonmr-env
+source ../confonmr-env/bin/activate
+python -m pip install -r requirements.txt
+python -m pip install scipy
+python web_studio.py
+~~~
+
+无桌面时可用 `python web_studio.py --no-browser --port 8765`，在同一台机器访问 `http://127.0.0.1:8765`。要先看联合报告，停止工作台或新开终端，在相同环境和源码目录运行下列命令。示例输出目录须尚不存在。
+
+~~~bash
+python test_studio_v5.py
+python test_gaussian_disabled.py
+python test_ecd_v5.py
+python test_gaussian_disabled.py --joint ../v5-demo-report
+~~~
+
+测试使用模拟量化日志，不提交 PBS。它能检查软件流程和报告，不能验证集群上的量化软件、MPI 或计算精度。
+
+### Linux 计算节点
+
+在登录节点准备以上源码和 Python 环境，复制模板 `cp config/cluster.example.json config/cluster.json`，逐项替换 [config/cluster.example.json](config/cluster.example.json) 中的 `/CHANGE_ME`。
+
+|配置|迁移时检查|
+|---|---|
+|`python`、`projects_root`、`scratch_root`|指向环境内 Python、项目根目录和临时目录。计算节点应能访问程序和输入，并能写入工作目录。|
+|`software.orca`、`software.openmpi`|ORCA 7.0.0 启动包装器和匹配的 OpenMPI 根目录。按许可独立安装 ORCA。|
+|`software.crest`、`software.shermo`、`software.obabel`|独立安装的 CREST 3、Shermo、Open Babel 可执行文件。确认计算节点也能找到 xTB。|
+|`resource_bundle`、`modules`、`path_prepend`、`ld_library_path_prepend`|核对资源包中的 isostat、执行权限、站点模块、程序和动态库路径。|
+|`scheduler`|核对 PBS 队列、墙钟和节点资源。模板为 `pub_cpu`、72 h、单节点，默认每作业 8 核，不写 PBS mem。|
+
+运行 `python cluster_config.py check` 检查基础配置。若登录节点能运行而作业失败，先对比计算节点的路径、模块、MPI 和执行权限。不要把真实集群配置、实验数据或计算日志提交到公共仓库。
+
+## 建立项目
+
+每个候选准备一个保留立体化学和显式氢的三维 SDF，也可用元素列和键连正确的含氢 PDB。用字母开头的文件名作为候选 ID，仅含英文字母、数字、下划线和短横线。候选共用电荷与多重度。以下示例用中性单重态，在源码目录外建立尚不存在的项目目录。
+
+|`--task-preset`|启用的任务|
+|---|---|
+|`standard_nmr`|快速档和精确档、模拟谱、NOE，适合常规比较|
+|`economy_nmr`|仅快速档核磁、模拟谱、NOE，适合初筛|
+|`full_nmr`|在常规比较上增加 JHH|
+|`full_evidence`|在完整核磁任务上增加 ECD|
+|`conformers_only`|只做构象分析。可选自由能精修或用 `--conformer-weight gfn2_energy` 快筛。需加 JHH 或 ECD 时用自由能权重。|
+
+**三种入口任选其一。** 工作台导出要保留 PDB、SDF、实验表与 `studio_export.json` 的相对位置。交互方式准备好 PDB 目录，按提示选择任务和预算。直接建项示例用氯仿测核磁、甲醇测 ECD。
+
+~~~bash
+# 方式一，导入完整工作台导出包
+bash 00_new_project.sh /path/to/V5_demo --from-export /path/to/export/studio_export.json
+
+# 方式二，交互选择
+bash 00_new_project.sh
+
+# 方式三，两个候选联合计算
+bash 00_new_project.sh /path/to/V5_demo --inputs /path/A.sdf /path/B.sdf \
+  --charge 0 --multiplicity 1 --solvent chloroform --budget-profile rigid \
+  --task-preset full_evidence --ecd-solvent methanol --ecd-methods 01,02 --ecd-states 50
+~~~
+
+仅在需要备用档时加 `--nmr-methods NMR_fast,NMR_acc,NMR_ctrl`。采样只用 CREST 可加 `--no-openconf`。建项会保存程序快照，尚未排队。核对 `计算方案.md`、`参数预览/`、`project.ini` 和多候选的 `input_hydrogen_alignment.json`。项目目录名用于生成 PBS 作业名，最多 15 个字符，建议在开头区分样品。
+
+## 提交、比较与收集
+
+以下命令在**项目目录**运行。若希望两个候选共用一个 12 核作业，提交前在 `project.ini` 把 `cores` 改为 12，再按下例将两者放进同一批。批内按顺序计算，共享同一份核数配额。默认每批 4 个候选，超过批大小会拆成多个作业。
+
+~~~bash
+cd /path/to/V5_demo
+python workflow/nmrflow.py check job.json
+qstat -u "$USER"
+bash 01_submit.sh --batch-size 2
+bash 02_status.sh
+~~~
+
+全部候选成功后自动生成报告。待原子映射已生成，补齐下节的实验与归属表后，可独立检查和重新比较。
+
+~~~bash
+bash 03_compare.sh --check-only
+bash 03_compare.sh
+bash 04_collect.sh
+~~~
+
+|情况|处理方法|
+|---|---|
+|提交后终端中断|先用 `qstat`、`02_status.sh`、`提交记录.json` 和 `workflow/submissions.tsv` 确认 PBS 是否收单，避免重复提交。|
+|中途失败|从 `运行日志/run_*.log` 定位候选和阶段，检查 `过程文件/<候选>/conformers/` 内的程序日志及正常终止标志。修复环境问题、确认无在队任务后重新执行 `bash 01_submit.sh`。|
+|初筛后要补精确档|结构、溶剂、采样、优化和权重均不变时，在空闲项目运行 `bash 01_submit.sh --append-methods NMR_acc`。补 JHH 或 ECD 时先修改 `project.ini` 的模块选择，再提交。|
+|只改实验归属、NOE 表或导出数量|重跑 `03_compare.sh` 和 `04_collect.sh`，无需重算量化。|
+|改结构、溶剂、几何协议或权重方案|新建项目，保留旧快照和回执供复核。不要把新 `job.json` 覆盖到旧项目中。|
+
+## 实验数据与原子归属
+
+在项目根目录编辑 UTF-8 CSV。单样品使用下列文件名。多样品给同组文件加相同后缀，例如 `experiment_S1.csv`、`assignments_S1.csv`、`experiment_j_S1.csv`、`assignments_j_S1.csv`。`signal` 是实验信号的唯一标签，`candidate` 必须匹配候选 ID。
+
+### 核磁位移
+
+`experiment.csv` 示例（ppm）
+
+~~~csv
+signal,nucleus,ppm
+C1,C,21.4
+C2,C,72.8
+C3,C,174.2
+H1,H,1.23
+~~~
+
+`assignments.csv` 示例。假设两个候选中同一个甲基的计算编号不同，实验标签仍保持一致。请用自己的映射替换示例编号。
+
+~~~csv
+candidate,signal,atoms,hybridization,carbon_type,heavy_atom
+A,C1,1,sp3,sp3-CH3,None
+A,C2,2,sp3,sp3-CH2/CH/C,None
+A,C3,3,sp2,X-C=O,None
+A,H1,9;10;11,sp3,,None
+B,C1,2,sp3,sp3-CH3,None
+B,C2,1,sp3,sp3-CH2/CH/C,None
+B,C3,3,sp2,X-C=O,None
+B,H1,12;13;14,sp3,,None
+~~~
+
+- 在 `过程文件/<候选>/sampling/atom_map.json` 核实 **从 1 开始**的计算原子号，等价原子用分号分隔。无需手工转换成 ORCA 的零基编号。每个候选应覆盖相同实验信号。
+- DP4+ 填 `sp2` 或 `sp3`。氢的碳类型留空。无重原子修正填 `None`，需要修正但参数不支持时检查 STS 跳过原因。易交换氢通常排除，稳定螯合的酚羟基需单独核实。
+- 同一 CH₂ 的两颗氢分别建行。默认 `shift_rank` 在每个方法内把高位移记作 Ha、低位移记作 Hb，标签本身不能证明空间朝向。有独立归属时选 `strict_assigned` 或用 `locked_ch2_sites` 锁定特定位点，再核对 J 和 NOE 的氢对。
+- 每个参与评分的核种至少需 3 条有效信号。示例只有 1 条氢信号，不能据此做氢 DP4+。碳不足时跳过 STS，仍可用充足的氢数据。单候选可检查误差，无法进行候选间排名。
+
+### JHH、NOE 和 ECD
+
+|文件|CSV 表头|
+|---|---|
+|`experiment_j.csv`|`signal,j_hz,mode,bond_count,du4_class`|
+|`assignments_j.csv`|`candidate,signal,atoms_a,atoms_b,du4_class`|
+|`experiment_noe.csv`|`signal,intensity,is_reference,ref_distance_angstrom`|
+|`assignments_noe.csv`|`candidate,signal,atoms_a,atoms_b`|
+|`experiment_ecd.csv`|`wavelength_nm,delta_epsilon`|
+
+- **JHH**　已知符号可填 `J1,-12.4,signed,2,`，仅测得大小可填 `J2,7.2,magnitude,3,`。同碳双氢为 2 键，邻位为 3 键。对应归属如 `A,J1,7,8,`。兼容列 `du4_class` 可留空。先做带符号平均，选择 magnitude 时再比较绝对值。
+- **NOE**　两端均用映射后的氢编号，例如 `A,N1,9;10;11,8` 表示甲基与 H8。强度取正值，每个样品最多指定一个参考对，参考距离填 Å。无可靠参考时优先看预测距离和相对趋势。
+- **ECD**　按波长 nm 和 Δε（L mol⁻¹ cm⁻¹）填两列，保留正负号。缺少实验曲线时只检查理论谱。少于五个有效点或曲线恒定时不报告相关系数。
+
+## 如何复核结果
+
+从 `results/comparison_<时间>/<样品>/诊断报告.html` 打开离线报告，可切换中文和英文。实验数据未齐时先看预测预览。不同任务只输出相应模块的文件。
+
+|想确认什么|查看哪里|
+|---|---|
+|哪些构象进入了平均，去掉了多少布居|`sampling/sampling.json`、`conformers.json`、报告中的能量和布居表，以及 XYZ 构象|
+|候选优势来自碳还是氢|`v5_candidates.csv` 与分档 Excel，分别读碳、氢、合计 DP4+ 和 STS 的 Pmean、Prel、MAE、RMSD|
+|某个异常位点是屏蔽问题还是归属问题|2D 残差图、3D 构象、`v5_signals.csv`、`assignment_snapshot.csv` 和 `model_numbering.json`。逐列区分原始屏蔽、TMS 位移、全局预测、候选内回归和 STS 预测。|
+|能否回查单个构象或氢对|`per_conformer_shielding.csv`、`weighted_shielding.csv`、`weighted_JHH_fast.csv` 以及逐对 JHH 和 NOE 表。模拟 ¹H 谱可用已有 J 生成一级裂分。|
+|ECD 的结论是否依赖平移|`ecd_methods.svg`、`ecd_metrics.csv`、`ecd_shift_scan.csv` 和 `ecd_cotton_effects.csv`，对照原始峰、平移后峰和异号提示|
+|复现本次比较|保存 `comparison_results.json`、`solvent_provenance.json`、`module_exports/`、实验表、项目快照和计算回执。`信号误差.csv` 的回归残差不能代替外部预测误差。|
+
+更多核查步骤见 [V5 操作说明](docs/V5_ORCA7.md)。
 
 ## 计算流程
 
@@ -137,7 +317,7 @@ flowchart TD
 |醛酮羰基，酯或酰胺等羰基，羧酸碳|`C=O`，`X-C=O`，`COOH`|
 |带氢、不带氢的 sp 碳|`sp-CH`，`sp-C`|
 
-**方案 C 如何处理少见碳环境？** 在某一溶剂中，同类碳至少有 15 条信号、来自至少 6 个分子且屏蔽标准差 ≥ 4 ppm 时，独立做最小二乘拟合。样本不足时，先减去各溶剂内的均值，再跨溶剂拟合同类碳的共同斜率，最后分别恢复截距。这样可以减少少数点决定整条直线的风险。三档方法各自拟合，三种溶剂共保留 90 组参数。
+**方案 C 如何处理少见碳环境？** 在某一溶剂中，同类碳至少有 15 条信号、来自至少 6 个分子且屏蔽标准差 ≥ 4 ppm 时，独立做最小二乘拟合。样本不足时，先减去各溶剂内的均值，再跨溶剂拟合同类碳的共同斜率，最后分别恢复截距。这样可以减少少数点决定整条直线的风险。两档常规方法和备用档各自拟合，三种溶剂共保留 90 组参数。
 
 |档位|方案 C 分子留一 MAE / RMSD，ppm|相对方案 A 的 MAE 降幅，ppm|
 |---|---|---|
@@ -164,7 +344,7 @@ flowchart TD
 |乙腈、DMF|DMSO|DMSO 代理|
 |水|甲醇|甲醇代理|
 
-对照档仅有同档氯仿 TMS。上述八种外推溶剂未独立验证，特别留意交换、离子化和特异氢键。吡啶的 CREST 搜索走气相。可在 `solvent_provenance.json` 核对实际参照。
+备用档仅有同档氯仿 TMS。上述八种外推溶剂未独立验证，特别留意交换、离子化和特异氢键。吡啶的 CREST 搜索走气相。可在 `solvent_provenance.json` 核对实际参照。
 
 ### 氢氢耦合常数如何标定
 
@@ -180,167 +360,6 @@ flowchart TD
 **ECD** 对闭壳层单重态默认计算 CAM-B3LYP 和 PBE0 两种泛函，均用 ma-def2-TZVP、def2/J、RIJCOSX、SmartSCF 和 SMD。全 TDDFT（`TDA false`）取 50 态，默认甲醇，可独立选择溶剂。用速度规范旋光强度和 0.35 eV 半高全宽展宽，默认 190–400 nm、步长 1 nm。
 
 比较原始谱、用户指定平移谱和 −20 至 +20 nm 探索扫描时，优先检查关键 Cotton 效应的正负号及短波覆盖。扫描按固定实验点计算相关系数，结果不会自动应用。两种泛函给出异号峰时应复核构型和构象，不能自动翻号或仅凭最高相关系数挑选方法。
-
-## 安装与迁移配置
-
-### 本机工作台与离线测试
-
-推荐 Python 3.12。以下为 Bash 示例。Windows 可在已激活的 Python 环境中运行相同的 pip 和工作台命令。只做结构编辑和导出时无需安装集群软件。
-
-~~~bash
-git clone --branch codex/v5.0-rc1 --single-branch https://github.com/Zoanthamine/Auto-ConfoNMR.git
-cd Auto-ConfoNMR
-python3.12 -m venv ../confonmr-env
-source ../confonmr-env/bin/activate
-python -m pip install -r requirements.txt
-python -m pip install scipy
-python web_studio.py
-~~~
-
-无桌面时可用 `python web_studio.py --no-browser --port 8765`，在同一台机器访问 `http://127.0.0.1:8765`。要先看联合报告，停止工作台或新开终端，在相同环境和源码目录运行下列命令。示例输出目录须尚不存在。
-
-~~~bash
-python test_gaussian_disabled.py
-python test_ecd_v5.py
-python test_gaussian_disabled.py --joint ../v5-demo-report
-~~~
-
-测试使用模拟量化日志，不提交 PBS。它能检查软件流程和报告，不能验证集群上的量化软件、MPI 或计算精度。
-
-### Linux 计算节点
-
-在登录节点准备以上源码和 Python 环境，复制模板 `cp config/cluster.example.json config/cluster.json`，逐项替换 [config/cluster.example.json](config/cluster.example.json) 中的 `/CHANGE_ME`。
-
-|配置|迁移时检查|
-|---|---|
-|`python`、`projects_root`、`scratch_root`|指向环境内 Python、项目根目录和临时目录。计算节点应能访问程序和输入，并能写入工作目录。|
-|`software.orca`、`software.openmpi`|ORCA 7.0.0 启动包装器和匹配的 OpenMPI 根目录。按许可独立安装 ORCA。|
-|`software.crest`、`software.shermo`、`software.obabel`|独立安装的 CREST 3、Shermo、Open Babel 可执行文件。确认计算节点也能找到 xTB。|
-|`resource_bundle`、`modules`、`path_prepend`、`ld_library_path_prepend`|核对资源包中的 isostat、执行权限、站点模块、程序和动态库路径。|
-|`scheduler`|核对 PBS 队列、墙钟和节点资源。模板为 `pub_cpu`、72 h、单节点，默认每作业 8 核，不写 PBS mem。|
-
-运行 `python cluster_config.py check` 检查基础配置。若登录节点能运行而作业失败，先对比计算节点的路径、模块、MPI 和执行权限。不要把真实集群配置、实验数据或计算日志提交到公共仓库。
-
-## 建立项目
-
-每个候选准备一个保留立体化学和显式氢的三维 SDF，也可用元素列和键连正确的含氢 PDB。用字母开头的文件名作为候选 ID，仅含英文字母、数字、下划线和短横线。候选共用电荷与多重度。以下示例用中性单重态，在源码目录外建立尚不存在的项目目录。
-
-|`--task-preset`|启用的任务|
-|---|---|
-|`standard_nmr`|快速档和精确档、模拟谱、NOE，适合常规比较|
-|`economy_nmr`|仅快速档核磁、模拟谱、NOE，适合初筛|
-|`full_nmr`|在常规比较上增加 JHH|
-|`full_evidence`|在完整核磁任务上增加 ECD|
-|`conformers_only`|只做构象分析。可选自由能精修或用 `--conformer-weight gfn2_energy` 快筛。需加 JHH 或 ECD 时用自由能权重。|
-
-**三种入口任选其一。** 工作台导出要保留 PDB、SDF、实验表与 `studio_export.json` 的相对位置。交互方式准备好 PDB 目录，按提示选择任务和预算。直接建项示例用氯仿测核磁、甲醇测 ECD。
-
-~~~bash
-# 方式一，导入完整工作台导出包
-bash 00_new_project.sh /path/to/V5_demo --from-export /path/to/export/studio_export.json
-
-# 方式二，交互选择
-bash 00_new_project.sh
-
-# 方式三，两个候选联合计算
-bash 00_new_project.sh /path/to/V5_demo --inputs /path/A.sdf /path/B.sdf \
-  --charge 0 --multiplicity 1 --solvent chloroform --budget-profile rigid \
-  --task-preset full_evidence --ecd-solvent methanol --ecd-methods 01,02 --ecd-states 50
-~~~
-
-需对照档可加 `--nmr-methods NMR_fast,NMR_acc,NMR_ctrl`。采样只用 CREST 可加 `--no-openconf`。建项会保存程序快照，尚未排队。核对 `计算方案.md`、`参数预览/`、`project.ini` 和多候选的 `input_hydrogen_alignment.json`。项目目录名用于生成 PBS 作业名，最多 15 个字符，建议在开头区分样品。
-
-## 提交、比较与收集
-
-以下命令在**项目目录**运行。若希望两个候选共用一个 12 核作业，提交前在 `project.ini` 把 `cores` 改为 12，再按下例将两者放进同一批。批内按顺序计算，共享同一份核数配额。默认每批 4 个候选，超过批大小会拆成多个作业。
-
-~~~bash
-cd /path/to/V5_demo
-python workflow/nmrflow.py check job.json
-qstat -u "$USER"
-bash 01_submit.sh --batch-size 2
-bash 02_status.sh
-~~~
-
-全部候选成功后自动生成报告。待原子映射已生成，补齐下节的实验与归属表后，可独立检查和重新比较。
-
-~~~bash
-bash 03_compare.sh --check-only
-bash 03_compare.sh
-bash 04_collect.sh
-~~~
-
-|情况|处理方法|
-|---|---|
-|提交后终端中断|先用 `qstat`、`02_status.sh`、`提交记录.json` 和 `workflow/submissions.tsv` 确认 PBS 是否收单，避免重复提交。|
-|中途失败|从 `运行日志/run_*.log` 定位候选和阶段，检查 `过程文件/<候选>/conformers/` 内的程序日志及正常终止标志。修复环境问题、确认无在队任务后重新执行 `bash 01_submit.sh`。|
-|初筛后要补精确档|结构、溶剂、采样、优化和权重均不变时，在空闲项目运行 `bash 01_submit.sh --append-methods NMR_acc`。补 JHH 或 ECD 时先修改 `project.ini` 的模块选择，再提交。|
-|只改实验归属、NOE 表或导出数量|重跑 `03_compare.sh` 和 `04_collect.sh`，无需重算量化。|
-|改结构、溶剂、几何协议或权重方案|新建项目，保留旧快照和回执供复核。不要把新 `job.json` 覆盖到旧项目中。|
-
-## 实验数据与原子归属
-
-在项目根目录编辑 UTF-8 CSV。单样品使用下列文件名。多样品给同组文件加相同后缀，例如 `experiment_S1.csv`、`assignments_S1.csv`、`experiment_j_S1.csv`、`assignments_j_S1.csv`。`signal` 是实验信号的唯一标签，`candidate` 必须匹配候选 ID。
-
-### 核磁位移
-
-`experiment.csv` 示例（ppm）
-
-~~~csv
-signal,nucleus,ppm
-C1,C,21.4
-C2,C,72.8
-C3,C,174.2
-H1,H,1.23
-~~~
-
-`assignments.csv` 示例。假设两个候选中同一个甲基的计算编号不同，实验标签仍保持一致。请用自己的映射替换示例编号。
-
-~~~csv
-candidate,signal,atoms,hybridization,carbon_type,heavy_atom
-A,C1,1,sp3,sp3-CH3,None
-A,C2,2,sp3,sp3-CH2/CH/C,None
-A,C3,3,sp2,X-C=O,None
-A,H1,9;10;11,sp3,,None
-B,C1,2,sp3,sp3-CH3,None
-B,C2,1,sp3,sp3-CH2/CH/C,None
-B,C3,3,sp2,X-C=O,None
-B,H1,12;13;14,sp3,,None
-~~~
-
-- 在 `过程文件/<候选>/sampling/atom_map.json` 核实 **从 1 开始**的计算原子号，等价原子用分号分隔。无需手工转换成 ORCA 的零基编号。每个候选应覆盖相同实验信号。
-- DP4+ 填 `sp2` 或 `sp3`。氢的碳类型留空。无重原子修正填 `None`，需要修正但参数不支持时检查 STS 跳过原因。易交换氢通常排除，稳定螯合的酚羟基需单独核实。
-- 同一 CH₂ 的两颗氢分别建行。默认 `shift_rank` 在每个方法内把高位移记作 Ha、低位移记作 Hb，标签本身不能证明空间朝向。有独立归属时选 `strict_assigned` 或用 `locked_ch2_sites` 锁定特定位点，再核对 J 和 NOE 的氢对。
-- 每个参与评分的核种至少需 3 条有效信号。示例只有 1 条氢信号，不能据此做氢 DP4+。碳不足时跳过 STS，仍可用充足的氢数据。单候选可检查误差，无法进行候选间排名。
-
-### JHH、NOE 和 ECD
-
-|文件|CSV 表头|
-|---|---|
-|`experiment_j.csv`|`signal,j_hz,mode,bond_count,du4_class`|
-|`assignments_j.csv`|`candidate,signal,atoms_a,atoms_b,du4_class`|
-|`experiment_noe.csv`|`signal,intensity,is_reference,ref_distance_angstrom`|
-|`assignments_noe.csv`|`candidate,signal,atoms_a,atoms_b`|
-|`experiment_ecd.csv`|`wavelength_nm,delta_epsilon`|
-
-- **JHH**　已知符号可填 `J1,-12.4,signed,2,`，仅测得大小可填 `J2,7.2,magnitude,3,`。同碳双氢为 2 键，邻位为 3 键。对应归属如 `A,J1,7,8,`。兼容列 `du4_class` 可留空。先做带符号平均，选择 magnitude 时再比较绝对值。
-- **NOE**　两端均用映射后的氢编号，例如 `A,N1,9;10;11,8` 表示甲基与 H8。强度取正值，每个样品最多指定一个参考对，参考距离填 Å。无可靠参考时优先看预测距离和相对趋势。
-- **ECD**　按波长 nm 和 Δε（L mol⁻¹ cm⁻¹）填两列，保留正负号。缺少实验曲线时只检查理论谱。少于五个有效点或曲线恒定时不报告相关系数。
-
-## 如何复核结果
-
-从 `results/comparison_<时间>/<样品>/诊断报告.html` 打开离线报告，可切换中文和英文。实验数据未齐时先看预测预览。不同任务只输出相应模块的文件。
-
-|想确认什么|查看哪里|
-|---|---|
-|哪些构象进入了平均，去掉了多少布居|`sampling/sampling.json`、`conformers.json`、报告中的能量和布居表，以及 XYZ 构象|
-|候选优势来自碳还是氢|`v5_candidates.csv` 与分档 Excel，分别读碳、氢、合计 DP4+ 和 STS 的 Pmean、Prel、MAE、RMSD|
-|某个异常位点是屏蔽问题还是归属问题|2D 残差图、3D 构象、`v5_signals.csv`、`assignment_snapshot.csv` 和 `model_numbering.json`。逐列区分原始屏蔽、TMS 位移、全局预测、候选内回归和 STS 预测。|
-|能否回查单个构象或氢对|`per_conformer_shielding.csv`、`weighted_shielding.csv`、`weighted_JHH_fast.csv` 以及逐对 JHH 和 NOE 表。模拟 ¹H 谱可用已有 J 生成一级裂分。|
-|ECD 的结论是否依赖平移|`ecd_methods.svg`、`ecd_metrics.csv`、`ecd_shift_scan.csv` 和 `ecd_cotton_effects.csv`，对照原始峰、平移后峰和异号提示|
-|复现本次比较|保存 `comparison_results.json`、`solvent_provenance.json`、`module_exports/`、实验表、项目快照和计算回执。`信号误差.csv` 的回归残差不能代替外部预测误差。|
-
-更多核查步骤见 [V5 操作说明](docs/V5_ORCA7.md)。
 
 ## 参考与许可
 
