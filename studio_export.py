@@ -162,10 +162,28 @@ def read_manifest(text):
             raise ValueError('Studio 导出缺少建项参数：' + key)
     if type(data['charge']) is not int or type(data['multiplicity']) is not int or data['multiplicity'] < 1:
         raise ValueError('Studio 导出的 charge 和 multiplicity 必须为整数，多重度须为正数')
+    # A saved manifest contains resolved choices. Form defaults must not hide a
+    # missing value that the CLI would then use verbatim.
+    for key in ('solvent', 'budget_profile', 'sampling_engine', 'sampling_solvation',
+                'opt_engine', 'opt_solvation', 'nmr_profile', 'clustering_profile'):
+        if not isinstance(data[key], str) or not data[key].strip():
+            raise ValueError('Studio 导出缺少有效选项：' + key)
+    if type(data['openconf_enabled']) is not bool:
+        raise ValueError('openconf_enabled 必须为布尔值')
+    for key in ('cap', 'hbond_reserve_slots'):
+        if data.get(key) is not None and (type(data[key]) is not int or data[key] < 0):
+            raise ValueError(key + ' 必须为非负整数或 null')
+    for key in ('gfn2_energy_window_kcal', 'sp_freq_window_kcal'):
+        value = data.get(key)
+        if value is not None and (type(value) not in (int, float) or not 0 < value < math.inf):
+            raise ValueError(key + ' 必须为有限正数或 null')
     try:
-        build_options(data)
+        resolved = build_options(data)
     except (OverflowError, TypeError, AttributeError) as exc:
         raise ValueError('Studio 导出参数类型无效') from exc
+    for key in ('opt_engine', 'opt_solvation', 'nmr_profile'):
+        if data[key] != resolved[key]:
+            raise ValueError('Studio 导出选项与方案冲突：' + key)
     return data
 
 
@@ -231,7 +249,7 @@ def _table(files, name, required, optional=()):
 def _ppm(value, signal):
     try:
         number = Decimal(str(value))
-        if number.is_finite() and math.isfinite(float(number)):
+        if number.is_finite() and math.isfinite(float(str(value))):
             return number
     except (InvalidOperation, OverflowError, ValueError):
         pass

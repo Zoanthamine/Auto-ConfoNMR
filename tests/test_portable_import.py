@@ -97,7 +97,8 @@ class PortableImportTests(unittest.TestCase):
             with self.subTest(key=key, value=value):
                 self.assert_rejected(self.altered(
                     lambda m, f: m["experiment"]["rows"][5].update({key: value})), "H[12]")
-        for old, new in (("H2,H,1.4", "H2,H,1.5"), ("9.5 4.2", "7.0 3.2")):
+        for old, new in (("H2,H,1.4", "H2,H,1.5"), ("H2,H,1.4", "H2,H,1_.4"),
+                         ("9.5 4.2", "7.0 3.2")):
             files = self.original.copy()
             files["experiment.csv"] = files["experiment.csv"].replace(old, new)
             self.assert_rejected(files, "H2")
@@ -165,6 +166,10 @@ class PortableImportTests(unittest.TestCase):
     def test_bad_settings_are_caught_before_restoration(self):
         for options in (dict(nmr_methods="NMR_fast"), dict(modules={"ecd_methods": "bad"}),
                         dict(openconf_enabled="false"), dict(cap=-1), dict(nmr_profile="bad"),
+                        dict(nmr_profile=None), dict(clustering_profile=""), dict(openconf_enabled=None),
+                        dict(opt_engine=[]), dict(cap=""), dict(gfn2_energy_window_kcal=""),
+                        dict(solvent=None), dict(budget_profile=None),
+                        dict(hbond_reserve_slots=-1), dict(sp_freq_window_kcal=-1),
                         dict(module_analysis={"j_experiment": "../other.csv"}),
                         dict(module_analysis={"anmr_files": "one.csv,C:/other.csv"})):
             with self.subTest(options=options):
