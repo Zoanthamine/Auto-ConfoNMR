@@ -34,7 +34,8 @@ def _check_name(name, is_dir, seen):
     key = ()
     for index, part in enumerate(parts):
         folded = _fold(part)
-        if (not folded or folded.endswith((".", " ")) or re.search(r'[\\/:*?"<>|\x00-\x1f]', folded)
+        if (not folded or len(part.encode("utf-8")) > 255 or folded.endswith((".", " "))
+                or re.search(r'[\\/:*?"<>|\x00-\x1f]', folded)
                 or PureWindowsPath(folded).is_reserved()):
             raise ValueError("便携包包含非法路径：" + name)
         key += (folded,)
@@ -49,6 +50,11 @@ def _check_name(name, is_dir, seen):
             if not last:
                 continue
         seen[key] = (part, directory, last)
+
+
+def validate_relative_path(name):
+    """Apply the same portable path rules to declarations and generated filenames."""
+    _check_name(name, False, {})
 
 
 def _read_text(stream, name, size):

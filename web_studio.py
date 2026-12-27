@@ -10,14 +10,11 @@ from __future__ import annotations
 
 import argparse
 import base64
-import csv
 import io
 import ipaddress
 import json
-import math
 import re
 import shlex
-import shutil
 import socket
 import tempfile
 import threading
@@ -30,8 +27,10 @@ from pathlib import Path
 
 import diagnostic_report
 import stereo_enum
+from studio_export import (STUDIO_EXPORT_FORMAT, STUDIO_EXPORT_OPTIONS, _atom_sites, assignment_csv,
+                           build_options, peak_index, read_export, read_manifest, validate_candidates)
 from protocol_options import BUDGET_PROFILES, DEFAULT_NMR_METHODS, LAYOUT, TASK_PRESETS, method_map, task_selection
-from solvent_options import POLAR_HBOND_SOLVENTS, SOLVENTS, canonical_solvent
+from solvent_options import POLAR_HBOND_SOLVENTS, SOLVENTS
 
 MAX_BODY = 8*1024*1024
 MAX_REPORT = 32*1024*1024
@@ -257,57 +256,6 @@ def _heavy_mol(mol):
     return Chem.RemoveHs(copy, params)
 
 
-def _atom_sites(mol):
-    from rdkit import Chem
-    from nmr_assignment import _sts_params
-
-    sts_heavy = {tag for params in _sts_params().values() for tag in params.get('heavy', {})}
-
-    def carbonyl(atom):
-        return atom.GetAtomicNum() == 6 and any(
-            b.GetBondType() == Chem.BondType.DOUBLE and b.GetOtherAtom(atom).GetAtomicNum() == 8
-            for b in atom.GetBonds())
-
-    sites = {}
-    for atom in mol.GetAtoms():
-        element = atom.GetSymbol()
-        neighbors = list(atom.GetNeighbors())
-        hs = sorted(n.GetIdx()+1 for n in neighbors if n.GetAtomicNum() == 1)
-        parent = next((n for n in neighbors if n.GetAtomicNum() > 1), None) if element == 'H' else None
-        hybrid_atom = parent if parent is not None else atom
-        hybrid = 'sp3' if hybrid_atom.GetHybridization() == Chem.HybridizationType.SP3 else 'sp2'
-        carbon_type, heavy_atom, exchangeable = '', 'None', ''
-        if element == 'C':
-            single = [b.GetOtherAtom(atom) for b in atom.GetBonds() if b.GetBondType() == Chem.BondType.SINGLE]
-            if carbonyl(atom):
-                if any(n.GetAtomicNum() == 8 and any(h.GetAtomicNum() == 1 for h in n.GetNeighbors()) for n in single):
-                    carbon_type = 'COOH'
-                elif any(n.GetAtomicNum() in (7, 8) for n in single):
-                    carbon_type = 'X-C=O'
-                else:
-                    carbon_type = 'C=O'
-            elif any(b.GetBondType() == Chem.BondType.TRIPLE for b in atom.GetBonds()):
-                carbon_type = 'sp-CH' if hs else 'sp-C'
-            elif hybrid == 'sp3':
-                carbon_type = 'sp3-CH3' if len(hs) >= 3 else 'sp3-CH2/CH/C'
-            else:
-                carbon_type = 'sp2-CH2' if len(hs) >= 2 else 'sp2-CH' if hs else 'sp2-C'
-            for symbol in ('Br', 'Cl', 'S'):
-                tag = 'C-'+symbol
-                if any(n.GetSymbol() == symbol for n in neighbors) and carbon_type+'|'+tag in sts_heavy:
-                    heavy_atom = tag
-                    break
-        elif parent is not None:
-            exchangeable = {'O': 'OH', 'N': 'NH', 'S': 'SH'}.get(parent.GetSymbol(), '')
-            if exchangeable == 'OH' and any(carbonyl(n) for n in parent.GetNeighbors()):
-                exchangeable = 'COOH'
-        sites[atom.GetIdx()+1] = {'element': element, 'parent': parent.GetIdx()+1 if parent is not None else None,
-                                  'hs': hs, 'hetero': sorted({n.GetSymbol() for n in neighbors if n.GetAtomicNum() not in (1, 6)}),
-                                  'hybridization': hybrid, 'carbon_type': carbon_type,
-                                  'heavy_atom': heavy_atom, 'exchangeable': exchangeable}
-    return sites
-
-
 def _assignment_svg(mol):
     from rdkit import Chem
     from rdkit.Chem import rdDepictor
@@ -422,105 +370,20 @@ def _local_path(raw):
     return path
 
 
-def _modules(payload, multiplicity=1):
-    from module_options import DEFAULT_ANALYSIS, DEFAULT_MODULES, validate
-    from protocol_options import add_ann_pra_branch
-
-    for key, defaults in [('modules', DEFAULT_MODULES), ('module_analysis', DEFAULT_ANALYSIS)]:
-        supplied = payload.get(key, {})
-        if not isinstance(supplied, dict) or supplied.keys() - defaults.keys():
-            raise ValueError('无效模块配置：'+key)
-        for name, value in supplied.items():
-            expected = (float, int) if type(defaults[name]) is float else (type(defaults[name]),)
-            if type(value) not in expected:
-                raise ValueError('无效模块参数类型：'+name)
-    cfg = task_selection(payload.get('task_preset'), payload.get('nmr_methods'),
-                         payload.get('modules'), payload.get('module_analysis'))
-    cfg.update(postprocessing=[], multiplicity=multiplicity, method_layout=LAYOUT)
-    if cfg['modules']['ann_pra']:
-        add_ann_pra_branch(cfg)
-    validate(cfg)
-    return cfg['modules'], cfg['module_analysis'], cfg['methods']
 
 
-def _integer(value, name):
-    if type(value) is int or (isinstance(value, str) and re.fullmatch(r'[+-]?[0-9]+', value)):
-        return int(value)
-    raise ValueError(name+' 必须为整数')
-
-
-ASSIGNMENT_COLUMNS = ('candidate', 'signal', 'atoms', 'hybridization', 'carbon_type', 'heavy_atom', 'ch2_lock')
 CLUSTER_STEPS = {
     'export': ['# 在已配置的 Auto-ConfoNMR 程序目录运行；修改以下两个集群路径',
                'EXPORT_DIR=/path/to/studio_export', 'PROJECT_DIR=/path/to/new_project',
                'bash 00_new_project.sh "$PROJECT_DIR" --from-export "$EXPORT_DIR/studio_export.json"'],
-    'copy': ['cp -- "$EXPORT_DIR/assignments.csv" "$PROJECT_DIR/assignments.csv"'],
     'prepare': ['# 从在目标集群完成配置的项目目录执行', 'PROJECT_DIR=/path/to/project'],
     'submit': ['cd -- "$PROJECT_DIR"', 'bash 01_submit.sh',
                '# 等待全部计算完成；可用 bash 02_status.sh 查看状态，再运行下面的比较命令'],
 }
 
 
-def _assignment_csv(rows, peaks, candidate_mols):
-    from nmrflow import is_truthy_ch2_lock
-
-    signals = {}
-    for row in peaks:
-        signal, nucleus = row.get('signal'), row.get('nucleus')
-        if (not isinstance(signal, str) or not signal.strip() or signal != signal.strip()
-                or signal in signals or nucleus not in ('C', 'H')):
-            raise ValueError('有归属时，实验 signal 必须全局唯一且核种为 C 或 H')
-        signals[signal] = nucleus
-    if not signals:
-        raise ValueError('提交归属时必须同时提交实验峰表')
-    sites = {cid: _atom_sites(mol) for cid, mol in candidate_mols.items()}
-    keys, used = set(), {cid: set() for cid in sites}
-    buffer = io.StringIO()
-    writer = csv.DictWriter(buffer, fieldnames=ASSIGNMENT_COLUMNS, lineterminator='\n')
-    writer.writeheader()
-    for row in rows:
-        if not isinstance(row, dict):
-            raise ValueError('assignment_rows 每行必须是对象')
-        cid, signal, atom_text = (row.get(key) for key in ('candidate', 'signal', 'atoms'))
-        if not isinstance(cid, str) or cid not in sites or not isinstance(signal, str) or signal not in signals:
-            raise ValueError('归属必须引用已选候选及有效实验信号')
-        key = (cid, signal)
-        if key in keys:
-            raise ValueError(f'{cid}:{signal} 的归属行重复')
-        keys.add(key)
-        if not isinstance(atom_text, str) or not re.fullmatch(r'[1-9][0-9]{0,5}(;[1-9][0-9]{0,5})*', atom_text):
-            raise ValueError(f'{cid}:{signal} 的 atoms 必须为 1-based 原子号，等价原子用分号分隔')
-        atoms = [int(value) for value in atom_text.split(';')]
-        selected = [sites[cid].get(atom) for atom in atoms]
-        if any(not site or site['element'] != signals[signal] for site in selected):
-            raise ValueError(f'{cid}:{signal} 的原子号越界或核种不符')
-        if len(set(atoms)) != len(atoms) or used[cid].intersection(atoms):
-            raise ValueError(f'{cid}:{signal} 的候选原子号重复')
-        used[cid].update(atoms)
-        first = selected[0]
-        locked = is_truthy_ch2_lock(row.get('ch2_lock'))
-        parent = sites[cid].get(first['parent'], {})
-        if locked and (signals[signal] != 'H' or len(atoms) != 1 or parent.get('element') != 'C'
-                       or len(parent['hs']) != 2):
-            raise ValueError(f'{cid}:{signal} 的 ch2_lock 只能用于单个 CH₂ 氢')
-        classes = {field: first[field] for field in ('hybridization', 'carbon_type', 'heavy_atom')}
-        for field, expected in classes.items():
-            value = row.get(field)
-            if value in (None, '') or (field == 'heavy_atom' and value == 'None' and expected == 'None'):
-                continue
-            if value != expected:
-                raise ValueError(f'{cid}:{signal} 的 {field} 应与候选拓扑一致（{expected}）')
-        writer.writerow(dict(candidate=cid, signal=signal, atoms=atom_text, **classes,
-                             ch2_lock='true' if locked else ''))
-    if keys != {(cid, signal) for cid in sites for signal in signals}:
-        raise ValueError('归属表必须完整覆盖每个选中候选的全部实验信号')
-    return buffer.getvalue()
-
-
-def _cluster_commands(mode, *, assigned, unassigned):
+def _cluster_commands(mode, *, unassigned):
     lines = list(CLUSTER_STEPS[mode])
-    if mode == 'export' and assigned:
-        lines.extend(CLUSTER_STEPS['copy'])
     lines.extend(CLUSTER_STEPS['submit'])
     lines.append('bash 03_compare.sh'+(' --auto-assign' if unassigned else ''))
     return '\n'.join(lines)+'\n'
@@ -536,18 +399,12 @@ SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 REPO_DIR="$(cd -- "$1" && pwd)"
 PROJECT_DIR="${2:-${SCRIPT_DIR}_project}"
 bash "$REPO_DIR/00_new_project.sh" "$PROJECT_DIR" --from-export "$SCRIPT_DIR/studio_export.json"
-if [ -f "$SCRIPT_DIR/assignments.csv" ]; then
-  cp -- "$SCRIPT_DIR/assignments.csv" "$PROJECT_DIR/assignments.csv"
-fi
 echo "建项完成: $PROJECT_DIR"
 echo "下一步: cd -- \\"$PROJECT_DIR\\" && bash 01_submit.sh"
 """
 
 
 def _validate_and_build_bundle(payload, *, require_directory=True):
-    from nmrflow import validate_optimization
-    from project_console import STUDIO_EXPORT_FORMAT
-
     mode = (payload.get('mode') or 'export').lower()
     if mode not in ('prepare', 'export', 'zip'):
         raise ValueError('未知建项模式：'+mode)
@@ -560,114 +417,37 @@ def _validate_and_build_bundle(payload, *, require_directory=True):
     candidates = payload.get('candidates')
     if not isinstance(candidates, list) or not candidates or not all(isinstance(item, dict) for item in candidates):
         raise ValueError('至少需要一个候选结构')
-    charge = _integer(payload.get('charge', 0), 'charge')
+    options = build_options(payload)
     assignment_rows = payload.get('assignment_rows', [])
     if not isinstance(assignment_rows, list):
         raise ValueError('assignment_rows 必须为归属行列表')
-    structures_by_file, seen_ids, candidate_mols = {}, set(), {}
+    structures_by_file = {}
     candidate_records = []
     for index, item in enumerate(candidates, 1):
         cid = item.get('id', 'candidate_{:02d}'.format(index))
         if not isinstance(cid, str) or not re.fullmatch(r'[A-Za-z0-9_-]+', cid.strip()):
             raise ValueError('候选标号只能使用字母、数字、下划线和短横线')
         cid = cid.strip()
-        if cid.casefold() in seen_ids:
-            raise ValueError(cid+': 候选标号重复')
-        seen_ids.add(cid.casefold())
         pdb_text = item.get('pdb_text') or item.get('pdb')
         sdf_text = item.get('sdf_text')
-        stereo_enum.validate_candidate_blocks(cid, pdb_text, sdf_text, charge)
-        if assignment_rows:
-            from rdkit import Chem
-
-            candidate_mols[cid] = (Chem.MolFromMolBlock(sdf_text.split('\n$$$$', 1)[0], removeHs=False)
-                                   if sdf_text else Chem.MolFromPDBBlock(pdb_text, removeHs=False))
-            if candidate_mols[cid] is None:
-                raise ValueError(f'{cid}: 无法读取候选拓扑以验证归属')
         record = {'id': cid, 'input': f'inputs/{cid}.pdb'}
         structures_by_file[record['input']] = pdb_text
         if sdf_text is not None:
             record['sdf'] = f'inputs/{cid}.sdf'
             structures_by_file[record['sdf']] = sdf_text
         candidate_records.append(record)
-    rows = payload.get('experiment_rows') or []
+    candidate_mols = validate_candidates(candidate_records, structures_by_file, options['charge'],
+                                         with_assignments=bool(assignment_rows))
+    rows = payload.get('experiment_rows', [])
     if 'experiment_text' in payload:
         rows = stereo_enum.parse_nmr_text(payload['experiment_text'])['rows']
-    if not isinstance(rows, list):
-        raise ValueError('experiment_rows 必须为峰表行列表')
+    if not assignment_rows:
+        peak_index(rows)
     experiment_text = stereo_enum.experiment_csv(rows) if rows else None
-    assignments_text = _assignment_csv(assignment_rows, rows, candidate_mols) if assignment_rows else None
-    cap = payload.get('cap')
-    if cap not in (None, ''):
-        cap = _integer(cap, 'cap')
-        if cap < 0:
-            raise ValueError('cap 必须大于或等于 0')
-    window = payload.get('gfn2_energy_window_kcal')
-    if window not in (None, ''):
-        if type(window) not in (str, float, int):
-            raise ValueError('gfn2_energy_window_kcal 必须为有限正数')
-        window = float(window)
-        if not math.isfinite(window) or window <= 0:
-            raise ValueError('gfn2_energy_window_kcal 必须为有限正数')
-    multiplicity = _integer(payload.get('multiplicity', 1), 'multiplicity')
-    if multiplicity < 1:
-        raise ValueError('multiplicity 必须大于或等于 1')
-    import calibration_profiles
-    calibration = payload.get('calibration', calibration_profiles.DEFAULT)
-    if calibration not in calibration_profiles.PROFILES:
-        raise ValueError('未知标定档 calibration')
-    profile = payload.get('hbond_profile', 'off')
-    if profile == 'polyol' and not any(key in payload for key in ('task_preset', 'nmr_methods')):
-        choices = payload.get('modules') or {}
-        if isinstance(choices, dict) and choices.get('base') != 'conformers':
-            payload = dict(payload, nmr_methods=['NMR_fast','NMR_acc'], modules=choices)
-    modules, analysis, methods = _modules(payload, multiplicity)
-    openconf = payload.get('openconf_enabled')
-    options = {
-        'solvent': canonical_solvent(payload.get('solvent') or 'chloroform'),
-        'charge': charge,
-        'multiplicity': multiplicity,
-        'budget_profile': payload.get('budget_profile') or 'rigid',
-        'cap': None if cap == '' else cap,
-        'gfn2_energy_window_kcal': None if window == '' else window,
-        'sampling_engine': payload.get('sampling_engine') or 'crest_gff_gfn2',
-        'sampling_solvation': payload.get('sampling_solvation') or 'alpb',
-        'openconf_enabled': True if openconf is None else bool(openconf),
-        'opt_engine': payload.get('opt_engine') or 'orca_b97_3c',
-        'opt_solvation': payload.get('opt_solvation') or 'none',
-        'modules': modules,
-        'module_analysis': analysis,
-        'calibration': calibration,
-        'nmr_profile': payload.get('nmr_profile') or 'orca7',
-        'clustering_profile': payload.get('clustering_profile') or 'coarse',
-    }
-    options.update({key: payload[key] for key in ('task_preset', 'nmr_methods') if key in payload})
-    if profile == 'polyol':
-        from polyol import DEFAULT_CAP, DEFAULT_SP_WINDOW, DEFAULT_WINDOW
-        if cap == 0 or modules['conformer_weight'] == 'gfn2_energy':
-            raise ValueError('多氢键方案需要有限构象上限与 DFT 自由能')
-        slots = payload.get('hbond_reserve_slots')
-        if slots not in (None, ''):
-            slots = _integer(slots, 'hbond_reserve_slots')
-            if not 0 <= slots < (cap or DEFAULT_CAP):
-                raise ValueError('补充构象数必须是小于 DFT 构象上限的非负整数')
-            options['hbond_reserve_slots'] = slots
-        raw_sp = payload.get('sp_freq_window_kcal')
-        if raw_sp is not None and type(raw_sp) not in (str, int, float):
-            raise ValueError('SP 到频率的能量窗必须为有限正数')
-        sp_window = DEFAULT_SP_WINDOW if raw_sp in (None, '') else float(raw_sp)
-        if not math.isfinite(sp_window) or sp_window <= 0:
-            raise ValueError('SP 到频率的能量窗必须为有限正数')
-        options.update(hbond_profile=profile, opt_engine='orca_b97_3c', opt_solvation='cpcm',
-                       nmr_profile='orca7', cap=cap or DEFAULT_CAP,
-                       gfn2_energy_window_kcal=window or DEFAULT_WINDOW, sp_freq_window_kcal=sp_window)
-    elif profile != 'off':
-        raise ValueError('无效多氢键方案')
-    validate_optimization(dict(options, methods=methods))
+    assignments_text = assignment_csv(assignment_rows, rows, candidate_mols) if assignment_rows else None
     experiment = {'input': 'experiment.csv', 'rows': rows} if rows else None
     commands = _cluster_commands('export' if mode == 'zip' else mode,
-                                 assigned=bool(assignments_text),
-                                 unassigned=bool(rows and not assignments_text and modules['base'] == 'nmr'))
+                                 unassigned=bool(rows and not assignments_text and options['modules']['base'] == 'nmr'))
     export_manifest = {
         'format': STUDIO_EXPORT_FORMAT, 'version': 1, **options,
         'candidates': candidate_records, 'experiment': experiment,
@@ -724,9 +504,9 @@ def api_prepare(payload):
         if mode == 'prepare':
             structures = [folder/item.get('sdf', item['input']) for item in candidate_records]
             pdb_companions = [folder/item['input'] for item in candidate_records if 'sdf' in item]
-            prepare(directory, structures, experiment=experiment_path, pdb_companions=pdb_companions, **options)
-            if assignments_text:
-                shutil.copyfile(assignment_path, directory/'assignments.csv')
+            prepare(directory, structures, experiment=experiment_path, pdb_companions=pdb_companions,
+                    assignments=assignment_path if assignments_text else None,
+                    studio_commands=commands if experiment_text else None, **options)
             result.update(project=str(directory), job_json=str(directory/'job.json'),
                           command='bash 01_submit.sh')
         else:
@@ -740,7 +520,8 @@ def api_prepare(payload):
             ])
     if experiment_text:
         guide = directory/'studio_cluster_steps.txt'
-        guide.write_text(commands, encoding='utf-8')
+        if mode == 'export':
+            guide.write_text(commands, encoding='utf-8')
         written.append(str(guide))
     return result
 
@@ -751,7 +532,11 @@ def api_export_zip(payload):
     raw_name = str(payload.get('package_name') or '').strip()
     if not raw_name and payload.get('directory'):
         raw_name = Path(str(payload['directory']).strip()).name
-    slug = re.sub(r'[^A-Za-z0-9_-]+', '_', raw_name).strip('_') or 'confonmr_portable'
+    from pathlib import PureWindowsPath
+
+    slug = re.sub(r'[^A-Za-z0-9_-]+', '_', raw_name).strip('_')[:250] or 'confonmr_portable'
+    if PureWindowsPath(slug).is_reserved():
+        slug = '_' + slug
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, 'w', compression=zipfile.ZIP_DEFLATED) as zf:
         def write_entry(rel_path, text):
@@ -772,75 +557,41 @@ def api_export_zip(payload):
 
 
 def api_import_export(payload):
-    """Load an exported studio_export.json or portable .zip back into the Web Studio."""
-    from project_console import STUDIO_EXPORT_FORMAT
+    """Load a complete portable project or explicitly import settings alone."""
+    from portable_archive import MAX_ZIP_BYTES, read_zip
 
-    files = {}
-    if payload.get('zip_base64'):
-        try:
-            raw_zip = base64.b64decode(str(payload['zip_base64']), validate=True)
-        except Exception as exc:
-            raise ValueError('无效的 ZIP 编码数据') from exc
-        if len(raw_zip) > MAX_BODY:
-            raise ValueError('ZIP 文件过大')
-        with zipfile.ZipFile(io.BytesIO(raw_zip)) as zf:
-            total = 0
-            entries = [info for info in zf.infolist() if not info.is_dir()]
-            for info in entries:
-                parts = Path(info.filename).parts
-                if '..' in parts or info.filename.startswith(('/', '\\')):
-                    raise ValueError('ZIP 包含非法路径')
-                total += info.file_size
-                if total > MAX_REPORT:
-                    raise ValueError('ZIP 解压内容超出安全上限')
-            prefixes = {Path(info.filename).parts[0] for info in entries if len(Path(info.filename).parts) > 1}
-            strip_prefix = (next(iter(prefixes))+'/' if len(prefixes) == 1
-                            and any(info.filename == f'{next(iter(prefixes))}/studio_export.json' for info in entries)
-                            else '')
-            for info in entries:
-                rel = info.filename[len(strip_prefix):] if strip_prefix and info.filename.startswith(strip_prefix) else info.filename
-                rel = rel.replace('\\', '/')
-                if rel == 'studio_export.json' or rel in ('experiment.csv', 'assignments.csv') or rel.startswith('inputs/'):
-                    files[rel] = zf.read(info).decode('utf-8-sig')
-        if 'studio_export.json' not in files:
-            raise ValueError('ZIP 包中未找到 studio_export.json')
-        manifest_text = files['studio_export.json']
-    elif payload.get('json_text'):
-        manifest_text = str(payload['json_text'])
-    else:
-        raise ValueError('请提供 studio_export.json 或便携迁移 .zip 文件')
-
+    if 'json_text' in payload:
+        if payload.get('config_only') is not True or 'zip_base64' in payload:
+            raise ValueError('单独的 studio_export.json 只能显式载入配置，完整恢复请使用 ZIP')
+        data = read_manifest(payload['json_text'])
+        keys = ('format', 'version', 'calibration', *STUDIO_EXPORT_OPTIONS)
+        data = {key: data[key] for key in keys if key in data}
+        return {'ok': True, 'config_only': True, 'has_structures': False,
+                'manifest': data, 'candidates': [], 'assignment_rows': []}
+    encoded = payload.get('zip_base64')
+    if not isinstance(encoded, str) or not encoded or payload.get('config_only'):
+        raise ValueError('完整恢复需要便携迁移 ZIP，不能降级为配置导入')
+    if len(encoded) > 4 * ((MAX_ZIP_BYTES + 2) // 3):
+        raise ValueError('ZIP 文件过大')
     try:
-        manifest = json.loads(manifest_text)
+        raw = base64.b64decode(encoded, validate=True)
     except ValueError as exc:
-        raise ValueError('studio_export.json 解析失败：'+str(exc)) from exc
-    if not isinstance(manifest, dict) or manifest.get('format') != STUDIO_EXPORT_FORMAT or manifest.get('version') != 1:
-        raise ValueError('不支持的 Studio 导出格式或版本')
-
+        raise ValueError('无效的 ZIP 编码数据') from exc
+    files = read_zip(raw)
+    manifest, assignments = read_export(files)
     candidates = []
-    for item in manifest.get('candidates') or []:
-        cid = item.get('id')
-        sdf_rel = item.get('sdf')
-        pdb_rel = item.get('input')
-        struct_text = files.get(sdf_rel) or files.get(pdb_rel) or ''
-        variant = None
-        if struct_text:
-            variant = stereo_enum.prepare_custom_candidate(cid, struct_text, fmt='sdf' if files.get(sdf_rel) else 'pdb')['variant']
-            variant.update(_describe_molecule(stereo_enum.load_structure(struct_text, fmt='sdf' if files.get(sdf_rel) else 'pdb')))
-        candidates.append({'id': cid, 'input': pdb_rel, 'sdf': sdf_rel, 'variant': variant})
-
-    assignment_rows = []
-    if 'assignments.csv' in files:
-        reader = csv.DictReader(io.StringIO(files['assignments.csv']))
-        assignment_rows = [dict(row) for row in reader]
-
-    return {
-        'ok': True,
-        'manifest': manifest,
-        'candidates': candidates,
-        'assignment_rows': assignment_rows,
-        'has_structures': any(c['variant'] is not None for c in candidates),
-    }
+    for item in manifest['candidates']:
+        cid = item['id']
+        fmt = 'sdf' if 'sdf' in item else 'pdb'
+        text = files[item.get('sdf', item['input'])]
+        variant = stereo_enum.prepare_custom_candidate(cid, text, fmt=fmt)['variant']
+        variant.update(_describe_molecule(stereo_enum.load_structure(text, fmt=fmt)))
+        variant['id'] = cid
+        candidates.append({'id': cid, 'input': item['input'], 'sdf': item.get('sdf'), 'variant': variant})
+    peaks = (manifest['experiment'] or {}).get('rows', [])
+    return {'ok': True, 'config_only': False, 'has_structures': True, 'manifest': manifest,
+            'candidates': candidates, 'assignment_rows': assignments,
+            'assignment_status': 'assigned' if assignments else 'pending' if peaks else 'no_peaks'}
 
 
 ROUTES = {'/api/inspect': api_inspect, '/api/enumerate': api_enumerate,
@@ -1239,7 +990,7 @@ header{position:relative}header .lang-toggle{position:absolute;right:24px;top:12
     <li data-step="4"><a href="#studioStep4"><span>04</span><b>计算与建项</b></a></li>
   </ol></nav>
   <div class="portable-bar" aria-label="跨电脑便携恢复">
-    <div><b>跨机便携工作流</b> · 可在任意电脑恢复上次导出的 <code>studio_export.json</code> 或便携 <code>.zip</code> 继续编辑</div>
+    <div><b>跨机便携工作流</b> · 用便携 <code>.zip</code> 恢复结构与实验数据，单独的 <code>studio_export.json</code> 仅载入建项配置</div>
     <label class="chk">导入配置/便携包：<input id="importExportFile" type="file" accept=".json,.zip,application/json,application/zip" onchange="importStudioBundle(this)"></label>
   </div>
   <h2 id="studioStep1">1 · 输入结构与识别手性中心和 E/Z 双键</h2>
@@ -1590,7 +1341,6 @@ function renderMethodsPlan(){
     (assigned||independent?'作业完成后自动生成离线诊断报告。':'实验数据未齐时，诊断报告先展示已完成的计算结果。');
   el('planFiles').textContent='集群迁移文件：'+names.join('、')+'。 '+reportHint;
   var commands=clusterSteps[mode].slice();
-  if(mode==='export'&&assigned)commands.push(...clusterSteps.copy);
   commands.push(...clusterSteps.submit);
   commands.push('bash 03_compare.sh'+(independent&&m.base==='nmr'?' --auto-assign':''));
   el('clusterCommands').textContent=el('clusterCommands').dataset.zhCmd=commands.join('\\n')+'\\n';
@@ -2560,6 +2310,8 @@ async function importStudioBundle(input){
       for(var i=0;i<bytes.length;i++)bin+=String.fromCharCode(bytes[i]);
       body.zip_base64=btoa(bin);
     }else{
+      if(!confirm('仅载入建项配置？当前结构、峰表与归属将保持不变。完整恢复请选择 ZIP。'))return;
+      body.config_only=true;
       body.json_text=await file.text();
     }
     var d=await post('/api/import-export',body);
@@ -2593,7 +2345,12 @@ async function importStudioBundle(input){
       if(m.modules.ecd_methods)el('ecd_tier').value=m.modules.ecd_methods.join(',');
     }
     updateTaskControls();
-    var variants=(d.candidates||[]).map(function(c){return c.variant}).filter(Boolean);
+    if(d.config_only){
+      updatePrepareSummary();
+      showToast('已仅载入建项配置，未恢复结构、峰表或归属。','success');
+      return;
+    }
+    var variants=d.candidates.map(function(c){return c.variant});
     if(variants.length){
       state.enumVariants=[];state.customVariants=[];
       var first=variants[0];
@@ -2606,10 +2363,11 @@ async function importStudioBundle(input){
       renderVariants();
     }
     state.csvRows=null;state.experimentRows=null;el('nmr').value='';renderCsvPreview([]);
+    el('nmrSummary').textContent='未提供实验峰';
     var expRows=(m.experiment&&m.experiment.rows)||[];
     if(expRows.length){
       state.csvRows=expRows;state.experimentRows=expRows;renderCsvPreview(expRows);
-      el('nmrSummary').textContent='已恢复 '+expRows.length+' 条实验峰';
+      el('nmrSummary').textContent='已恢复 '+expRows.length+' 条实验峰'+(d.assignment_status==='pending'?'，待配对':'');
       if((d.assignment_rows||[]).length&&state.assignmentRows.length){
         var byAtom=new Map();
         d.assignment_rows.filter(function(r){return r.candidate===(variants[0]&&variants[0].id)}).forEach(function(r){byAtom.set(r.atoms,r)});
