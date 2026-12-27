@@ -34,3 +34,5 @@ jobs:
         run: python tests/run_offline.py
       - name: Exercise PBS guards and Linux submission scripts without a queue
         run: python -m unittest discover -s tests -p "test_pbs*.py" -v
+      - name: Check portable Studio imports and project creation
+        run: python -m unittest discover -s tests -p "test_portable*.py" -v

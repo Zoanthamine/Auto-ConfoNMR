@@ -6,9 +6,10 @@ From the repository root, use Python 3.12 with assertions enabled.
 python -m pip install -r requirements.txt scipy
 python tests/run_offline.py
 python -m unittest discover -s tests -p "test_pbs*.py" -v
+python -m unittest discover -s tests -p "test_portable*.py" -v
 ~~~
 
-The installation step needs a package source. Both test commands run offline.
+The installation step needs a package source. All test commands run offline.
 The first runs all four README examples as separate processes, then checks the
 exported, explicitly simulated report. To keep that report, pass
 `--report ../my-new-demo` to the first test command. Use a new path outside
@@ -35,6 +36,24 @@ The PBS suite needs neither a site configuration nor a scheduler.
   resubmission and keep the runtime state unknown. Repair each parser in a
   separate production change and remove its decorator when the assertion
   holds. An unexpected success fails the suite.
+
+The portable Studio suite builds synthetic structures and a disposable site.
+It verifies the saved project through the Python entry point, the Studio API,
+and on Linux, the CLI and a bootstrap generated from this checkout. Imported
+scripts are never executed. The symbolic link test skips when the OS denies
+link creation.
+
+- A complete v1 import requires every declared PDB and companion SDF.
+  ZIP files can use the archive root or a single enclosing folder. The
+  reader limits ZIP input to 8 MiB, expanded data to 32 MiB and each
+  structure to 256 KiB. The Studio request limit also covers Base64 overhead.
+- Use `experiment: null` for no peaks. With peaks, the JSON and CSV must
+  agree by signal, including optional J values. An unassigned experiment
+  can be paired later. A declared assignments table must cover every
+  candidate and signal, with the six v1 columns and optional `ch2_lock`.
+- A standalone JSON file needs explicit `config_only: true` in the Studio
+  API. It supplies settings only. The CLI takes the manifest path alongside
+  its data files and installs both tables during project creation.
 
 Passing these checks does not validate real PBS service behavior, chemical
 accuracy, the browser UI or the installed quantum chemistry programs.
