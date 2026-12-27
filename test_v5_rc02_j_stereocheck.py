@@ -95,7 +95,7 @@ def test_coupling_signal_matching():
         out_csv = pending / "J_signal_comparison.csv"
         assert out_csv.is_file()
         parsed = list(csv.DictReader(out_csv.open(encoding="utf-8-sig")))
-        assert len(parsed) == 1 and parsed[0]["status"] == "正常"
+        assert len(parsed) == 1 and parsed[0]["status"].startswith("正常")
 
         # Now test severe J conflict (>= 2.5 Hz)
         exp_bad = [{"signal": "H1", "nucleus": "H", "ppm": "3.8", "j_hz": "2.0"}]
@@ -118,19 +118,19 @@ def test_stereocheck_j_linkage_and_report():
     assert r0["j_check"] is None
 
     # Moderate J (2.1 Hz): warning only, no penalty
-    r_mod = stereocheck.evaluate(sig_csv, sdf, candidate="fus_01", j_rows=[{"signal": "H9", "max_abs_err_hz": "2.1"}])
+    r_mod = stereocheck.evaluate(sig_csv, sdf, candidate="fus_01", j_rows=[{"signal": "H9", "bond_count": 3, "error_hz": "2.1"}])
     assert r_mod["verdict"] == stereocheck.LOW
     assert r_mod["j_check"]["penalty"] == 0.0
     assert any("中度偏差" in w for w in r_mod["warnings"])
 
     # Severe J (3.0 Hz): penalized and cannot stay low residual
-    r_sev = stereocheck.evaluate(sig_csv, sdf, candidate="fus_01", j_rows=[{"signal": "H9", "max_abs_err_hz": "3.0"}])
+    r_sev = stereocheck.evaluate(sig_csv, sdf, candidate="fus_01", j_rows=[{"signal": "H9", "bond_count": 3, "error_hz": "3.0"}])
     assert r_sev["verdict"] in (stereocheck.MID, stereocheck.HIGH)
     assert r_sev["j_check"]["penalty"] > 0
     assert r_sev["anomaly"] > r0["anomaly"]
 
     # High J conflict (4.2 Hz): upgraded to HIGH
-    r_hi = stereocheck.evaluate(sig_csv, sdf, candidate="fus_01", j_rows=[{"signal": "H9", "max_abs_err_hz": "4.2"}])
+    r_hi = stereocheck.evaluate(sig_csv, sdf, candidate="fus_01", j_rows=[{"signal": "H9", "bond_count": 3, "error_hz": "4.2"}])
     assert r_hi["verdict"] == stereocheck.HIGH
     assert "JHH_fast 耦合核查" in stereocheck.render(r_hi)
 

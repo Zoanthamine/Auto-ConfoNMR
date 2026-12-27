@@ -364,7 +364,7 @@ def _compare_bally_du4(cfg, output, pending, book, ej, mj, matrices, geometries,
                 calculated[key] = abs(calculated[key])
             error = calculated[key]-experimental
             errors[track].append(error)
-            details[track].append({'candidate': cid, 'signal': signal, 'mode': mode, 'bond_count': bond_count,
+            details[track].append({'candidate': cid, 'signal': signal, 'mode': mode, 'bond_count': bond_count, 'pair_id':str(sorted(pairs)), 'explicit_order':bool(e.get('bond_count')),
                                    'experimental_hz': experimental, **calculated, 'error_hz': error})
         bally, du4 = (_error_metrics(errors[track]) for track in ('bally', 'du4'))
         metrics[cid] = {**bally, 'bally': bally, 'du4': du4}
@@ -614,7 +614,7 @@ def _compare_signal_j(cfg, output, config_dir, pending, exp_rows, map_rows, matr
                     'candidate': cid, 'signal': sig,
                     'exp_j_hz': ' '.join(f'{v:.2f}' for v in exp_sorted),
                     'calc_j_hz': '', 'matched_partners': '',
-                    'n_exp': m, 'n_matched': 0,
+                    'n_exp': m, 'n_matched': 0, 'pair_details':'',
                     'mae_hz': '', 'max_abs_err_hz': '',
                     'status': '无邻位/偕位氢对',
                 })
@@ -639,6 +639,14 @@ def _compare_signal_j(cfg, output, config_dir, pending, exp_rows, map_rows, matr
                     used.add(idx)
                     chosen.append((ev, (lbl, pv)))
 
+            import json
+            details = []
+            for ev, (label, pv) in chosen:
+                grp = partner_groups[label]
+                orders = {distance(graph, x, y) for x in atoms_a for y in grp}
+                details.append(dict(pair_id=str(sorted({pair_key(x,y) for x in atoms_a for y in grp})),
+                                    bond_count=next(iter(orders)) if len(orders)==1 else None,
+                                    error_hz=abs(ev-pv), partner=label))
             errs = [abs(ev - pv) for ev, (_, pv) in chosen]
             mae = sum(errs) / len(errs)
             mx = max(errs)
@@ -657,10 +665,10 @@ def _compare_signal_j(cfg, output, config_dir, pending, exp_rows, map_rows, matr
                 'calc_j_hz': ' '.join(f'{pv:.2f}' for _, (_, pv) in chosen),
                 'matched_partners': ' '.join(lbl for _, (lbl, _) in chosen),
                 'n_exp': m,
-                'n_matched': len(chosen),
+                'n_matched': len(chosen), 'pair_details':json.dumps(details,ensure_ascii=False),
                 'mae_hz': round(mae, 3),
                 'max_abs_err_hz': round(mx, 3),
-                'status': status,
+                'status': ('部分匹配' if m>n else status)+'（自动匹配，仅提示）',
             })
 
         summary[cid] = {

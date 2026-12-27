@@ -221,6 +221,7 @@ def extract(rows, mol, scales, priors=None):
                     stereo=tag,
                     anomaly=local_score,
                     count=len(nearby),
+                    population_distances={p['signal']:w for w,p in nearby},
                     signals=[p["signal"] for _, p in nearby[:3]],
                 )
             )
@@ -272,33 +273,43 @@ def apply_j_evidence(result, j_rows):
         result["j_check"] = None
         return result
 
-    errs = []
-    mod_sigs, sev_sigs = [], []
+    assigned, hints = {}, {}
     for row in j_rows:
-        raw_max = row.get("max_abs_err_hz")
-        if raw_max in (None, ""):
-            raw_max = row.get("error_hz")
-        if raw_max in (None, ""):
-            continue
-        val = abs(float(raw_max))
-        if not math.isfinite(val):
-            continue
-        errs.append(val)
-        sig = row.get("signal", "")
-        if val >= J_SEVERE_HZ:
-            sev_sigs.append(f"{sig}({val:.2f} Hz)")
-        elif val >= J_MODERATE_HZ:
-            mod_sigs.append(f"{sig}({val:.2f} Hz)")
-
-    if not errs:
-        result["j_check"] = None
+        auto = "max_abs_err_hz" in row or "matched_partners" in row
+        details = json.loads(row["pair_details"]) if row.get("pair_details") else [row]
+        for pair in details:
+            raw = pair.get("error_hz")
+            if raw in (None,""):
+                raw = pair.get("max_abs_err_hz")
+            if raw in (None,""):
+                continue
+            value = abs(float(raw))
+            if not math.isfinite(value):
+                continue
+            sig = row.get("signal","")
+            key = pair.get("pair_id") or tuple(sorted((sig,row.get("matched_partners",""))))
+            explicit = str(row.get("explicit_order","True")).lower()=="true"
+            eligible = not auto and str(pair.get("bond_count"))=="3" and explicit
+            store = assigned if eligible else hints
+            if key not in store or store[key][1]<value:
+                store[key]=(sig,value)
+    advisory = [v for k,(_,v) in hints.items() if k not in assigned]
+    if advisory:
+        result["warnings"].append(f"自动匹配、²J 或键数未确认的 {len(advisory)} 对仅提示，最大偏差 {max(advisory):.2f} Hz，不加罚")
+    if not assigned:
+        result["j_check"] = (dict(n_signals=len(advisory),mae_hz=st.mean(advisory),
+            max_abs_err_hz=max(advisory),penalty=0.,advisory_only=True,
+            severe_signals=[],moderate_signals=[]) if advisory else None)
         return result
-
+    errs = [v for _,v in assigned.values()]
+    mod_sigs = [f"{s}({v:.2f} Hz)" for s,v in assigned.values() if J_MODERATE_HZ<=v<J_SEVERE_HZ]
+    sev_sigs = [f"{s}({v:.2f} Hz)" for s,v in assigned.values() if v>=J_SEVERE_HZ]
     max_err = max(errs)
     mae_err = st.mean(errs)
     penalty = 0.0
     if result["domain"]["in_domain"] and max_err >= J_SEVERE_HZ and result.get("anomaly") is not None:
         result["shift_anomaly"] = result["anomaly"]
+        result["warnings"].append("明确 ³J 加罚为启发式规则，分档按冲突数与幅度调整，不按加罚分重新套阈值。")
         penalty = round(min(1.5, 0.35 * (max_err - J_MODERATE_HZ)), 3)
         result["anomaly"] = round(result["shift_anomaly"] + penalty, 4)
         if result["verdict"] == LOW:
@@ -310,15 +321,16 @@ def apply_j_evidence(result, j_rows):
             top_txt = "、".join(f"C{p['atom']}" for p in result["challenge_centers"])
             result["action"] = (
                 f"化学位移原属较低残差，但实验 J 耦合存在显著冲突（最大 |ΔJ| = {max_err:.2f} Hz，"
-                f"高于 Bally–Rablen 标定上限 {J_SEVERE_HZ:.1f} Hz）。"
+                f"达到或超过复核阈值 {J_SEVERE_HZ:.1f} Hz）。"
                 f"请优先复核对应二面角与可疑中心（{top_txt}）。"
             )
         elif result["verdict"] == MID and (max_err >= J_HIGH_HZ or len(sev_sigs) >= 2):
             result["verdict"] = HIGH
+            result["action"] = "明确 ³J 冲突，请检查对应氢对和二面角。"
 
     if sev_sigs:
         result["warnings"].append(
-            f"J 耦合显著冲突（≥{J_SEVERE_HZ:.1f} Hz）：{', '.join(sev_sigs[:4])}（异常分已加罚 +{penalty:.3f}）"
+            f"J 耦合显著冲突（≥{J_SEVERE_HZ:.1f} Hz）：{', '.join(sev_sigs[:4])}（加罚 {penalty:.3f}）"
         )
     elif mod_sigs:
         result["warnings"].append(
@@ -374,24 +386,27 @@ def evaluate(path, sdf, candidate=None, model_path=None, j_rows=None):
 
     if not domain["in_domain"]:
         result["warnings"].insert(
-            0, f"超出主力适用域：{domain['reason']}。单候选纯位移区分度有限，已停止异常打分。"
+            0, f"超出主力适用域：{domain['reason']}。单候选纯位移区分度有限，仅提供探索分，不套用域内阈值。"
         )
         action = (
             f"当前分子属于柔性或大环体系（{domain['reason']}），"
             "纯化学位移单候选区分度有限，不建议直接据此翻转手性中心；"
             "建议补测 ³J_HH / NOE 约束或开展多候选构象对比。"
         )
+        matched = {db["groups"][k] for k in signatures(mol) if k in db["groups"]}
+        check(len(matched)<=1,"骨架分组冲突")
+        fold = next(iter(matched),"full")
         result.update(
-            candidate=cid,
+            exploratory=True, candidate=cid,
             method="NMR_fast",
             version=VERSION,
             solvent=solvent,
             domain=domain,
-            fold=None,
-            anomaly=None,
+            fold=fold,
+            anomaly=score(result["features"],db["models"][fold]),
             lower=None,
             upper=None,
-            verdict=OOD,
+            verdict="域外探索（仅参考）",
             challenge_centers=[],
             action=action,
             sdf_sha256=None if isinstance(sdf, Chem.Mol) else hashlib.sha256(Path(sdf).read_bytes()).hexdigest(),
@@ -467,11 +482,13 @@ def render(r):
         )
 
     d = r["domain"]
-    if r["anomaly"] is None:
+    if r.get("exploratory"):
+        score_line = f"<p><strong>域外探索分 {r['anomaly']:.3f}</strong> · 无分档阈值，不能判定正误。</p>"
+    elif r["anomaly"] is None:
         score_line = "<p><strong>超出适用域 · 未打分</strong>（纯位移在柔性/大环单候选上区分度有限）</p>"
     else:
         score_line = (
-            f"<p>异常分 <strong>{r['anomaly']:.3f}</strong>　"
+            f"<p>位移分 <strong>{r.get('shift_anomaly',r['anomaly']):.3f}</strong>　"
             f"低界 {r['lower']:.3f}　高界 {r['upper']:.3f}（越高越值得复查，模型 {esc(r['fold'])}）</p>"
         )
 
@@ -479,18 +496,18 @@ def render(r):
     j_line = ""
     if jc:
         j_line = (
-            f"<br><strong>JHH_fast 耦合核查：</strong>{jc['n_signals']} 条信号，"
+            f"<br><strong>JHH_fast 耦合核查：</strong>{jc['n_signals']} 对（{'仅提示' if jc.get('advisory_only') else '明确 ³J'}），"
             f"平均 |ΔJ| = {jc['mae_hz']:.2f} Hz，最大 |ΔJ| = {jc['max_abs_err_hz']:.2f} Hz"
-            + (f"（显著冲突加罚 +{jc['penalty']:.3f}）" if jc.get("penalty") else "")
+            + (f"（启发式加罚 +{jc['penalty']:.3f}，综合分 {r['anomaly']:.3f}）" if jc.get("penalty") else "")
         )
 
     diag = r.get("diagnostics", {})
     tail_txt = "、".join(diag.get("tail95_signals", [])[:6]) or "无"
     diag_html = (
-        "<div class='diag'><strong>ANN-PRA 拟合形态：</strong>"
+        "<div class='diag'><strong>线性回归拟合形态：</strong>"
         f"¹³C R²={diag.get('C_r2', 0):.4f}, RMSE={diag.get('C_rmse', 0):.3f} ppm, Max={diag.get('C_max', 0):.2f} ppm, 斜率={diag.get('C_slope', 0):.3f}"
         f"　｜　¹H R²={diag.get('H_r2', 0):.4f}, RMSE={diag.get('H_rmse', 0):.3f} ppm, Max={diag.get('H_max', 0):.2f} ppm, 斜率={diag.get('H_slope', 0):.3f}<br>"
-        f"<strong>DP5 外部先验（STX150/STS2020）：</strong>"
+        f"<strong>ORCA 经验先验（STX150/STS2020 分位表）：</strong>"
         f"¹³C 惊奇度={diag.get('dp5_C_nll', '—')}, ¹H 惊奇度={diag.get('dp5_H_nll', '—')}, STS 惊奇度={diag.get('dp5_sts_nll', '—')}"
         f"　｜　95% 尾外异常峰（{diag.get('tail95_count', 0)} 个）：{esc(tail_txt)}{j_line}</div>"
     )
@@ -535,7 +552,7 @@ StereoCheck {VERSION}　/　ORCA 7 NMR_fast　/　{esc(d['label'])}（最大环 
             r["ch2"],
         )
         + table(
-            "逐峰核查 · ppm（含 DP5 外部先验尾部概率）",
+            "逐峰核查 · ppm（含 STX150/STS2020 经验先验尾部概率）",
             dict(
                 signal="信号",
                 atoms="原子",
@@ -556,7 +573,7 @@ def export_all(cfg, output, config_dir, folder, destination=None):
     """Run StereoCheck v0.2 on each NMR_fast candidate in a finished comparison folder."""
     folder = Path(folder)
     signals_csv = folder / "v5_signals.csv"
-    if not signals_csv.is_file() or not DEFAULT_MODEL.is_file():
+    if not signals_csv.is_file():
         return None
     dest = Path(destination) if destination is not None else folder / "module_exports" / "stereocheck"
     dest.mkdir(parents=True, exist_ok=True)
@@ -567,7 +584,6 @@ def export_all(cfg, output, config_dir, folder, destination=None):
         if jpath.is_file():
             for row in csvrows(jpath):
                 j_by_cand[row.get("candidate", "")].append(row)
-            break
 
     results = {}
     summary_rows = []
@@ -587,7 +603,10 @@ def export_all(cfg, output, config_dir, folder, destination=None):
         if sdf_path is None:
             source = config_dir / cand["input"] if cand.get("input") else None
             if source is not None and source.is_file():
-                mol = Chem.MolFromPDBFile(str(source), removeHs=False)
+                if source.suffix.lower() in (".sdf", ".mol"):
+                    mol = Chem.MolFromMolFile(str(source), removeHs=False)
+                else:
+                    mol = Chem.MolFromPDBFile(str(source), removeHs=False)
                 if mol is None:
                     summary_rows.append(dict(candidate=cid, status="skipped", reason="无法读取结构文件"))
                     continue
@@ -623,17 +642,21 @@ def export_all(cfg, output, config_dir, folder, destination=None):
                 tail95_count=diag.get("tail95_count", 0),
                 j_max_err_hz="" if not jc else jc["max_abs_err_hz"],
                 j_penalty="" if not jc else jc["penalty"],
+                j_advisory_only="" if not jc else jc.get("advisory_only",False),
                 challenge_centers="、".join(f"C{p['atom']}" for p in res.get("challenge_centers", [])),
                 action=res.get("action", ""),
             )
         )
 
+    for row in summary_rows:
+        if row["status"]=="skipped":
+            results[row["candidate"]]=row
     (dest / "stereocheck_results.json").write_text(
         json.dumps(results, ensure_ascii=False, indent=2, allow_nan=False), encoding="utf-8"
     )
     if summary_rows:
         with (dest / "stereocheck_summary.csv").open("w", encoding="utf-8-sig", newline="") as fp:
-            writer = csv.DictWriter(fp, fieldnames=list(summary_rows[0]))
+            writer = csv.DictWriter(fp, fieldnames=list(dict.fromkeys(k for row in summary_rows for k in row)))
             writer.writeheader()
             writer.writerows(summary_rows)
     return results
