@@ -1,7 +1,9 @@
 """Exercise the frozen PBS submission scripts without a cluster or chemistry tools."""
 
 import configparser
+import contextlib
 import hashlib
+import io
 import json
 from pathlib import Path
 import shutil
@@ -9,8 +11,11 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 import cluster_config
+import nmrflow
+import project_console
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -58,6 +63,124 @@ class SiteValidationTest(unittest.TestCase):
                         cluster_config.load_site(config)
 
 
+def mark_complete(job, *ids):
+    """Build minimal completion receipts for the real pending-candidate filter."""
+    cfg = nmrflow.resolve_calculation_paths(json.loads(job.read_bytes()), job.parent)
+    output = Path(cfg["output"])
+    for cid in ids:
+        run = output / cid
+        nmrflow.save(run / "conformers.json", {})
+        nmrflow.complete_candidate(run, {"config": cfg})
+    return output
+
+
+def ledger_jobs(ledger):
+    return [row.split("\t")[1:] for row in ledger.read_text(encoding="utf-8").splitlines()]
+
+
+class LedgerRecoveryTests(unittest.TestCase):
+    """Exercise submit() and its real queue guard on both Windows and Linux."""
+
+    def setUp(self):
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        self.job = self.root / "job.json"
+        self.record = self.root / "提交记录.json"
+        self.ledger = self.root / "workflow" / "submissions.tsv"
+        self.ledger.parent.mkdir()
+        cfg = json.loads((ROOT / "job.example.json").read_bytes())
+        cfg.update(output="results", candidates=[{"id": cid, "input": f"{cid}.xyz"} for cid in "ABC"])
+        self.job.write_text(json.dumps(cfg), encoding="utf-8")
+        self.listing = ["qstat", "-u", "tester"]
+        self.wrapper = ["bash", str(ROOT / "submit.sh"), str(self.job)]
+        self.enterContext(patch.object(project_console.getpass, "getuser", return_value="tester"))
+        self.run = self.enterContext(patch.object(subprocess, "run"))
+        self.sync = self.enterContext(patch.object(
+            project_console, "sync", return_value=(self.job, cfg, None)))
+        self.enterContext(contextlib.redirect_stdout(io.StringIO()))
+
+    def append_job(self, job_id):
+        with self.ledger.open("a", encoding="utf-8") as stream:
+            stream.write(f"2026-01-01T00:00:00Z\t{job_id}\t{self.job}\n")
+
+    def assert_retry_blocked(self, reason, *queries):
+        def snapshot():
+            return [(p.read_bytes(), p.stat().st_mtime_ns) if p.exists() else None
+                    for p in (self.job, self.ledger, self.record)]
+
+        before = snapshot()
+        self.sync.reset_mock()
+        self.sync.side_effect = AssertionError("Retry reached sync before clearing the queue guard")
+        self.run.reset_mock()
+        answers = [subprocess.CompletedProcess(self.listing, 0, "", "")]
+        for job_id, state in queries:
+            cmd = ["qstat", "-f", job_id]
+            if state is None:
+                answers.append(subprocess.CompletedProcess(cmd, 1, "", "cannot connect to server"))
+            else:
+                answers.append(subprocess.CompletedProcess(cmd, 0, f"job_state = {state}\n", ""))
+        self.run.side_effect = answers
+        with self.assertRaisesRegex(ValueError, reason):
+            project_console.submit(self.root)
+        self.sync.assert_not_called()
+        self.assertEqual([call.args for call in self.run.call_args_list],
+                         [(p.args,) for p in answers])
+        self.assertEqual(snapshot(), before)
+
+    def test_second_batch_failure_stops_later_batches_and_protects_first(self):
+        # Model only the submit.sh boundary. The Linux test exercises its real TSV writer.
+        def submit_batch(cmd, **kwargs):
+            if cmd == self.listing:
+                return subprocess.CompletedProcess(cmd, 0, "", "")
+            if cmd == self.wrapper + ["A"]:
+                self.append_job("1.test")
+                return subprocess.CompletedProcess(cmd, 0, "Submitted 1.test.\n", "")
+            self.assertEqual(cmd, self.wrapper + ["B"])
+            return subprocess.CompletedProcess(cmd, 1, "", "")
+
+        self.run.side_effect = submit_batch
+        with self.assertRaisesRegex(ValueError, "检查或提交未成功"):
+            project_console.submit(self.root, batch_size=1)
+        self.sync.assert_called_once_with(self.root, submission_locked=True)
+        self.assertEqual([c.args[0] for c in self.run.call_args_list],
+                         [self.listing, self.wrapper + ["A"], self.wrapper + ["B"]])
+        self.assertFalse(self.record.exists())
+        self.assertFalse((self.root / "SUBMISSION.json").exists())
+        self.assertEqual(ledger_jobs(self.ledger), [["1.test", str(self.job)]])
+        self.assert_retry_blocked("已有作业活动中", ("1.test", "R"))
+        self.assert_retry_blocked("无法确认旧作业状态", ("1.test", None))
+
+    def test_retry_excludes_only_candidates_with_valid_completion_receipts(self):
+        self.append_job("1.test")
+        output = mark_complete(self.job, "A", "B")
+        # B still says complete, but its manifest no longer matches the receipt.
+        (output / "B" / "conformers.json").write_bytes(b'{"changed":true}')
+        query = ["qstat", "-f", "1.test"]
+        self.run.side_effect = [
+            subprocess.CompletedProcess(self.listing, 0, "", ""),
+            subprocess.CompletedProcess(query, 0, "job_state = F\n", ""),
+            subprocess.CompletedProcess(self.wrapper, 0, "Submitted 3.test.\n", ""),
+        ]
+        submitted = project_console.submit(self.root, batch_size=4)
+        self.assertEqual([c.args[0] for c in self.run.call_args_list],
+                         [self.listing, query, self.wrapper + ["B:C"]])
+        self.assertEqual(submitted, [{"job_id": "3.test", "candidates": ["B", "C"]}])
+
+    def test_project_record_alone_protects_queued_job(self):
+        self.record.write_text('[{"job_id":"1.test"}]', encoding="utf-8")
+        self.assert_retry_blocked("已有作业活动中", ("1.test", "Q"))
+
+    def test_overlapping_ledgers_query_each_job_once_and_check_later_jobs(self):
+        self.record.write_text('[{"job_id":"1.test"},{"job_id":"2.test"}]', encoding="utf-8")
+        self.append_job("1.test")
+        self.append_job("3.test")
+        self.assert_retry_blocked("已有作业活动中.*3[.]test",
+                                  ("1.test", "F"), ("2.test", "C"), ("3.test", "R"))
+
+    def test_truncated_ledger_blocks_before_sync(self):
+        self.ledger.write_text("timestamp\t1.test\n", encoding="utf-8")
+        self.assert_retry_blocked("底层提交台账格式异常")
+
+
 # Keep the actual console, site loader, Bash scripts and job.json reader. Stop
 # both check and run before nmrflow can inspect or launch external software.
 STUB = """#!/usr/bin/env python3
@@ -76,7 +199,11 @@ with log.open("a", encoding="utf-8") as stream:
     print(json.dumps([args, os.getcwd(), os.getenv("OMP_NUM_THREADS")]), file=stream)
 if name == "qsub":
     number = len(log.read_text(encoding="utf-8").splitlines())
+    if str(number) == os.getenv("FAIL_QSUB_AT"):
+        sys.exit("fixture: qsub rejected batch")
     print(f"{number}.pbs.test")
+elif name == "qstat" and args[:1] == ["-f"]:
+    print("job_state = " + os.environ["FIXTURE_JOB_STATE"])
 """
 
 
@@ -124,10 +251,11 @@ class SubmissionTest(unittest.TestCase):
         self.invoke(sys.executable, "-BS", source / "project_console.py",
                     "prepare", self.project, "--inputs", *inputs)
 
-    def invoke(self, *command, **env):
+    def invoke(self, *command, expected_exit=0, **env):
         result = subprocess.run(command, cwd=self.root, env={**self.env, **env},
                                 capture_output=True, text=True, encoding="utf-8", timeout=30)
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(result.returncode, expected_exit, result.stdout + result.stderr)
+        return result
 
     def calls(self, name):
         log = self.root / f"{name}.jsonl"
@@ -138,6 +266,47 @@ class SubmissionTest(unittest.TestCase):
 
     def test_single_batch_omits_subset(self):
         self.check_submission(3, [["A_1", "B-2", "C"]], cores=6)
+
+    def test_recover_from_second_qsub_rejection_using_workflow_ledger(self):
+        command = ["bash", self.project / "01_submit.sh", "--batch-size", "2"]
+        ledger = self.workflow / "submissions.tsv"
+        record = self.project / "提交记录.json"
+        failed = self.invoke(*command, expected_exit=1, FAIL_QSUB_AT="2")
+        self.assertIn("fixture: qsub rejected batch", failed.stderr)
+        self.assertIn("检查或提交未成功", failed.stderr)
+        first = ledger.read_bytes()
+        self.assertEqual(ledger_jobs(ledger), [["1.pbs.test", str(self.job)]])
+        self.assertFalse(record.exists())
+        self.assertFalse((self.project / "SUBMISSION.json").exists())
+        attempts = self.calls("qsub")
+        self.assertEqual(len(attempts), 2)
+        self.assertIn(",CANDIDATE_SUBSET=A_1:B-2,", attempts[0][0][-2])
+        self.assertIn(",CANDIDATE_SUBSET=C,", attempts[1][0][-2])
+
+        before = self.job.read_bytes(), self.job.stat().st_mtime_ns
+        blocked = self.invoke(*command, expected_exit=1, FIXTURE_JOB_STATE="R")
+        self.assertIn("已有作业活动中，拒绝重复提交：1.pbs.test", blocked.stderr)
+        listing, query = ["-u", "pbs-user"], ["-f", "1.pbs.test"]
+        self.assertEqual([row[0] for row in self.calls("qstat")], [listing, listing, query])
+        self.assertEqual(self.calls("qsub"), attempts)
+        self.assertEqual((self.job.read_bytes(), self.job.stat().st_mtime_ns), before)
+        self.assertEqual(ledger.read_bytes(), first)
+        self.assertFalse(record.exists())
+
+        # The first batch now has matching completion receipts. Only C remains.
+        mark_complete(self.job, "A_1", "B-2")
+        self.invoke(*command, FIXTURE_JOB_STATE="F")
+        self.assertEqual([row[0] for row in self.calls("qstat")],
+                         [listing, listing, query, listing, query])
+        calls = self.calls("qsub")
+        self.assertEqual(len(calls), 3)
+        self.assertEqual(calls[2], attempts[1])
+        self.assertTrue(ledger.read_bytes().startswith(first))
+        self.assertEqual(ledger_jobs(ledger),
+                         [["1.pbs.test", str(self.job)], ["3.pbs.test", str(self.job)]])
+        rows = json.loads(record.read_bytes())
+        self.assertEqual([(r["job_id"], r["candidates"]) for r in rows], [("3.pbs.test", ["C"])])
+        self.assertEqual(rows[0]["config_sha256"], hashlib.sha256(self.job.read_bytes()).hexdigest())
 
     def check_submission(self, size, batches, cores):
         # Vary the request to catch a hard-coded slot count in either script.
