@@ -127,7 +127,7 @@ locked_ch2_sites = {locked_ch2_sites_str}
 auto_swap_diastereotopic = {auto_swap}
 # V5 标定档 orca7_stx150_schemeC
 calibration = {calibration_name}
-# 排除可交换氢，保留持续螯合的酚羟基。false 仅预警。
+# 排除所有 OH/NH/SH，包括螯合酚羟基。false 仅预警。
 exclude_exchangeable_h = {exclude_exch}
 # 缺 assignments.csv 时按 SELF-02 单调排序自动归属（DP4+/STS 免归属）；true 才启用。
 auto_assign_unassigned = {auto_assign}

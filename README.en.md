@@ -1,4 +1,6 @@
-# AutoConfoNMR V5.0.0-rc1
+# AutoConfoNMR V5.0.0-rc2 (V5.0-rc02)
+
+**RC2 review tools**  An optional fourth column `j_hz` in the shift table takes space-separated absolute coupling constants for ¹H only (e.g. `9.5 6.6`). Leave unresolved values blank. Signal-level matching does not establish atom-pair assignments. StereoCheck v0.2 reviews single-candidate residuals and couplings for NMR_fast, with an initial domain screen of largest ring ≤8 and rotatable bonds ≤4. Its features do not yield standalone ANN-PRA or DP5 probabilities. These checks, J, NOE and ECD do not alter DP4+ or STS rankings.
 
 [简体中文](README.md) · **English** · [MIT License](LICENSE)
 
@@ -164,7 +166,7 @@ B,H1,12;13;14,sp3,,None
 ~~~
 
 - Use one-based calculation atom IDs from `过程文件/<candidate>/sampling/atom_map.json`. Separate equivalent atoms with semicolons. Cover each signal for every candidate. The ORCA adapter handles zero-based indexing.
-- Specify `sp2` or `sp3` for DP4+. Leave the carbon class blank for protons. Use `None` when no heavy-atom correction is needed. Check skipped STS branches if corrections are unavailable. Review exchangeable protons separately, especially persistently chelated phenolic OH.
+- Specify `sp2` or `sp3` for DP4+. Leave the carbon class blank for protons. Use `None` when no heavy-atom correction is needed. Check skipped STS branches if corrections are unavailable. By default, exclude O–H, N–H and S–H signals across all candidates, including chelated phenolic OH. Contact occupancy is diagnostic only. On import, topology checks legacy X-C=O labels and missing C–Cl, C–Br and C–I flags. Changes appear in `sts_topology_audit.csv`. STS is skipped when the required heavy-atom correction is unavailable.
 - Give distinguishable CH₂ protons individual rows. Default `shift_rank` calls the higher shift Ha and the lower Hb within each method. These labels alone do not establish spatial orientation. Use `strict_assigned` or `locked_ch2_sites` when physical assignments are known. Review the J and NOE endpoints afterwards.
 - Each scored nucleus needs at least three valid signals. This example permits carbon scoring only. With insufficient carbon data, proton DP4+ can still run if enough proton signals are available.
 
@@ -309,6 +311,26 @@ In a separate comparison of 8,157 proton pairs in 31 DU4 natural-product configu
 **NOE** averages r⁻⁶ over all mapped endpoint combinations within each conformer, then over full populations, and raises the result to −1/6. Include the three methyl hydrogens together and distinguish nonequivalent methylene protons. This static model omits detailed relaxation dynamics.
 
 **ECD** uses closed-shell singlets, CAM-B3LYP and PBE0 with ma-def2-TZVP, def2/J, RIJCOSX, SmartSCF and independent SMD solvent selection (default methanol). Full TDDFT uses 50 states, velocity gauge, 0.35 eV FWHM and a 190–400 nm grid at 1 nm spacing. Compare raw, user-shifted and exploratory spectra separately. The ±20 nm scan uses fixed experimental points and does not update settings. Review opposite Cotton-effect signs and short-wavelength coverage. Avoid sign inversion or selecting a functional solely by maximum correlation.
+
+### Optional STS scaling sensitivity analysis
+
+The primary report retains scheme C. To examine the effect of within-candidate linear adjustment, supply a single sample directory containing `v5_signals.csv` and `structure_ensembles.json`, followed by a new output directory.
+
+```bash
+python -B sts_sensitivity.py results/comparison_RUN/SAMPLE sts_review_SAMPLE
+```
+
+For candidates containing carbons directly bonded to `Cl`, `Br`, `S`, or `sp3-C-OSO2R`, explicitly pass the standalone exploratory ORCA heavy-atom profile:
+
+```bash
+python -B sts_sensitivity.py results/comparison_RUN/SAMPLE sts_review_SAMPLE --heavy profiles/v5_orca7/sts_heavy_exploratory.json
+```
+
+See `candidates.csv` for Pmean, Prel and regression coefficients, `signals.csv` for site-level errors and log contributions, and `sources.json` for input hashes. The `native` branch reproduces scheme C. Three matched models use separate error distributions fitted on the same 761 calibration signals. They predict directly (`direct`), adjust the intercept (`offset`), or fit both slope and intercept (`SC`). Three carbon signals trigger a fallback to native scoring. Fewer than three prevent comparison.
+
+`sts_heavy_exploratory.json` covers three ORCA protocols (`NMR_fast`, `NMR_acc`, `NMR_ctrl`) across seven uniquely assigned classes (`Br_sp3`: 14, `Br_sp2`: 8, `S_sp2`: 9, `S_sp3`: 11, `Cl_sp2`: 17, `Cl_sp3`: 13, `sp3-C-OSO2R_sp3`: 10 compounds; `Cl_sp2` spans CD₃OD/CDCl₃/DMSO, `Cl_sp3` spans CD₃OD/CDCl₃, `Br_sp2` spans CDCl₃/DMSO, and the other four cover CDCl₃ only). Out-of-range shielding or unseen solvents emit `extrapolation` / `new_solvent` flags. All branches are for sensitivity analysis only; do not select a branch by its score on a given sample or substitute Gaussian parameters.
+
+RC2 automatically applies exploratory shielding corrections at supported sites before direct Scheme C prediction. The standalone review script requires explicit `--heavy`. The main report never selects offset or SC automatically. Signal exports retain raw shieldings and `STS_HX_sigma_ppm`. Candidate exports include extrapolation or skip notes in `STS_review`. Multiple substitutions, conflicting assignments and unsupported classes block the affected STS comparison. DP4+ is evaluated separately.
 
 ## References and licenses
 

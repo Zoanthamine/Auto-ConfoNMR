@@ -456,13 +456,74 @@ def phenol_contacts(mol, frames):
     return result
 
 
+def reconcile_sts_mapping(mapping, mols):
+    """Derive legacy carbonyl classes from topology, preserving original assignments."""
+    adjusted, audit = [], []
+    for entry in mapping:
+        row = dict(entry)
+        adjusted.append(row)
+        mol = mols.get(row['candidate'])
+        if mol is None or not row.get('carbon_type'):
+            continue
+        atoms = [mol.GetAtomWithIdx(k-1) for k in _parse_atoms(row['atoms'])]
+        if not atoms or any(at.GetSymbol() != 'C' for at in atoms):
+            continue
+        found = set()
+        site_tags = set()
+        for at in atoms:
+            tags = []
+            for nb in at.GetNeighbors():
+                sym = nb.GetSymbol()
+                if sym in ('Cl', 'Br', 'I', 'F', 'S'):
+                    tags.append('C-' + sym)
+                elif sym == 'O' and any(
+                    z.GetSymbol() == 'S' and sum(w.GetSymbol() == 'O' for w in z.GetNeighbors()) >= 3
+                    for z in nb.GetNeighbors()
+                ):
+                    tags.append('C-OSO2R')
+            site_tags.add('multiple' if len(tags)>1 else tags[0] if tags else 'None')
+            if not any(b.GetBondTypeAsDouble()==2 and b.GetOtherAtom(at).GetSymbol()=='O'
+                       for b in at.GetBonds()):
+                continue
+            if any(x.GetSymbol()=='O' and x.GetTotalNumHs(includeNeighbors=True)
+                   for x in at.GetNeighbors()):
+                found.add('COOH')
+            elif sum(x.GetSymbol() not in ('C','H') for x in at.GetNeighbors()) > 1:
+                found.add('X-C=O')
+            else:
+                found.add('C=O')
+        if row['carbon_type']=='X-C=O' and len(found)==1 and len(atoms)==1:
+            row['carbon_type'] = next(iter(found))
+        inferred = next(iter(site_tags)) if len(site_tags)==1 else 'mixed'
+        supplied = row.get('heavy_atom') or 'None'
+        aliases = {'Cl':'C-Cl','Br':'C-Br','S':'C-S','sp3-C-OSO2R':'C-OSO2R'}
+        if supplied != 'None' and aliases.get(supplied,supplied) != inferred:
+            row['heavy_atom'] = 'topology_conflict'
+        elif inferred != 'None':
+            row['heavy_atom'] = inferred
+        for field in ('carbon_type','heavy_atom'):
+            if row.get(field)!=entry.get(field):
+                audit.append(dict(candidate=row['candidate'], signal=row['signal'], atoms=row['atoms'],
+                                  field=field, original=entry.get(field), topology=row[field]))
+    return adjusted, audit
+
+
 def handle_exchangeable_protons(cfg, assembled, geometries, mols=None, ensembles=None):
     """Use a common experimental mask across candidates, methods and red lines."""
-    flagged, rejected, audit = set(), set(), {}
+    flagged, audit = set(), {}
     for cid, geom in geometries.items():
         if not geom:
             continue
-        exch = detect_exchangeable_protons(geom)
+        mol = (mols or {}).get(cid)
+        if mol is not None and mol.GetNumAtoms() == len(geom):
+            exch = {}
+            for atom in mol.GetAtoms():
+                if atom.GetSymbol() == 'H':
+                    attached = sorted({x.GetSymbol() for x in atom.GetNeighbors() if x.GetSymbol() in ('N','O','S')})
+                    if attached:
+                        exch[atom.GetIdx()+1] = attached
+        else:
+            exch = detect_exchangeable_protons(geom)
         frames = (ensembles or {}).get(cid) or [{'geometry': geom, 'weight': 1.0}]
         contacts = phenol_contacts((mols or {}).get(cid), frames) if exch else {}
         for data in assembled.values():
@@ -475,13 +536,11 @@ def handle_exchangeable_protons(cfg, assembled, geometries, mols=None, ensembles
                     signal = row['signal']
                     flagged.add(signal)
                     contact = contacts.get(atom, {})
-                    retained = contact.get('occupancy', 0) >= 0.8
-                    if not retained:
-                        rejected.add(signal)
+                    chelated = contact.get('occupancy', 0) >= 0.8
                     audit[cid, signal, atom] = dict(candidate=cid, signal=signal, atom=atom,
-                        elements=exch[atom], chelated_phenol=retained, **contact)
+                        elements=exch[atom], chelated_phenol=chelated, **contact)
     exclude = cfg.get('exclude_exchangeable_h', True)
-    removed = rejected if exclude else set()
+    removed = flagged if exclude else set()
     warnings = []
     for (cid, signal, atom), item in audit.items():
         reason = ('螯合酚羟基，接触布居 {:.1%}'.format(item['occupancy'])
@@ -919,6 +978,14 @@ def export(cfg, output, config_dir, destination=None, *, run_dp5=True):
         assignments_source = exports/'auto_assignments.csv'
         assignment_mode = auto['assignment_mode']
     require(len(set((r['candidate'],r['signal']) for r in mapping)) == len(mapping), 'Duplicate atom assignment')
+    mapping, topology_changes = reconcile_sts_mapping(mapping, mols)
+    if topology_changes:
+        write_csv(exports/'sts_topology_audit.csv', list(topology_changes[0]), topology_changes)
+        for change in topology_changes:
+            coverage_warnings.append("STS " + change['candidate'] + " " + change['signal'] + " (" +
+                change['field'] + ", SDF/geometry): " + str(change['original']) + " → " + change['topology'])
+    else:
+        (exports/'sts_topology_audit.csv').unlink(missing_ok=True)
     ch2_mode = resolve_ch2_pairing(cfg)
     locked_carbons = parse_locked_ch2_carbons(cfg.get('locked_ch2_sites'))
     scoring_basis = 'strict_assigned' if ch2_mode == 'strict_assigned' else 'original'
@@ -1015,17 +1082,49 @@ def export(cfg, output, config_dir, destination=None, *, run_dp5=True):
         method, kind = branch['method'], branch['kind']
         require(method in assembled, 'Postprocessing branch needs disabled method '+method)
         data = assembled[method]
-        if kind=='sts' and any(r['nucleus']=='C' and r.get('heavy_atom') not in (None,'','None') for rows in data.values() for r in rows):
-            statistics[kind+'_'+method]=dict(status='unsupported_heavy_atom',note='No Scheme C heavy-atom correction')
-            continue
-        sized = comparison_rows(kind, data)
-        if sized and len(data) > 1:
-            validate_branch_data(branch, sized, parameters)
         parameter_key = branch['parameter_key']
         family, score = {'dp4': ('dp4_classic', dp4), 'dp4plus': ('dp4', dp4plus), 'sts': ('sts', sts)}[kind]
         params = parameters[family][parameter_key]
+        heavy_notes = []
+        if kind == 'sts':
+            heavy_map = params.get('heavy') or {}
+            heavy_meta = params.get('heavy_meta') or {}
+            unsupported = []
+            used_tags = set()
+            flags = set()
+            sol_src = (policies.get(method) or {}).get('STS_source', '')
+            for rows in data.values():
+                for r in rows:
+                    ha = r.get('heavy_atom')
+                    if r['nucleus'] == 'C' and ha not in (None, '', 'None'):
+                        key = f"{r['carbon_type']}|{ha}"
+                        if key not in heavy_map:
+                            unsupported.append(key)
+                        else:
+                            meta = heavy_meta.get(key)
+                            if meta:
+                                used_tags.add(meta['tag'])
+                                if (policies.get(method) or {}).get('STS_transfer') or (sol_src and sol_src not in meta['solvents'].split('|')):
+                                    flags.add('new_solvent')
+                                sig_val = r.get('shielding')
+                                if sig_val is not None and not (meta['sigma_min'] <= sig_val <= meta['sigma_max']):
+                                    flags.add('extrapolation')
+            if unsupported:
+                statistics[kind + '_' + method] = dict(
+                    status='unsupported_heavy_atom',
+                    note='Unsupported Scheme C heavy-atom correction: ' + ', '.join(sorted(set(unsupported))),
+                )
+                continue
+            if used_tags:
+                note = 'ORCA 7 heavy-atom exploratory correction applied: ' + ', '.join(sorted(used_tags))
+                if flags:
+                    note += ' [' + ', '.join(sorted(flags)) + ']'
+                heavy_notes.append(note)
+        sized = comparison_rows(kind, data)
+        if sized and len(data) > 1:
+            validate_branch_data(branch, sized, parameters)
         eligible, states = _branch_fits(kind, data, params)
-        record = {'parameter_key': parameter_key, 'differences': branch['differences'], 'nuclei': states}
+        record = {'parameter_key': parameter_key, 'differences': list(branch['differences']) + heavy_notes, 'nuclei': states}
         statistics[kind+'_'+method] = record
         if not eligible and (len(data) > 1 or kind == 'sts'):
             record.update(status='insufficient_signals', note=insufficient_signals_note(kind))

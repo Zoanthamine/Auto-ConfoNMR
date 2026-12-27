@@ -586,6 +586,8 @@ def collect(destination, residuals=None, report=None, warnings=None):
     data['v5_signals'] = _read_csv(destination/'v5_signals.csv')
     data['ann_pra'] = _ann_pra(destination)
     data['coupling_rows'] = _coupling(destination)
+    data['j_signal_rows'] = _read_csv(destination/'module_exports/coupling/J_signal_comparison.csv')
+    data['stereocheck'] = _read_json(destination/'module_exports/stereocheck/stereocheck_results.json')
     data['du4_rows'] = [row for row in _read_csv(destination/'module_exports/coupling/DU4_comparison.csv')
                         if row.get('status') != 'unpaired_for_sample']
     module_dir = destination/'module_exports'
@@ -830,13 +832,13 @@ def _nmr_plots(folder):
     for path in _plot_files(folder, ('*.svg',)):
         candidate = method = nucleus = ''
         kind, label = 'other:'+path.stem, path.stem
-        if match := re.fullmatch(r'(\d+)_(13C|1H)_comparison', path.stem):
+        if match := re.fullmatch(r'([A-Za-z0-9_-]+)_(13C|1H)_comparison', path.stem):
             method, nucleus = match.groups()
             kind, label = 'comparison', '对比图'
         elif match := re.fullmatch(r'(13C|1H)_experimental', path.stem):
             nucleus = match[1]
             kind, label = 'experiment', '实验谱'
-        elif match := re.fullmatch(r'(.+)_(\d+)_(13C|1H)_simulated', path.stem):
+        elif match := re.fullmatch(r'(.+)_(NMR_fast|NMR_acc|NMR_ctrl|M\d+|\d+)_(13C|1H)_simulated', path.stem):
             candidate, method, nucleus = match.groups()
             kind, label = 'simulation', '单候选模拟谱'
         svg = _read_plot(path, f'nmr-{len(plots)}')
@@ -998,7 +1000,7 @@ def _coupling(destination):
 def _coupling_summary(rows):
     errors = []
     for row in rows:
-        value = next((row[key] for key in ('error_hz', 'abs_error_hz', 'delta_hz')
+        value = next((row[key] for key in ('error_hz', 'abs_error_hz', 'delta_hz', 'max_abs_err_hz', 'mae_hz')
                       if row.get(key) not in (None, '')), None)
         if value is not None:
             try:
@@ -1037,32 +1039,52 @@ def _compact_table(headers, rows, escape, limit=6, row_classes=None):
 def _conformer_section(data, escape):
     from urllib.parse import quote
 
-    panels = ['<section id="conformers"><h2>构象能量与布居</h2>'
-              '<p>各候选独立计算相对能量与布居。百分比以该候选已计算的构象系综为基准。</p>']
-    for cid, (summary, population) in data['conformer_populations'].items():
+    populations = data['conformer_populations']
+    conformers_only = data.get('conformers_only', False)
+    summary_rows, detail_panels = [], []
+    for cid, (summary, population) in populations.items():
         electronic = summary['weight_model'] == 'electronic_energy_hartree'
         model = 'GFN2 电子能（未含热校正）' if electronic else 'DFT 自由能'
         if not electronic:
             if summary.get('optimization_solvation') == 'cpcm':
-                model += ' · CPCM 优化 / '+str(summary['optimization_solvent'])
+                model += ' · CPCM/' + str(summary['optimization_solvent'])
             elif summary.get('optimization_solvation') == 'none':
-                model += ' · 气相优化'
+                model += ' · 气相'
+        root = 'module_exports/conformers/' + quote(cid, safe='') + '/'
+        coverage_pct = f'{100*summary["selected_coverage"]:.1f}%'
+        summary_rows.append([
+            cid,
+            str(summary['ensemble_size']),
+            coverage_pct,
+            model,
+            f'{summary["exported"]} XYZ',
+        ])
         rows = [[row['conformer'], f"{float(row['relative_energy_kcal_mol']):.2f}",
-                 f"{float(row['full_ensemble_percent']):.2f}",_fmt(row.get('property_weight_percent')),
-                 '是' if row.get('exported')=='True' else '否'] for row in population]
-        root = 'module_exports/conformers/'+quote(cid, safe='')+'/'
-        panels.append(f'<h3>{escape(cid)}</h3><p>{escape(model)} · {summary["temperature_K"]:.2f} K · '
-                      f'{summary["ensemble_size"]} 个构象 · 已导出 {summary["exported"]} 个 XYZ，'
-                      f'覆盖已计算系综布居 {100*summary["selected_coverage"]:.1f}%</p>'
-                      +_compact_table(['构象', '相对能量（kcal/mol）', '系综布居（%）','性质计算归一权重（%）','导出 XYZ'], rows, escape)
-                      +f'<p><a href="{root}populations.csv">下载完整布居表</a> · '
-                      f'<a href="{root}top_conformers.xyz">下载已导出构象的 XYZ</a></p>')
+                 f"{float(row['full_ensemble_percent']):.1f}", _fmt(row.get('property_weight_percent')),
+                 '是' if row.get('exported') == 'True' else '否'] for row in population]
+        block = (f'<h3>{escape(cid)}</h3><p>{escape(model)} · {summary["temperature_K"]:.1f} K · '
+                 f'{summary["ensemble_size"]} 个构象 · 已导出 {summary["exported"]} 个 XYZ，'
+                 f'覆盖已计算系综布居 {coverage_pct}</p>'
+                 + _compact_table(['构象', '相对能量（kcal/mol）', '系综布居（%）', '性质权重（%）', '导出 XYZ'], rows, escape)
+                 + f'<p><a href="{root}populations.csv">下载完整布居表</a> · '
+                 f'<a href="{root}top_conformers.xyz">下载已导出构象的 XYZ</a></p>')
         if summary.get('property_coverage') is not None:
-            panels.append(f"<p>性质计算覆盖已计算系综的 {summary['property_coverage']:.2%}。NOE 使用完整系综权重。</p>")
+            block += f"<p>性质计算覆盖已计算系综的 {summary['property_coverage']:.1%}。NOE 使用完整系综权重。</p>"
         if summary.get('exclusions'):
-            audit=[[str(r.get('id','')),str(r.get('attempt','–')),str(r.get('reason',''))] for r in summary['exclusions']]
-            panels.append(_details('筛选与重试记录',_compact_table(['构象','尝试','原因'],audit,escape),escape))
-    return ''.join(panels)+'</section>'
+            audit = [[str(r.get('id', '')), str(r.get('attempt', '–')), str(r.get('reason', ''))] for r in summary['exclusions']]
+            block += _details('筛选与重试记录', _compact_table(['构象', '尝试', '原因'], audit, escape), escape)
+        detail_panels.append(block)
+    head = ('<section id="conformers"><h2>构象能量与布居</h2>'
+            '<p>各候选独立计算相对能量与布居，百分比以该候选已计算系综为基准。</p>')
+    if conformers_only or not summary_rows:
+        return head + ''.join(detail_panels) + '</section>'
+    links = ' · '.join(
+        f'<a href="module_exports/conformers/{quote(cid, safe="")}/populations.csv">{escape(cid)} 布居 CSV</a>'
+        for cid in populations
+    )
+    compact = _compact_table(['候选', '有效构象数', '覆盖布居', '能量模型', '已导出'], summary_rows, escape, limit=12)
+    details = _details(f'展开各候选构象能量与布居明细（共 {len(detail_panels)} 个候选）', ''.join(detail_panels), escape)
+    return head + compact + (f'<p class="note">{links}</p>' if links else '') + details + '</section>'
 
 
 def _ann_section(data, escape):
@@ -1342,6 +1364,7 @@ def _format_atom_cell(atoms_raw, nucleus, heavy_info, h_to_parent):
 
 def _step2(data, escape):
     panels, buttons = [], []
+    cand_list, method_list, has_sts = [], [], False
     descriptive = {}
     for row in data['residuals']:
         descriptive.setdefault((row['method'], row['candidate']), []).append(row)
@@ -1372,6 +1395,12 @@ def _step2(data, escape):
             kept_h, target_map = _depict_target_map(mol) if mol is not None else (set(), {})
             heavy_info, h_to_parent = _ch_correspondence(mol, kept_h) if mol is not None else ({}, {})
             snapshot_method = method[4:] if is_sts else method
+            if candidate not in cand_list:
+                cand_list.append(candidate)
+            if snapshot_method not in method_list:
+                method_list.append(snapshot_method)
+            if is_sts:
+                has_sts = True
             atoms_by_signal = {
                 row['signal']: (data['snapshot'].get((snapshot_method, candidate, row['signal']))
                                 or data['snapshot'].get((None, candidate, row['signal'])) or {}).get('atoms', '')
@@ -1463,7 +1492,7 @@ def _step2(data, escape):
                     escape(candidate), escape(row['signal']),
                     escape(display.get((snapshot_method, row['signal']), row['signal'])),
                     _fmt(row['experimental_ppm']), _fmt(row['fitted_ppm']),
-                    '{:+.3f}'.format(row['residual_ppm']), atoms_fmt, atom_numbers))
+                    '{:+.2f}'.format(row['residual_ppm']), atoms_fmt, atom_numbers))
             table.append('</tbody></table>')
             filters = ('<div class="residual-tools" data-filter-panel="{0}" role="group" aria-label="逐峰筛选">'
                        '<button type="button" data-filter="all" class="on">全部</button>'
@@ -1476,27 +1505,40 @@ def _step2(data, escape):
                        '<button type="button" class="export-csv-btn" data-export-table="residuals">导出残差 CSV</button>'
                        '<span class="residual-link-status" aria-live="polite"></span></div>').format(
                            escape(key), len(rows))
-            peak_details = ('<details class="report-details peak-details" open><summary>展开逐峰残差（{} 条）</summary>'
+            peak_details = ('<details class="report-details peak-details"><summary>展开逐峰残差（{} 条）</summary>'
                             .format(len(rows))+filters+'<div class="peak-scroll">'+''.join(table)+'</div></details>')
-            panels.append(('<div class="panel" id="{}" data-candidate="{}" data-label="{}"{}>'
+            panels.append(('<div class="panel" id="{}" data-candidate="{}" data-method="{}" data-branch="{}" data-label="{}"{}>'
                            '<p class="si-only panel-caption">{} / {}</p>'
                            '<div class="flex">{}<div class="diag-evidence">{}{}</div></div></div>').format(
-                escape(key), escape(candidate), escape(label), ' style="display:none"' if panels else '',
+                escape(key), escape(candidate), escape(snapshot_method), 'sts' if is_sts else 'dp4',
+                escape(label), ' style="display:none"' if panels else '',
                 escape(candidate), escape(label), svg_card, side, peak_details))
     if not panels:
         return '<section id="step2"><h2>第 2 步 · 2D 原子残差热力图</h2><p>没有可用的比较结果。</p></section>'
+    cand_opts = ''.join(f'<option value="{escape(c)}">{escape(c)}</option>' for c in cand_list)
+    method_opts = ''.join(f'<option value="{escape(m)}">{escape(m)}</option>' for m in method_list)
+    branch_ctrl = (
+        '<label class="report-picker">标定 <select id="step2-branch">'
+        '<option value="dp4">DP4+ 拟合</option><option value="sts">STS</option></select></label>'
+    ) if has_sts else ''
+    if len(cand_list) > 1:
+        compare_picker = f'<label class="report-picker compare-picker" id="compare-picker" hidden>对比候选 <select id="step2-compare-cand">{cand_opts}</select></label>'
+    else:
+        compare_picker = f'<label class="report-picker compare-picker" id="compare-picker" hidden>对比方法 <select id="step2-compare-method">{method_opts}</select></label>'
     compare_ctrl = (
-        '<label class="chk compare-toggle"><input type="checkbox" id="compare-toggle"> 并排对比（双候选 / 双方法）</label>'
-        '<label class="report-picker compare-picker" id="compare-picker" hidden>对比面板 '
-        '<select id="residual-panel-compare">{0}</select></label>'
-    ).format(''.join(buttons)) if len(buttons) > 1 else ''
+        '<label class="chk compare-toggle"><input type="checkbox" id="compare-toggle"> 并排对比</label>'
+        + compare_picker
+        + '<select id="residual-panel-compare" hidden>{0}</select>'.format(''.join(buttons))
+    ) if len(buttons) > 1 else ''
     return ('<section id="step2"><h2>2D 位点误差</h2>'
             '<p class="note">可切换综合、¹³C、¹H 和结构标号视图；开启「并排对比」可同屏对照两个候选或方法。'
-            '热力图用于定位误差。</p><div class="step2-controls"><label class="report-picker">候选与方法 '
-            '<select id="residual-panel">{0}</select></label>{1}</div>'
-            '<div class="panel-stage" id="panel-stage"><div class="panel-primary">{2}</div>'
+            '热力图用于定位误差。</p><div class="step2-controls">'
+            '<label class="report-picker">候选 <select id="step2-cand">{1}</select></label>'
+            '<label class="report-picker">方法 <select id="step2-method">{2}</select></label>'
+            '{3}{4}<select id="residual-panel" hidden>{0}</select></div>'
+            '<div class="panel-stage" id="panel-stage"><div class="panel-primary">{5}</div>'
             '<div class="panel-compare" id="compare-slot" hidden></div></div></section>').format(
-                ''.join(buttons), compare_ctrl, ''.join(panels))
+                ''.join(buttons), cand_opts, method_opts, branch_ctrl, compare_ctrl, ''.join(panels))
 
 
 def _lesion_hint(mol, atoms_by_signal, hot, escape, site_labels=None):
@@ -1578,8 +1620,8 @@ def _consensus_svg(data, escape):
         f'{"".join(grid)}'
         f'<line x1="{px(0):.1f}" y1="{py(0):.1f}" x2="{px(100):.1f}" y2="{py(100):.1f}" stroke="#94a3b8" stroke-dasharray="4 3"/>'
         f'{"".join(dots)}'
-        f'<text x="{pad_l+pw/2:.1f}" y="{h-4}" font-size="10" fill="#334155" text-anchor="middle">DP4+ (方法 {escape(dp_m)} · {escape(dp_k)}) %</text>'
-        f'<text x="12" y="{pad_t+ph/2:.1f}" font-size="10" fill="#334155" text-anchor="middle" transform="rotate(-90 12 {pad_t+ph/2:.1f})">STS (方法 {escape(st_m)} · {escape(st_k)}) %</text>'
+        f'<text x="{pad_l+pw/2:.1f}" y="{h-4}" font-size="10" fill="#334155" text-anchor="middle" data-en="DP4+ ({escape(dp_m)} · {escape(dp_k)}) %">DP4+ (方法 {escape(dp_m)} · {escape(dp_k)}) %</text>'
+        f'<text x="12" y="{pad_t+ph/2:.1f}" font-size="10" fill="#334155" text-anchor="middle" transform="rotate(-90 12 {pad_t+ph/2:.1f})" data-en="STS ({escape(st_m)} · {escape(st_k)}) %">STS (方法 {escape(st_m)} · {escape(st_k)}) %</text>'
         f'</svg>'
     )
     return ('<div class="consensus-box"><h4>双范式共识对照（DP4+ vs STS）</h4>'
@@ -1650,11 +1692,59 @@ def _step3(data, escape):
             +table+'</details></section>')
 
 
+def _stereocheck_section(data, escape):
+    sc = data.get('stereocheck') or {}
+    if not sc:
+        return ''
+    rows, notes = [], []
+    for cid in data.get('candidates') or list(sc):
+        item = sc.get(cid)
+        if not item:
+            continue
+        if item.get('status') != 'ok':
+            rows.append([cid, '—', '未运行', '—', '—', '—', '—', item.get('reason') or '跳过'])
+            continue
+        d = item.get('domain') or {}
+        diag = item.get('diagnostics') or {}
+        jc = item.get('j_check')
+        anom = '未打分' if item.get('anomaly') is None else f"{item['anomaly']:.2f}"
+        ann_txt = (
+            f"C {diag.get('C_r2', 0):.2f}/{diag.get('C_rmse', 0):.2f} · "
+            f"H {diag.get('H_r2', 0):.2f}/{diag.get('H_rmse', 0):.2f}"
+        )
+        dp5_txt = f"{diag.get('tail95_count', 0)} 峰" + (
+            f"（{', '.join(diag.get('tail95_signals', [])[:3])}）" if diag.get('tail95_count') else ''
+        )
+        j_txt = (
+            f"max {jc['max_abs_err_hz']:.2f} Hz" + (f" (+{jc['penalty']:.2f})" if jc.get('penalty') else '')
+            if jc else '未提供（不扣分）'
+        )
+        ch = '、'.join(f"C{p['atom']}" for p in (item.get('challenge_centers') or [])) or '—'
+        dom_txt = '主力域' if d.get('in_domain') else f"域外（环{d.get('largest_ring')}/旋{d.get('rotors')}）"
+        rows.append([cid, dom_txt, item.get('verdict', '—'), anom, ann_txt, dp5_txt, j_txt, ch])
+        warn = '；'.join(item.get('warnings') or [])
+        notes.append(f"<li><strong>{escape(cid)}</strong>：{escape(item.get('action', ''))}"
+                     + (f" <span class='muted'>[{escape(warn)}]</span>" if warn else '') + '</li>')
+    if not rows:
+        return ''
+    headers = ['候选', '适用域', '主判定', '异常分', 'ANN-PRA (R²/RMSE)', 'DP5 95% 尾外', 'J 耦合核查', '建议核查']
+    detail = _details('展开 StereoCheck 行动建议与告警明细', '<ul>' + ''.join(notes) + '</ul>', escape) if notes else ''
+    return (
+        '<section id="stereocheck"><h2>StereoCheck 单候选复核（NMR_fast）</h2>'
+        + '<p class="note">白盒 6 特征模型（仅对刚性/半刚性小环系打分，柔性/大环标注超出适用域）；'
+          '异常分越低越一致，不代表结构正确概率。</p>'
+        + _compact_table(headers, rows, escape, limit=12)
+        + detail
+        + '</section>'
+    )
+
+
 def _auxiliary(data, escape):
     noe, j = data.get('noe') or {}, data['coupling'].get('j_diagnostic_pairs') or {}
     j_pairs = data.get('j_pairs') or []
     measured=[r for r in data.get('coupling_rows',[]) if 'bally_j_hz' in r]
-    has_couplings = bool(noe or j or j_pairs or measured)
+    j_signal_rows = data.get('j_signal_rows') or []
+    has_couplings = bool(noe or j or j_pairs or measured or j_signal_rows)
     if not (has_couplings or data.get('ch2_audit') or data.get('ch2_crossings')):
         return ''
 
@@ -1704,8 +1794,17 @@ def _auxiliary(data, escape):
         parts.append(table(['候选','氢对','键程','模式','实验 Hz','FC Hz','预测 Hz','误差 Hz'],
             [[r['candidate'],r['signal'],r['bond_count'],'带符号' if r['mode']=='signed' else '绝对值',
               *[_fmt(r.get(k),3) for k in ('experimental_hz','fc_raw_hz','bally_j_hz','error_hz')]] for r in measured]))
+    if j_signal_rows:
+        parts.append('<h3>实验 vs 计算 ³J/²J 耦合常数（按信号对比）</h3>')
+        parts.append(_compact_table(
+            ['候选', '信号', '实测 J (Hz)', '计算匹配 J (Hz)', '匹配氢对', '平均 |ΔJ|', '最大 |ΔJ|', '状态'],
+            [[r.get('candidate', ''), r.get('signal', ''), r.get('exp_j_hz', ''), r.get('calc_j_hz', ''),
+              r.get('matched_partners', ''), _fmt(r.get('mae_hz'), 2), _fmt(r.get('max_abs_err_hz'), 2),
+              r.get('status', '')] for r in j_signal_rows],
+            escape,
+            row_classes=['low-conf-row' if r.get('status') == '显著冲突' else '' for r in j_signal_rows],
+        ))
     if j_pairs:
-        parts.append('<h3>J 耦合诊断对（带符号预测值）</h3>')
         cids = j.get('candidates') or [key[:-5] for key in j_pairs[0] if key.endswith('_J_hz')]
         top = j_pairs if shift_labels else [row for track in ('³J_HH', '²J_HH') for row in
                                            [r for r in j_pairs if r.get('track') == track][:5]]
@@ -1722,21 +1821,25 @@ def _auxiliary(data, escape):
                 row_cells.extend([_conf_text(r), r.get('spatial_j_summary') or '–'])
             j_rows.append(row_cells)
             j_cls.append('low-conf-row' if r.get('ch2_order_confidence') == 'low' else '')
-        parts.append(_compact_table(j_headers, j_rows, escape, row_classes=j_cls))
+        parts.append(_details(
+            f'展开 J 耦合理论诊断对（{len(top)} 对）',
+            _compact_table(j_headers, j_rows, escape, row_classes=j_cls),
+            escape,
+        ))
     if noe:
-        parts.append('<h3>NOE 空间距离</h3>')
+        noe_blocks = []
         ref = next((row for row in data.get('noe_references', []) if row.get('is_selected') == 'True'),
                    noe.get('reference') or {})
         if ref:
             level = '暂定内标' if ref.get('reference_status') == 'provisional_reference' else '推荐内标'
-            parts.append(f'<p>{level} · {escape(signal_label(ref.get("signal", "")))} · r<sub>std</sub> = '
-                         f'{_fmt(ref.get("r_std_angstrom"), 3)} Å</p>')
+            noe_blocks.append(f'<p>{level} · {escape(signal_label(ref.get("signal", "")))} · r<sub>std</sub> = '
+                              f'{_fmt(ref.get("r_std_angstrom"), 2)} Å</p>')
         elif noe['status'] == 'no_hh_pairs':
-            parts.append('<p class="note">候选缺少完整构象或可用氢对。</p>')
+            noe_blocks.append('<p class="note">候选缺少完整构象或可用氢对。</p>')
         else:
-            parts.append('<p>暂无公共短距 1H–1H 内标。表中保留有效距离。</p>')
+            noe_blocks.append('<p>暂无公共短距 1H–1H 内标。表中保留有效距离。</p>')
         if noe.get('experiment_status') == 'unpaired_for_sample':
-            parts.append('<p class="note">本样品未配对 NOE 实验，以下为理论距离。</p>')
+            noe_blocks.append('<p class="note">本样品未配对 NOE 实验，以下为理论距离。</p>')
         noe_cids = list(noe.get('weight_model') or {})
         shown_noe = [r for i, r in enumerate(data.get('noe_pairs') or []) if shift_labels or i < 10]
         has_noe_opt_a = any(r.get('ch2_order_confidence') for r in shown_noe)
@@ -1746,23 +1849,24 @@ def _auxiliary(data, escape):
         noe_rows, noe_cls = [], []
         for r in shown_noe:
             row_cells = [signal_label(r['signal']), _fmt(r['delta_r_angstrom']),
-                         *[f'{_fmt(r.get(cid+"_r_eff_angstrom"))} / {_fmt(r.get(cid+"_relative_intensity"), 3)}'
+                         *[f'{_fmt(r.get(cid+"_r_eff_angstrom"))} / {_fmt(r.get(cid+"_relative_intensity"), 2)}'
                            for cid in noe_cids]]
             if has_noe_opt_a:
                 row_cells.extend([_conf_text(r), r.get('spatial_r_summary') or '–'])
             noe_rows.append(row_cells)
             noe_cls.append('low-conf-row' if r.get('ch2_order_confidence') == 'low' else '')
-        parts.append(_compact_table(noe_headers, noe_rows, escape, row_classes=noe_cls))
+        noe_blocks.append(_compact_table(noe_headers, noe_rows, escape, row_classes=noe_cls))
         comparisons = noe.get('comparison') or {r['candidate']: r for r in data.get('noe_comparison', [])}
-        parts.append(table(['候选', '过零拟合 R²', '距离平均相对误差 (%)'],
-                           [[cid, _fmt(r.get('R2'), 3), _fmt(r.get('mean_rel_error_percent'))]
-                            for cid, r in comparisons.items()]))
+        noe_blocks.append(table(['候选', '过零拟合 R²', '距离平均相对误差 (%)'],
+                                [[cid, _fmt(r.get('R2'), 2), _fmt(r.get('mean_rel_error_percent'), 1)]
+                                 for cid, r in comparisons.items()]))
         if data.get('noe_comparison'):
             parts.append('<h3>NOE 逐对实验比较</h3>')
             parts.append(table(['候选','氢对','内标','实测强度','拟合强度','计算距离 Å','内标换算 Å','距离误差 Å'],
                 [[r['candidate'],r['signal'],'是' if r.get('is_reference')=='True' else '否',
-                  *[_fmt(r.get(k),3) for k in ('experimental_intensity','predicted_intensity','r_calc_angstrom','r_exp_from_ref_angstrom','distance_error_angstrom')]]
+                  *[_fmt(r.get(k),2) for k in ('experimental_intensity','predicted_intensity','r_calc_angstrom','r_exp_from_ref_angstrom','distance_error_angstrom')]]
                  for r in data['noe_comparison']]))
+        parts.append(_details(f'展开 NOE 理论空间距离（{len(shown_noe)} 对）', ''.join(noe_blocks), escape))
     ch2_inner, shown_audit = [], []
     pairing_mode = data.get('ch2_pairing') or ('shift_rank' if shift_labels else '')
     if shift_labels or pairing_mode:
@@ -2338,8 +2442,28 @@ pre{white-space:pre-wrap;font-size:12px}
 """
     script = """
 var residualPanel=document.getElementById('residual-panel');
+var step2Cand=document.getElementById('step2-cand'), step2Method=document.getElementById('step2-method'), step2Branch=document.getElementById('step2-branch');
+var step2CmpCand=document.getElementById('step2-compare-cand'), step2CmpMethod=document.getElementById('step2-compare-method');
 var compareToggle=document.getElementById('compare-toggle'), comparePicker=document.getElementById('compare-picker');
 var compareSelect=document.getElementById('residual-panel-compare'), compareSlot=document.getElementById('compare-slot'), panelStage=document.getElementById('panel-stage');
+function findStep2Panel(cand,method,branch){
+  var list=Array.prototype.slice.call(document.querySelectorAll('#panel-stage .panel-primary .panel'));
+  return list.find(function(p){return p.dataset.candidate===cand&&p.dataset.method===method&&p.dataset.branch===branch;})
+    ||list.find(function(p){return p.dataset.candidate===cand&&p.dataset.method===method;})
+    ||list.find(function(p){return p.dataset.candidate===cand;})||list[0];
+}
+function syncStep2Selectors(){
+  if(!residualPanel||!step2Cand||!step2Method)return;
+  var br=step2Branch?step2Branch.value:'dp4';
+  var primary=findStep2Panel(step2Cand.value,step2Method.value,br);
+  if(primary)residualPanel.value=primary.id;
+  if(compareSelect){
+    var cc=step2CmpCand?step2CmpCand.value:step2Cand.value;
+    var cm=step2CmpMethod?step2CmpMethod.value:step2Method.value;
+    var cmp=findStep2Panel(cc,cm,br);
+    if(cmp)compareSelect.value=cmp.id;
+  }
+}
 function renderComparePanel(){
   if(!panelStage||!compareSlot||!compareToggle)return;
   var active=compareToggle.checked&&compareSelect&&compareSelect.value;
@@ -2353,7 +2477,8 @@ function renderComparePanel(){
   clone.removeAttribute('id');clone.style.display='block';
   clone.querySelectorAll('[id]').forEach(function(n){n.removeAttribute('id')});
   var head=document.createElement('div');head.className='compare-head';
-  head.textContent='对照：'+(compareSelect.options[compareSelect.selectedIndex]?.textContent||src.dataset.label||src.dataset.candidate||'');
+  var brLabel=src.dataset.branch==='sts'?' · STS':'';
+  head.textContent='对照：'+(src.dataset.candidate||'')+' · '+(src.dataset.method||'')+brLabel;
   compareSlot.innerHTML='';compareSlot.appendChild(head);compareSlot.appendChild(clone);
   var primaryView=document.getElementById(residualPanel.value)?.querySelector('.vbtn.on')?.dataset.view;
   if(primaryView){
@@ -2363,17 +2488,23 @@ function renderComparePanel(){
 }
 if(residualPanel){
   var showResiduals=function(){
+    syncStep2Selectors();
     document.querySelectorAll('#panel-stage .panel-primary .panel').forEach(function(panel){
       panel.style.display=panel.id===residualPanel.value?'block':'none';
     });
     renderComparePanel();
   };
   residualPanel.addEventListener('change',showResiduals);
+  [step2Cand,step2Method,step2Branch,step2CmpCand,step2CmpMethod].forEach(function(ctrl){
+    if(ctrl)ctrl.addEventListener('change',showResiduals);
+  });
   if(compareToggle)compareToggle.addEventListener('change',function(){
-    if(compareToggle.checked&&compareSelect&&compareSelect.value===residualPanel.value&&compareSelect.options.length>1){
-      compareSelect.selectedIndex=(residualPanel.selectedIndex+1)%compareSelect.options.length;
+    if(compareToggle.checked&&step2CmpCand&&step2Cand&&step2CmpCand.value===step2Cand.value&&step2CmpCand.options.length>1){
+      step2CmpCand.selectedIndex=(step2Cand.selectedIndex+1)%step2CmpCand.options.length;
+    }else if(compareToggle.checked&&step2CmpMethod&&step2Method&&step2CmpMethod.value===step2Method.value&&step2CmpMethod.options.length>1){
+      step2CmpMethod.selectedIndex=(step2Method.selectedIndex+1)%step2CmpMethod.options.length;
     }
-    renderComparePanel();
+    showResiduals();
   });
   if(compareSelect)compareSelect.addEventListener('change',renderComparePanel);
   showResiduals();
@@ -2631,8 +2762,10 @@ if('IntersectionObserver' in window){
 function reportFrameHeight(){if(window.parent!==window){var height=Math.max(document.documentElement.scrollHeight,document.body.scrollHeight);window.parent.postMessage({type:'autoconfonmr-report-height',height:height},'*')}}
 var REPORT_ZH_EN={
   '分档标定':'Calibration by method','ORCA 7 · 分档标定与信号复核':'ORCA 7 · Calibration and signal review',
-  'DP4+ 使用 STX150 氯仿误差分布。STS 方案 C 直接预测碳位移。Pmean 为双侧概率几何平均，Prel 在同档候选间归一。两类证据分别解释。TMS 或 STS 来源与实际溶剂不一致时按外推解读。':'DP4+ uses error distributions from 150 molecules in chloroform. STS scheme C predicts carbon shifts directly. Pmean is the geometric mean of two-sided probabilities. Prel is normalized across candidates for each method. Interpret the two scores separately. A solvent mismatch indicates extrapolation.',
+  'DP4+ 基于 STX150 分布，STS 方案 C 直接预测碳位移；两类分数独立解读，完整原始字段见 v5_candidates.csv / v5_signals.csv。':'DP4+ uses STX150 error distributions and STS scheme C predicts carbon shifts directly; interpret separately (full raw columns in v5_candidates.csv / v5_signals.csv).',
   '档位':'Method','STS 来源':'STS source','DP4+ 合计 %':'DP4+ combined %','STS 状态':'STS status',
+  'DP4+ C (%)':'DP4+ C (%)','DP4+ H (%)':'DP4+ H (%)','DP4+ 合计 (%)':'DP4+ combined (%)','STS Prel (%)':'STS Prel (%)',
+  'STS 预测':'STS pred','展开各候选构象能量与布居明细':'Expand conformer energies and populations',
   '碳桶':'Carbon type','δ 未标度':'Unscaled δ','DP4+ 拟合':'DP4+ fit','DP4+ 残差':'DP4+ error','STS 残差':'STS error',
   '概览':'Overview','构象能量与布居':'Conformers & Populations','\\u5019\\u9009\\u6392\\u5e8f':'Rankings','3D 结构':'3D Structure',
   '位点误差':'Site Errors','J／NOE':'J / NOE','CH₂ 审计':'CH₂ Audit','模拟核磁谱图':'Simulated NMR',
@@ -2718,7 +2851,24 @@ var REPORT_ZH_EN={
   'Bally / DU4 耦合：仅理论计算':'Bally / DU4 J-Coupling: Theory Only',
   'Bally / DU4 耦合：未启用或未生成':'Bally / DU4 J-Coupling: Disabled or Not Generated',
   'ECD：未启用或未生成':'ECD: Disabled or Not Generated',
-  '已配对实验':'Paired Experiment','本样品未配对实验':'Unpaired for Sample','仅理论计算':'Theory Only','未记录':'Not Recorded'
+  '已配对实验':'Paired Experiment','本样品未配对实验':'Unpaired for Sample','仅理论计算':'Theory Only','未记录':'Not Recorded',
+  'StereoCheck 单候选复核（NMR_fast）':'StereoCheck Single-Candidate Review (NMR_fast)',
+  '白盒 6 特征模型（仅对刚性/半刚性小环系打分，柔性/大环标注超出适用域）；异常分越低越一致，不代表结构正确概率。':'Interpretable 6-feature model (scores rigid/semi-rigid small rings only; flexible/macrocycles flagged out-of-domain). Lower anomaly means higher consistency, not probability of correctness.',
+  '适用域':'Domain','主判定':'Verdict','异常分':'Anomaly','DP5 95% 尾外':'DP5 95% Tail','J 耦合核查':'J Check','建议核查':'Review Sites',
+  '主力域':'In-Domain','残差较低':'Low Residual','需人工核查':'Manual Check','优先复核':'Priority Review',
+  '域外（仅提示）':'Out-of-Domain (Info)','未打分':'Unscored','未运行':'Not Run','未提供（不扣分）':'Not provided (no penalty)','跳过':'Skipped',
+  '展开 StereoCheck 行动建议与告警明细':'Expand StereoCheck actions & warnings',
+  '实验':'Exp','原子':'Atoms','信号':'Signal','STS 预测':'STS pred',
+  '各候选独立计算相对能量与布居，百分比以该候选已计算系综为基准。':'Relative energies and populations are computed independently per candidate within each computed ensemble.',
+  '有效构象数':'Valid Conformers','覆盖布居':'Coverage','能量模型':'Energy Model','已导出':'Exported',
+  '相对能量（kcal/mol）':'Rel. Energy (kcal/mol)','系综布居（%）':'Population (%)','性质权重（%）':'Property Weight (%)',
+  '导出 XYZ':'XYZ Exported','下载完整布居表':'Download full populations CSV','下载已导出构象的 XYZ':'Download exported XYZ',
+  '筛选与重试记录':'Filtering & retry log','尝试':'Attempt','原因':'Reason',
+  'DFT 自由能':'DFT Free Energy','GFN2 电子能（未含热校正）':'GFN2 Electronic Energy (no thermal corr.)',
+  '标定':'Calibration','并排对比':'Side-by-side Compare','对比候选':'Compare Candidate','对比方法':'Compare Method',
+  '实验 vs 计算 ³J/²J 耦合常数（按信号对比）':'Experimental vs Calculated ³J/²J Couplings (by Signal)',
+  '实测 J (Hz)':'Exp J (Hz)','计算匹配 J (Hz)':'Calc Matched J (Hz)','匹配氢对':'Matched Pairs',
+  '平均 |ΔJ|':'Mean |ΔJ|','最大 |ΔJ|':'Max |ΔJ|','状态':'Status','正常':'OK','中度偏差':'Moderate Dev.','显著冲突':'Severe Conflict'
 };
 var REPORT_PATTERNS=[
   [/^(NMR_[a-z]+) · 逐信号残差与原子编号（ppm）$/,'$1 · Signal residuals (ppm) and atom numbers'],
@@ -2802,6 +2952,29 @@ var REPORT_PATTERNS=[
   [/^归一谱 · (.+)$/,'Normalized Spectrum · $1'],
   [/^展示谱 · (.+)$/,'Display Spectrum · $1'],
   [/^(?:.*(?: · 得分 |: (?:仅计算残差|得分) ).*)$/,function(m){return m.replace(/仅计算残差/g,'Residuals only').replace(/得分/g,'Score').replace(/ ｜ /g,' | ');}]
+  ,[/^JHH_fast 耦合：(.+)$/,function(_,b){return 'JHH_fast coupling: '+b.replace('已配对实验','paired with experiment').replace('多样品未配对实验','unpaired multi-sample experiment').replace('仅理论计算','theory only').replace('未启用或未生成','disabled or not generated').replace(/平均 \\|ΔJ\\| = ([\\d.]+) Hz（(\\d+) 条）/g,'mean |ΔJ| = $1 Hz ($2 pairs)').replace(/ ｜ /g,' | ');}]
+  ,[/^(DP4\\+|STS)（(NMR_[a-z]+)）$/,'$1 ($2)']
+  ,[/^方法 (NMR_[a-z]+) · (.+)$/,'Method $1 · $2']
+  ,[/^(.*?)DP4\\+ 基于 STX150 分布，STS 方案 C 直接预测碳位移；两类分数独立解读，完整原始字段见 v5_candidates\\.csv \\/ v5_signals\\.csv。$/,function(_,p){return p.replace('（跨溶剂外推）',' (cross-solvent transfer)')+'DP4+ uses STX150 error distributions and STS scheme C predicts carbon shifts directly; interpret separately (full raw columns in v5_candidates.csv / v5_signals.csv).';}]
+  ,[/^(NMR_[a-z]+) · 逐信号残差与原子编号（(\\d+) 条）$/,'$1 · Signal residuals & atom IDs ($2 rows)']
+  ,[/^展开各候选构象能量与布居明细（共 (\\d+) 个候选）$/,'Expand conformer energies & populations ($1 candidates)']
+  ,[/^(.+?) 布居 CSV$/,'$1 populations CSV']
+  ,[/^DFT 自由能 · (CPCM\\/.+|气相)$/,function(_,s){return 'DFT Free Energy · '+(s==='气相'?'Gas Phase':s);}]
+  ,[/^(.+?) · ([\\d.]+) K · (\\d+) 个构象 · 已导出 (\\d+) 个 XYZ，覆盖已计算系综布居 ([\\d.]+%)$/,'$1 · $2 K · $3 conformers · $4 XYZ exported, covering $5 of computed ensemble']
+  ,[/^性质计算覆盖已计算系综的 ([\\d.]+%)。NOE 使用完整系综权重。$/,'Property calculations cover $1 of computed ensemble. NOE uses full ensemble weights.']
+  ,[/^展开 J 耦合理论诊断对（(\\d+) 对）$/,'Expand theoretical diagnostic J pairs ($1 pairs)']
+  ,[/^展开 NOE 理论空间距离（(\\d+) 对）$/,'Expand theoretical NOE distances ($1 pairs)']
+  ,[/^(\\d+) 峰(?:（(.+)）)?$/,function(_,n,s){return n+' peaks'+(s?' ('+s+')':'');}]
+  ,[/^域外（环(\\d+)\\/旋(\\d+)）$/,'Out-of-Domain (ring $1 / rot $2)']
+  ,[/^(C\\d+(?:、C\\d+)+)$/,function(_,s){return s.replace(/、/g,', ');}]
+  ,[/^(.+?) · Boltzmann 加权平均 · 单构象$/,'$1 · Boltzmann Weighted Average · 1 conformer']
+  ,[/^残差整体较低，可继续与 DP4\\+\\/STS、NOE\\/J 交叉核对。$/,'Residuals are relatively low; proceed with cross-checking against DP4+/STS and NOE/J.']
+  ,[/^异常分偏高，建议优先核查：(.+)。$/,'Elevated anomaly score; prioritize checking: $1.']
+  ,[/^存在局部残差偏离，建议人工核查：(.+)。$/,'Local residual deviations detected; manually inspect: $1.']
+  ,[/^发现局部偏离，建议结合原始谱图核查。$/,'Local deviations found; inspect alongside raw spectra.']
+  ,[/^超出主力适用域（仅作参考提示，不作强判定）。$/,'Outside primary applicability domain (informational only).']
+  ,[/^\\[J显著冲突\\](.*)$/,'[Severe J Conflict]$1']
+  ,[/^\\[J中度偏差\\](.*)$/,'[Moderate J Deviation]$1']
 ];
 var _rZhText=new WeakMap(),_rZhAttr=new WeakMap();
 function translateReportText(raw){
@@ -2890,7 +3063,7 @@ setTimeout(reportFrameHeight,100);setTimeout(reportFrameHeight,700);
     if not conformers_only:
         sections.append(('step2','位点误差'))
     sections.append(('downloads','下载与核对'))
-    if data.get('noe') or data.get('j_pairs') or data.get('coupling_rows') or data['coupling'].get('j_diagnostic_pairs'):
+    if data.get('noe') or data.get('j_pairs') or data.get('coupling_rows') or data.get('j_signal_rows') or data['coupling'].get('j_diagnostic_pairs'):
         sections.insert(-1, ('couplings','J／NOE'))
     elif data.get('ch2_audit') or data.get('ch2_crossings'):
         sections.insert(-1, ('couplings','CH₂ 审计'))
@@ -2914,26 +3087,66 @@ setTimeout(reportFrameHeight,100);setTimeout(reportFrameHeight,700);
         body += _conformer_section(data, escape)
     else:
         body += (_step1(data, escape)+(_dp5_section(data, escape) if data.get('dp5_scores') else '')+_polyol_section(data, escape)
-                 +_ann_section(data, escape)+_step3(data, escape))
+                 +_stereocheck_section(data, escape)+_ann_section(data, escape)+_step3(data, escape))
     if data.get('v5_candidates'):
+        def _fmt_v5(row, k):
+            raw = row.get(k, '')
+            if k in ('method', 'candidate', 'signal', 'atoms', 'bucket', 'solvent', 'TMS_source', 'STS_source', 'STS_status'):
+                return raw or '–'
+            if raw in ('', None):
+                return '–'
+            try:
+                val = float(raw)
+            except (TypeError, ValueError):
+                return str(raw)
+            if not math.isfinite(val):
+                return '–'
+            if k in ('DP4_C_pct', 'DP4_H_pct', 'DP4_CH_pct', 'STS_Prel_pct'):
+                return f'{val:.1f}'
+            if k in ('STS_MAE', 'STS_RMSD'):
+                return f'{val:.2f}'
+            if k in ('STS_Pmean', 'STS_p'):
+                return '<0.001' if 0 < val < 0.001 else f'{val:.3f}'
+            if k in ('DP4_error', 'STS_error'):
+                return f'{val:+.2f}'
+            return f'{val:.2f}'
         def grid(records, labels, fields):
-            def value(row,k):
-                raw=row.get(k,'')
-                if k in ('method','candidate','signal','atoms','bucket','solvent','TMS_source','STS_source','STS_status'):
-                    return raw or '–'
-                return f'{float(raw):.4f}' if raw else '–'
-            return _compact_table(labels,[[value(r,k) for k in fields] for r in records],escape,limit=len(records))
-        body+='<section id="v5-scores"><h2>ORCA 7 · 分档标定与信号复核</h2>'
-        body+='<p>DP4+ 使用 STX150 氯仿误差分布。STS 方案 C 直接预测碳位移。Pmean 为双侧概率几何平均，Prel 在同档候选间归一。两类证据分别解释。TMS 或 STS 来源与实际溶剂不一致时按外推解读。</p>'
-        body+=grid(data['v5_candidates'],['档位','候选','CPCM','TMS','STS 来源','DP4+ C %','DP4+ H %','DP4+ 合计 %','Pmean','Prel %','STS MAE','STS RMSD','STS 状态'],
-                   'method candidate solvent TMS_source STS_source DP4_C_pct DP4_H_pct DP4_CH_pct STS_Pmean STS_Prel_pct STS_MAE STS_RMSD STS_status'.split())
+            return _compact_table(labels, [[_fmt_v5(r, k) for k in fields] for r in records], escape, limit=len(records))
+        first = data['v5_candidates'][0]
+        solvent_parts = []
+        if first.get('solvent') or first.get('cpcm'):
+            solvent_parts.append(f"CPCM {first.get('cpcm') or first.get('solvent')}")
+        if first.get('TMS_source'):
+            solvent_parts.append(f"TMS {first['TMS_source']}")
+        if first.get('STS_source'):
+            sts_tag = f"STS {first['STS_source']}"
+            if str(first.get('STS_transfer', '')).lower() == 'true' or str(first.get('DP4_transfer', '')).lower() == 'true':
+                sts_tag += '（跨溶剂外推）'
+            solvent_parts.append(sts_tag)
+        meta_line = (' · '.join(solvent_parts) + '；') if solvent_parts else ''
+        body += '<section id="v5-scores"><h2>ORCA 7 · 分档标定与信号复核</h2>'
+        body += '<p class="note">' + escape(meta_line) + 'DP4+ 基于 STX150 分布，STS 方案 C 直接预测碳位移；两类分数独立解读，完整原始字段见 v5_candidates.csv / v5_signals.csv。</p>'
+        for row in data['v5_candidates']:
+            if row.get('STS_review'):
+                body += '<p class="note">' + escape(row['method']+' · '+row['candidate']+' · '+row['STS_review']) + '</p>'
+        body += grid(
+            data['v5_candidates'],
+            ['档位', '候选', 'DP4+ C (%)', 'DP4+ H (%)', 'DP4+ 合计 (%)', 'STS Prel (%)', 'STS Pmean', 'STS MAE', 'STS RMSD'],
+            'method candidate DP4_C_pct DP4_H_pct DP4_CH_pct STS_Prel_pct STS_Pmean STS_MAE STS_RMSD'.split(),
+        )
         for mid in data['methods']:
-            rows=[r for r in data['v5_signals'] if r['method']==mid]
+            rows = [r for r in data['v5_signals'] if r['method'] == mid]
             if rows:
-                body+='<details><summary>'+escape(mid)+' · 逐信号残差与原子编号（ppm）</summary>'
-                body+=grid(rows,['候选','信号','原子','碳桶','实验','σ','δ 未标度','STX150','DP4+ 拟合','DP4+ 残差','STS C','STS 残差','STS p'],
-                           'candidate signal atoms bucket experimental_ppm sigma_ppm delta_u STX150_ppm DP4_scaled DP4_error STS_ppm STS_error STS_p'.split())+'</details>'
-        body+='</section>'
+                body += _details(
+                    f'{mid} · 逐信号残差与原子编号（{len(rows)} 条）',
+                    grid(
+                        rows,
+                        ['候选', '信号', '原子', '实验', 'DP4+ 拟合', 'DP4+ 残差', 'STS 预测', 'STS 残差', 'STS p'],
+                        'candidate signal atoms experimental_ppm DP4_scaled DP4_error STS_ppm STS_error STS_p'.split(),
+                    ),
+                    escape,
+                )
+        body += '</section>'
     if not conformers_only and data.get('conformer_populations'):
         body += _conformer_section(data,escape)
     body += render_structures(data.get('structures_3d', []), escape, conformers_only=conformers_only)
@@ -2961,8 +3174,8 @@ setTimeout(reportFrameHeight,100);setTimeout(reportFrameHeight,700);
             label = item.get('model') or f'{item.get("method", "")} / {item.get("nucleus", "")}'
             unit = 'Hz' if 'model' in item else 'ppm'
             cells = [label, item.get('candidate', ''), str(item.get('signals', '')),
-                     f'{item.get("mae", float("nan")):.3f}', f'{item.get("rmse", float("nan")):.3f}',
-                     f'{item.get("max_abs", float("nan")):.3f}', data.get('display_signals', {}).get(
+                     f'{item.get("mae", float("nan")):.2f}', f'{item.get("rmse", float("nan")):.2f}',
+                     f'{item.get("max_abs", float("nan")):.2f}', data.get('display_signals', {}).get(
                          (item.get('method'), item.get('max_signal')), item.get('max_signal', '')), unit]
             rows.append('<tr>'+''.join('<td>'+escape(cell)+'</td>' for cell in cells)+'</tr>')
         body += ('<h3>逐候选误差</h3>'

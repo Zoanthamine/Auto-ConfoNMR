@@ -317,6 +317,22 @@ def _number(value):
     return text.rstrip('0').rstrip('.') if '.' in text else text
 
 
+def _parse_j_hz(raw):
+    """Parse optional space/comma/semicolon-separated positive J values (Hz)."""
+    if raw in (None, ''):
+        return []
+    text = str(raw).replace(',', ' ').replace(';', ' ')
+    values = []
+    for token in text.split():
+        try:
+            val = float(token)
+        except ValueError:
+            continue
+        if math.isfinite(val) and val > 0:
+            values.append(val)
+    return values
+
+
 def experimental_lines(cfg, config_dir, candidate_id, nucleus, *, evidence=None):
     """First-order experimental multiplet positions when the tables are present."""
     def read_table(path):
@@ -334,10 +350,13 @@ def experimental_lines(cfg, config_dir, candidate_id, nucleus, *, evidence=None)
     j_files = experimental_evidence(cfg, config_dir, 'j', evidence)['files']
     measured, partners = {}, {}
     atom_signals = {}
+    signal_multiplicity = {}
     for row in read_table(assignment):
         if row['candidate']==candidate_id:
-            for atom in row['atoms'].split(';'):
-                atom_signals[int(atom)] = row['signal']
+            atoms = [int(a) for a in row['atoms'].split(';') if a.strip()]
+            signal_multiplicity[row['signal']] = max(1, len(atoms))
+            for atom in atoms:
+                atom_signals[atom] = row['signal']
     if j_files and nucleus == '1H':
         measured = {row['signal']: row for row in read_table(j_files['j_experiment'])}
         for row in read_table(j_files['j_assignments']):
@@ -361,9 +380,16 @@ def experimental_lines(cfg, config_dir, candidate_id, nucleus, *, evidence=None)
     lines = []
     for signal in signals:
         couplings = []
+        sig_name = signal['signal']
         if nucleus == '1H':
-            couplings = partners.get(signal['signal'],[])
-        lines.append((float(signal['ppm']), couplings))
+            if partners.get(sig_name):
+                couplings = partners[sig_name]
+            else:
+                couplings = _parse_j_hz(signal.get('j_hz'))
+            count = signal_multiplicity.get(sig_name, 1)
+            lines.extend([(float(signal['ppm']), couplings)] * count)
+        else:
+            lines.append((float(signal['ppm']), couplings))
     return lines
 
 
@@ -570,6 +596,7 @@ def _delta_table(cfg, output, method, carbon_types=None, fits=None, literature_s
     # Keep heteroatom shieldings in the source data, without inventing references.
     fits_v5 = calibration_profiles.parameters(cfg, ROOT)["dp4"][method]["linear_fit"]
     table_out = {}
+    used_exp_fit = False
     for cid, atoms in shifts.items():
         cand_fits = method_fits.get(cid) or {}
         entry = {}
@@ -579,11 +606,13 @@ def _delta_table(cfg, output, method, carbon_types=None, fits=None, literature_s
             fit = cand_fits.get(element) or {}
             if isinstance(fit.get('slope'), (int, float)) and isinstance(fit.get('intercept'), (int, float)):
                 entry[atom] = (element, float(fit['slope']) * sigma + float(fit['intercept']))
+                used_exp_fit = True
             else:
                 model = fits_v5[element]
                 entry[atom] = (element,(ref['TMS'][element]-sigma-model['intercept'])/model['slope_delta_u_vs_exp'])
         table_out[cid] = entry
-    return table_out, ref['parameter_key']+' · STX150 / experimental fit when available', ('1H', '13C')
+    cal_tag = 'exp. linear fit' if used_exp_fit else 'STX150 scaling'
+    return table_out, ref['parameter_key']+' · '+cal_tag, ('1H', '13C')
 
 
 def proton_builders(atoms, matrix, assigned_groups=()):
@@ -675,6 +704,7 @@ def export_all(cfg, output, config_dir, destination=None, *, evidence=None):
     peaks, traces_meta, drawn, skipped, simulated, warnings = [], [], [], [], {}, []
     colours = ['#1f5fa8', '#b03a2e', '#117a65', '#7d3c98', '#b9770e', '#4d5656']
     exp_data = {}
+    exp_labels = {}
     # An explicitly unpaired multi-sample bundle must not borrow shared traces.
     # A standalone shift file is usable without any J experiment.
     batch_unpaired = theory_trace_only and evidence.get('origin') in ('sample', 'shared')
@@ -685,6 +715,11 @@ def export_all(cfg, output, config_dir, destination=None, *, evidence=None):
                 measured.append((center, couplings))
         if measured:
             exp_data[nucleus] = _trace(measured, field_mhz, cutoff, fwhm, nucleus)
+            if nucleus == '1H':
+                has_j = any(bool(couplings) for _, couplings in measured)
+                exp_labels[nucleus] = 'experimental (first order, with J)' if has_j else 'experimental (shift only)'
+            else:
+                exp_labels[nucleus] = 'experimental'
     for method in wanted:
         try:
             deltas, label, nuclei = _delta_table(
@@ -703,7 +738,7 @@ def export_all(cfg, output, config_dir, destination=None, *, evidence=None):
             has_exp = nucleus in exp_data
             if has_exp:
                 exp_grid, exp_values, exp_low, exp_high, _ = exp_data[nucleus]
-                stacked = [('experimental (first order)', exp_grid, exp_values, '#111111', 0.0)]
+                stacked = [(exp_labels[nucleus], exp_grid, exp_values, '#111111', 0.0)]
                 positions = [(exp_low, exp_high)]
             else:
                 stacked, positions = [], []
@@ -749,8 +784,9 @@ def export_all(cfg, output, config_dir, destination=None, *, evidence=None):
             high = max(item[1] for item in positions)
             comparison = '{}_{}_comparison.svg'.format(method, nucleus)
             title_prefix = 'Simulated {} NMR comparison vs experiment'.format(nucleus) if has_exp else 'Simulated {} NMR comparison'.format(nucleus)
+            j_suffix = ' [FC × 0.91559]' if (nucleus == '1H' and matrices) else ''
             render(pending/comparison, nucleus, stacked, low, high, field_mhz,
-                   '{} (branch {} / {})'.format(title_prefix, method, label))
+                   '{} (branch {} / {}){}'.format(title_prefix, method, label, j_suffix))
             widths[nucleus] = drawn_width(high-low, fwhm, nucleus_field(field_mhz,nucleus))
             drawn.append({'method': method, 'reference': label, 'nucleus': nucleus,
                           'drawn_width_ppm': widths[nucleus], 'comparison': comparison})
@@ -758,9 +794,10 @@ def export_all(cfg, output, config_dir, destination=None, *, evidence=None):
     experimental = []
     for nucleus, (grid, values, low, high, lines) in exp_data.items():
         image = '{}_experimental.svg'.format(nucleus)
+        exp_title = ('Measured 1H shifts with J multiplets ({} MHz)' if exp_labels[nucleus].endswith('with J)')
+                     else 'Measured {} shifts ({} MHz)').format(nucleus, field_mhz)
         render(pending/image, nucleus,
-               [('experimental (first order)', grid, values, '#111111', 0.0)], low, high, field_mhz,
-               'Measured {} shifts as first-order multiplets ({} MHz)'.format(nucleus, field_mhz))
+               [(exp_labels[nucleus], grid, values, '#111111', 0.0)], low, high, field_mhz, exp_title)
         for position, _ in lines:
             peaks.append({'candidate': '', 'method': '', 'nucleus': nucleus, 'atom': '',
                           'delta_ppm': round(position, 4), 'source': 'experimental_line', 'note': ''})

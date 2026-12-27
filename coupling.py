@@ -534,6 +534,149 @@ def _export_diagnostics(cfg, output, config_dir, pending, matrices, geometries, 
             'candidates': list(matrices), 'pairs': rows}
 
 
+def _compare_signal_j(cfg, output, config_dir, pending, exp_rows, map_rows, matrices, geometries):
+    """Compare optional space-separated 1H J values in experiment.csv against JHH_fast pairs."""
+    from itertools import permutations
+    from isomer_align import load_candidate_mol
+    from postprocess import write_csv
+    from stereo_enum import normalize_j_hz
+
+    j_entries = []
+    for row in exp_rows:
+        if row.get('nucleus') != 'H':
+            continue
+        norm = normalize_j_hz(row.get('j_hz'), 'H')
+        if norm:
+            j_entries.append((row['signal'], [float(x) for x in norm.split()]))
+    if not j_entries:
+        return None
+
+    lookup = {(r['candidate'], r['signal']): r for r in map_rows}
+    out_rows = []
+    summary = {}
+    for candidate in cfg['candidates']:
+        cid = candidate['id']
+        mol2 = output / cid / 'sampling/molecule.mol2'
+        if mol2.is_file():
+            graph = graph_from_mol2(mol2)
+        else:
+            source = config_dir / candidate['input'] if candidate.get('input') else None
+            mol = load_candidate_mol(output, cid, geometries[cid], source, cfg.get('charge', 0))
+            graph = {a.GetIdx() + 1: {n.GetIdx() + 1 for n in a.GetNeighbors()} for a in mol.GetAtoms()}
+
+        atom_to_sig = {}
+        sig_to_atoms = {}
+        for r in map_rows:
+            if r['candidate'] != cid:
+                continue
+            atoms = [int(a) for a in r['atoms'].split(';') if a]
+            sig_to_atoms[r['signal']] = atoms
+            for a in atoms:
+                atom_to_sig[a] = r['signal']
+
+        cand_errs = []
+        cand_max = 0.0
+        mod_cnt = sev_cnt = 0
+        cand_sigs = 0
+        for sig, exp_js in j_entries:
+            if (cid, sig) not in lookup:
+                continue
+            atoms_a = [int(v) for v in lookup[(cid, sig)]['atoms'].split(';') if v]
+            if not atoms_a or any(geometries[cid][v - 1][0] != 'H' for v in atoms_a):
+                continue
+            set_a = set(atoms_a)
+            # Build candidate 2J/3J partner groups (non-overlapping H atoms or assigned H groups)
+            partner_groups = {}
+            for h_idx, atom in enumerate(geometries[cid], 1):
+                if atom[0] != 'H' or h_idx in set_a:
+                    continue
+                dists = [distance(graph, x, h_idx) for x in atoms_a]
+                if not any(d in (2, 3) for d in dists):
+                    continue
+                psig = atom_to_sig.get(h_idx)
+                if psig and psig != sig and psig in sig_to_atoms:
+                    grp = tuple(sorted(sig_to_atoms[psig]))
+                    if not (set_a & set(grp)):
+                        partner_groups[psig] = list(grp)
+                else:
+                    label = f'H{h_idx}'
+                    partner_groups[label] = [h_idx]
+
+            pool = []
+            for label, grp in partner_groups.items():
+                val = abs(BALLY_FACTOR * group_average(matrices[cid], atoms_a, grp))
+                pool.append((label, val))
+            pool.sort(key=lambda item: -item[1])
+            exp_sorted = sorted(exp_js, reverse=True)
+            m, n = len(exp_sorted), len(pool)
+            if n == 0:
+                out_rows.append({
+                    'candidate': cid, 'signal': sig,
+                    'exp_j_hz': ' '.join(f'{v:.2f}' for v in exp_sorted),
+                    'calc_j_hz': '', 'matched_partners': '',
+                    'n_exp': m, 'n_matched': 0,
+                    'mae_hz': '', 'max_abs_err_hz': '',
+                    'status': '无邻位/偕位氢对',
+                })
+                continue
+
+            if n >= m and n <= 8:
+                best = None
+                for perm in permutations(range(n), m):
+                    cost = sum(abs(exp_sorted[i] - pool[perm[i]][1]) for i in range(m))
+                    if best is None or cost < best[0]:
+                        best = (cost, perm)
+                chosen = [(exp_sorted[i], pool[best[1][i]]) for i in range(m)]
+            else:
+                used = set()
+                chosen = []
+                for ev in exp_sorted:
+                    avail = [(abs(ev - pv), idx, lbl, pv) for idx, (lbl, pv) in enumerate(pool) if idx not in used]
+                    if not avail:
+                        break
+                    avail.sort(key=lambda item: item[0])
+                    _, idx, lbl, pv = avail[0]
+                    used.add(idx)
+                    chosen.append((ev, (lbl, pv)))
+
+            errs = [abs(ev - pv) for ev, (_, pv) in chosen]
+            mae = sum(errs) / len(errs)
+            mx = max(errs)
+            status = '显著冲突' if mx >= 2.5 else ('中度偏差' if mx >= 2.0 else '正常')
+            if mx >= 2.5:
+                sev_cnt += 1
+            elif mx >= 2.0:
+                mod_cnt += 1
+            cand_errs.extend(errs)
+            cand_max = max(cand_max, mx)
+            cand_sigs += 1
+            out_rows.append({
+                'candidate': cid,
+                'signal': sig,
+                'exp_j_hz': ' '.join(f'{ev:.2f}' for ev, _ in chosen),
+                'calc_j_hz': ' '.join(f'{pv:.2f}' for _, (_, pv) in chosen),
+                'matched_partners': ' '.join(lbl for _, (lbl, _) in chosen),
+                'n_exp': m,
+                'n_matched': len(chosen),
+                'mae_hz': round(mae, 3),
+                'max_abs_err_hz': round(mx, 3),
+                'status': status,
+            })
+
+        summary[cid] = {
+            'n_signals': cand_sigs,
+            'n_j_values': len(cand_errs),
+            'mae_hz': round(sum(cand_errs) / len(cand_errs), 3) if cand_errs else None,
+            'max_abs_err_hz': round(cand_max, 3) if cand_errs else None,
+            'moderate_count': mod_cnt,
+            'severe_count': sev_cnt,
+        }
+
+    if out_rows:
+        write_csv(pending / 'J_signal_comparison.csv', list(out_rows[0]), out_rows)
+    return summary
+
+
 def export_all(cfg,output,config_dir,destination=None,*,evidence=None,shift_data=None):
     from nmrflow import require,save,digest,manifest_matches_config
     from postprocess import write_csv,table
@@ -608,6 +751,13 @@ def export_all(cfg,output,config_dir,destination=None,*,evidence=None,shift_data
                                                 matrices, geometries, du4_rows)
             status.update(status='bally_du4_error_comparison_complete' if has_du4 else 'bally_error_comparison_complete',
                           j_metrics=metrics)
+        if exps.is_file() and maps.is_file():
+            sig_j = _compare_signal_j(cfg, output, config_dir, pending, table(exps), table(maps),
+                                      matrices, geometries)
+            if sig_j is not None:
+                status['signal_j_comparison'] = sig_j
+                if status['status'] == 'raw_complete_experiment_or_assignment_required':
+                    status['status'] = 'signal_j_comparison_complete'
     else:
         main.append(['Type','Signal','Experimental']+[c['id'] for c in cfg['candidates']])
         if expj is not None and mapj is not None and exps.is_file() and maps.is_file():

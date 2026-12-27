@@ -195,11 +195,20 @@ def _describe_molecule(explicit):
     sites = _atom_sites(explicit)
     hala = [{'atom': a.GetIntProp('_studio_index'), 'element': a.GetSymbol(), 'strong': a.GetSymbol() in ('Br', 'I')}
             for a in molecule.GetAtoms() if a.GetSymbol() in ('Br', 'I', 'Cl', 'S', 'P', 'Si')]
+    in_domain = (max_ring <= 8 and rotors <= 4)
+    sc_domain = {
+        'in_domain': in_domain,
+        'max_ring_size': max_ring,
+        'rotatable_bonds': rotors,
+        'label': '主力适用域（刚性/半刚性小环系）' if in_domain else '超出适用域（柔性/大环）',
+        'reason': '符合 StereoCheck 单候选快筛适用域' if in_domain else f'最大环 {max_ring} 元 / 可旋转键 {rotors}，建议开启 JHH_fast 或 NOE',
+    }
     return {'hbond_donors': donors, 'rotatable_bonds': rotors, 'ring_count': len(rings),
             'max_ring_size': max_ring, 'has_macrocycle': max_ring >= 10,
             'has_bridgehead': bool(rdMolDescriptors.CalcNumBridgeheadAtoms(molecule)),
             'has_spiro': bool(rdMolDescriptors.CalcNumSpiroAtoms(molecule)),
             'recommended_budget': budget, 'budget_reason': reason, 'heavy_atoms_hala': hala,
+            'stereocheck_domain': sc_domain,
             'exchangeable_hs': [{'atom': idx, 'parent': site['parent'], 'kind': site['exchangeable']}
                                 for idx, site in sites.items() if site['exchangeable']],
             'ch2_sites': [{'carbon': idx, 'hs': site['hs'],
@@ -1815,6 +1824,10 @@ function renderChemicalAdvice(){
   card(d.exchangeable_hs.length?'warn':'low','可交换质子',d.exchangeable_hs.map(function(a){return a.kind+' H'+a.atom+'(C/杂'+a.parent+')';}).join('、')||'无 OH/NH/SH');
   card(d.ch2_sites.length?'warn':'low','CH₂ 位点（'+d.ch2_sites.length+'）',d.ch2_sites.map(function(s){
     return 'C'+s.carbon+'('+s.hs.join(';')+')'+(s.diastereotopic?'*':'');}).join('、')||'无 CH₂');
+  if(d.stereocheck_domain){
+    card(d.stereocheck_domain.in_domain?'low':'warn','StereoCheck 适用域',
+      d.stereocheck_domain.label+' · '+d.stereocheck_domain.reason);
+  }
   box.append(grid);
 }
 function structureAdvice(d,candidateCount,solvent){
@@ -1847,7 +1860,7 @@ function setupAssignments(d){
     var c=item.orig,hs=item.hs,site=d.atom_sites[c],kind=['Cq','CH','CH2','CH3'][hs.length]||'CH'+hs.length;
     function add(key,nucleus,atoms,label,detail,exchangeable){
       state.assignmentRows.push({key:key,nucleus:nucleus,atoms:atoms,parent:c,label:label,detail:detail,
-        signal:'',ppm:'',exchangeable:!!exchangeable,enabled:!exchangeable});
+        signal:'',ppm:'',j_hz:'',exchangeable:!!exchangeable,enabled:!exchangeable});
     }
     if(item.symbol==='C'){
       add('C'+c,'C',[c],kind,site.hetero.join('、')||'—');
@@ -1892,37 +1905,51 @@ function shiftSanityWarning(nucleus,raw){
   }
   return '';
 }
+function jSanityWarning(raw){
+  if(!raw||!raw.trim())return '';
+  var tokens=raw.trim().split(/\\s+/);
+  for(var i=0;i<tokens.length;i++){
+    var v=Number(tokens[i]);
+    if(!Number.isFinite(v)||v<=0||v>35)return '请用空格分隔正数(0–35 Hz)，如 9.5 6.6';
+  }
+  return '';
+}
 function renderAssignments(){
   var box=el('assignmentTables'), figure=el('assignmentSvg');box.replaceChildren();
   figure.innerHTML=state.structureDescriptors?state.structureDescriptors.assignment_svg:'';
   if(!state.assignmentRows.length){if(!state.structureDescriptors)figure.textContent='请先渲染主结构。';return}
   ['C','H'].forEach(function(nucleus){
     box.append(makeNode('h4',nucleus==='C'?'¹³C 碳谱填表':'¹H 氢谱填表'));
-    var wrap=makeNode('div'),table=studioTable(['模型信号','类型 / 编号或杂原子','文献信号名（可选）','δ (ppm)','选项']);
+    var wrap=makeNode('div'),cols=nucleus==='H'
+      ?['模型信号','类型 / 编号或杂原子','文献信号名（可选）','δ (ppm)','J (Hz，空格分隔，可选)','选项']
+      :['模型信号','类型 / 编号或杂原子','文献信号名（可选）','δ (ppm)','选项'];
+    var table=studioTable(cols);
     wrap.className='r3-scroll';wrap.append(table);box.append(wrap);
     state.assignmentRows.filter(function(row){return row.nucleus===nucleus}).forEach(function(row){
       var tr=table.tBodies[0].insertRow();tr.dataset.site=row.key;tr.tabIndex=0;
       tr.insertCell().textContent=row.key;tr.insertCell().textContent=row.label+' · '+row.detail;
-      function inputFor(key,type,label){
+      function inputFor(key,type,label,placeholder){
         var td=tr.insertCell(),input=makeNode('input');input.type=type;input.setAttribute('aria-label',row.key+' '+label);
-        if(type==='number')input.step='any';input.value=row[key];input.disabled=!row.enabled;
-        var warnEl=type==='number'?makeNode('span'):null;
+        if(placeholder)input.placeholder=placeholder;
+        if(type==='number')input.step='any';input.value=row[key]||'';input.disabled=!row.enabled;
+        var warnEl=(key==='ppm'||key==='j_hz')?makeNode('span'):null;
         if(warnEl)warnEl.className='shift-hint';
-        function syncShiftWarn(){
+        function syncWarn(){
           if(!warnEl)return;
-          var msg=row.enabled?shiftSanityWarning(row.nucleus,input.value):'';
+          var msg=row.enabled?(key==='ppm'?shiftSanityWarning(row.nucleus,input.value):jSanityWarning(input.value)):'';
           warnEl.textContent=msg;input.classList.toggle('shift-warn',Boolean(msg));
         }
-        input.oninput=function(){row[key]=input.value;if(type==='number')row.badInput=input.validity.badInput;syncShiftWarn();updatePrepareSummary()};
-        td.append(input);if(warnEl){td.append(warnEl);syncShiftWarn()}return input;
+        input.oninput=function(){row[key]=input.value;if(type==='number')row.badInput=input.validity.badInput;syncWarn();updatePrepareSummary()};
+        td.append(input);if(warnEl){td.append(warnEl);syncWarn()}return input;
       }
       var signal=inputFor('signal','text','文献信号名'),ppm=inputFor('ppm','number','实测 δ');
+      var jInput=nucleus==='H'?inputFor('j_hz','text','耦合常数 J (Hz)','如 9.5 6.6'):null;
       var cell=tr.insertCell();
       if(row.exchangeable||row.label==='CH2 Ha'){
         var check=makeNode('input'),label=makeNode('label');check.type='checkbox';label.className='chk';cell.append(label);
         if(row.exchangeable){
           check.checked=row.enabled;label.append(check,' 纳入');tr.classList.toggle('muted-row',!row.enabled);
-          check.onchange=function(){row.enabled=check.checked;signal.disabled=ppm.disabled=!row.enabled;tr.classList.toggle('muted-row',!row.enabled);updatePrepareSummary()};
+          check.onchange=function(){row.enabled=check.checked;signal.disabled=ppm.disabled=!row.enabled;if(jInput)jInput.disabled=!row.enabled;tr.classList.toggle('muted-row',!row.enabled);updatePrepareSummary()};
         }else{
           check.checked=state.ch2Locks.has(row.parent);label.append(check,' ch2_lock（成对）');
           check.onchange=function(){if(check.checked)state.ch2Locks.add(row.parent);else state.ch2Locks.delete(row.parent);updatePrepareSummary()};
@@ -2040,7 +2067,8 @@ async function backfillNmr(sorted){
       return [rows,selected];
     });
     pairs.forEach(function(pair){pair[1].forEach(function(peak,i){
-      var row=pair[0][i];row.signal=peak.signal;row.ppm=String(peak.ppm_text||peak.ppm);row.badInput=false;
+      var row=pair[0][i];row.signal=peak.signal;row.ppm=String(peak.ppm_text||peak.ppm);
+      row.j_hz=(row.nucleus==='H'&&peak.j_hz)?String(peak.j_hz):'';row.badInput=false;
     })});
     el('assignmentMode').value='assigned';renderAssignments();switchStep3Tab('grid');updatePrepareSummary();
     showInline('assignmentFeedback','已回填 '+peaks.length+' 条峰；仅作录入起点，请逐一核对归属。','success');
@@ -2055,7 +2083,13 @@ function assignedPayload(chosen){
     var signal=row.signal.trim()||row.key;
     if(usedSignals.has(signal))throw new Error('重复文献信号名：'+signal);usedSignals.add(signal);
     if(row.badInput||!Number.isFinite(Number(row.ppm)))throw new Error(row.key+' 的 δ 不是有限数字');
-    return {signal:signal,nucleus:row.nucleus,ppm:row.ppm};
+    var peak={signal:signal,nucleus:row.nucleus,ppm:row.ppm};
+    if(row.nucleus==='H'&&row.j_hz&&row.j_hz.trim()){
+      var jErr=jSanityWarning(row.j_hz);
+      if(jErr)throw new Error(row.key+' 的 J：'+jErr);
+      peak.j_hz=row.j_hz.trim().split(/\\s+/).join(' ');
+    }
+    return peak;
   });
   chosen.forEach(function(v){
     var cid=candidateId(v),sites=(v.is_custom&&!v.is_reference)?v.atom_sites:state.structureDescriptors.atom_sites;
@@ -2251,25 +2285,29 @@ function parseCsvRows(text){
   matrix=matrix.filter(function(line){return line.some(function(value){return value.trim()})});
   if(!matrix.length)throw new Error('CSV 文件为空');
   var headers=matrix[0].map(function(value){var header=value.trim().toLowerCase();return header.charCodeAt(0)===65279?header.slice(1):header});
-  var signalCol=headers.indexOf('signal'),nucleusCol=headers.indexOf('nucleus'),ppmCol=headers.indexOf('ppm');
+  var signalCol=headers.indexOf('signal'),nucleusCol=headers.indexOf('nucleus'),ppmCol=headers.indexOf('ppm'),jCol=headers.indexOf('j_hz');
   if(signalCol<0||nucleusCol<0||ppmCol<0)throw new Error('CSV 必须包含 signal、nucleus、ppm 三列');
   var seen=new Set(),rows=[];
   matrix.slice(1).forEach(function(line,index){
     var signal=(line[signalCol]||'').trim(),nucleus=(line[nucleusCol]||'').trim().toUpperCase(),raw=(line[ppmCol]||'').trim();
+    var jRaw=jCol>=0?(line[jCol]||'').trim():'';
     var ppm=Number(raw),key=nucleus+'\\u0000'+signal.toLowerCase();
     if(!signal||['C','H'].indexOf(nucleus)<0||!raw||!Number.isFinite(ppm))throw new Error('第 '+(index+2)+' 行需要有效信号名、C/H 核种和有限 ppm 数值');
+    if(jRaw){var jErr=nucleus!=='H'?'仅 ¹H 信号支持填写 j_hz':jSanityWarning(jRaw);if(jErr)throw new Error('第 '+(index+2)+' 行 J 无效：'+jErr);}
     if(seen.has(key))throw new Error('信号编号重复：'+signal+' ('+nucleus+')');seen.add(key);
-    rows.push({signal:signal,nucleus:nucleus,ppm:raw});
+    var rec={signal:signal,nucleus:nucleus,ppm:raw};if(jRaw)rec.j_hz=jRaw.split(/\\s+/).join(' ');
+    rows.push(rec);
   });
   if(!rows.length)throw new Error('CSV 中没有峰表数据行');return rows;
 }
 function renderCsvPreview(rows){
   var box=el('csvPreview');box.textContent='';if(!rows||!rows.length)return;
   var table=document.createElement('table'),thead=document.createElement('thead'),head=document.createElement('tr');
-  ['信号名/归属号','核种','ppm'].forEach(function(label){var th=document.createElement('th');th.textContent=label;head.appendChild(th)});
+  var hasJ=rows.some(function(item){return item.j_hz});
+  (hasJ?['信号名/归属号','核种','ppm','J (Hz)']:['信号名/归属号','核种','ppm']).forEach(function(label){var th=document.createElement('th');th.textContent=label;head.appendChild(th)});
   thead.appendChild(head);table.appendChild(thead);var body=document.createElement('tbody');
   rows.slice(0,250).forEach(function(item){var tr=document.createElement('tr');
-    [item.signal,item.nucleus,item.ppm].forEach(function(value){var td=document.createElement('td');td.textContent=value;tr.appendChild(td)});body.appendChild(tr)});
+    (hasJ?[item.signal,item.nucleus,item.ppm,item.j_hz||'']:[item.signal,item.nucleus,item.ppm]).forEach(function(value){var td=document.createElement('td');td.textContent=value;tr.appendChild(td)});body.appendChild(tr)});
   table.appendChild(body);box.appendChild(table);
   if(rows.length>250){var note=document.createElement('p');note.className='hint';note.textContent='预览前 250 行；提交仍包含 '+rows.length+' 行。';box.appendChild(note)}
 }

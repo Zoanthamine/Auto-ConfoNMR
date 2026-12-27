@@ -1,4 +1,6 @@
-# AutoConfoNMR V5.0.0-rc1
+# AutoConfoNMR V5.0.0-rc2 (V5.0-rc02)
+
+**RC2 复核功能**　实验位移表可增加第 4 列 `j_hz`，仅为 ¹H 填写空格分隔的耦合绝对值（如 `9.5 6.6`），看不清可留空。信号级匹配不等同于已知原子对的归属。StereoCheck v0.2 仅对快速档给出单候选残差及耦合复核提示，适用域预检为最大环不超过 8、可旋转键不超过 4。其统计特征不产生独立 ANN-PRA 或 DP5 概率。上述提示与 J、NOE、ECD 均不改变 DP4+ 或 STS 排名。
 
 **简体中文** · [English](README.en.md)
 
@@ -194,7 +196,7 @@ B,H1,12;13;14,sp3,,None
 ~~~
 
 - 在 `过程文件/<候选>/sampling/atom_map.json` 核实 **从 1 开始**的计算原子号，等价原子用分号分隔。无需手工转换成 ORCA 的零基编号。每个候选应覆盖相同实验信号。
-- DP4+ 填 `sp2` 或 `sp3`。氢的碳类型留空。无重原子修正填 `None`，需要修正但参数不支持时检查 STS 跳过原因。易交换氢通常排除，稳定螯合的酚羟基需单独核实。
+- DP4+ 填 `sp2` 或 `sp3`。氢的碳类型留空。无重原子修正填 `None`，需要修正但参数不支持时检查 STS 跳过原因。默认对所有候选同步排除 O–H、N–H 和 S–H，包括螯合酚羟基。接触布居仅供复核。导入旧表时，程序按结构核对 X-C=O 分型和漏标的 C–Cl、C–Br、C–I，改动写入 `sts_topology_audit.csv`。方案 C 没有对应重原子修正时跳过该样品的 STS。
 - 同一 CH₂ 的两颗氢分别建行。默认 `shift_rank` 在每个方法内把高位移记作 Ha、低位移记作 Hb，标签本身不能证明空间朝向。有独立归属时选 `strict_assigned` 或用 `locked_ch2_sites` 锁定特定位点，再核对 J 和 NOE 的氢对。
 - 每个参与评分的核种至少需 3 条有效信号。示例只有 1 条氢信号，不能据此做氢 DP4+。碳不足时跳过 STS，仍可用充足的氢数据。单候选可检查误差，无法进行候选间排名。
 
@@ -364,6 +366,26 @@ flowchart TD
 **ECD** 对闭壳层单重态默认计算 CAM-B3LYP 和 PBE0 两种泛函，均用 ma-def2-TZVP、def2/J、RIJCOSX、SmartSCF 和 SMD。全 TDDFT（`TDA false`）取 50 态，默认甲醇，可独立选择溶剂。用速度规范旋光强度和 0.35 eV 半高全宽展宽，默认 190–400 nm、步长 1 nm。
 
 比较原始谱、用户指定平移谱和 −20 至 +20 nm 探索扫描时，优先检查关键 Cotton 效应的正负号及短波覆盖。扫描按固定实验点计算相关系数，结果不会自动应用。两种泛函给出异号峰时应复核构型和构象，不能自动翻号或仅凭最高相关系数挑选方法。
+
+### 可选的 STS 标度敏感性分析
+
+默认报告沿用方案 C。要复核二次线性回归对候选排序的影响，将下面的第一个路径换成包含 `v5_signals.csv`、`structure_ensembles.json` 的单样品结果目录，第二个路径指定尚不存在的新目录。
+
+```bash
+python -B sts_sensitivity.py results/comparison_RUN/SAMPLE sts_review_SAMPLE
+```
+
+若候选包含直连重原子取代碳（`Cl`、`Br`、`S`、`sp3-C-OSO2R`），可显式传入独立探索性 ORCA 重原子标定表：
+
+```bash
+python -B sts_sensitivity.py results/comparison_RUN/SAMPLE sts_review_SAMPLE --heavy profiles/v5_orca7/sts_heavy_exploratory.json
+```
+
+`candidates.csv` 列出 Pmean、Prel、斜率及截距，`signals.csv` 提供原子、误差与对数贡献，`sources.json` 记录输入摘要。`native` 为原生方案 C。`direct`、`offset`、`SC` 使用同一组 761 条标定信号分别重训的误差分布，依次对应直接预测、仅调整截距、调整斜率和截距。少于四条有效碳信号时回退到 native，少于三条时拒绝比较。
+
+探索性重原子表 `sts_heavy_exploratory.json` 覆盖 `NMR_fast`、`NMR_acc`、`NMR_ctrl` 三档与 7 类唯一归属位点（`Br_sp3` 14、`Br_sp2` 8、`S_sp2` 9、`S_sp3` 11、`Cl_sp2` 17、`Cl_sp3` 13、`sp3-C-OSO2R_sp3` 10 个化合物；其中 `Cl_sp2` 覆盖 CD₃OD+CDCl₃+DMSO、`Cl_sp3` 覆盖 CD₃OD+CDCl₃、`Br_sp2` 覆盖 CDCl₃+DMSO，其余 4 类仅覆盖 CDCl₃）。超出训练屏蔽区间或跨溶剂时会在 `flags` 中标注 `extrapolation` / `new_solvent`。上述分支均只用于敏感性分析，默认报告仍沿用原生方案 C；请勿逐样品挑选最高分，也不移植 Gaussian 系数。
+
+RC2 主流程会自动对支持的位点应用探索性屏蔽修正，再按方案 C 直接预测。独立复核脚本需要显式指定 `--heavy`。主报告不会自动选择 offset 或 SC。逐峰表保留原始屏蔽值和修正后的 `STS_HX_sigma_ppm`，候选表的 `STS_review` 给出外推或跳过原因。多重取代、归属与拓扑冲突或不支持的类别会跳过该 STS 比较，DP4+ 独立处理。
 
 ## 参考与许可
 

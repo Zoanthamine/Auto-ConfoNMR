@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import csv
 import io
+import math
 import json
 import re
 from decimal import Decimal, InvalidOperation, localcontext
@@ -740,19 +741,54 @@ def parse_nmr_text(text):
             'protons': len(by_nucleus['H']), 'warnings': warnings}
 
 
+def normalize_j_hz(raw, nucleus='H'):
+    """Validate optional space-separated 1H J coupling values (Hz)."""
+    if raw is None:
+        return ''
+    text = str(raw).strip()
+    if not text:
+        return ''
+    if nucleus != 'H':
+        raise ValueError('仅 ¹H 信号支持填写耦合常数 j_hz')
+    tokens = text.split()
+    cleaned = []
+    for token in tokens:
+        try:
+            val = float(token)
+        except ValueError as exc:
+            raise ValueError('耦合常数 j_hz 须用空格分隔正数（Hz），例如 9.5 6.6') from exc
+        if not math.isfinite(val) or not (0.0 < val <= 35.0):
+            raise ValueError(f'耦合常数 j_hz 数值超出合理范围 (0–35 Hz)：{token}')
+        cleaned.append(token)
+    return ' '.join(cleaned)
+
+
 def experiment_csv(rows):
     """Render rows as the experiment.csv expected by project_console / 03_compare."""
     buffer = io.StringIO()
     writer = csv.writer(buffer, lineterminator='\n')
-    writer.writerow(('signal', 'nucleus', 'ppm'))
+    parsed = []
+    has_j = False
     for row in rows:
         try:
             ppm = str(row.get('ppm_text', row['ppm'])).strip()
             if not Decimal(ppm).is_finite():
                 raise ValueError
-            writer.writerow((row['signal'], row['nucleus'], ppm))
-        except (InvalidOperation, TypeError, AttributeError, KeyError, ValueError) as exc:
+            nucleus = row['nucleus']
+            j_hz = normalize_j_hz(row.get('j_hz'), nucleus)
+            if j_hz:
+                has_j = True
+            parsed.append((row['signal'], nucleus, ppm, j_hz))
+        except (InvalidOperation, TypeError, AttributeError, KeyError) as exc:
             raise ValueError('无效的实验峰表行') from exc
+    if has_j:
+        writer.writerow(('signal', 'nucleus', 'ppm', 'j_hz'))
+        for item in parsed:
+            writer.writerow(item)
+    else:
+        writer.writerow(('signal', 'nucleus', 'ppm'))
+        for signal, nucleus, ppm, _ in parsed:
+            writer.writerow((signal, nucleus, ppm))
     return buffer.getvalue()
 
 

@@ -1,0 +1,3056 @@
+{
+ "input_sha256": "6795e794e1429bf3658395f1ab65e18caccdced9e3855da0a7baaec248891796",
+ "stage1_sha256": "757403ab812cbad5990ecdd3953b428bb9951f842e350913e4b1cc9456838bde",
+ "methods": {
+  "NMR_fast": {
+   "direct": {
+    "CDCl3": {
+     "C=O": {
+      "source_pool": "CDCl3:C=O",
+      "n_oof": 22,
+      "normal_mean_ppm": 0.044778,
+      "normal_sd_ppm": 1.531061,
+      "student_t_df": 200.0,
+      "student_t_loc_ppm": 0.043885,
+      "student_t_scale_ppm": 1.489813,
+      "local_n": 22,
+      "local_molecules": 20
+     },
+     "COOH": {
+      "source_pool": "CDCl3:pooled",
+      "n_oof": 383,
+      "normal_mean_ppm": 0.006665,
+      "normal_sd_ppm": 1.492017,
+      "student_t_df": 4.58,
+      "student_t_loc_ppm": -0.024633,
+      "student_t_scale_ppm": 1.143804,
+      "local_n": 3,
+      "local_molecules": 3
+     },
+     "X-C=O": {
+      "source_pool": "CDCl3:X-C=O",
+      "n_oof": 16,
+      "normal_mean_ppm": -0.754653,
+      "normal_sd_ppm": 2.64292,
+      "student_t_df": 200.0,
+      "student_t_loc_ppm": -0.747152,
+      "student_t_scale_ppm": 2.553831,
+      "local_n": 16,
+      "local_molecules": 15
+     },
+     "sp-C": {
+      "source_pool": "CDCl3:pooled",
+      "n_oof": 383,
+      "normal_mean_ppm": 0.006665,
+      "normal_sd_ppm": 1.492017,
+      "student_t_df": 4.58,
+      "student_t_loc_ppm": -0.024633,
+      "student_t_scale_ppm": 1.143804,
+      "local_n": 9,
+      "local_molecules": 5
+     },
+     "sp-CH": {
+      "source_pool": "CDCl3:pooled",
+      "n_oof": 383,
+      "normal_mean_ppm": 0.006665,
+      "normal_sd_ppm": 1.492017,
+      "student_t_df": 4.58,
+      "student_t_loc_ppm": -0.024633,
+      "student_t_scale_ppm": 1.143804,
+      "local_n": 2,
+      "local_molecules": 2
+     },
+     "sp2-C": {
+      "source_pool": "CDCl3:sp2-C",
+      "n_oof": 50,
+      "normal_mean_ppm": 0.033278,
+      "normal_sd_ppm": 1.932437,
+      "student_t_df": 7.1321,
+      "student_t_loc_ppm": -0.091894,
+      "student_t_scale_ppm": 1.620621,
+      "local_n": 50,
+      "local_molecules": 27
+     },
+     "sp2-CH": {
+      "source_pool": "CDCl3:sp2-CH",
+      "n_oof": 72,
+      "normal_mean_ppm": 0.056344,
+      "normal_sd_ppm": 1.683266,
+      "student_t_df": 2.327,
+      "student_t_loc_ppm": -0.363244,
+      "student_t_scale_ppm": 1.024617,
+      "local_n": 72,
+      "local_molecules": 27
+     },
+     "sp2-CH2": {
+      "source_pool": "CDCl3:pooled",
+      "n_oof": 383,
+      "normal_mean_ppm": 0.006665,
+      "normal_sd_ppm": 1.492017,
+      "student_t_df": 4.58,
+      "student_t_loc_ppm": -0.024633,
+      "student_t_scale_ppm": 1.143804,
+      "local_n": 3,
+      "local_molecules": 3
+     },
+     "sp3-CH2/CH/C": {
+      "source_pool": "CDCl3:sp3-CH2/CH/C",
+      "n_oof": 150,
+      "normal_mean_ppm": -0.004963,
+      "normal_sd_ppm": 1.026207,
+      "student_t_df": 58.322,
+      "student_t_loc_ppm": -0.002979,
+      "student_t_scale_ppm": 1.005217,
+      "local_n": 150,
+      "local_molecules": 40
+     },
+     "sp3-CH3": {
+      "source_pool": "CDCl3:sp3-CH3",
+      "n_oof": 56,
+      "normal_mean_ppm": 0.089286,
+      "normal_sd_ppm": 1.029045,
+      "student_t_df": 2.5986,
+      "student_t_loc_ppm": 0.153938,
+      "student_t_scale_ppm": 0.640336,
+      "local_n": 56,
+      "local_molecules": 36
+     }
+    },
+    "DMSO": {
+     "C=O": {
+      "source_pool": "DMSO:pooled",
+      "n_oof": 186,
+      "normal_mean_ppm": 0.000966,
+      "normal_sd_ppm": 1.733161,
+      "student_t_df": 3.6401,
+      "student_t_loc_ppm": -0.010249,
+      "student_t_scale_ppm": 1.222051,
+      "local_n": 6,
+      "local_molecules": 5
+     },
+     "COOH": {
+      "source_pool": "DMSO:pooled",
+      "n_oof": 186,
+      "normal_mean_ppm": 0.000966,
+      "normal_sd_ppm": 1.733161,
+      "student_t_df": 3.6401,
+      "student_t_loc_ppm": -0.010249,
+      "student_t_scale_ppm": 1.222051,
+      "local_n": 3,
+      "local_molecules": 3
+     },
+     "X-C=O": {
+      "source_pool": "DMSO:pooled",
+      "n_oof": 186,
+      "normal_mean_ppm": 0.000966,
+      "normal_sd_ppm": 1.733161,
+      "student_t_df": 3.6401,
+      "student_t_loc_ppm": -0.010249,
+      "student_t_scale_ppm": 1.222051,
+      "local_n": 8,
+      "local_molecules": 6
+     },
+     "sp-C": {
+      "source_pool": "DMSO:pooled",
+      "n_oof": 186,
+      "normal_mean_ppm": 0.000966,
+      "normal_sd_ppm": 1.733161,
+      "student_t_df": 3.6401,
+      "student_t_loc_ppm": -0.010249,
+      "student_t_scale_ppm": 1.222051,
+      "local_n": 8,
+      "local_molecules": 5
+     },
+     "sp-CH": {
+      "source_pool": "DMSO:pooled",
+      "n_oof": 186,
+      "normal_mean_ppm": 0.000966,
+      "normal_sd_ppm": 1.733161,
+      "student_t_df": 3.6401,
+      "student_t_loc_ppm": -0.010249,
+      "student_t_scale_ppm": 1.222051,
+      "local_n": 2,
+      "local_molecules": 2
+     },
+     "sp2-C": {
+      "source_pool": "DMSO:sp2-C",
+      "n_oof": 46,
+      "normal_mean_ppm": 0.026664,
+      "normal_sd_ppm": 1.941632,
+      "student_t_df": 27.9079,
+      "student_t_loc_ppm": 0.059401,
+      "student_t_scale_ppm": 1.851372,
+      "local_n": 46,
+      "local_molecules": 18
+     },
+     "sp2-CH": {
+      "source_pool": "DMSO:sp2-CH",
+      "n_oof": 50,
+      "normal_mean_ppm": -0.020478,
+      "normal_sd_ppm": 1.306266,
+      "student_t_df": 2.4586,
+      "student_t_loc_ppm": -0.094157,
+      "student_t_scale_ppm": 0.71336,
+      "local_n": 50,
+      "local_molecules": 16
+     },
+     "sp2-CH2": {
+      "source_pool": "DMSO:pooled",
+      "n_oof": 186,
+      "normal_mean_ppm": 0.000966,
+      "normal_sd_ppm": 1.733161,
+      "student_t_df": 3.6401,
+      "student_t_loc_ppm": -0.010249,
+      "student_t_scale_ppm": 1.222051,
+      "local_n": 1,
+      "local_molecules": 1
+     },
+     "sp3-CH2/CH/C": {
+      "source_pool": "DMSO:sp3-CH2/CH/C",
+      "n_oof": 34,
+      "normal_mean_ppm": -0.000217,
+      "normal_sd_ppm": 1.601228,
+      "student_t_df": 3.6643,
+      "student_t_loc_ppm": -0.250296,
+      "student_t_scale_ppm": 1.03872,
+      "local_n": 34,
+      "local_molecules": 14
+     },
+     "sp3-CH3": {
+      "source_pool": "DMSO:sp3-CH3",
+      "n_oof": 28,
+      "normal_mean_ppm": -0.007143,
+      "normal_sd_ppm": 1.042869,
+      "student_t_df": 46.5665,
+      "student_t_loc_ppm": 0.008099,
+      "student_t_scale_ppm": 1.001929,
+      "local_n": 28,
+      "local_molecules": 20
+     }
+    },
+    "CD3OD": {
+     "C=O": {
+      "source_pool": "CD3OD:pooled",
+      "n_oof": 192,
+      "normal_mean_ppm": -0.022602,
+      "normal_sd_ppm": 1.49815,
+      "student_t_df": 4.0913,
+      "student_t_loc_ppm": -0.04029,
+      "student_t_scale_ppm": 1.104667,
+      "local_n": 7,
+      "local_molecules": 6
+     },
+     "COOH": {
+      "source_pool": "CD3OD:pooled",
+      "n_oof": 192,
+      "normal_mean_ppm": -0.022602,
+      "normal_sd_ppm": 1.49815,
+      "student_t_df": 4.0913,
+      "student_t_loc_ppm": -0.04029,
+      "student_t_scale_ppm": 1.104667,
+      "local_n": 4,
+      "local_molecules": 4
+     },
+     "X-C=O": {
+      "source_pool": "CD3OD:pooled",
+      "n_oof": 192,
+      "normal_mean_ppm": -0.022602,
+      "normal_sd_ppm": 1.49815,
+      "student_t_df": 4.0913,
+      "student_t_loc_ppm": -0.04029,
+      "student_t_scale_ppm": 1.104667,
+      "local_n": 3,
+      "local_molecules": 3
+     },
+     "sp-C": {
+      "source_pool": "CD3OD:pooled",
+      "n_oof": 192,
+      "normal_mean_ppm": -0.022602,
+      "normal_sd_ppm": 1.49815,
+      "student_t_df": 4.0913,
+      "student_t_loc_ppm": -0.04029,
+      "student_t_scale_ppm": 1.104667,
+      "local_n": 8,
+      "local_molecules": 5
+     },
+     "sp-CH": {
+      "source_pool": "CD3OD:pooled",
+      "n_oof": 192,
+      "normal_mean_ppm": -0.022602,
+      "normal_sd_ppm": 1.49815,
+      "student_t_df": 4.0913,
+      "student_t_loc_ppm": -0.04029,
+      "student_t_scale_ppm": 1.104667,
+      "local_n": 2,
+      "local_molecules": 2
+     },
+     "sp2-C": {
+      "source_pool": "CD3OD:sp2-C",
+      "n_oof": 35,
+      "normal_mean_ppm": 0.07947,
+      "normal_sd_ppm": 1.975759,
+      "student_t_df": 2.6338,
+      "student_t_loc_ppm": -0.08376,
+      "student_t_scale_ppm": 1.255482,
+      "local_n": 35,
+      "local_molecules": 17
+     },
+     "sp2-CH": {
+      "source_pool": "CD3OD:sp2-CH",
+      "n_oof": 43,
+      "normal_mean_ppm": 0.041084,
+      "normal_sd_ppm": 1.005751,
+      "student_t_df": 3.1706,
+      "student_t_loc_ppm": -0.037441,
+      "student_t_scale_ppm": 0.694324,
+      "local_n": 43,
+      "local_molecules": 13
+     },
+     "sp2-CH2": {
+      "source_pool": "CD3OD:pooled",
+      "n_oof": 192,
+      "normal_mean_ppm": -0.022602,
+      "normal_sd_ppm": 1.49815,
+      "student_t_df": 4.0913,
+      "student_t_loc_ppm": -0.04029,
+      "student_t_scale_ppm": 1.104667,
+      "local_n": 3,
+      "local_molecules": 3
+     },
+     "sp3-CH2/CH/C": {
+      "source_pool": "CD3OD:sp3-CH2/CH/C",
+      "n_oof": 52,
+      "normal_mean_ppm": -0.047437,
+      "normal_sd_ppm": 1.220573,
+      "student_t_df": 200.0,
+      "student_t_loc_ppm": -0.048652,
+      "student_t_scale_ppm": 1.2053,
+      "local_n": 52,
+      "local_molecules": 16
+     },
+     "sp3-CH3": {
+      "source_pool": "CD3OD:sp3-CH3",
+      "n_oof": 35,
+      "normal_mean_ppm": -0.098243,
+      "normal_sd_ppm": 1.325166,
+      "student_t_df": 2.3,
+      "student_t_loc_ppm": 0.154379,
+      "student_t_scale_ppm": 0.743071,
+      "local_n": 35,
+      "local_molecules": 20
+     }
+    }
+   },
+   "offset": {
+    "CDCl3": {
+     "C=O": {
+      "source_pool": "CDCl3:C=O",
+      "n_oof": 22,
+      "normal_mean_ppm": -0.060097,
+      "normal_sd_ppm": 1.368024,
+      "student_t_df": 200.0,
+      "student_t_loc_ppm": -0.060938,
+      "student_t_scale_ppm": 1.332664,
+      "local_n": 22,
+      "local_molecules": 20
+     },
+     "COOH": {
+      "source_pool": "CDCl3:pooled",
+      "n_oof": 383,
+      "normal_mean_ppm": 0.0,
+      "normal_sd_ppm": 1.313564,
+      "student_t_df": 6.1568,
+      "student_t_loc_ppm": -0.020569,
+      "student_t_scale_ppm": 1.07957,
+      "local_n": 3,
+      "local_molecules": 3
+     },
+     "X-C=O": {
+      "source_pool": "CDCl3:X-C=O",
+      "n_oof": 16,
+      "normal_mean_ppm": -0.809492,
+      "normal_sd_ppm": 2.144962,
+      "student_t_df": 200.0,
+      "student_t_loc_ppm": -0.802074,
+      "student_t_scale_ppm": 2.070756,
+      "local_n": 16,
+      "local_molecules": 15
+     },
+     "sp-C": {
+      "source_pool": "CDCl3:pooled",
+      "n_oof": 383,
+      "normal_mean_ppm": 0.0,
+      "normal_sd_ppm": 1.313564,
+      "student_t_df": 6.1568,
+      "student_t_loc_ppm": -0.020569,
+      "student_t_scale_ppm": 1.07957,
+      "local_n": 9,
+      "local_molecules": 5
+     },
+     "sp-CH": {
+      "source_pool": "CDCl3:pooled",
+      "n_oof": 383,
+      "normal_mean_ppm": 0.0,
+      "normal_sd_ppm": 1.313564,
+      "student_t_df": 6.1568,
+      "student_t_loc_ppm": -0.020569,
+      "student_t_scale_ppm": 1.07957,
+      "local_n": 2,
+      "local_molecules": 2
+     },
+     "sp2-C": {
+      "source_pool": "CDCl3:sp2-C",
+      "n_oof": 50,
+      "normal_mean_ppm": 0.013015,
+      "normal_sd_ppm": 1.748862,
+      "student_t_df": 6.6244,
+      "student_t_loc_ppm": -0.106923,
+      "student_t_scale_ppm": 1.436802,
+      "local_n": 50,
+      "local_molecules": 27
+     },
+     "sp2-CH": {
+      "source_pool": "CDCl3:sp2-CH",
+      "n_oof": 72,
+      "normal_mean_ppm": 0.110084,
+      "normal_sd_ppm": 1.355974,
+      "student_t_df": 200.0,
+      "student_t_loc_ppm": 0.105065,
+      "student_t_scale_ppm": 1.33982,
+      "local_n": 72,
+      "local_molecules": 27
+     },
+     "sp2-CH2": {
+      "source_pool": "CDCl3:pooled",
+      "n_oof": 383,
+      "normal_mean_ppm": 0.0,
+      "normal_sd_ppm": 1.313564,
+      "student_t_df": 6.1568,
+      "student_t_loc_ppm": -0.020569,
+      "student_t_scale_ppm": 1.07957,
+      "local_n": 3,
+      "local_molecules": 3
+     },
+     "sp3-CH2/CH/C": {
+      "source_pool": "CDCl3:sp3-CH2/CH/C",
+      "n_oof": 150,
+      "normal_mean_ppm": -0.012103,
+      "normal_sd_ppm": 1.004703,
+      "student_t_df": 200.0,
+      "student_t_loc_ppm": -0.010367,
+      "student_t_scale_ppm": 0.996875,
+      "local_n": 150,
+      "local_molecules": 40
+     },
+     "sp3-CH3": {
+      "source_pool": "CDCl3:sp3-CH3",
+      "n_oof": 56,
+      "normal_mean_ppm": 0.019047,
+      "normal_sd_ppm": 0.873562,
+      "student_t_df": 3.6036,
+      "student_t_loc_ppm": -0.025943,
+      "student_t_scale_ppm": 0.611205,
+      "local_n": 56,
+      "local_molecules": 36
+     }
+    },
+    "DMSO": {
+     "C=O": {
+      "source_pool": "DMSO:pooled",
+      "n_oof": 186,
+      "normal_mean_ppm": -0.0,
+      "normal_sd_ppm": 1.612504,
+      "student_t_df": 2.894,
+      "student_t_loc_ppm": -0.075753,
+      "student_t_scale_ppm": 1.021905,
+      "local_n": 6,
+      "local_molecules": 5
+     },
+     "COOH": {
+      "source_pool": "DMSO:pooled",
+      "n_oof": 186,
+      "normal_mean_ppm": -0.0,
+      "normal_sd_ppm": 1.612504,
+      "student_t_df": 2.894,
+      "student_t_loc_ppm": -0.075753,
+      "student_t_scale_ppm": 1.021905,
+      "local_n": 3,
+      "local_molecules": 3
+     },
+     "X-C=O": {
+      "source_pool": "DMSO:pooled",
+      "n_oof": 186,
+      "normal_mean_ppm": -0.0,
+      "normal_sd_ppm": 1.612504,
+      "student_t_df": 2.894,
+      "student_t_loc_ppm": -0.075753,
+      "student_t_scale_ppm": 1.021905,
+      "local_n": 8,
+      "local_molecules": 6
+     },
+     "sp-C": {
+      "source_pool": "DMSO:pooled",
+      "n_oof": 186,
+      "normal_mean_ppm": -0.0,
+      "normal_sd_ppm": 1.612504,
+      "student_t_df": 2.894,
+      "student_t_loc_ppm": -0.075753,
+      "student_t_scale_ppm": 1.021905,
+      "local_n": 8,
+      "local_molecules": 5
+     },
+     "sp-CH": {
+      "source_pool": "DMSO:pooled",
+      "n_oof": 186,
+      "normal_mean_ppm": -0.0,
+      "normal_sd_ppm": 1.612504,
+      "student_t_df": 2.894,
+      "student_t_loc_ppm": -0.075753,
+      "student_t_scale_ppm": 1.021905,
+      "local_n": 2,
+      "local_molecules": 2
+     },
+     "sp2-C": {
+      "source_pool": "DMSO:sp2-C",
+      "n_oof": 46,
+      "normal_mean_ppm": 0.052851,
+      "normal_sd_ppm": 1.854343,
+      "student_t_df": 7.5702,
+      "student_t_loc_ppm": 0.092073,
+      "student_t_scale_ppm": 1.593493,
+      "local_n": 46,
+      "local_molecules": 18
+     },
+     "sp2-CH": {
+      "source_pool": "DMSO:sp2-CH",
+      "n_oof": 50,
+      "normal_mean_ppm": -0.203252,
+      "normal_sd_ppm": 1.364036,
+      "student_t_df": 3.2077,
+      "student_t_loc_ppm": -0.31824,
+      "student_t_scale_ppm": 0.900244,
+      "local_n": 50,
+      "local_molecules": 16
+     },
+     "sp2-CH2": {
+      "source_pool": "DMSO:pooled",
+      "n_oof": 186,
+      "normal_mean_ppm": -0.0,
+      "normal_sd_ppm": 1.612504,
+      "student_t_df": 2.894,
+      "student_t_loc_ppm": -0.075753,
+      "student_t_scale_ppm": 1.021905,
+      "local_n": 1,
+      "local_molecules": 1
+     },
+     "sp3-CH2/CH/C": {
+      "source_pool": "DMSO:sp3-CH2/CH/C",
+      "n_oof": 34,
+      "normal_mean_ppm": 0.12086,
+      "normal_sd_ppm": 1.385439,
+      "student_t_df": 2.166,
+      "student_t_loc_ppm": -0.092993,
+      "student_t_scale_ppm": 0.554504,
+      "local_n": 34,
+      "local_molecules": 14
+     },
+     "sp3-CH3": {
+      "source_pool": "DMSO:sp3-CH3",
+      "n_oof": 28,
+      "normal_mean_ppm": 0.125011,
+      "normal_sd_ppm": 0.998795,
+      "student_t_df": 3.8045,
+      "student_t_loc_ppm": 0.048662,
+      "student_t_scale_ppm": 0.71825,
+      "local_n": 28,
+      "local_molecules": 20
+     }
+    },
+    "CD3OD": {
+     "C=O": {
+      "source_pool": "CD3OD:pooled",
+      "n_oof": 192,
+      "normal_mean_ppm": -0.0,
+      "normal_sd_ppm": 1.36953,
+      "student_t_df": 4.1266,
+      "student_t_loc_ppm": -0.049592,
+      "student_t_scale_ppm": 1.016173,
+      "local_n": 7,
+      "local_molecules": 6
+     },
+     "COOH": {
+      "source_pool": "CD3OD:pooled",
+      "n_oof": 192,
+      "normal_mean_ppm": -0.0,
+      "normal_sd_ppm": 1.36953,
+      "student_t_df": 4.1266,
+      "student_t_loc_ppm": -0.049592,
+      "student_t_scale_ppm": 1.016173,
+      "local_n": 4,
+      "local_molecules": 4
+     },
+     "X-C=O": {
+      "source_pool": "CD3OD:pooled",
+      "n_oof": 192,
+      "normal_mean_ppm": -0.0,
+      "normal_sd_ppm": 1.36953,
+      "student_t_df": 4.1266,
+      "student_t_loc_ppm": -0.049592,
+      "student_t_scale_ppm": 1.016173,
+      "local_n": 3,
+      "local_molecules": 3
+     },
+     "sp-C": {
+      "source_pool": "CD3OD:pooled",
+      "n_oof": 192,
+      "normal_mean_ppm": -0.0,
+      "normal_sd_ppm": 1.36953,
+      "student_t_df": 4.1266,
+      "student_t_loc_ppm": -0.049592,
+      "student_t_scale_ppm": 1.016173,
+      "local_n": 8,
+      "local_molecules": 5
+     },
+     "sp-CH": {
+      "source_pool": "CD3OD:pooled",
+      "n_oof": 192,
+      "normal_mean_ppm": -0.0,
+      "normal_sd_ppm": 1.36953,
+      "student_t_df": 4.1266,
+      "student_t_loc_ppm": -0.049592,
+      "student_t_scale_ppm": 1.016173,
+      "local_n": 2,
+      "local_molecules": 2
+     },
+     "sp2-C": {
+      "source_pool": "CD3OD:sp2-C",
+      "n_oof": 35,
+      "normal_mean_ppm": 0.077594,
+      "normal_sd_ppm": 1.882972,
+      "student_t_df": 3.4668,
+      "student_t_loc_ppm": -0.120752,
+      "student_t_scale_ppm": 1.334126,
+      "local_n": 35,
+      "local_molecules": 17
+     },
+     "sp2-CH": {
+      "source_pool": "CD3OD:sp2-CH",
+      "n_oof": 43,
+      "normal_mean_ppm": -0.039559,
+      "normal_sd_ppm": 1.037496,
+      "student_t_df": 5.8754,
+      "student_t_loc_ppm": -0.112229,
+      "student_t_scale_ppm": 0.848813,
+      "local_n": 43,
+      "local_molecules": 13
+     },
+     "sp2-CH2": {
+      "source_pool": "CD3OD:pooled",
+      "n_oof": 192,
+      "normal_mean_ppm": -0.0,
+      "normal_sd_ppm": 1.36953,
+      "student_t_df": 4.1266,
+      "student_t_loc_ppm": -0.049592,
+      "student_t_scale_ppm": 1.016173,
+      "local_n": 3,
+      "local_molecules": 3
+     },
+     "sp3-CH2/CH/C": {
+      "source_pool": "CD3OD:sp3-CH2/CH/C",
+      "n_oof": 52,
+      "normal_mean_ppm": 0.004572,
+      "normal_sd_ppm": 1.041836,
+      "student_t_df": 200.0,
+      "student_t_loc_ppm": 0.004536,
+      "student_t_scale_ppm": 1.027703,
+      "local_n": 52,
+      "local_molecules": 16
+     },
+     "sp3-CH3": {
+      "source_pool": "CD3OD:sp3-CH3",
+      "n_oof": 35,
+      "normal_mean_ppm": 0.040076,
+      "normal_sd_ppm": 1.322588,
+      "student_t_df": 2.05,
+      "student_t_loc_ppm": 0.136512,
+      "student_t_scale_ppm": 0.642358,
+      "local_n": 35,
+      "local_molecules": 20
+     }
+    }
+   },
+   "SC": {
+    "CDCl3": {
+     "C=O": {
+      "source_pool": "CDCl3:C=O",
+      "n_oof": 22,
+      "normal_mean_ppm": -0.095053,
+      "normal_sd_ppm": 1.132045,
+      "student_t_df": 2.05,
+      "student_t_loc_ppm": -0.003229,
+      "student_t_scale_ppm": 0.617033,
+      "local_n": 22,
+      "local_molecules": 20
+     },
+     "COOH": {
+      "source_pool": "CDCl3:pooled",
+      "n_oof": 383,
+      "normal_mean_ppm": -0.0,
+      "normal_sd_ppm": 1.157851,
+      "student_t_df": 4.8252,
+      "student_t_loc_ppm": -0.021005,
+      "student_t_scale_ppm": 0.898056,
+      "local_n": 3,
+      "local_molecules": 3
+     },
+     "X-C=O": {
+      "source_pool": "CDCl3:X-C=O",
+      "n_oof": 16,
+      "normal_mean_ppm": -0.214346,
+      "normal_sd_ppm": 1.647408,
+      "student_t_df": 2.05,
+      "student_t_loc_ppm": 0.051355,
+      "student_t_scale_ppm": 0.706031,
+      "local_n": 16,
+      "local_molecules": 15
+     },
+     "sp-C": {
+      "source_pool": "CDCl3:pooled",
+      "n_oof": 383,
+      "normal_mean_ppm": -0.0,
+      "normal_sd_ppm": 1.157851,
+      "student_t_df": 4.8252,
+      "student_t_loc_ppm": -0.021005,
+      "student_t_scale_ppm": 0.898056,
+      "local_n": 9,
+      "local_molecules": 5
+     },
+     "sp-CH": {
+      "source_pool": "CDCl3:pooled",
+      "n_oof": 383,
+      "normal_mean_ppm": -0.0,
+      "normal_sd_ppm": 1.157851,
+      "student_t_df": 4.8252,
+      "student_t_loc_ppm": -0.021005,
+      "student_t_scale_ppm": 0.898056,
+      "local_n": 2,
+      "local_molecules": 2
+     },
+     "sp2-C": {
+      "source_pool": "CDCl3:sp2-C",
+      "n_oof": 50,
+      "normal_mean_ppm": 0.074749,
+      "normal_sd_ppm": 1.634453,
+      "student_t_df": 16.7044,
+      "student_t_loc_ppm": 0.035826,
+      "student_t_scale_ppm": 1.517572,
+      "local_n": 50,
+      "local_molecules": 27
+     },
+     "sp2-CH": {
+      "source_pool": "CDCl3:sp2-CH",
+      "n_oof": 72,
+      "normal_mean_ppm": 0.088549,
+      "normal_sd_ppm": 1.220585,
+      "student_t_df": 7.4494,
+      "student_t_loc_ppm": -0.013175,
+      "student_t_scale_ppm": 1.04075,
+      "local_n": 72,
+      "local_molecules": 27
+     },
+     "sp2-CH2": {
+      "source_pool": "CDCl3:pooled",
+      "n_oof": 383,
+      "normal_mean_ppm": -0.0,
+      "normal_sd_ppm": 1.157851,
+      "student_t_df": 4.8252,
+      "student_t_loc_ppm": -0.021005,
+      "student_t_scale_ppm": 0.898056,
+      "local_n": 3,
+      "local_molecules": 3
+     },
+     "sp3-CH2/CH/C": {
+      "source_pool": "CDCl3:sp3-CH2/CH/C",
+      "n_oof": 150,
+      "normal_mean_ppm": -0.065204,
+      "normal_sd_ppm": 0.899186,
+      "student_t_df": 101.9659,
+      "student_t_loc_ppm": -0.061666,
+      "student_t_scale_ppm": 0.887382,
+      "local_n": 150,
+      "local_molecules": 40
+     },
+     "sp3-CH3": {
+      "source_pool": "CDCl3:sp3-CH3",
+      "n_oof": 56,
+      "normal_mean_ppm": -0.041291,
+      "normal_sd_ppm": 0.766045,
+      "student_t_df": 2.9863,
+      "student_t_loc_ppm": -0.076059,
+      "student_t_scale_ppm": 0.489106,
+      "local_n": 56,
+      "local_molecules": 36
+     }
+    },
+    "DMSO": {
+     "C=O": {
+      "source_pool": "DMSO:pooled",
+      "n_oof": 186,
+      "normal_mean_ppm": 0.0,
+      "normal_sd_ppm": 1.503027,
+      "student_t_df": 2.3742,
+      "student_t_loc_ppm": -0.066579,
+      "student_t_scale_ppm": 0.833403,
+      "local_n": 6,
+      "local_molecules": 5
+     },
+     "COOH": {
+      "source_pool": "DMSO:pooled",
+      "n_oof": 186,
+      "normal_mean_ppm": 0.0,
+      "normal_sd_ppm": 1.503027,
+      "student_t_df": 2.3742,
+      "student_t_loc_ppm": -0.066579,
+      "student_t_scale_ppm": 0.833403,
+      "local_n": 3,
+      "local_molecules": 3
+     },
+     "X-C=O": {
+      "source_pool": "DMSO:pooled",
+      "n_oof": 186,
+      "normal_mean_ppm": 0.0,
+      "normal_sd_ppm": 1.503027,
+      "student_t_df": 2.3742,
+      "student_t_loc_ppm": -0.066579,
+      "student_t_scale_ppm": 0.833403,
+      "local_n": 8,
+      "local_molecules": 6
+     },
+     "sp-C": {
+      "source_pool": "DMSO:pooled",
+      "n_oof": 186,
+      "normal_mean_ppm": 0.0,
+      "normal_sd_ppm": 1.503027,
+      "student_t_df": 2.3742,
+      "student_t_loc_ppm": -0.066579,
+      "student_t_scale_ppm": 0.833403,
+      "local_n": 8,
+      "local_molecules": 5
+     },
+     "sp-CH": {
+      "source_pool": "DMSO:pooled",
+      "n_oof": 186,
+      "normal_mean_ppm": 0.0,
+      "normal_sd_ppm": 1.503027,
+      "student_t_df": 2.3742,
+      "student_t_loc_ppm": -0.066579,
+      "student_t_scale_ppm": 0.833403,
+      "local_n": 2,
+      "local_molecules": 2
+     },
+     "sp2-C": {
+      "source_pool": "DMSO:sp2-C",
+      "n_oof": 46,
+      "normal_mean_ppm": 0.131891,
+      "normal_sd_ppm": 1.899047,
+      "student_t_df": 29.5074,
+      "student_t_loc_ppm": 0.130189,
+      "student_t_scale_ppm": 1.814658,
+      "local_n": 46,
+      "local_molecules": 18
+     },
+     "sp2-CH": {
+      "source_pool": "DMSO:sp2-CH",
+      "n_oof": 50,
+      "normal_mean_ppm": -0.138884,
+      "normal_sd_ppm": 1.316422,
+      "student_t_df": 3.4591,
+      "student_t_loc_ppm": -0.206513,
+      "student_t_scale_ppm": 0.884299,
+      "local_n": 50,
+      "local_molecules": 16
+     },
+     "sp2-CH2": {
+      "source_pool": "DMSO:pooled",
+      "n_oof": 186,
+      "normal_mean_ppm": 0.0,
+      "normal_sd_ppm": 1.503027,
+      "student_t_df": 2.3742,
+      "student_t_loc_ppm": -0.066579,
+      "student_t_scale_ppm": 0.833403,
+      "local_n": 1,
+      "local_molecules": 1
+     },
+     "sp3-CH2/CH/C": {
+      "source_pool": "DMSO:sp3-CH2/CH/C",
+      "n_oof": 34,
+      "normal_mean_ppm": 0.122281,
+      "normal_sd_ppm": 1.176992,
+      "student_t_df": 2.4258,
+      "student_t_loc_ppm": 0.005048,
+      "student_t_scale_ppm": 0.528888,
+      "local_n": 34,
+      "local_molecules": 14
+     },
+     "sp3-CH3": {
+      "source_pool": "DMSO:sp3-CH3",
+      "n_oof": 28,
+      "normal_mean_ppm": -0.146187,
+      "normal_sd_ppm": 0.756484,
+      "student_t_df": 2.8498,
+      "student_t_loc_ppm": -0.081563,
+      "student_t_scale_ppm": 0.473596,
+      "local_n": 28,
+      "local_molecules": 20
+     }
+    },
+    "CD3OD": {
+     "C=O": {
+      "source_pool": "CD3OD:pooled",
+      "n_oof": 192,
+      "normal_mean_ppm": 0.0,
+      "normal_sd_ppm": 1.203338,
+      "student_t_df": 2.7307,
+      "student_t_loc_ppm": -0.030078,
+      "student_t_scale_ppm": 0.753106,
+      "local_n": 7,
+      "local_molecules": 6
+     },
+     "COOH": {
+      "source_pool": "CD3OD:pooled",
+      "n_oof": 192,
+      "normal_mean_ppm": 0.0,
+      "normal_sd_ppm": 1.203338,
+      "student_t_df": 2.7307,
+      "student_t_loc_ppm": -0.030078,
+      "student_t_scale_ppm": 0.753106,
+      "local_n": 4,
+      "local_molecules": 4
+     },
+     "X-C=O": {
+      "source_pool": "CD3OD:pooled",
+      "n_oof": 192,
+      "normal_mean_ppm": 0.0,
+      "normal_sd_ppm": 1.203338,
+      "student_t_df": 2.7307,
+      "student_t_loc_ppm": -0.030078,
+      "student_t_scale_ppm": 0.753106,
+      "local_n": 3,
+      "local_molecules": 3
+     },
+     "sp-C": {
+      "source_pool": "CD3OD:pooled",
+      "n_oof": 192,
+      "normal_mean_ppm": 0.0,
+      "normal_sd_ppm": 1.203338,
+      "student_t_df": 2.7307,
+      "student_t_loc_ppm": -0.030078,
+      "student_t_scale_ppm": 0.753106,
+      "local_n": 8,
+      "local_molecules": 5
+     },
+     "sp-CH": {
+      "source_pool": "CD3OD:pooled",
+      "n_oof": 192,
+      "normal_mean_ppm": 0.0,
+      "normal_sd_ppm": 1.203338,
+      "student_t_df": 2.7307,
+      "student_t_loc_ppm": -0.030078,
+      "student_t_scale_ppm": 0.753106,
+      "local_n": 2,
+      "local_molecules": 2
+     },
+     "sp2-C": {
+      "source_pool": "CD3OD:sp2-C",
+      "n_oof": 35,
+      "normal_mean_ppm": 0.108911,
+      "normal_sd_ppm": 1.677335,
+      "student_t_df": 4.3944,
+      "student_t_loc_ppm": -0.024737,
+      "student_t_scale_ppm": 1.274068,
+      "local_n": 35,
+      "local_molecules": 17
+     },
+     "sp2-CH": {
+      "source_pool": "CD3OD:sp2-CH",
+      "n_oof": 43,
+      "normal_mean_ppm": 0.107957,
+      "normal_sd_ppm": 1.018494,
+      "student_t_df": 4.7417,
+      "student_t_loc_ppm": 0.031722,
+      "student_t_scale_ppm": 0.797567,
+      "local_n": 43,
+      "local_molecules": 13
+     },
+     "sp2-CH2": {
+      "source_pool": "CD3OD:pooled",
+      "n_oof": 192,
+      "normal_mean_ppm": 0.0,
+      "normal_sd_ppm": 1.203338,
+      "student_t_df": 2.7307,
+      "student_t_loc_ppm": -0.030078,
+      "student_t_scale_ppm": 0.753106,
+      "local_n": 3,
+      "local_molecules": 3
+     },
+     "sp3-CH2/CH/C": {
+      "source_pool": "CD3OD:sp3-CH2/CH/C",
+      "n_oof": 52,
+      "normal_mean_ppm": 0.025747,
+      "normal_sd_ppm": 0.845346,
+      "student_t_df": 15.9324,
+      "student_t_loc_ppm": 0.033188,
+      "student_t_scale_ppm": 0.784366,
+      "local_n": 52,
+      "local_molecules": 16
+     },
+     "sp3-CH3": {
+      "source_pool": "CD3OD:sp3-CH3",
+      "n_oof": 35,
+      "normal_mean_ppm": -0.170705,
+      "normal_sd_ppm": 1.121,
+      "student_t_df": 2.05,
+      "student_t_loc_ppm": -0.150973,
+      "student_t_scale_ppm": 0.483507,
+      "local_n": 35,
+      "local_molecules": 20
+     }
+    }
+   }
+  },
+  "NMR_acc": {
+   "direct": {
+    "CDCl3": {
+     "C=O": {
+      "source_pool": "CDCl3:C=O",
+      "n_oof": 22,
+      "normal_mean_ppm": 0.00176,
+      "normal_sd_ppm": 1.513231,
+      "student_t_df": 200.0,
+      "student_t_loc_ppm": -0.000605,
+      "student_t_scale_ppm": 1.471503,
+      "local_n": 22,
+      "local_molecules": 20
+     },
+     "COOH": {
+      "source_pool": "CDCl3:pooled",
+      "n_oof": 383,
+      "normal_mean_ppm": 0.011433,
+      "normal_sd_ppm": 1.421868,
+      "student_t_df": 5.0867,
+      "student_t_loc_ppm": -0.035779,
+      "student_t_scale_ppm": 1.120243,
+      "local_n": 3,
+      "local_molecules": 3
+     },
+     "X-C=O": {
+      "source_pool": "CDCl3:X-C=O",
+      "n_oof": 16,
+      "normal_mean_ppm": -0.636018,
+      "normal_sd_ppm": 2.148019,
+      "student_t_df": 200.0,
+      "student_t_loc_ppm": -0.631196,
+      "student_t_scale_ppm": 2.076475,
+      "local_n": 16,
+      "local_molecules": 15
+     },
+     "sp-C": {
+      "source_pool": "CDCl3:pooled",
+      "n_oof": 383,
+      "normal_mean_ppm": 0.011433,
+      "normal_sd_ppm": 1.421868,
+      "student_t_df": 5.0867,
+      "student_t_loc_ppm": -0.035779,
+      "student_t_scale_ppm": 1.120243,
+      "local_n": 9,
+      "local_molecules": 5
+     },
+     "sp-CH": {
+      "source_pool": "CDCl3:pooled",
+      "n_oof": 383,
+      "normal_mean_ppm": 0.011433,
+      "normal_sd_ppm": 1.421868,
+      "student_t_df": 5.0867,
+      "student_t_loc_ppm": -0.035779,
+      "student_t_scale_ppm": 1.120243,
+      "local_n": 2,
+      "local_molecules": 2
+     },
+     "sp2-C": {
+      "source_pool": "CDCl3:sp2-C",
+      "n_oof": 50,
+      "normal_mean_ppm": 0.020382,
+      "normal_sd_ppm": 1.9413,
+      "student_t_df": 5.7973,
+      "student_t_loc_ppm": -0.152825,
+      "student_t_scale_ppm": 1.553025,
+      "local_n": 50,
+      "local_molecules": 27
+     },
+     "sp2-CH": {
+      "source_pool": "CDCl3:sp2-CH",
+      "n_oof": 72,
+      "normal_mean_ppm": 0.047882,
+      "normal_sd_ppm": 1.58684,
+      "student_t_df": 4.1053,
+      "student_t_loc_ppm": -0.187871,
+      "student_t_scale_ppm": 1.198587,
+      "local_n": 72,
+      "local_molecules": 27
+     },
+     "sp2-CH2": {
+      "source_pool": "CDCl3:pooled",
+      "n_oof": 383,
+      "normal_mean_ppm": 0.011433,
+      "normal_sd_ppm": 1.421868,
+      "student_t_df": 5.0867,
+      "student_t_loc_ppm": -0.035779,
+      "student_t_scale_ppm": 1.120243,
+      "local_n": 3,
+      "local_molecules": 3
+     },
+     "sp3-CH2/CH/C": {
+      "source_pool": "CDCl3:sp3-CH2/CH/C",
+      "n_oof": 150,
+      "normal_mean_ppm": 0.014701,
+      "normal_sd_ppm": 1.02414,
+      "student_t_df": 7.1944,
+      "student_t_loc_ppm": 0.002222,
+      "student_t_scale_ppm": 0.87529,
+      "local_n": 150,
+      "local_molecules": 40
+     },
+     "sp3-CH3": {
+      "source_pool": "CDCl3:sp3-CH3",
+      "n_oof": 56,
+      "normal_mean_ppm": 0.101897,
+      "normal_sd_ppm": 0.991623,
+      "student_t_df": 3.1195,
+      "student_t_loc_ppm": 0.142604,
+      "student_t_scale_ppm": 0.654969,
+      "local_n": 56,
+      "local_molecules": 36
+     }
+    },
+    "DMSO": {
+     "C=O": {
+      "source_pool": "DMSO:pooled",
+      "n_oof": 186,
+      "normal_mean_ppm": -0.005378,
+      "normal_sd_ppm": 1.665219,
+      "student_t_df": 3.6238,
+      "student_t_loc_ppm": -0.027372,
+      "student_t_scale_ppm": 1.164254,
+      "local_n": 6,
+      "local_molecules": 5
+     },
+     "COOH": {
+      "source_pool": "DMSO:pooled",
+      "n_oof": 186,
+      "normal_mean_ppm": -0.005378,
+      "normal_sd_ppm": 1.665219,
+      "student_t_df": 3.6238,
+      "student_t_loc_ppm": -0.027372,
+      "student_t_scale_ppm": 1.164254,
+      "local_n": 3,
+      "local_molecules": 3
+     },
+     "X-C=O": {
+      "source_pool": "DMSO:pooled",
+      "n_oof": 186,
+      "normal_mean_ppm": -0.005378,
+      "normal_sd_ppm": 1.665219,
+      "student_t_df": 3.6238,
+      "student_t_loc_ppm": -0.027372,
+      "student_t_scale_ppm": 1.164254,
+      "local_n": 8,
+      "local_molecules": 6
+     },
+     "sp-C": {
+      "source_pool": "DMSO:pooled",
+      "n_oof": 186,
+      "normal_mean_ppm": -0.005378,
+      "normal_sd_ppm": 1.665219,
+      "student_t_df": 3.6238,
+      "student_t_loc_ppm": -0.027372,
+      "student_t_scale_ppm": 1.164254,
+      "local_n": 8,
+      "local_molecules": 5
+     },
+     "sp-CH": {
+      "source_pool": "DMSO:pooled",
+      "n_oof": 186,
+      "normal_mean_ppm": -0.005378,
+      "normal_sd_ppm": 1.665219,
+      "student_t_df": 3.6238,
+      "student_t_loc_ppm": -0.027372,
+      "student_t_scale_ppm": 1.164254,
+      "local_n": 2,
+      "local_molecules": 2
+     },
+     "sp2-C": {
+      "source_pool": "DMSO:sp2-C",
+      "n_oof": 46,
+      "normal_mean_ppm": -0.000178,
+      "normal_sd_ppm": 1.901998,
+      "student_t_df": 11.4002,
+      "student_t_loc_ppm": 0.07669,
+      "student_t_scale_ppm": 1.713707,
+      "local_n": 46,
+      "local_molecules": 18
+     },
+     "sp2-CH": {
+      "source_pool": "DMSO:sp2-CH",
+      "n_oof": 50,
+      "normal_mean_ppm": -0.035251,
+      "normal_sd_ppm": 1.320327,
+      "student_t_df": 2.1158,
+      "student_t_loc_ppm": -0.136733,
+      "student_t_scale_ppm": 0.680402,
+      "local_n": 50,
+      "local_molecules": 16
+     },
+     "sp2-CH2": {
+      "source_pool": "DMSO:pooled",
+      "n_oof": 186,
+      "normal_mean_ppm": -0.005378,
+      "normal_sd_ppm": 1.665219,
+      "student_t_df": 3.6238,
+      "student_t_loc_ppm": -0.027372,
+      "student_t_scale_ppm": 1.164254,
+      "local_n": 1,
+      "local_molecules": 1
+     },
+     "sp3-CH2/CH/C": {
+      "source_pool": "DMSO:sp3-CH2/CH/C",
+      "n_oof": 34,
+      "normal_mean_ppm": 0.007861,
+      "normal_sd_ppm": 1.503529,
+      "student_t_df": 3.2464,
+      "student_t_loc_ppm": -0.27974,
+      "student_t_scale_ppm": 0.924023,
+      "local_n": 34,
+      "local_molecules": 14
+     },
+     "sp3-CH3": {
+      "source_pool": "DMSO:sp3-CH3",
+      "n_oof": 28,
+      "normal_mean_ppm": 0.013508,
+      "normal_sd_ppm": 1.015906,
+      "student_t_df": 10.8987,
+      "student_t_loc_ppm": 0.069454,
+      "student_t_scale_ppm": 0.903232,
+      "local_n": 28,
+      "local_molecules": 20
+     }
+    },
+    "CD3OD": {
+     "C=O": {
+      "source_pool": "CD3OD:pooled",
+      "n_oof": 192,
+      "normal_mean_ppm": -0.027684,
+      "normal_sd_ppm": 1.494869,
+      "student_t_df": 4.475,
+      "student_t_loc_ppm": -0.051916,
+      "student_t_scale_ppm": 1.129468,
+      "local_n": 7,
+      "local_molecules": 6
+     },
+     "COOH": {
+      "source_pool": "CD3OD:pooled",
+      "n_oof": 192,
+      "normal_mean_ppm": -0.027684,
+      "normal_sd_ppm": 1.494869,
+      "student_t_df": 4.475,
+      "student_t_loc_ppm": -0.051916,
+      "student_t_scale_ppm": 1.129468,
+      "local_n": 4,
+      "local_molecules": 4
+     },
+     "X-C=O": {
+      "source_pool": "CD3OD:pooled",
+      "n_oof": 192,
+      "normal_mean_ppm": -0.027684,
+      "normal_sd_ppm": 1.494869,
+      "student_t_df": 4.475,
+      "student_t_loc_ppm": -0.051916,
+      "student_t_scale_ppm": 1.129468,
+      "local_n": 3,
+      "local_molecules": 3
+     },
+     "sp-C": {
+      "source_pool": "CD3OD:pooled",
+      "n_oof": 192,
+      "normal_mean_ppm": -0.027684,
+      "normal_sd_ppm": 1.494869,
+      "student_t_df": 4.475,
+      "student_t_loc_ppm": -0.051916,
+      "student_t_scale_ppm": 1.129468,
+      "local_n": 8,
+      "local_molecules": 5
+     },
+     "sp-CH": {
+      "source_pool": "CD3OD:pooled",
+      "n_oof": 192,
+      "normal_mean_ppm": -0.027684,
+      "normal_sd_ppm": 1.494869,
+      "student_t_df": 4.475,
+      "student_t_loc_ppm": -0.051916,
+      "student_t_scale_ppm": 1.129468,
+      "local_n": 2,
+      "local_molecules": 2
+     },
+     "sp2-C": {
+      "source_pool": "CD3OD:sp2-C",
+      "n_oof": 35,
+      "normal_mean_ppm": 0.055489,
+      "normal_sd_ppm": 2.106776,
+      "student_t_df": 3.5923,
+      "student_t_loc_ppm": -0.119828,
+      "student_t_scale_ppm": 1.479918,
+      "local_n": 35,
+      "local_molecules": 17
+     },
+     "sp2-CH": {
+      "source_pool": "CD3OD:sp2-CH",
+      "n_oof": 43,
+      "normal_mean_ppm": 0.040533,
+      "normal_sd_ppm": 1.070737,
+      "student_t_df": 4.991,
+      "student_t_loc_ppm": -0.024027,
+      "student_t_scale_ppm": 0.854881,
+      "local_n": 43,
+      "local_molecules": 13
+     },
+     "sp2-CH2": {
+      "source_pool": "CD3OD:pooled",
+      "n_oof": 192,
+      "normal_mean_ppm": -0.027684,
+      "normal_sd_ppm": 1.494869,
+      "student_t_df": 4.475,
+      "student_t_loc_ppm": -0.051916,
+      "student_t_scale_ppm": 1.129468,
+      "local_n": 3,
+      "local_molecules": 3
+     },
+     "sp3-CH2/CH/C": {
+      "source_pool": "CD3OD:sp3-CH2/CH/C",
+      "n_oof": 52,
+      "normal_mean_ppm": -0.033761,
+      "normal_sd_ppm": 1.196041,
+      "student_t_df": 200.0,
+      "student_t_loc_ppm": -0.035521,
+      "student_t_scale_ppm": 1.179503,
+      "local_n": 52,
+      "local_molecules": 16
+     },
+     "sp3-CH3": {
+      "source_pool": "CD3OD:sp3-CH3",
+      "n_oof": 35,
+      "normal_mean_ppm": -0.088946,
+      "normal_sd_ppm": 1.304908,
+      "student_t_df": 2.1695,
+      "student_t_loc_ppm": 0.162937,
+      "student_t_scale_ppm": 0.697944,
+      "local_n": 35,
+      "local_molecules": 20
+     }
+    }
+   },
+   "offset": {
+    "CDCl3": {
+     "C=O": {
+      "source_pool": "CDCl3:C=O",
+      "n_oof": 22,
+      "normal_mean_ppm": -0.143102,
+      "normal_sd_ppm": 1.39827,
+      "student_t_df": 200.0,
+      "student_t_loc_ppm": -0.144282,
+      "student_t_scale_ppm": 1.360132,
+      "local_n": 22,
+      "local_molecules": 20
+     },
+     "COOH": {
+      "source_pool": "CDCl3:pooled",
+      "n_oof": 383,
+      "normal_mean_ppm": 0.0,
+      "normal_sd_ppm": 1.270038,
+      "student_t_df": 5.8032,
+      "student_t_loc_ppm": -0.04017,
+      "student_t_scale_ppm": 1.030179,
+      "local_n": 3,
+      "local_molecules": 3
+     },
+     "X-C=O": {
+      "source_pool": "CDCl3:X-C=O",
+      "n_oof": 16,
+      "normal_mean_ppm": -0.645767,
+      "normal_sd_ppm": 1.788609,
+      "student_t_df": 200.0,
+      "student_t_loc_ppm": -0.639001,
+      "student_t_scale_ppm": 1.72539,
+      "local_n": 16,
+      "local_molecules": 15
+     },
+     "sp-C": {
+      "source_pool": "CDCl3:pooled",
+      "n_oof": 383,
+      "normal_mean_ppm": 0.0,
+      "normal_sd_ppm": 1.270038,
+      "student_t_df": 5.8032,
+      "student_t_loc_ppm": -0.04017,
+      "student_t_scale_ppm": 1.030179,
+      "local_n": 9,
+      "local_molecules": 5
+     },
+     "sp-CH": {
+      "source_pool": "CDCl3:pooled",
+      "n_oof": 383,
+      "normal_mean_ppm": 0.0,
+      "normal_sd_ppm": 1.270038,
+      "student_t_df": 5.8032,
+      "student_t_loc_ppm": -0.04017,
+      "student_t_scale_ppm": 1.030179,
+      "local_n": 2,
+      "local_molecules": 2
+     },
+     "sp2-C": {
+      "source_pool": "CDCl3:sp2-C",
+      "n_oof": 50,
+      "normal_mean_ppm": 0.011278,
+      "normal_sd_ppm": 1.757872,
+      "student_t_df": 5.3162,
+      "student_t_loc_ppm": -0.15293,
+      "student_t_scale_ppm": 1.372083,
+      "local_n": 50,
+      "local_molecules": 27
+     },
+     "sp2-CH": {
+      "source_pool": "CDCl3:sp2-CH",
+      "n_oof": 72,
+      "normal_mean_ppm": 0.107173,
+      "normal_sd_ppm": 1.336827,
+      "student_t_df": 116.3418,
+      "student_t_loc_ppm": 0.099005,
+      "student_t_scale_ppm": 1.316076,
+      "local_n": 72,
+      "local_molecules": 27
+     },
+     "sp2-CH2": {
+      "source_pool": "CDCl3:pooled",
+      "n_oof": 383,
+      "normal_mean_ppm": 0.0,
+      "normal_sd_ppm": 1.270038,
+      "student_t_df": 5.8032,
+      "student_t_loc_ppm": -0.04017,
+      "student_t_scale_ppm": 1.030179,
+      "local_n": 3,
+      "local_molecules": 3
+     },
+     "sp3-CH2/CH/C": {
+      "source_pool": "CDCl3:sp3-CH2/CH/C",
+      "n_oof": 150,
+      "normal_mean_ppm": -0.01825,
+      "normal_sd_ppm": 0.97712,
+      "student_t_df": 20.05,
+      "student_t_loc_ppm": -0.013661,
+      "student_t_scale_ppm": 0.924417,
+      "local_n": 150,
+      "local_molecules": 40
+     },
+     "sp3-CH3": {
+      "source_pool": "CDCl3:sp3-CH3",
+      "n_oof": 56,
+      "normal_mean_ppm": 0.055511,
+      "normal_sd_ppm": 0.832862,
+      "student_t_df": 4.1985,
+      "student_t_loc_ppm": -0.007199,
+      "student_t_scale_ppm": 0.618706,
+      "local_n": 56,
+      "local_molecules": 36
+     }
+    },
+    "DMSO": {
+     "C=O": {
+      "source_pool": "DMSO:pooled",
+      "n_oof": 186,
+      "normal_mean_ppm": 0.0,
+      "normal_sd_ppm": 1.555809,
+      "student_t_df": 2.9881,
+      "student_t_loc_ppm": -0.075668,
+      "student_t_scale_ppm": 0.98816,
+      "local_n": 6,
+      "local_molecules": 5
+     },
+     "COOH": {
+      "source_pool": "DMSO:pooled",
+      "n_oof": 186,
+      "normal_mean_ppm": 0.0,
+      "normal_sd_ppm": 1.555809,
+      "student_t_df": 2.9881,
+      "student_t_loc_ppm": -0.075668,
+      "student_t_scale_ppm": 0.98816,
+      "local_n": 3,
+      "local_molecules": 3
+     },
+     "X-C=O": {
+      "source_pool": "DMSO:pooled",
+      "n_oof": 186,
+      "normal_mean_ppm": 0.0,
+      "normal_sd_ppm": 1.555809,
+      "student_t_df": 2.9881,
+      "student_t_loc_ppm": -0.075668,
+      "student_t_scale_ppm": 0.98816,
+      "local_n": 8,
+      "local_molecules": 6
+     },
+     "sp-C": {
+      "source_pool": "DMSO:pooled",
+      "n_oof": 186,
+      "normal_mean_ppm": 0.0,
+      "normal_sd_ppm": 1.555809,
+      "student_t_df": 2.9881,
+      "student_t_loc_ppm": -0.075668,
+      "student_t_scale_ppm": 0.98816,
+      "local_n": 8,
+      "local_molecules": 5
+     },
+     "sp-CH": {
+      "source_pool": "DMSO:pooled",
+      "n_oof": 186,
+      "normal_mean_ppm": 0.0,
+      "normal_sd_ppm": 1.555809,
+      "student_t_df": 2.9881,
+      "student_t_loc_ppm": -0.075668,
+      "student_t_scale_ppm": 0.98816,
+      "local_n": 2,
+      "local_molecules": 2
+     },
+     "sp2-C": {
+      "source_pool": "DMSO:sp2-C",
+      "n_oof": 46,
+      "normal_mean_ppm": 0.033115,
+      "normal_sd_ppm": 1.760975,
+      "student_t_df": 4.5765,
+      "student_t_loc_ppm": 0.081676,
+      "student_t_scale_ppm": 1.366665,
+      "local_n": 46,
+      "local_molecules": 18
+     },
+     "sp2-CH": {
+      "source_pool": "DMSO:sp2-CH",
+      "n_oof": 50,
+      "normal_mean_ppm": -0.200647,
+      "normal_sd_ppm": 1.360495,
+      "student_t_df": 3.8931,
+      "student_t_loc_ppm": -0.294137,
+      "student_t_scale_ppm": 0.976717,
+      "local_n": 50,
+      "local_molecules": 16
+     },
+     "sp2-CH2": {
+      "source_pool": "DMSO:pooled",
+      "n_oof": 186,
+      "normal_mean_ppm": 0.0,
+      "normal_sd_ppm": 1.555809,
+      "student_t_df": 2.9881,
+      "student_t_loc_ppm": -0.075668,
+      "student_t_scale_ppm": 0.98816,
+      "local_n": 1,
+      "local_molecules": 1
+     },
+     "sp3-CH2/CH/C": {
+      "source_pool": "DMSO:sp3-CH2/CH/C",
+      "n_oof": 34,
+      "normal_mean_ppm": 0.135057,
+      "normal_sd_ppm": 1.359133,
+      "student_t_df": 2.4271,
+      "student_t_loc_ppm": -0.103745,
+      "student_t_scale_ppm": 0.611329,
+      "local_n": 34,
+      "local_molecules": 14
+     },
+     "sp3-CH3": {
+      "source_pool": "DMSO:sp3-CH3",
+      "n_oof": 28,
+      "normal_mean_ppm": 0.121955,
+      "normal_sd_ppm": 0.923994,
+      "student_t_df": 4.5148,
+      "student_t_loc_ppm": 0.063243,
+      "student_t_scale_ppm": 0.704034,
+      "local_n": 28,
+      "local_molecules": 20
+     }
+    },
+    "CD3OD": {
+     "C=O": {
+      "source_pool": "CD3OD:pooled",
+      "n_oof": 192,
+      "normal_mean_ppm": 0.0,
+      "normal_sd_ppm": 1.391431,
+      "student_t_df": 4.0968,
+      "student_t_loc_ppm": -0.068738,
+      "student_t_scale_ppm": 1.024148,
+      "local_n": 7,
+      "local_molecules": 6
+     },
+     "COOH": {
+      "source_pool": "CD3OD:pooled",
+      "n_oof": 192,
+      "normal_mean_ppm": 0.0,
+      "normal_sd_ppm": 1.391431,
+      "student_t_df": 4.0968,
+      "student_t_loc_ppm": -0.068738,
+      "student_t_scale_ppm": 1.024148,
+      "local_n": 4,
+      "local_molecules": 4
+     },
+     "X-C=O": {
+      "source_pool": "CD3OD:pooled",
+      "n_oof": 192,
+      "normal_mean_ppm": 0.0,
+      "normal_sd_ppm": 1.391431,
+      "student_t_df": 4.0968,
+      "student_t_loc_ppm": -0.068738,
+      "student_t_scale_ppm": 1.024148,
+      "local_n": 3,
+      "local_molecules": 3
+     },
+     "sp-C": {
+      "source_pool": "CD3OD:pooled",
+      "n_oof": 192,
+      "normal_mean_ppm": 0.0,
+      "normal_sd_ppm": 1.391431,
+      "student_t_df": 4.0968,
+      "student_t_loc_ppm": -0.068738,
+      "student_t_scale_ppm": 1.024148,
+      "local_n": 8,
+      "local_molecules": 5
+     },
+     "sp-CH": {
+      "source_pool": "CD3OD:pooled",
+      "n_oof": 192,
+      "normal_mean_ppm": 0.0,
+      "normal_sd_ppm": 1.391431,
+      "student_t_df": 4.0968,
+      "student_t_loc_ppm": -0.068738,
+      "student_t_scale_ppm": 1.024148,
+      "local_n": 2,
+      "local_molecules": 2
+     },
+     "sp2-C": {
+      "source_pool": "CD3OD:sp2-C",
+      "n_oof": 35,
+      "normal_mean_ppm": 0.07696,
+      "normal_sd_ppm": 1.994249,
+      "student_t_df": 3.0993,
+      "student_t_loc_ppm": -0.205887,
+      "student_t_scale_ppm": 1.324552,
+      "local_n": 35,
+      "local_molecules": 17
+     },
+     "sp2-CH": {
+      "source_pool": "CD3OD:sp2-CH",
+      "n_oof": 43,
+      "normal_mean_ppm": -0.029206,
+      "normal_sd_ppm": 1.099925,
+      "student_t_df": 97.8225,
+      "student_t_loc_ppm": -0.035454,
+      "student_t_scale_ppm": 1.075945,
+      "local_n": 43,
+      "local_molecules": 13
+     },
+     "sp2-CH2": {
+      "source_pool": "CD3OD:pooled",
+      "n_oof": 192,
+      "normal_mean_ppm": 0.0,
+      "normal_sd_ppm": 1.391431,
+      "student_t_df": 4.0968,
+      "student_t_loc_ppm": -0.068738,
+      "student_t_scale_ppm": 1.024148,
+      "local_n": 3,
+      "local_molecules": 3
+     },
+     "sp3-CH2/CH/C": {
+      "source_pool": "CD3OD:sp3-CH2/CH/C",
+      "n_oof": 52,
+      "normal_mean_ppm": 0.025658,
+      "normal_sd_ppm": 1.059301,
+      "student_t_df": 22.2476,
+      "student_t_loc_ppm": 0.01117,
+      "student_t_scale_ppm": 1.001701,
+      "local_n": 52,
+      "local_molecules": 16
+     },
+     "sp3-CH3": {
+      "source_pool": "CD3OD:sp3-CH3",
+      "n_oof": 35,
+      "normal_mean_ppm": 0.029663,
+      "normal_sd_ppm": 1.264857,
+      "student_t_df": 2.05,
+      "student_t_loc_ppm": 0.124083,
+      "student_t_scale_ppm": 0.620039,
+      "local_n": 35,
+      "local_molecules": 20
+     }
+    }
+   },
+   "SC": {
+    "CDCl3": {
+     "C=O": {
+      "source_pool": "CDCl3:C=O",
+      "n_oof": 22,
+      "normal_mean_ppm": -0.188973,
+      "normal_sd_ppm": 1.137846,
+      "student_t_df": 2.05,
+      "student_t_loc_ppm": -0.012121,
+      "student_t_scale_ppm": 0.586535,
+      "local_n": 22,
+      "local_molecules": 20
+     },
+     "COOH": {
+      "source_pool": "CDCl3:pooled",
+      "n_oof": 383,
+      "normal_mean_ppm": 0.0,
+      "normal_sd_ppm": 1.142296,
+      "student_t_df": 4.5996,
+      "student_t_loc_ppm": -0.036069,
+      "student_t_scale_ppm": 0.869059,
+      "local_n": 3,
+      "local_molecules": 3
+     },
+     "X-C=O": {
+      "source_pool": "CDCl3:X-C=O",
+      "n_oof": 16,
+      "normal_mean_ppm": -0.239039,
+      "normal_sd_ppm": 1.474073,
+      "student_t_df": 2.05,
+      "student_t_loc_ppm": 0.0404,
+      "student_t_scale_ppm": 0.724554,
+      "local_n": 16,
+      "local_molecules": 15
+     },
+     "sp-C": {
+      "source_pool": "CDCl3:pooled",
+      "n_oof": 383,
+      "normal_mean_ppm": 0.0,
+      "normal_sd_ppm": 1.142296,
+      "student_t_df": 4.5996,
+      "student_t_loc_ppm": -0.036069,
+      "student_t_scale_ppm": 0.869059,
+      "local_n": 9,
+      "local_molecules": 5
+     },
+     "sp-CH": {
+      "source_pool": "CDCl3:pooled",
+      "n_oof": 383,
+      "normal_mean_ppm": 0.0,
+      "normal_sd_ppm": 1.142296,
+      "student_t_df": 4.5996,
+      "student_t_loc_ppm": -0.036069,
+      "student_t_scale_ppm": 0.869059,
+      "local_n": 2,
+      "local_molecules": 2
+     },
+     "sp2-C": {
+      "source_pool": "CDCl3:sp2-C",
+      "n_oof": 50,
+      "normal_mean_ppm": 0.122623,
+      "normal_sd_ppm": 1.65876,
+      "student_t_df": 7.4681,
+      "student_t_loc_ppm": 0.016703,
+      "student_t_scale_ppm": 1.406326,
+      "local_n": 50,
+      "local_molecules": 27
+     },
+     "sp2-CH": {
+      "source_pool": "CDCl3:sp2-CH",
+      "n_oof": 72,
+      "normal_mean_ppm": 0.103001,
+      "normal_sd_ppm": 1.24616,
+      "student_t_df": 7.1311,
+      "student_t_loc_ppm": -0.005539,
+      "student_t_scale_ppm": 1.057349,
+      "local_n": 72,
+      "local_molecules": 27
+     },
+     "sp2-CH2": {
+      "source_pool": "CDCl3:pooled",
+      "n_oof": 383,
+      "normal_mean_ppm": 0.0,
+      "normal_sd_ppm": 1.142296,
+      "student_t_df": 4.5996,
+      "student_t_loc_ppm": -0.036069,
+      "student_t_scale_ppm": 0.869059,
+      "local_n": 3,
+      "local_molecules": 3
+     },
+     "sp3-CH2/CH/C": {
+      "source_pool": "CDCl3:sp3-CH2/CH/C",
+      "n_oof": 150,
+      "normal_mean_ppm": -0.060808,
+      "normal_sd_ppm": 0.876739,
+      "student_t_df": 12.8048,
+      "student_t_loc_ppm": -0.041522,
+      "student_t_scale_ppm": 0.802849,
+      "local_n": 150,
+      "local_molecules": 40
+     },
+     "sp3-CH3": {
+      "source_pool": "CDCl3:sp3-CH3",
+      "n_oof": 56,
+      "normal_mean_ppm": -0.041791,
+      "normal_sd_ppm": 0.751758,
+      "student_t_df": 3.5285,
+      "student_t_loc_ppm": -0.092339,
+      "student_t_scale_ppm": 0.515518,
+      "local_n": 56,
+      "local_molecules": 36
+     }
+    },
+    "DMSO": {
+     "C=O": {
+      "source_pool": "DMSO:pooled",
+      "n_oof": 186,
+      "normal_mean_ppm": -0.0,
+      "normal_sd_ppm": 1.455236,
+      "student_t_df": 2.4197,
+      "student_t_loc_ppm": -0.085899,
+      "student_t_scale_ppm": 0.808805,
+      "local_n": 6,
+      "local_molecules": 5
+     },
+     "COOH": {
+      "source_pool": "DMSO:pooled",
+      "n_oof": 186,
+      "normal_mean_ppm": -0.0,
+      "normal_sd_ppm": 1.455236,
+      "student_t_df": 2.4197,
+      "student_t_loc_ppm": -0.085899,
+      "student_t_scale_ppm": 0.808805,
+      "local_n": 3,
+      "local_molecules": 3
+     },
+     "X-C=O": {
+      "source_pool": "DMSO:pooled",
+      "n_oof": 186,
+      "normal_mean_ppm": -0.0,
+      "normal_sd_ppm": 1.455236,
+      "student_t_df": 2.4197,
+      "student_t_loc_ppm": -0.085899,
+      "student_t_scale_ppm": 0.808805,
+      "local_n": 8,
+      "local_molecules": 6
+     },
+     "sp-C": {
+      "source_pool": "DMSO:pooled",
+      "n_oof": 186,
+      "normal_mean_ppm": -0.0,
+      "normal_sd_ppm": 1.455236,
+      "student_t_df": 2.4197,
+      "student_t_loc_ppm": -0.085899,
+      "student_t_scale_ppm": 0.808805,
+      "local_n": 8,
+      "local_molecules": 5
+     },
+     "sp-CH": {
+      "source_pool": "DMSO:pooled",
+      "n_oof": 186,
+      "normal_mean_ppm": -0.0,
+      "normal_sd_ppm": 1.455236,
+      "student_t_df": 2.4197,
+      "student_t_loc_ppm": -0.085899,
+      "student_t_scale_ppm": 0.808805,
+      "local_n": 2,
+      "local_molecules": 2
+     },
+     "sp2-C": {
+      "source_pool": "DMSO:sp2-C",
+      "n_oof": 46,
+      "normal_mean_ppm": 0.133531,
+      "normal_sd_ppm": 1.799113,
+      "student_t_df": 8.9731,
+      "student_t_loc_ppm": 0.127482,
+      "student_t_scale_ppm": 1.582392,
+      "local_n": 46,
+      "local_molecules": 18
+     },
+     "sp2-CH": {
+      "source_pool": "DMSO:sp2-CH",
+      "n_oof": 50,
+      "normal_mean_ppm": -0.164446,
+      "normal_sd_ppm": 1.302851,
+      "student_t_df": 4.1053,
+      "student_t_loc_ppm": -0.217337,
+      "student_t_scale_ppm": 0.94037,
+      "local_n": 50,
+      "local_molecules": 16
+     },
+     "sp2-CH2": {
+      "source_pool": "DMSO:pooled",
+      "n_oof": 186,
+      "normal_mean_ppm": -0.0,
+      "normal_sd_ppm": 1.455236,
+      "student_t_df": 2.4197,
+      "student_t_loc_ppm": -0.085899,
+      "student_t_scale_ppm": 0.808805,
+      "local_n": 1,
+      "local_molecules": 1
+     },
+     "sp3-CH2/CH/C": {
+      "source_pool": "DMSO:sp3-CH2/CH/C",
+      "n_oof": 34,
+      "normal_mean_ppm": 0.128362,
+      "normal_sd_ppm": 1.168619,
+      "student_t_df": 3.0722,
+      "student_t_loc_ppm": -0.020597,
+      "student_t_scale_ppm": 0.618836,
+      "local_n": 34,
+      "local_molecules": 14
+     },
+     "sp3-CH3": {
+      "source_pool": "DMSO:sp3-CH3",
+      "n_oof": 28,
+      "normal_mean_ppm": -0.136164,
+      "normal_sd_ppm": 0.737764,
+      "student_t_df": 3.814,
+      "student_t_loc_ppm": -0.123539,
+      "student_t_scale_ppm": 0.518535,
+      "local_n": 28,
+      "local_molecules": 20
+     }
+    },
+    "CD3OD": {
+     "C=O": {
+      "source_pool": "CD3OD:pooled",
+      "n_oof": 192,
+      "normal_mean_ppm": 0.0,
+      "normal_sd_ppm": 1.264998,
+      "student_t_df": 2.4867,
+      "student_t_loc_ppm": -0.095871,
+      "student_t_scale_ppm": 0.741863,
+      "local_n": 7,
+      "local_molecules": 6
+     },
+     "COOH": {
+      "source_pool": "CD3OD:pooled",
+      "n_oof": 192,
+      "normal_mean_ppm": 0.0,
+      "normal_sd_ppm": 1.264998,
+      "student_t_df": 2.4867,
+      "student_t_loc_ppm": -0.095871,
+      "student_t_scale_ppm": 0.741863,
+      "local_n": 4,
+      "local_molecules": 4
+     },
+     "X-C=O": {
+      "source_pool": "CD3OD:pooled",
+      "n_oof": 192,
+      "normal_mean_ppm": 0.0,
+      "normal_sd_ppm": 1.264998,
+      "student_t_df": 2.4867,
+      "student_t_loc_ppm": -0.095871,
+      "student_t_scale_ppm": 0.741863,
+      "local_n": 3,
+      "local_molecules": 3
+     },
+     "sp-C": {
+      "source_pool": "CD3OD:pooled",
+      "n_oof": 192,
+      "normal_mean_ppm": 0.0,
+      "normal_sd_ppm": 1.264998,
+      "student_t_df": 2.4867,
+      "student_t_loc_ppm": -0.095871,
+      "student_t_scale_ppm": 0.741863,
+      "local_n": 8,
+      "local_molecules": 5
+     },
+     "sp-CH": {
+      "source_pool": "CD3OD:pooled",
+      "n_oof": 192,
+      "normal_mean_ppm": 0.0,
+      "normal_sd_ppm": 1.264998,
+      "student_t_df": 2.4867,
+      "student_t_loc_ppm": -0.095871,
+      "student_t_scale_ppm": 0.741863,
+      "local_n": 2,
+      "local_molecules": 2
+     },
+     "sp2-C": {
+      "source_pool": "CD3OD:sp2-C",
+      "n_oof": 35,
+      "normal_mean_ppm": 0.159152,
+      "normal_sd_ppm": 1.812126,
+      "student_t_df": 3.1436,
+      "student_t_loc_ppm": -0.121161,
+      "student_t_scale_ppm": 1.195229,
+      "local_n": 35,
+      "local_molecules": 17
+     },
+     "sp2-CH": {
+      "source_pool": "CD3OD:sp2-CH",
+      "n_oof": 43,
+      "normal_mean_ppm": 0.101146,
+      "normal_sd_ppm": 1.085218,
+      "student_t_df": 149.8789,
+      "student_t_loc_ppm": 0.097333,
+      "student_t_scale_ppm": 1.06537,
+      "local_n": 43,
+      "local_molecules": 13
+     },
+     "sp2-CH2": {
+      "source_pool": "CD3OD:pooled",
+      "n_oof": 192,
+      "normal_mean_ppm": 0.0,
+      "normal_sd_ppm": 1.264998,
+      "student_t_df": 2.4867,
+      "student_t_loc_ppm": -0.095871,
+      "student_t_scale_ppm": 0.741863,
+      "local_n": 3,
+      "local_molecules": 3
+     },
+     "sp3-CH2/CH/C": {
+      "source_pool": "CD3OD:sp3-CH2/CH/C",
+      "n_oof": 52,
+      "normal_mean_ppm": 0.039298,
+      "normal_sd_ppm": 0.879986,
+      "student_t_df": 7.6066,
+      "student_t_loc_ppm": 0.009166,
+      "student_t_scale_ppm": 0.747499,
+      "local_n": 52,
+      "local_molecules": 16
+     },
+     "sp3-CH3": {
+      "source_pool": "CD3OD:sp3-CH3",
+      "n_oof": 35,
+      "normal_mean_ppm": -0.182726,
+      "normal_sd_ppm": 1.128091,
+      "student_t_df": 2.05,
+      "student_t_loc_ppm": -0.198491,
+      "student_t_scale_ppm": 0.458488,
+      "local_n": 35,
+      "local_molecules": 20
+     }
+    }
+   }
+  },
+  "NMR_ctrl": {
+   "direct": {
+    "CDCl3": {
+     "C=O": {
+      "source_pool": "CDCl3:C=O",
+      "n_oof": 22,
+      "normal_mean_ppm": 0.072742,
+      "normal_sd_ppm": 2.17183,
+      "student_t_df": 7.4805,
+      "student_t_loc_ppm": -0.072559,
+      "student_t_scale_ppm": 1.834599,
+      "local_n": 22,
+      "local_molecules": 20
+     },
+     "COOH": {
+      "source_pool": "CDCl3:pooled",
+      "n_oof": 383,
+      "normal_mean_ppm": 0.030037,
+      "normal_sd_ppm": 1.832465,
+      "student_t_df": 3.5466,
+      "student_t_loc_ppm": -0.033708,
+      "student_t_scale_ppm": 1.287204,
+      "local_n": 3,
+      "local_molecules": 3
+     },
+     "X-C=O": {
+      "source_pool": "CDCl3:X-C=O",
+      "n_oof": 16,
+      "normal_mean_ppm": -0.890015,
+      "normal_sd_ppm": 3.534647,
+      "student_t_df": 200.0,
+      "student_t_loc_ppm": -0.879949,
+      "student_t_scale_ppm": 3.414471,
+      "local_n": 16,
+      "local_molecules": 15
+     },
+     "sp-C": {
+      "source_pool": "CDCl3:pooled",
+      "n_oof": 383,
+      "normal_mean_ppm": 0.030037,
+      "normal_sd_ppm": 1.832465,
+      "student_t_df": 3.5466,
+      "student_t_loc_ppm": -0.033708,
+      "student_t_scale_ppm": 1.287204,
+      "local_n": 9,
+      "local_molecules": 5
+     },
+     "sp-CH": {
+      "source_pool": "CDCl3:pooled",
+      "n_oof": 383,
+      "normal_mean_ppm": 0.030037,
+      "normal_sd_ppm": 1.832465,
+      "student_t_df": 3.5466,
+      "student_t_loc_ppm": -0.033708,
+      "student_t_scale_ppm": 1.287204,
+      "local_n": 2,
+      "local_molecules": 2
+     },
+     "sp2-C": {
+      "source_pool": "CDCl3:sp2-C",
+      "n_oof": 50,
+      "normal_mean_ppm": 0.061215,
+      "normal_sd_ppm": 2.306564,
+      "student_t_df": 8.9944,
+      "student_t_loc_ppm": -0.021253,
+      "student_t_scale_ppm": 2.026382,
+      "local_n": 50,
+      "local_molecules": 27
+     },
+     "sp2-CH": {
+      "source_pool": "CDCl3:sp2-CH",
+      "n_oof": 72,
+      "normal_mean_ppm": 0.055959,
+      "normal_sd_ppm": 1.904619,
+      "student_t_df": 2.4556,
+      "student_t_loc_ppm": -0.399254,
+      "student_t_scale_ppm": 1.17218,
+      "local_n": 72,
+      "local_molecules": 27
+     },
+     "sp2-CH2": {
+      "source_pool": "CDCl3:pooled",
+      "n_oof": 383,
+      "normal_mean_ppm": 0.030037,
+      "normal_sd_ppm": 1.832465,
+      "student_t_df": 3.5466,
+      "student_t_loc_ppm": -0.033708,
+      "student_t_scale_ppm": 1.287204,
+      "local_n": 3,
+      "local_molecules": 3
+     },
+     "sp3-CH2/CH/C": {
+      "source_pool": "CDCl3:sp3-CH2/CH/C",
+      "n_oof": 150,
+      "normal_mean_ppm": -0.015761,
+      "normal_sd_ppm": 1.209022,
+      "student_t_df": 200.0,
+      "student_t_loc_ppm": -0.015414,
+      "student_t_scale_ppm": 1.199063,
+      "local_n": 150,
+      "local_molecules": 40
+     },
+     "sp3-CH3": {
+      "source_pool": "CDCl3:sp3-CH3",
+      "n_oof": 56,
+      "normal_mean_ppm": 0.161748,
+      "normal_sd_ppm": 1.14414,
+      "student_t_df": 4.4215,
+      "student_t_loc_ppm": 0.163765,
+      "student_t_scale_ppm": 0.860462,
+      "local_n": 56,
+      "local_molecules": 36
+     }
+    },
+    "DMSO": {
+     "C=O": {
+      "source_pool": "DMSO:pooled",
+      "n_oof": 186,
+      "normal_mean_ppm": 0.039364,
+      "normal_sd_ppm": 2.016487,
+      "student_t_df": 3.5123,
+      "student_t_loc_ppm": 0.033072,
+      "student_t_scale_ppm": 1.410874,
+      "local_n": 6,
+      "local_molecules": 5
+     },
+     "COOH": {
+      "source_pool": "DMSO:pooled",
+      "n_oof": 186,
+      "normal_mean_ppm": 0.039364,
+      "normal_sd_ppm": 2.016487,
+      "student_t_df": 3.5123,
+      "student_t_loc_ppm": 0.033072,
+      "student_t_scale_ppm": 1.410874,
+      "local_n": 3,
+      "local_molecules": 3
+     },
+     "X-C=O": {
+      "source_pool": "DMSO:pooled",
+      "n_oof": 186,
+      "normal_mean_ppm": 0.039364,
+      "normal_sd_ppm": 2.016487,
+      "student_t_df": 3.5123,
+      "student_t_loc_ppm": 0.033072,
+      "student_t_scale_ppm": 1.410874,
+      "local_n": 8,
+      "local_molecules": 6
+     },
+     "sp-C": {
+      "source_pool": "DMSO:pooled",
+      "n_oof": 186,
+      "normal_mean_ppm": 0.039364,
+      "normal_sd_ppm": 2.016487,
+      "student_t_df": 3.5123,
+      "student_t_loc_ppm": 0.033072,
+      "student_t_scale_ppm": 1.410874,
+      "local_n": 8,
+      "local_molecules": 5
+     },
+     "sp-CH": {
+      "source_pool": "DMSO:pooled",
+      "n_oof": 186,
+      "normal_mean_ppm": 0.039364,
+      "normal_sd_ppm": 2.016487,
+      "student_t_df": 3.5123,
+      "student_t_loc_ppm": 0.033072,
+      "student_t_scale_ppm": 1.410874,
+      "local_n": 2,
+      "local_molecules": 2
+     },
+     "sp2-C": {
+      "source_pool": "DMSO:sp2-C",
+      "n_oof": 46,
+      "normal_mean_ppm": 0.039502,
+      "normal_sd_ppm": 2.178864,
+      "student_t_df": 22.6024,
+      "student_t_loc_ppm": 0.077077,
+      "student_t_scale_ppm": 2.059382,
+      "local_n": 46,
+      "local_molecules": 18
+     },
+     "sp2-CH": {
+      "source_pool": "DMSO:sp2-CH",
+      "n_oof": 50,
+      "normal_mean_ppm": -0.064459,
+      "normal_sd_ppm": 1.430649,
+      "student_t_df": 3.6945,
+      "student_t_loc_ppm": -0.08719,
+      "student_t_scale_ppm": 0.977879,
+      "local_n": 50,
+      "local_molecules": 16
+     },
+     "sp2-CH2": {
+      "source_pool": "DMSO:pooled",
+      "n_oof": 186,
+      "normal_mean_ppm": 0.039364,
+      "normal_sd_ppm": 2.016487,
+      "student_t_df": 3.5123,
+      "student_t_loc_ppm": 0.033072,
+      "student_t_scale_ppm": 1.410874,
+      "local_n": 1,
+      "local_molecules": 1
+     },
+     "sp3-CH2/CH/C": {
+      "source_pool": "DMSO:sp3-CH2/CH/C",
+      "n_oof": 34,
+      "normal_mean_ppm": -0.029371,
+      "normal_sd_ppm": 1.716776,
+      "student_t_df": 4.0834,
+      "student_t_loc_ppm": -0.253219,
+      "student_t_scale_ppm": 1.195331,
+      "local_n": 34,
+      "local_molecules": 14
+     },
+     "sp3-CH3": {
+      "source_pool": "DMSO:sp3-CH3",
+      "n_oof": 28,
+      "normal_mean_ppm": 0.098363,
+      "normal_sd_ppm": 1.235317,
+      "student_t_df": 200.0,
+      "student_t_loc_ppm": 0.101366,
+      "student_t_scale_ppm": 1.208069,
+      "local_n": 28,
+      "local_molecules": 20
+     }
+    },
+    "CD3OD": {
+     "C=O": {
+      "source_pool": "CD3OD:pooled",
+      "n_oof": 192,
+      "normal_mean_ppm": 0.004651,
+      "normal_sd_ppm": 1.751554,
+      "student_t_df": 3.3026,
+      "student_t_loc_ppm": -0.023299,
+      "student_t_scale_ppm": 1.192855,
+      "local_n": 7,
+      "local_molecules": 6
+     },
+     "COOH": {
+      "source_pool": "CD3OD:pooled",
+      "n_oof": 192,
+      "normal_mean_ppm": 0.004651,
+      "normal_sd_ppm": 1.751554,
+      "student_t_df": 3.3026,
+      "student_t_loc_ppm": -0.023299,
+      "student_t_scale_ppm": 1.192855,
+      "local_n": 4,
+      "local_molecules": 4
+     },
+     "X-C=O": {
+      "source_pool": "CD3OD:pooled",
+      "n_oof": 192,
+      "normal_mean_ppm": 0.004651,
+      "normal_sd_ppm": 1.751554,
+      "student_t_df": 3.3026,
+      "student_t_loc_ppm": -0.023299,
+      "student_t_scale_ppm": 1.192855,
+      "local_n": 3,
+      "local_molecules": 3
+     },
+     "sp-C": {
+      "source_pool": "CD3OD:pooled",
+      "n_oof": 192,
+      "normal_mean_ppm": 0.004651,
+      "normal_sd_ppm": 1.751554,
+      "student_t_df": 3.3026,
+      "student_t_loc_ppm": -0.023299,
+      "student_t_scale_ppm": 1.192855,
+      "local_n": 8,
+      "local_molecules": 5
+     },
+     "sp-CH": {
+      "source_pool": "CD3OD:pooled",
+      "n_oof": 192,
+      "normal_mean_ppm": 0.004651,
+      "normal_sd_ppm": 1.751554,
+      "student_t_df": 3.3026,
+      "student_t_loc_ppm": -0.023299,
+      "student_t_scale_ppm": 1.192855,
+      "local_n": 2,
+      "local_molecules": 2
+     },
+     "sp2-C": {
+      "source_pool": "CD3OD:sp2-C",
+      "n_oof": 35,
+      "normal_mean_ppm": 0.109033,
+      "normal_sd_ppm": 2.184679,
+      "student_t_df": 3.1519,
+      "student_t_loc_ppm": -0.131838,
+      "student_t_scale_ppm": 1.474475,
+      "local_n": 35,
+      "local_molecules": 17
+     },
+     "sp2-CH": {
+      "source_pool": "CD3OD:sp2-CH",
+      "n_oof": 43,
+      "normal_mean_ppm": 7.2e-05,
+      "normal_sd_ppm": 1.189979,
+      "student_t_df": 2.1695,
+      "student_t_loc_ppm": -0.004643,
+      "student_t_scale_ppm": 0.636457,
+      "local_n": 43,
+      "local_molecules": 13
+     },
+     "sp2-CH2": {
+      "source_pool": "CD3OD:pooled",
+      "n_oof": 192,
+      "normal_mean_ppm": 0.004651,
+      "normal_sd_ppm": 1.751554,
+      "student_t_df": 3.3026,
+      "student_t_loc_ppm": -0.023299,
+      "student_t_scale_ppm": 1.192855,
+      "local_n": 3,
+      "local_molecules": 3
+     },
+     "sp3-CH2/CH/C": {
+      "source_pool": "CD3OD:sp3-CH2/CH/C",
+      "n_oof": 52,
+      "normal_mean_ppm": -0.071604,
+      "normal_sd_ppm": 1.375456,
+      "student_t_df": 200.0,
+      "student_t_loc_ppm": -0.07324,
+      "student_t_scale_ppm": 1.357972,
+      "local_n": 52,
+      "local_molecules": 16
+     },
+     "sp3-CH3": {
+      "source_pool": "CD3OD:sp3-CH3",
+      "n_oof": 35,
+      "normal_mean_ppm": -0.045222,
+      "normal_sd_ppm": 1.472457,
+      "student_t_df": 3.3173,
+      "student_t_loc_ppm": 0.183311,
+      "student_t_scale_ppm": 0.9964,
+      "local_n": 35,
+      "local_molecules": 20
+     }
+    }
+   },
+   "offset": {
+    "CDCl3": {
+     "C=O": {
+      "source_pool": "CDCl3:C=O",
+      "n_oof": 22,
+      "normal_mean_ppm": -0.058686,
+      "normal_sd_ppm": 1.989518,
+      "student_t_df": 16.5236,
+      "student_t_loc_ppm": -0.129667,
+      "student_t_scale_ppm": 1.82616,
+      "local_n": 22,
+      "local_molecules": 20
+     },
+     "COOH": {
+      "source_pool": "CDCl3:pooled",
+      "n_oof": 383,
+      "normal_mean_ppm": 0.0,
+      "normal_sd_ppm": 1.601684,
+      "student_t_df": 4.2946,
+      "student_t_loc_ppm": -0.023675,
+      "student_t_scale_ppm": 1.200037,
+      "local_n": 3,
+      "local_molecules": 3
+     },
+     "X-C=O": {
+      "source_pool": "CDCl3:X-C=O",
+      "n_oof": 16,
+      "normal_mean_ppm": -1.004303,
+      "normal_sd_ppm": 2.850435,
+      "student_t_df": 200.0,
+      "student_t_loc_ppm": -0.996118,
+      "student_t_scale_ppm": 2.7532,
+      "local_n": 16,
+      "local_molecules": 15
+     },
+     "sp-C": {
+      "source_pool": "CDCl3:pooled",
+      "n_oof": 383,
+      "normal_mean_ppm": 0.0,
+      "normal_sd_ppm": 1.601684,
+      "student_t_df": 4.2946,
+      "student_t_loc_ppm": -0.023675,
+      "student_t_scale_ppm": 1.200037,
+      "local_n": 9,
+      "local_molecules": 5
+     },
+     "sp-CH": {
+      "source_pool": "CDCl3:pooled",
+      "n_oof": 383,
+      "normal_mean_ppm": 0.0,
+      "normal_sd_ppm": 1.601684,
+      "student_t_df": 4.2946,
+      "student_t_loc_ppm": -0.023675,
+      "student_t_scale_ppm": 1.200037,
+      "local_n": 2,
+      "local_molecules": 2
+     },
+     "sp2-C": {
+      "source_pool": "CDCl3:sp2-C",
+      "n_oof": 50,
+      "normal_mean_ppm": 0.002403,
+      "normal_sd_ppm": 2.046336,
+      "student_t_df": 5.3677,
+      "student_t_loc_ppm": -0.042714,
+      "student_t_scale_ppm": 1.620209,
+      "local_n": 50,
+      "local_molecules": 27
+     },
+     "sp2-CH": {
+      "source_pool": "CDCl3:sp2-CH",
+      "n_oof": 72,
+      "normal_mean_ppm": 0.110267,
+      "normal_sd_ppm": 1.520793,
+      "student_t_df": 10.8956,
+      "student_t_loc_ppm": 0.042405,
+      "student_t_scale_ppm": 1.369286,
+      "local_n": 72,
+      "local_molecules": 27
+     },
+     "sp2-CH2": {
+      "source_pool": "CDCl3:pooled",
+      "n_oof": 383,
+      "normal_mean_ppm": 0.0,
+      "normal_sd_ppm": 1.601684,
+      "student_t_df": 4.2946,
+      "student_t_loc_ppm": -0.023675,
+      "student_t_scale_ppm": 1.200037,
+      "local_n": 3,
+      "local_molecules": 3
+     },
+     "sp3-CH2/CH/C": {
+      "source_pool": "CDCl3:sp3-CH2/CH/C",
+      "n_oof": 150,
+      "normal_mean_ppm": -0.046858,
+      "normal_sd_ppm": 1.204782,
+      "student_t_df": 200.0,
+      "student_t_loc_ppm": -0.045452,
+      "student_t_scale_ppm": 1.195996,
+      "local_n": 150,
+      "local_molecules": 40
+     },
+     "sp3-CH3": {
+      "source_pool": "CDCl3:sp3-CH3",
+      "n_oof": 56,
+      "normal_mean_ppm": 0.03434,
+      "normal_sd_ppm": 0.929092,
+      "student_t_df": 5.5256,
+      "student_t_loc_ppm": -0.041382,
+      "student_t_scale_ppm": 0.735591,
+      "local_n": 56,
+      "local_molecules": 36
+     }
+    },
+    "DMSO": {
+     "C=O": {
+      "source_pool": "DMSO:pooled",
+      "n_oof": 186,
+      "normal_mean_ppm": -0.0,
+      "normal_sd_ppm": 1.887549,
+      "student_t_df": 3.5987,
+      "student_t_loc_ppm": -0.048439,
+      "student_t_scale_ppm": 1.328431,
+      "local_n": 6,
+      "local_molecules": 5
+     },
+     "COOH": {
+      "source_pool": "DMSO:pooled",
+      "n_oof": 186,
+      "normal_mean_ppm": -0.0,
+      "normal_sd_ppm": 1.887549,
+      "student_t_df": 3.5987,
+      "student_t_loc_ppm": -0.048439,
+      "student_t_scale_ppm": 1.328431,
+      "local_n": 3,
+      "local_molecules": 3
+     },
+     "X-C=O": {
+      "source_pool": "DMSO:pooled",
+      "n_oof": 186,
+      "normal_mean_ppm": -0.0,
+      "normal_sd_ppm": 1.887549,
+      "student_t_df": 3.5987,
+      "student_t_loc_ppm": -0.048439,
+      "student_t_scale_ppm": 1.328431,
+      "local_n": 8,
+      "local_molecules": 6
+     },
+     "sp-C": {
+      "source_pool": "DMSO:pooled",
+      "n_oof": 186,
+      "normal_mean_ppm": -0.0,
+      "normal_sd_ppm": 1.887549,
+      "student_t_df": 3.5987,
+      "student_t_loc_ppm": -0.048439,
+      "student_t_scale_ppm": 1.328431,
+      "local_n": 8,
+      "local_molecules": 5
+     },
+     "sp-CH": {
+      "source_pool": "DMSO:pooled",
+      "n_oof": 186,
+      "normal_mean_ppm": -0.0,
+      "normal_sd_ppm": 1.887549,
+      "student_t_df": 3.5987,
+      "student_t_loc_ppm": -0.048439,
+      "student_t_scale_ppm": 1.328431,
+      "local_n": 2,
+      "local_molecules": 2
+     },
+     "sp2-C": {
+      "source_pool": "DMSO:sp2-C",
+      "n_oof": 46,
+      "normal_mean_ppm": -0.028325,
+      "normal_sd_ppm": 2.12928,
+      "student_t_df": 41.6386,
+      "student_t_loc_ppm": -0.019136,
+      "student_t_scale_ppm": 2.055367,
+      "local_n": 46,
+      "local_molecules": 18
+     },
+     "sp2-CH": {
+      "source_pool": "DMSO:sp2-CH",
+      "n_oof": 50,
+      "normal_mean_ppm": -0.278703,
+      "normal_sd_ppm": 1.53845,
+      "student_t_df": 4.0927,
+      "student_t_loc_ppm": -0.386152,
+      "student_t_scale_ppm": 1.13865,
+      "local_n": 50,
+      "local_molecules": 16
+     },
+     "sp2-CH2": {
+      "source_pool": "DMSO:pooled",
+      "n_oof": 186,
+      "normal_mean_ppm": -0.0,
+      "normal_sd_ppm": 1.887549,
+      "student_t_df": 3.5987,
+      "student_t_loc_ppm": -0.048439,
+      "student_t_scale_ppm": 1.328431,
+      "local_n": 1,
+      "local_molecules": 1
+     },
+     "sp3-CH2/CH/C": {
+      "source_pool": "DMSO:sp3-CH2/CH/C",
+      "n_oof": 34,
+      "normal_mean_ppm": 0.053497,
+      "normal_sd_ppm": 1.507272,
+      "student_t_df": 3.1286,
+      "student_t_loc_ppm": -0.110503,
+      "student_t_scale_ppm": 0.850826,
+      "local_n": 34,
+      "local_molecules": 14
+     },
+     "sp3-CH3": {
+      "source_pool": "DMSO:sp3-CH3",
+      "n_oof": 28,
+      "normal_mean_ppm": 0.244682,
+      "normal_sd_ppm": 1.053479,
+      "student_t_df": 200.0,
+      "student_t_loc_ppm": 0.242456,
+      "student_t_scale_ppm": 1.029656,
+      "local_n": 28,
+      "local_molecules": 20
+     }
+    },
+    "CD3OD": {
+     "C=O": {
+      "source_pool": "CD3OD:pooled",
+      "n_oof": 192,
+      "normal_mean_ppm": -0.0,
+      "normal_sd_ppm": 1.598781,
+      "student_t_df": 3.9533,
+      "student_t_loc_ppm": -0.054495,
+      "student_t_scale_ppm": 1.173634,
+      "local_n": 7,
+      "local_molecules": 6
+     },
+     "COOH": {
+      "source_pool": "CD3OD:pooled",
+      "n_oof": 192,
+      "normal_mean_ppm": -0.0,
+      "normal_sd_ppm": 1.598781,
+      "student_t_df": 3.9533,
+      "student_t_loc_ppm": -0.054495,
+      "student_t_scale_ppm": 1.173634,
+      "local_n": 4,
+      "local_molecules": 4
+     },
+     "X-C=O": {
+      "source_pool": "CD3OD:pooled",
+      "n_oof": 192,
+      "normal_mean_ppm": -0.0,
+      "normal_sd_ppm": 1.598781,
+      "student_t_df": 3.9533,
+      "student_t_loc_ppm": -0.054495,
+      "student_t_scale_ppm": 1.173634,
+      "local_n": 3,
+      "local_molecules": 3
+     },
+     "sp-C": {
+      "source_pool": "CD3OD:pooled",
+      "n_oof": 192,
+      "normal_mean_ppm": -0.0,
+      "normal_sd_ppm": 1.598781,
+      "student_t_df": 3.9533,
+      "student_t_loc_ppm": -0.054495,
+      "student_t_scale_ppm": 1.173634,
+      "local_n": 8,
+      "local_molecules": 5
+     },
+     "sp-CH": {
+      "source_pool": "CD3OD:pooled",
+      "n_oof": 192,
+      "normal_mean_ppm": -0.0,
+      "normal_sd_ppm": 1.598781,
+      "student_t_df": 3.9533,
+      "student_t_loc_ppm": -0.054495,
+      "student_t_scale_ppm": 1.173634,
+      "local_n": 2,
+      "local_molecules": 2
+     },
+     "sp2-C": {
+      "source_pool": "CD3OD:sp2-C",
+      "n_oof": 35,
+      "normal_mean_ppm": 0.062425,
+      "normal_sd_ppm": 2.098288,
+      "student_t_df": 3.5324,
+      "student_t_loc_ppm": -0.150167,
+      "student_t_scale_ppm": 1.481445,
+      "local_n": 35,
+      "local_molecules": 17
+     },
+     "sp2-CH": {
+      "source_pool": "CD3OD:sp2-CH",
+      "n_oof": 43,
+      "normal_mean_ppm": -0.114045,
+      "normal_sd_ppm": 1.29522,
+      "student_t_df": 4.2931,
+      "student_t_loc_ppm": -0.129279,
+      "student_t_scale_ppm": 0.952292,
+      "local_n": 43,
+      "local_molecules": 13
+     },
+     "sp2-CH2": {
+      "source_pool": "CD3OD:pooled",
+      "n_oof": 192,
+      "normal_mean_ppm": -0.0,
+      "normal_sd_ppm": 1.598781,
+      "student_t_df": 3.9533,
+      "student_t_loc_ppm": -0.054495,
+      "student_t_scale_ppm": 1.173634,
+      "local_n": 3,
+      "local_molecules": 3
+     },
+     "sp3-CH2/CH/C": {
+      "source_pool": "CD3OD:sp3-CH2/CH/C",
+      "n_oof": 52,
+      "normal_mean_ppm": -0.048176,
+      "normal_sd_ppm": 1.205587,
+      "student_t_df": 200.0,
+      "student_t_loc_ppm": -0.049842,
+      "student_t_scale_ppm": 1.189281,
+      "local_n": 52,
+      "local_molecules": 16
+     },
+     "sp3-CH3": {
+      "source_pool": "CD3OD:sp3-CH3",
+      "n_oof": 35,
+      "normal_mean_ppm": 0.095425,
+      "normal_sd_ppm": 1.394052,
+      "student_t_df": 3.3398,
+      "student_t_loc_ppm": 0.171817,
+      "student_t_scale_ppm": 0.915226,
+      "local_n": 35,
+      "local_molecules": 20
+     }
+    }
+   },
+   "SC": {
+    "CDCl3": {
+     "C=O": {
+      "source_pool": "CDCl3:C=O",
+      "n_oof": 22,
+      "normal_mean_ppm": -0.106702,
+      "normal_sd_ppm": 1.518359,
+      "student_t_df": 2.05,
+      "student_t_loc_ppm": -0.050638,
+      "student_t_scale_ppm": 0.844522,
+      "local_n": 22,
+      "local_molecules": 20
+     },
+     "COOH": {
+      "source_pool": "CDCl3:pooled",
+      "n_oof": 383,
+      "normal_mean_ppm": 0.0,
+      "normal_sd_ppm": 1.392034,
+      "student_t_df": 4.1199,
+      "student_t_loc_ppm": -0.002476,
+      "student_t_scale_ppm": 1.030157,
+      "local_n": 3,
+      "local_molecules": 3
+     },
+     "X-C=O": {
+      "source_pool": "CDCl3:X-C=O",
+      "n_oof": 16,
+      "normal_mean_ppm": -0.240532,
+      "normal_sd_ppm": 2.079901,
+      "student_t_df": 2.05,
+      "student_t_loc_ppm": 0.036196,
+      "student_t_scale_ppm": 0.739407,
+      "local_n": 16,
+      "local_molecules": 15
+     },
+     "sp-C": {
+      "source_pool": "CDCl3:pooled",
+      "n_oof": 383,
+      "normal_mean_ppm": 0.0,
+      "normal_sd_ppm": 1.392034,
+      "student_t_df": 4.1199,
+      "student_t_loc_ppm": -0.002476,
+      "student_t_scale_ppm": 1.030157,
+      "local_n": 9,
+      "local_molecules": 5
+     },
+     "sp-CH": {
+      "source_pool": "CDCl3:pooled",
+      "n_oof": 383,
+      "normal_mean_ppm": 0.0,
+      "normal_sd_ppm": 1.392034,
+      "student_t_df": 4.1199,
+      "student_t_loc_ppm": -0.002476,
+      "student_t_scale_ppm": 1.030157,
+      "local_n": 2,
+      "local_molecules": 2
+     },
+     "sp2-C": {
+      "source_pool": "CDCl3:sp2-C",
+      "n_oof": 50,
+      "normal_mean_ppm": 0.040487,
+      "normal_sd_ppm": 2.024835,
+      "student_t_df": 10.1862,
+      "student_t_loc_ppm": 0.051465,
+      "student_t_scale_ppm": 1.799969,
+      "local_n": 50,
+      "local_molecules": 27
+     },
+     "sp2-CH": {
+      "source_pool": "CDCl3:sp2-CH",
+      "n_oof": 72,
+      "normal_mean_ppm": 0.111968,
+      "normal_sd_ppm": 1.32989,
+      "student_t_df": 3.9027,
+      "student_t_loc_ppm": -0.022385,
+      "student_t_scale_ppm": 0.973833,
+      "local_n": 72,
+      "local_molecules": 27
+     },
+     "sp2-CH2": {
+      "source_pool": "CDCl3:pooled",
+      "n_oof": 383,
+      "normal_mean_ppm": 0.0,
+      "normal_sd_ppm": 1.392034,
+      "student_t_df": 4.1199,
+      "student_t_loc_ppm": -0.002476,
+      "student_t_scale_ppm": 1.030157,
+      "local_n": 3,
+      "local_molecules": 3
+     },
+     "sp3-CH2/CH/C": {
+      "source_pool": "CDCl3:sp3-CH2/CH/C",
+      "n_oof": 150,
+      "normal_mean_ppm": -0.091826,
+      "normal_sd_ppm": 1.095655,
+      "student_t_df": 200.0,
+      "student_t_loc_ppm": -0.089927,
+      "student_t_scale_ppm": 1.088027,
+      "local_n": 150,
+      "local_molecules": 40
+     },
+     "sp3-CH3": {
+      "source_pool": "CDCl3:sp3-CH3",
+      "n_oof": 56,
+      "normal_mean_ppm": -0.047032,
+      "normal_sd_ppm": 0.838603,
+      "student_t_df": 3.3522,
+      "student_t_loc_ppm": -0.061245,
+      "student_t_scale_ppm": 0.561237,
+      "local_n": 56,
+      "local_molecules": 36
+     }
+    },
+    "DMSO": {
+     "C=O": {
+      "source_pool": "DMSO:pooled",
+      "n_oof": 186,
+      "normal_mean_ppm": -0.0,
+      "normal_sd_ppm": 1.696911,
+      "student_t_df": 3.001,
+      "student_t_loc_ppm": -0.034869,
+      "student_t_scale_ppm": 1.087433,
+      "local_n": 6,
+      "local_molecules": 5
+     },
+     "COOH": {
+      "source_pool": "DMSO:pooled",
+      "n_oof": 186,
+      "normal_mean_ppm": -0.0,
+      "normal_sd_ppm": 1.696911,
+      "student_t_df": 3.001,
+      "student_t_loc_ppm": -0.034869,
+      "student_t_scale_ppm": 1.087433,
+      "local_n": 3,
+      "local_molecules": 3
+     },
+     "X-C=O": {
+      "source_pool": "DMSO:pooled",
+      "n_oof": 186,
+      "normal_mean_ppm": -0.0,
+      "normal_sd_ppm": 1.696911,
+      "student_t_df": 3.001,
+      "student_t_loc_ppm": -0.034869,
+      "student_t_scale_ppm": 1.087433,
+      "local_n": 8,
+      "local_molecules": 6
+     },
+     "sp-C": {
+      "source_pool": "DMSO:pooled",
+      "n_oof": 186,
+      "normal_mean_ppm": -0.0,
+      "normal_sd_ppm": 1.696911,
+      "student_t_df": 3.001,
+      "student_t_loc_ppm": -0.034869,
+      "student_t_scale_ppm": 1.087433,
+      "local_n": 8,
+      "local_molecules": 5
+     },
+     "sp-CH": {
+      "source_pool": "DMSO:pooled",
+      "n_oof": 186,
+      "normal_mean_ppm": -0.0,
+      "normal_sd_ppm": 1.696911,
+      "student_t_df": 3.001,
+      "student_t_loc_ppm": -0.034869,
+      "student_t_scale_ppm": 1.087433,
+      "local_n": 2,
+      "local_molecules": 2
+     },
+     "sp2-C": {
+      "source_pool": "DMSO:sp2-C",
+      "n_oof": 46,
+      "normal_mean_ppm": 0.072043,
+      "normal_sd_ppm": 2.201707,
+      "student_t_df": 200.0,
+      "student_t_loc_ppm": 0.073772,
+      "student_t_scale_ppm": 2.167725,
+      "local_n": 46,
+      "local_molecules": 18
+     },
+     "sp2-CH": {
+      "source_pool": "DMSO:sp2-CH",
+      "n_oof": 50,
+      "normal_mean_ppm": -0.162253,
+      "normal_sd_ppm": 1.414937,
+      "student_t_df": 3.5286,
+      "student_t_loc_ppm": -0.225345,
+      "student_t_scale_ppm": 0.975548,
+      "local_n": 50,
+      "local_molecules": 16
+     },
+     "sp2-CH2": {
+      "source_pool": "DMSO:pooled",
+      "n_oof": 186,
+      "normal_mean_ppm": -0.0,
+      "normal_sd_ppm": 1.696911,
+      "student_t_df": 3.001,
+      "student_t_loc_ppm": -0.034869,
+      "student_t_scale_ppm": 1.087433,
+      "local_n": 1,
+      "local_molecules": 1
+     },
+     "sp3-CH2/CH/C": {
+      "source_pool": "DMSO:sp3-CH2/CH/C",
+      "n_oof": 34,
+      "normal_mean_ppm": 0.064491,
+      "normal_sd_ppm": 1.320909,
+      "student_t_df": 3.1666,
+      "student_t_loc_ppm": -0.070274,
+      "student_t_scale_ppm": 0.772537,
+      "local_n": 34,
+      "local_molecules": 14
+     },
+     "sp3-CH3": {
+      "source_pool": "DMSO:sp3-CH3",
+      "n_oof": 28,
+      "normal_mean_ppm": -0.105472,
+      "normal_sd_ppm": 0.89472,
+      "student_t_df": 200.0,
+      "student_t_loc_ppm": -0.104535,
+      "student_t_scale_ppm": 0.87501,
+      "local_n": 28,
+      "local_molecules": 20
+     }
+    },
+    "CD3OD": {
+     "C=O": {
+      "source_pool": "CD3OD:pooled",
+      "n_oof": 192,
+      "normal_mean_ppm": -0.0,
+      "normal_sd_ppm": 1.393198,
+      "student_t_df": 3.1704,
+      "student_t_loc_ppm": -0.002688,
+      "student_t_scale_ppm": 0.935111,
+      "local_n": 7,
+      "local_molecules": 6
+     },
+     "COOH": {
+      "source_pool": "CD3OD:pooled",
+      "n_oof": 192,
+      "normal_mean_ppm": -0.0,
+      "normal_sd_ppm": 1.393198,
+      "student_t_df": 3.1704,
+      "student_t_loc_ppm": -0.002688,
+      "student_t_scale_ppm": 0.935111,
+      "local_n": 4,
+      "local_molecules": 4
+     },
+     "X-C=O": {
+      "source_pool": "CD3OD:pooled",
+      "n_oof": 192,
+      "normal_mean_ppm": -0.0,
+      "normal_sd_ppm": 1.393198,
+      "student_t_df": 3.1704,
+      "student_t_loc_ppm": -0.002688,
+      "student_t_scale_ppm": 0.935111,
+      "local_n": 3,
+      "local_molecules": 3
+     },
+     "sp-C": {
+      "source_pool": "CD3OD:pooled",
+      "n_oof": 192,
+      "normal_mean_ppm": -0.0,
+      "normal_sd_ppm": 1.393198,
+      "student_t_df": 3.1704,
+      "student_t_loc_ppm": -0.002688,
+      "student_t_scale_ppm": 0.935111,
+      "local_n": 8,
+      "local_molecules": 5
+     },
+     "sp-CH": {
+      "source_pool": "CD3OD:pooled",
+      "n_oof": 192,
+      "normal_mean_ppm": -0.0,
+      "normal_sd_ppm": 1.393198,
+      "student_t_df": 3.1704,
+      "student_t_loc_ppm": -0.002688,
+      "student_t_scale_ppm": 0.935111,
+      "local_n": 2,
+      "local_molecules": 2
+     },
+     "sp2-C": {
+      "source_pool": "CD3OD:sp2-C",
+      "n_oof": 35,
+      "normal_mean_ppm": 0.126039,
+      "normal_sd_ppm": 2.010053,
+      "student_t_df": 5.6824,
+      "student_t_loc_ppm": 0.025757,
+      "student_t_scale_ppm": 1.621829,
+      "local_n": 35,
+      "local_molecules": 17
+     },
+     "sp2-CH": {
+      "source_pool": "CD3OD:sp2-CH",
+      "n_oof": 43,
+      "normal_mean_ppm": 0.09272,
+      "normal_sd_ppm": 1.23492,
+      "student_t_df": 2.8565,
+      "student_t_loc_ppm": 0.146607,
+      "student_t_scale_ppm": 0.774893,
+      "local_n": 43,
+      "local_molecules": 13
+     },
+     "sp2-CH2": {
+      "source_pool": "CD3OD:pooled",
+      "n_oof": 192,
+      "normal_mean_ppm": -0.0,
+      "normal_sd_ppm": 1.393198,
+      "student_t_df": 3.1704,
+      "student_t_loc_ppm": -0.002688,
+      "student_t_scale_ppm": 0.935111,
+      "local_n": 3,
+      "local_molecules": 3
+     },
+     "sp3-CH2/CH/C": {
+      "source_pool": "CD3OD:sp3-CH2/CH/C",
+      "n_oof": 52,
+      "normal_mean_ppm": -0.006459,
+      "normal_sd_ppm": 1.042186,
+      "student_t_df": 200.0,
+      "student_t_loc_ppm": -0.007544,
+      "student_t_scale_ppm": 1.027464,
+      "local_n": 52,
+      "local_molecules": 16
+     },
+     "sp3-CH3": {
+      "source_pool": "CD3OD:sp3-CH3",
+      "n_oof": 35,
+      "normal_mean_ppm": -0.159359,
+      "normal_sd_ppm": 1.188225,
+      "student_t_df": 2.05,
+      "student_t_loc_ppm": -0.110378,
+      "student_t_scale_ppm": 0.601344,
+      "local_n": 35,
+      "local_molecules": 20
+     }
+    }
+   }
+  }
+ },
+ "min_peaks": 4,
+ "source": "S5 clean grouped OOF initial shifts, per-spectrum residuals after adjustment"
+}

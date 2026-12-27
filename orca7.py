@@ -1,5 +1,5 @@
 """V5 ORCA 7 property engine. Parser shared with the validated recalc runner."""
-import re, json, math, itertools
+import re, json, math, itertools, hashlib
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent / 'profiles' / 'v5_orca7'
@@ -164,6 +164,58 @@ def provenance(sol, mid):
                 STS_source=key,STS_transfer=native!=sol,STS_scheme='C')
 
 
+def _load_sts_heavy(spec):
+    """Load validated ORCA 7 heavy-atom linear corrections for Scheme C."""
+    name = spec.get('sts_heavy_profile')
+    if not name:
+        return {}, {}
+    heavy_path = ROOT / name
+    if not heavy_path.is_file():
+        return {}, {}
+    base_sha = hashlib.sha256((ROOT / spec['sts_profile']).read_bytes()).hexdigest()
+    payload = load(name)
+    require(payload.get('base_sha256') == base_sha, 'Mismatched STS heavy-atom profile base_sha256 for ' + name)
+    require(payload.get('status') == 'exploratory', 'Unexpected heavy-atom profile status')
+    method_data = (payload.get('methods') or {}).get(spec['sts_method_key']) or {}
+    sp3_buckets = ('sp3-CH3', 'sp3-CH2/CH/C')
+    sp2_buckets = ('sp2-CH2', 'sp2-CH', 'sp2-C', 'C=O', 'X-C=O', 'COOH')
+    label_map = {
+        'sp3': [
+            ('Cl_sp3', ('C-Cl', 'Cl')),
+            ('Br_sp3', ('C-Br', 'Br')),
+            ('S_sp3', ('C-S', 'S')),
+            ('sp3-C-OSO2R_sp3', ('C-OSO2R', 'sp3-C-OSO2R')),
+        ],
+        'sp2': [
+            ('Cl_sp2', ('C-Cl', 'Cl')),
+            ('Br_sp2', ('C-Br', 'Br')),
+            ('S_sp2', ('C-S', 'S')),
+        ],
+    }
+    heavy, heavy_meta = {}, {}
+    for hyb, buckets in (('sp3', sp3_buckets), ('sp2', sp2_buckets)):
+        for tag, aliases in label_map[hyb]:
+            rec = method_data.get(tag)
+            if not rec or rec.get('scope') != 'unique' or int(rec.get('compounds', 0)) < 6:
+                continue
+            require(rec.get('method') == spec['sts_method_key'] and rec.get('tag') == tag,
+                    'Mismatched heavy-atom method or class for ' + tag)
+            pair = (float(rec['slope']), float(rec['intercept']))
+            meta = {
+                'tag': tag,
+                'compounds': int(rec['compounds']),
+                'solvents': rec.get('solvents', ''),
+                'sigma_min': float(rec['sigma_min']),
+                'sigma_max': float(rec['sigma_max']),
+            }
+            for bk in buckets:
+                for alias in aliases:
+                    key = f'{bk}|{alias}'
+                    heavy[key] = pair
+                    heavy_meta[key] = meta
+    return heavy, heavy_meta
+
+
 def parameters(cfg):
     sol=cfg['solvent']
     dp,sts={},{}
@@ -189,8 +241,9 @@ def parameters(cfg):
             require(data['strategy']==spec['sts_strategy'],'Wrong STS strategy')
             buckets=data['methods'][spec['sts_method_key']]['solvents'][REG['solvent_transfer'][sol]]['buckets']
             require(len(buckets)==10,'Incomplete STS buckets')
+            heavy, heavy_meta = _load_sts_heavy(spec)
             sts[mid]=dict(scale={k:(v['slope'],v['intercept_ppm']) for k,v in buckets.items()},
-                          heavy={},buckets=buckets,scheme='C')
+                          heavy=heavy, heavy_meta=heavy_meta, buckets=buckets, scheme='C')
     return dict(dp4=dp,sts=sts)
 
 

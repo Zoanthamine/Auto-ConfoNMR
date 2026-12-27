@@ -185,7 +185,8 @@ def atom_elements(out, candidate):
 def validate_sample(item, cfg, out):
     from postprocess import (comparison_rows, insufficient_signals_note, validate_branch_data,
                              detect_halogen_alpha_carbons, detect_exchangeable_protons)
-    exp = read_table(item['experiment'], EXPERIMENT_COLUMNS)
+    from stereo_enum import normalize_j_hz
+    exp = read_table(item['experiment'], EXPERIMENT_COLUMNS, optional=('j_hz',))
     mapping = read_table(item['assignments'], ASSIGNMENT_COLUMNS, optional=('ch2_lock',))
     for row in mapping:
         if 'ch2_lock' in row:
@@ -197,6 +198,8 @@ def validate_sample(item, cfg, out):
     for row in exp:
         if row['nucleus'] not in ('C', 'H'):
             raise ValueError(row['signal']+': nucleus 只填写 C 或 H')
+        if row.get('j_hz') not in (None, ''):
+            normalize_j_hz(row.get('j_hz'), row['nucleus'])
         try:
             ppm = float(row['ppm'])
         except ValueError as exc:
@@ -261,7 +264,7 @@ def validate_sample(item, cfg, out):
                         for atom in atoms:
                             heteros = exch_map.get(atom)
                             if heteros:
-                                action = '默认排除，持续螯合酚羟基例外，以导出审计为准' if cfg.get('exclude_exchangeable_h', True) else '建议从实验表剔除或开启 exclude_exchangeable_h = true'
+                                action = '默认排除所有 OH/NH/SH，包括螯合酚羟基' if cfg.get('exclude_exchangeable_h', True) else '建议从实验表剔除或开启 exclude_exchangeable_h = true'
                                 warnings.append(
                                     f"[可交换质子预警] {candidate}:{row['signal']} (H{atom} 连于 {','.join(heteros)})："
                                     f"OH/NH/SH 质子隐式溶剂 GIAO 偏差常达数 ppm（{action}）"
@@ -278,9 +281,18 @@ def validate_sample(item, cfg, out):
         compared_signals.update(row['signal'] for row in first)
         if len(candidates) < 2:
             continue
-        if kind=='sts' and any(r.get('heavy_atom') not in ('','None',None) for rows in branch_rows.values() for r in rows):
-            warnings.append('方案 C 未标定该重原子修正。跳过对应 STS 分支，保留 DP4+。')
-            continue
+        if kind == 'sts':
+            heavy_map = (parameters.get('sts', {}).get(branch['parameter_key']) or {}).get('heavy') or {}
+            unsupported = sorted({
+                f"{r['carbon_type']}|{r['heavy_atom']}"
+                for rows in branch_rows.values()
+                for r in rows
+                if r.get('heavy_atom') not in ('', 'None', None)
+                and f"{r['carbon_type']}|{r['heavy_atom']}" not in heavy_map
+            })
+            if unsupported:
+                warnings.append('方案 C 未标定该重原子修正（' + ', '.join(unsupported) + '）。跳过对应 STS 分支，保留 DP4+。')
+                continue
         validate_branch_data(branch, branch_rows, parameters)
     allow_cross_class = bool(cfg.get('allow_cross_class_candidates', False))
     for signal in (signal for signal in signals if signal in compared_signals):
@@ -306,7 +318,8 @@ def csv_text(columns, rows):
 
 def validate_experiment_only(item, cfg, out):
     """Experiment-table checks used when SELF-02 auto assignment replaces assignments.csv."""
-    exp = read_table(item['experiment'], EXPERIMENT_COLUMNS)
+    from stereo_enum import normalize_j_hz
+    exp = read_table(item['experiment'], EXPERIMENT_COLUMNS, optional=('j_hz',))
     signals = {row['signal']: row for row in exp}
     if len(signals) != len(exp) or '' in signals:
         raise ValueError('signal 不能为空或重复')
@@ -315,6 +328,8 @@ def validate_experiment_only(item, cfg, out):
     for row in exp:
         if row['nucleus'] not in ('C', 'H'):
             raise ValueError(row['signal']+': nucleus 只填写 C 或 H')
+        if row.get('j_hz') not in (None, ''):
+            normalize_j_hz(row.get('j_hz'), row['nucleus'])
         try:
             ppm = float(row['ppm'])
         except ValueError as exc:
@@ -425,6 +440,9 @@ def _export_sample_modules(cfg, output, project, folder, evidence):
         from coupling import export_all
         export_all(cfg, output, project, destination=destination/'coupling',
                    evidence=evidence['j'], shift_data=shift_data)
+    if modules['base'] == 'nmr' and (folder/'v5_signals.csv').is_file():
+        from stereocheck import export_all as export_stereocheck
+        export_stereocheck(cfg, output, project, folder, destination=destination/'stereocheck')
     if modules['ecd']:
         from ecd import export_all
         export_all(cfg, output, project, destination=destination/'ecd', evidence=evidence['ecd'])
