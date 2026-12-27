@@ -556,6 +556,12 @@ def api_export_zip(payload):
     return {'ok': True, 'filename': f'{slug}.zip', 'bytes': buf.getvalue()}
 
 
+def _effective_methods(data):
+    """Older v1 manifests may omit methods or override the preset with a conformers base."""
+    return task_selection(data.get('task_preset'), data.get('nmr_methods'),
+                          data['modules'], data['module_analysis'])['methods']
+
+
 def api_import_export(payload):
     """Load a complete portable project or explicitly import settings alone."""
     from portable_archive import MAX_ZIP_BYTES, read_zip
@@ -567,6 +573,7 @@ def api_import_export(payload):
         keys = ('format', 'version', 'calibration', *STUDIO_EXPORT_OPTIONS)
         data = {key: data[key] for key in keys if key in data}
         return {'ok': True, 'config_only': True, 'has_structures': False,
+                'effective_methods': _effective_methods(data),
                 'manifest': data, 'candidates': [], 'assignment_rows': []}
     encoded = payload.get('zip_base64')
     if not isinstance(encoded, str) or not encoded or payload.get('config_only'):
@@ -590,6 +597,7 @@ def api_import_export(payload):
         candidates.append({'id': cid, 'input': item['input'], 'sdf': item.get('sdf'), 'variant': variant})
     peaks = (manifest['experiment'] or {}).get('rows', [])
     return {'ok': True, 'config_only': False, 'has_structures': True, 'manifest': manifest,
+            'effective_methods': _effective_methods(manifest),
             'candidates': candidates, 'assignment_rows': assignments,
             'assignment_status': 'assigned' if assignments else 'pending' if peaks else 'no_peaks'}
 
@@ -2317,7 +2325,7 @@ async function importStudioBundle(input){
     var d=await post('/api/import-export',body);
     if(d.ok===false)throw new Error(d.error);
     var m=d.manifest||{};
-    if((m.nmr_methods||[]).some(function(id){return !nmrIds.includes(id)}))throw new Error('Unknown V5 NMR method.');
+    if(d.effective_methods.some(function(id){return !nmrIds.includes(id)}))throw new Error('Unknown V5 NMR method.');
     if(m.solvent)el('solvent').value=m.solvent;
     if(m.charge!==undefined)el('charge').value=m.charge;
     if(m.multiplicity!==undefined)el('multiplicity').value=m.multiplicity;
@@ -2337,7 +2345,7 @@ async function importStudioBundle(input){
       el('task_preset').value=m.task_preset;applyTaskPreset(taskPresets[m.task_preset]);
     }else{el('task_preset').value='custom'}
     if(m.modules){
-      if(Array.isArray(m.nmr_methods))nmrIds.forEach(function(id){el('nmr_'+id).checked=m.nmr_methods.includes(id)});
+      nmrIds.forEach(function(id){el('nmr_'+id).checked=d.effective_methods.includes(id)});
       moduleIds.forEach(function(id){if(el('mod_'+id))el('mod_'+id).checked=Boolean(m.modules[id])});
       if(m.modules.conformer_weight)el('conformer_weight').value=m.modules.conformer_weight;
       if(m.modules.ecd_states)el('ecd_states').value=m.modules.ecd_states;

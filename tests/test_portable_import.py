@@ -173,6 +173,22 @@ class PortableImportTests(unittest.TestCase):
                     studio.api_import_export(dict(json_text=files["studio_export.json"], config_only=True))
                 self.assert_rejected(files, ".")
 
+    def test_legacy_settings_resolve_methods_independently_of_previous_form_state(self):
+        for preset, base, methods in ((None, "conformers", []), ("standard_nmr", "conformers", []),
+                                      (None, "nmr", ["NMR_fast", "NMR_acc"]),
+                                      ("economy_nmr", "nmr", ["NMR_fast"])):
+            payload = dict(portable_payload(), modules={"base": base})
+            if preset is None:
+                del payload["task_preset"]
+            else:
+                payload["task_preset"] = preset
+            files = export_files(payload)
+            for request in (zipped(files), dict(json_text=files["studio_export.json"], config_only=True)):
+                with self.subTest(preset=preset, base=base, config_only="json_text" in request):
+                    result = studio.api_import_export(request)
+                    self.assertEqual(result["effective_methods"], methods)
+                    self.assertNotIn("nmr_methods", result["manifest"])
+
     def test_studio_cannot_create_a_nonportable_candidate_or_archive_name(self):
         payload = portable_payload()
         payload.pop("assignment_rows")
