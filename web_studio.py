@@ -201,7 +201,7 @@ def _describe_molecule(explicit):
         'max_ring_size': max_ring,
         'rotatable_bonds': rotors,
         'label': '主力适用域（刚性/半刚性小环系）' if in_domain else '超出适用域（柔性/大环）',
-        'reason': '符合 StereoCheck 单候选快筛适用域' if in_domain else f'最大环 {max_ring} 元 / 可旋转键 {rotors}，建议开启 JHH_fast 或 NOE',
+        'reason': '符合 StereoCheck 单候选快筛适用域' if in_domain else f'最大环 {max_ring} 元 / 可旋转键 {rotors}，仅显示域外探索分，不分档。建议开启 JHH_fast 或 NOE',
     }
     return {'hbond_donors': donors, 'rotatable_bonds': rotors, 'ring_count': len(rings),
             'max_ring_size': max_ring, 'has_macrocycle': max_ring >= 10,

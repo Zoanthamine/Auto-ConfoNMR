@@ -441,8 +441,18 @@ def _export_sample_modules(cfg, output, project, folder, evidence):
         export_all(cfg, output, project, destination=destination/'coupling',
                    evidence=evidence['j'], shift_data=shift_data)
     if modules['base'] == 'nmr' and (folder/'v5_signals.csv').is_file():
-        from stereocheck import export_all as export_stereocheck
-        export_stereocheck(cfg, output, project, folder, destination=destination/'stereocheck')
+        if 'NMR_fast' in cfg.get('methods',[]):
+            try:
+                from stereocheck import export_all as fast_features
+                fast_features(cfg, output, project, folder, destination=destination/'population'/'fast_reference')
+                from population_sensitivity import export as export_population
+                export_population(folder, float(cfg.get('shermo',{}).get('T',298.15)))
+            except Exception as exc:
+                print('布居敏感性分析未完成，不影响原始结果：'+str(exc))
+                (destination/'population').mkdir(exist_ok=True)
+                atomic_text(destination/'population/summary.json', json.dumps({'error':str(exc)},ensure_ascii=False))
+        from stereocheck_v03 import export_all as export_stereocheck
+        export_stereocheck(cfg, output, project, folder)
     if modules['ecd']:
         from ecd import export_all
         export_all(cfg, output, project, destination=destination/'ecd', evidence=evidence['ecd'])

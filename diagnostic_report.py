@@ -587,6 +587,7 @@ def collect(destination, residuals=None, report=None, warnings=None):
     data['ann_pra'] = _ann_pra(destination)
     data['coupling_rows'] = _coupling(destination)
     data['j_signal_rows'] = _read_csv(destination/'module_exports/coupling/J_signal_comparison.csv')
+    data['population'] = _read_json(destination/'module_exports/population/summary.json')
     data['stereocheck'] = _read_json(destination/'module_exports/stereocheck/stereocheck_results.json')
     data['du4_rows'] = [row for row in _read_csv(destination/'module_exports/coupling/DU4_comparison.csv')
                         if row.get('status') != 'unpaired_for_sample']
@@ -1692,8 +1693,40 @@ def _step3(data, escape):
             +table+'</details></section>')
 
 
+def _population_section(data, escape):
+    info=data.get('population') or {}
+    if not info:
+        return ''
+    start='<section id="popcheck"><h2>构象布居敏感性 · NMR_fast</h2>'
+    if info.get('error'):
+        return start+'<p>未完成：'+escape(info['error'])+'</p></section>'
+    rates={(x['candidate'],x['width'],x['method']):x for x in info['ranking']}
+    def rate(x,k):
+        a=rates.get((x['candidate'],x['width'],k))
+        if not a:
+            return '—'
+        return ('★ ' if a['leader'] else '')+format(a['win'],'.1%')
+    def table(width):
+        rows=[]
+        for x in info['summary']:
+            if x['width']!=width:
+                continue
+            z=x.get('sc')
+            interval=f"{z['p05']:.2f} ～ {z['p95']:.2f}" if z else '—'
+            hydrogen=f"{x['sensitive_H']} · {x['H_sd']:.3f}" if 'H_sd' in x else '—'
+            rows.append([x['candidate'],str(x['n']),rate(x,'dp'),rate(x,'sts'),interval,hydrogen])
+        return _compact_table(['候选','有效构象','DP4+ 第一','STS 第一','位移异常分 P05–P95','最敏感氢 · SD / ppm'],rows,escape)
+    note=f'''<p class="note">每构象自由能独立正态扰动，{info['temperature_K']:.2f} K，每档 {info['draws']} 次。★ 为原第一名，百分数为扰动后独占第一的比例，不是正确概率。固定归属，仅覆盖已算构象。单构象无法评估自身布居波动，单候选不排名。域外异常分仅供探索。</p>'''
+    return (start+note+'<h3>标准差 0.5 kcal/mol</h3>'+table(.5)
+            +_details('查看 0.3 与 1.0 kcal/mol 对照','<h3>0.3 kcal/mol</h3>'+table(.3)+'<h3>1.0 kcal/mol</h3>'+table(1.),escape)
+            +'<p>逐峰与 CH₂ 区间、可用的 J 表见 module_exports/population。</p></section>')
+
+
 def _stereocheck_section(data, escape):
     sc = data.get('stereocheck') or {}
+    if any(x.get('version')=='0.3' for x in sc.values()):
+        from stereocheck_v03 import report_section
+        return report_section(sc,escape,_compact_table)
     if not sc:
         return ''
     rows, notes = [], []
@@ -1716,7 +1749,7 @@ def _stereocheck_section(data, escape):
             f"（{', '.join(diag.get('tail95_signals', [])[:3])}）" if diag.get('tail95_count') else ''
         )
         j_txt = (
-            f"max {jc['max_abs_err_hz']:.2f} Hz" + (f" (+{jc['penalty']:.2f})" if jc.get('penalty') else '')
+            ("仅提示 " if jc.get("advisory_only") else "明确 ³J ") + f"max {jc['max_abs_err_hz']:.2f} Hz" + (f" (+{jc['penalty']:.2f})" if jc.get('penalty') else '')
             if jc else '未提供（不扣分）'
         )
         ch = '、'.join(f"C{p['atom']}" for p in (item.get('challenge_centers') or [])) or '—'
@@ -1727,11 +1760,12 @@ def _stereocheck_section(data, escape):
                      + (f" <span class='muted'>[{escape(warn)}]</span>" if warn else '') + '</li>')
     if not rows:
         return ''
-    headers = ['候选', '适用域', '主判定', '异常分', 'ANN-PRA (R²/RMSE)', 'DP5 95% 尾外', 'J 耦合核查', '建议核查']
+    headers = ['候选', '适用域', '主判定', '异常分', '线性拟合 (R²/RMSE)', '先验 95% 尾外', 'J 耦合核查', '建议核查']
     detail = _details('展开 StereoCheck 行动建议与告警明细', '<ul>' + ''.join(notes) + '</ul>', escape) if notes else ''
     return (
         '<section id="stereocheck"><h2>StereoCheck 单候选复核（NMR_fast）</h2>'
-        + '<p class="note">白盒 6 特征模型（仅对刚性/半刚性小环系打分，柔性/大环标注超出适用域）；'
+        + '<p class="note">白盒 6 特征模型（仅对刚性/半刚性小环系分档，柔性/大环仅展示域外探索分，无判定阈值）；'
+          '线性拟合形态与 STX150/STS2020 经验先验尾外峰数仅供辅助诊断（非原始 ANN-PRA 神经网络或 DP5 模型），'
           '异常分越低越一致，不代表结构正确概率。</p>'
         + _compact_table(headers, rows, escape, limit=12)
         + detail
@@ -2853,8 +2887,8 @@ var REPORT_ZH_EN={
   'ECD：未启用或未生成':'ECD: Disabled or Not Generated',
   '已配对实验':'Paired Experiment','本样品未配对实验':'Unpaired for Sample','仅理论计算':'Theory Only','未记录':'Not Recorded',
   'StereoCheck 单候选复核（NMR_fast）':'StereoCheck Single-Candidate Review (NMR_fast)',
-  '白盒 6 特征模型（仅对刚性/半刚性小环系打分，柔性/大环标注超出适用域）；异常分越低越一致，不代表结构正确概率。':'Interpretable 6-feature model (scores rigid/semi-rigid small rings only; flexible/macrocycles flagged out-of-domain). Lower anomaly means higher consistency, not probability of correctness.',
-  '适用域':'Domain','主判定':'Verdict','异常分':'Anomaly','DP5 95% 尾外':'DP5 95% Tail','J 耦合核查':'J Check','建议核查':'Review Sites',
+  '白盒 6 特征模型（仅对刚性/半刚性小环系分档，柔性/大环仅展示域外探索分，无判定阈值）；线性拟合形态与 STX150/STS2020 经验先验尾外峰数仅供辅助诊断（非原始 ANN-PRA 神经网络或 DP5 模型），异常分越低越一致，不代表结构正确概率。':'Interpretable 6-feature model (grades rigid and semi-rigid small rings only, exploratory scores without thresholds for flexible molecules and macrocycles). Linear fit stats and STX150/STS2020 empirical-prior tail counts are auxiliary diagnostics only (not original ANN-PRA neural network or DP5 FCHL model). Lower anomaly means higher consistency, not probability of correctness.',
+  '适用域':'Domain','主判定':'Verdict','异常分':'Anomaly','线性拟合 (R²/RMSE)':'Linear Fit (R²/RMSE)','先验 95% 尾外':'Prior >95% Tail','J 耦合核查':'J Check','建议核查':'Review Sites',
   '主力域':'In-Domain','残差较低':'Low Residual','需人工核查':'Manual Check','优先复核':'Priority Review',
   '域外（仅提示）':'Out-of-Domain (Info)','未打分':'Unscored','未运行':'Not Run','未提供（不扣分）':'Not provided (no penalty)','跳过':'Skipped',
   '展开 StereoCheck 行动建议与告警明细':'Expand StereoCheck actions & warnings',
@@ -3062,6 +3096,8 @@ setTimeout(reportFrameHeight,100);setTimeout(reportFrameHeight,700);
         sections.append(('structure3d','3D 结构'))
     if not conformers_only:
         sections.append(('step2','位点误差'))
+    if data.get('stereocheck'): sections.append(('stereocheck','单候选复核'))
+    if data.get('population'): sections.append(('popcheck','布居敏感性'))
     sections.append(('downloads','下载与核对'))
     if data.get('noe') or data.get('j_pairs') or data.get('coupling_rows') or data.get('j_signal_rows') or data['coupling'].get('j_diagnostic_pairs'):
         sections.insert(-1, ('couplings','J／NOE'))
@@ -3087,7 +3123,7 @@ setTimeout(reportFrameHeight,100);setTimeout(reportFrameHeight,700);
         body += _conformer_section(data, escape)
     else:
         body += (_step1(data, escape)+(_dp5_section(data, escape) if data.get('dp5_scores') else '')+_polyol_section(data, escape)
-                 +_stereocheck_section(data, escape)+_ann_section(data, escape)+_step3(data, escape))
+                 +_stereocheck_section(data, escape)+_population_section(data, escape)+_ann_section(data, escape)+_step3(data, escape))
     if data.get('v5_candidates'):
         def _fmt_v5(row, k):
             raw = row.get(k, '')
