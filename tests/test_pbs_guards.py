@@ -80,7 +80,7 @@ class AllocationTests(unittest.TestCase):
                 self.assert_rejected("available memory")
 
 
-class QueueGuardTests(unittest.TestCase):
+class _QueueFixture(unittest.TestCase):
     job_id = "42.test"
     mixed_error = "qstat: Unknown Job Id 42.test\nqstat: cannot connect to server"
 
@@ -96,7 +96,10 @@ class QueueGuardTests(unittest.TestCase):
         # Both entry points use subprocess.run. No real scheduler is needed.
         self.run = self.enterContext(patch.object(subprocess, "run"))
 
-    def assert_submission_blocked(self, *, listing_error="", state="", error=""):
+    def submission_reached_sync(self, *, listing_error="", state="", error=""):
+        class ReachedSync(Exception):
+            """Stop before project synchronization can change any files."""
+
         listing = ["qstat", "-u", "tester"]
         query = ["qstat", "-f", self.job_id]
         responses = [subprocess.CompletedProcess(listing, int(bool(listing_error)), "", listing_error)]
@@ -104,15 +107,28 @@ class QueueGuardTests(unittest.TestCase):
             responses.append(subprocess.CompletedProcess(query, int(bool(error)), state, error))
         self.run.side_effect = responses
         before = self.job.read_bytes(), self.job.stat().st_mtime_ns
-        with patch.object(project_console, "sync") as sync:
-            sync.side_effect = AssertionError("Submission reached project synchronization")
-            with self.assertRaises(ValueError):
+        with patch.object(project_console, "sync", side_effect=ReachedSync) as sync:
+            try:
                 project_console.submit(self.root)
-        sync.assert_not_called()
+            except ReachedSync:
+                sync.assert_called_once_with(self.root, submission_locked=True)
+            except ValueError as exc:
+                sync.assert_not_called()
+                if error:
+                    self.assertIn("无法确认旧作业状态", str(exc))
+                    self.assertIn(self.job_id, str(exc))
+            else:
+                self.fail("Submission returned without rejecting the job or reaching sync")
         self.assertEqual((self.job.read_bytes(), self.job.stat().st_mtime_ns), before)
         # Any additional command, including the submit.sh wrapper, fails this check.
-        self.assertEqual([call.args[0] for call in self.run.call_args_list],
-                         [response.args for response in responses])
+        self.assertEqual([call.args for call in self.run.call_args_list],
+                         [(response.args,) for response in responses])
+        return sync.called
+
+
+class QueueGuardTests(_QueueFixture):
+    def assert_submission_blocked(self, **kwargs):
+        self.assertFalse(self.submission_reached_sync(**kwargs), "Submission reached sync")
 
     def test_active_job_blocks_submit_before_sync(self):
         self.assert_submission_blocked(state="    job_state = R\n")
@@ -135,16 +151,33 @@ class QueueGuardTests(unittest.TestCase):
         self.run.return_value = subprocess.CompletedProcess([], 1, "", "cannot connect")
         self.assertIsNone(nmrflow._pbs_job_state(self.job_id))
 
-    # Known V5 issue: a conflicting "Unknown Job" must not override an outage.
-    # Remove each decorator when its respective parser handles this ambiguity.
+
+# expectedFailure also masks unrelated errors in the test body. Keep calls
+# and safety checks in setUp. Remove each decorator when its parser is fixed.
+class MixedSubmissionTests(_QueueFixture):
+    def setUp(self):
+        super().setUp()
+        self.reached_sync = self.submission_reached_sync(error=self.mixed_error)
+
     @unittest.expectedFailure
     def test_mixed_qstat_error_must_block_resubmission(self):
-        self.assert_submission_blocked(error=self.mixed_error)
+        self.assertFalse(self.reached_sync, "Mixed qstat error allowed submission to reach sync")
+
+
+class MixedRuntimeStateTests(_QueueFixture):
+    def setUp(self):
+        super().setUp()
+        query = ["qstat", "-f", self.job_id]
+        self.run.return_value = subprocess.CompletedProcess(query, 1, "", self.mixed_error)
+        self.state = nmrflow._pbs_job_state(self.job_id)
+        self.assertEqual([call.args for call in self.run.call_args_list], [(query,)])
+        if self.state is not None:
+            self.assertIs(type(self.state), str)
+            self.assertEqual(self.state, "finished", "Unrecognized mixed-error outcome")
 
     @unittest.expectedFailure
     def test_mixed_qstat_error_must_leave_runtime_state_unknown(self):
-        self.run.return_value = subprocess.CompletedProcess([], 1, "", self.mixed_error)
-        self.assertIsNone(nmrflow._pbs_job_state(self.job_id))
+        self.assertIsNone(self.state)
 
 
 if __name__ == "__main__":
