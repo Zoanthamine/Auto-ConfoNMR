@@ -31,13 +31,6 @@ ROOT=Path(__file__).resolve().parent
 PY=sys.executable
 HOME=Path.home()
 ENTRIES={'01_submit.sh':'submit','02_status.sh':'status','03_compare.sh':'compare','04_collect.sh':'collect'}
-STUDIO_EXPORT_FORMAT = 'confonmr_studio_export'
-OPTIONAL_STUDIO_EXPORT_OPTIONS = ('task_preset', 'nmr_methods', 'hbond_profile', 'hbond_reserve_slots', 'sp_freq_window_kcal')
-STUDIO_EXPORT_OPTIONS = (
-    'solvent', 'charge', 'multiplicity', 'budget_profile', 'cap', 'gfn2_energy_window_kcal',
-    'sampling_engine', 'sampling_solvation', 'openconf_enabled', 'opt_engine', 'opt_solvation',
-    'modules', 'module_analysis', 'nmr_profile', 'clustering_profile',
-) + OPTIONAL_STUDIO_EXPORT_OPTIONS
 
 
 def settings_text(cfg):
@@ -199,7 +192,8 @@ def manifest(project,workflow):
     atomic_text(project/'程序版本SHA256.json',json.dumps({str(p.relative_to(workflow)):hashlib.sha256(p.read_bytes()).hexdigest() for p in sorted(files)},ensure_ascii=False,indent=2)+'\n')
 
 
-def prepare(project,structures,charge=0,multiplicity=1,cap=None,nmr_profile='orca7',clustering_profile='coarse',modules=None,module_analysis=None,solvent='chloroform',budget_profile='rigid',opt_engine='orca_b97_3c',opt_solvation='none',sampling_engine='crest_gff_gfn2',sampling_solvation='alpb',openconf_enabled=True,gfn2_energy_window_kcal=None,experiment=None,task_preset=None,nmr_methods=None,*,pdb_companions=(),hbond_profile='off',hbond_reserve_slots=None,sp_freq_window_kcal=None,calibration=calibration_profiles.DEFAULT):
+def prepare(project,structures,charge=0,multiplicity=1,cap=None,nmr_profile='orca7',clustering_profile='coarse',modules=None,module_analysis=None,solvent='chloroform',budget_profile='rigid',opt_engine='orca_b97_3c',opt_solvation='none',sampling_engine='crest_gff_gfn2',sampling_solvation='alpb',openconf_enabled=True,gfn2_energy_window_kcal=None,experiment=None,task_preset=None,nmr_methods=None,*,pdb_companions=(),assignments=None,studio_commands=None,
+            hbond_profile='off',hbond_reserve_slots=None,sp_freq_window_kcal=None,calibration=calibration_profiles.DEFAULT):
     if nmr_profile not in NMR_PROFILES or clustering_profile not in CLUSTERS:raise ValueError('无效方案，尚未建立项目')
     project=Path(project).resolve()
     if project==ROOT.resolve() or ROOT.resolve() in project.parents:
@@ -324,6 +318,10 @@ def prepare(project,structures,charge=0,multiplicity=1,cap=None,nmr_profile='orc
         for name,text in templates.items():atomic_text(project/name,text)
         if experiment is not None:
             shutil.copyfile(experiment, project/'experiment.csv')
+        if assignments is not None:
+            shutil.copyfile(assignments, project/'assignments.csv')
+        if studio_commands is not None:
+            atomic_text(project/'studio_cluster_steps.txt', studio_commands)
     except BaseException:
         shutil.rmtree(project)
         raise
@@ -333,56 +331,28 @@ def prepare(project,structures,charge=0,multiplicity=1,cap=None,nmr_profile='orc
           +'\n实验 CSV 可稍后补齐。操作步骤见 使用说明.md。')
 
 
-def _studio_candidate_path(folder, value, cid, suffix):
-    if not isinstance(value, str):
-        raise ValueError(f'{cid}: Studio 导出 {suffix} 路径无效')
-    relative = Path(value)
-    if relative.anchor or '..' in relative.parts or ':' in value:
-        raise ValueError(f'{cid}: Studio 导出 {suffix} 路径超出导出目录')
-    path = (folder/relative).resolve()
-    if folder not in path.parents or path.name != cid+suffix or not path.is_file():
-        raise ValueError(f'{cid}: Studio 导出 {suffix} 路径无效或文件缺失')
-    return path
-
-
 def prepare_from_export(project, export_path, *, calibration=None):
-    from stereo_enum import MAX_STRUCTURE_BYTES, validate_candidate_blocks
+    """Prepare from the exact files validated by the Studio importer."""
+    from portable_archive import read_directory
+    from studio_export import STUDIO_EXPORT_OPTIONS, read_export
 
-    export_path = Path(export_path).expanduser().resolve()
-    data = json.loads(export_path.read_text(encoding='utf-8'))
-    if (not isinstance(data, dict) or data.get('format') != STUDIO_EXPORT_FORMAT
-            or data.get('version') != 1):
-        raise ValueError('不支持的 Studio 导出格式或版本')
-    candidates = data.get('candidates')
-    if (any(key not in data for key in STUDIO_EXPORT_OPTIONS if key not in OPTIONAL_STUDIO_EXPORT_OPTIONS)
-            or not isinstance(candidates, list) or not candidates):
-        raise ValueError('Studio 导出缺少建项参数或候选')
-    if type(data['charge']) is not int:
-        raise ValueError('Studio 导出的 charge 必须为整数')
-    folder = export_path.parent
-    structures, pdb_companions, seen = [], [], set()
-    for candidate in candidates:
-        cid = candidate.get('id') if isinstance(candidate, dict) else None
-        if not isinstance(cid, str) or not re.fullmatch(r'[A-Za-z0-9_-]+', cid) or cid.casefold() in seen:
-            raise ValueError('Studio 导出候选的 ID 无效或重复')
-        seen.add(cid.casefold())
-        pdb = _studio_candidate_path(folder, candidate.get('input'), cid, '.pdb')
-        sdf = _studio_candidate_path(folder, candidate['sdf'], cid, '.sdf') if 'sdf' in candidate else None
-        for path in (pdb, sdf):
-            if path is not None and path.stat().st_size > MAX_STRUCTURE_BYTES:
-                raise ValueError(f'{cid}: Studio 导出结构文件过大')
-        validate_candidate_blocks(
-            cid, pdb.read_text(encoding='utf-8-sig'),
-            sdf.read_text(encoding='utf-8-sig') if sdf else None, data['charge'])
-        structures.append(sdf or pdb)
-        if sdf:
-            pdb_companions.append(pdb)
-    experiment = folder/'experiment.csv'
-    if data.get('experiment') and not experiment.is_file():
-        raise ValueError('Studio 导出缺少 experiment.csv')
-    return prepare(project, structures, experiment=experiment if experiment.is_file() else None,
-                   pdb_companions=pdb_companions, calibration=calibration or data.get('calibration', calibration_profiles.DEFAULT),
-                   **{key: data[key] for key in STUDIO_EXPORT_OPTIONS if key in data})
+    files = read_directory(export_path)
+    data, assignments = read_export(files)
+    with tempfile.TemporaryDirectory(prefix='confonmr_import_') as tmp:
+        folder = Path(tmp)
+        (folder/'inputs').mkdir()
+        for name, content in files.items():
+            if name != 'studio_export.json':
+                (folder/name).write_bytes(content.encode('utf-8'))
+        structures = [folder/item.get('sdf', item['input']) for item in data['candidates']]
+        companions = [folder/item['input'] for item in data['candidates'] if 'sdf' in item]
+        if data['experiment'] and data['experiment']['rows'] and not assignments:
+            print('实验峰待配对：未提供 assignments.csv')
+        return prepare(project, structures, pdb_companions=companions,
+                       experiment=folder/'experiment.csv' if data['experiment'] else None,
+                       assignments=folder/'assignments.csv' if assignments else None,
+                       calibration=calibration or data.get('calibration', calibration_profiles.DEFAULT),
+                       **{key: data[key] for key in STUDIO_EXPORT_OPTIONS if key in data})
 
 
 def write_module_selection(project,cfg):
