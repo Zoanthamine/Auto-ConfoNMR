@@ -114,9 +114,13 @@ class _QueueFixture(unittest.TestCase):
                 sync.assert_called_once_with(self.root, submission_locked=True)
             except ValueError as exc:
                 sync.assert_not_called()
-                if error:
-                    self.assertIn("无法确认旧作业状态", str(exc))
-                    self.assertIn(self.job_id, str(exc))
+                if listing_error:
+                    expected = f"调度服务无法核实，暂不提交，防止重复作业：{listing_error.strip()}"
+                elif error:
+                    expected = f"无法确认旧作业状态，暂不提交：{self.job_id}"
+                else:
+                    expected = f"已有作业活动中，拒绝重复提交：{self.job_id}"
+                self.assertEqual(str(exc), expected)
             else:
                 self.fail("Submission returned without rejecting the job or reaching sync")
         self.assertEqual((self.job.read_bytes(), self.job.stat().st_mtime_ns), before)

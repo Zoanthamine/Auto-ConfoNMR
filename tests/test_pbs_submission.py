@@ -119,8 +119,11 @@ class LedgerRecoveryTests(unittest.TestCase):
             else:
                 answers.append(subprocess.CompletedProcess(cmd, 0, f"job_state = {state}\n", ""))
         self.run.side_effect = answers
-        with self.assertRaisesRegex(ValueError, reason):
+        with self.assertRaises(ValueError) as caught:
             project_console.submit(self.root)
+        # The last query must identify the blocking job, not just a similar ID.
+        detail = queries[-1][0] if queries else str(self.ledger)
+        self.assertEqual(str(caught.exception), f"{reason}：{detail}")
         self.sync.assert_not_called()
         self.assertEqual([call.args for call in self.run.call_args_list],
                          [(p.args,) for p in answers])
@@ -146,8 +149,8 @@ class LedgerRecoveryTests(unittest.TestCase):
         self.assertFalse(self.record.exists())
         self.assertFalse((self.root / "SUBMISSION.json").exists())
         self.assertEqual(ledger_jobs(self.ledger), [["1.test", str(self.job)]])
-        self.assert_retry_blocked("已有作业活动中", ("1.test", "R"))
-        self.assert_retry_blocked("无法确认旧作业状态", ("1.test", None))
+        self.assert_retry_blocked("已有作业活动中，拒绝重复提交", ("1.test", "R"))
+        self.assert_retry_blocked("无法确认旧作业状态，暂不提交", ("1.test", None))
 
     def test_retry_excludes_only_candidates_with_valid_completion_receipts(self):
         self.append_job("1.test")
@@ -167,18 +170,18 @@ class LedgerRecoveryTests(unittest.TestCase):
 
     def test_project_record_alone_protects_queued_job(self):
         self.record.write_text('[{"job_id":"1.test"}]', encoding="utf-8")
-        self.assert_retry_blocked("已有作业活动中", ("1.test", "Q"))
+        self.assert_retry_blocked("已有作业活动中，拒绝重复提交", ("1.test", "Q"))
 
     def test_overlapping_ledgers_query_each_job_once_and_check_later_jobs(self):
         self.record.write_text('[{"job_id":"1.test"},{"job_id":"2.test"}]', encoding="utf-8")
         self.append_job("1.test")
         self.append_job("3.test")
-        self.assert_retry_blocked("已有作业活动中.*3[.]test",
+        self.assert_retry_blocked("已有作业活动中，拒绝重复提交",
                                   ("1.test", "F"), ("2.test", "C"), ("3.test", "R"))
 
     def test_truncated_ledger_blocks_before_sync(self):
         self.ledger.write_text("timestamp\t1.test\n", encoding="utf-8")
-        self.assert_retry_blocked("底层提交台账格式异常")
+        self.assert_retry_blocked("底层提交台账格式异常，请先核对")
 
 
 # Keep the actual console, site loader, Bash scripts and job.json reader. Stop
@@ -285,7 +288,7 @@ class SubmissionTest(unittest.TestCase):
 
         before = self.job.read_bytes(), self.job.stat().st_mtime_ns
         blocked = self.invoke(*command, expected_exit=1, FIXTURE_JOB_STATE="R")
-        self.assertIn("已有作业活动中，拒绝重复提交：1.pbs.test", blocked.stderr)
+        self.assertIn("停止：已有作业活动中，拒绝重复提交：1.pbs.test", blocked.stderr.splitlines())
         listing, query = ["-u", "pbs-user"], ["-f", "1.pbs.test"]
         self.assertEqual([row[0] for row in self.calls("qstat")], [listing, listing, query])
         self.assertEqual(self.calls("qsub"), attempts)
