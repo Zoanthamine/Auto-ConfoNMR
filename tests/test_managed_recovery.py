@@ -118,6 +118,7 @@ class RecoveryTests(LedgerCase):
         before = self.db.events()
         with sqlite3.connect(self.state / "ledger.sqlite3") as db:
             db.execute("DROP TABLE details")
+            db.execute("DROP TABLE bindings")
             db.execute("DROP TABLE units")
             db.execute("PRAGMA user_version=1")
         db.close()

@@ -78,6 +78,32 @@ class ResourceTests(LedgerCase):
             with self.assertRaises(ValueError):
                 resources.observe(self.db, self.snap)
 
+    def test_same_devices_cannot_swap_storage_roles_or_change_reserved_totals(self):
+        import managed_resources as resources
+        aid = self.ids(self.admit())[0]
+        self.db.supervise().reserve(aid, site={}, costs=dict(output=("x", 80), scratch=("y", 10)),
+                                    observation=dict(limits=LIMITS, free={"x": 100, "y": 20}))
+        observed = {"output": ("x", 100), "scratch": ("y", 20)}
+        with (patch.object(resources, "_linux"), patch.object(resources, "_limits", return_value=LIMITS),
+              patch.object(resources, "_volumes", return_value=observed)):
+            self.assertEqual(resources.observe(self.db, self.snap)["free"], {"x": 100, "y": 20})
+            observed.update(output=("y", 20), scratch=("x", 100))
+            with self.assertRaises(ValueError):
+                resources.observe(self.db, self.snap)
+            observed.update(output=("x", 100), scratch=("y", 20))
+            with self.db._store.transaction("fixture") as db:
+                db.execute("UPDATE attempts SET volumes=? WHERE attempt_id=?", ('{"x":8,"y":10}', aid))
+            with self.assertRaises(ValueError):
+                resources.observe(self.db, self.snap)
+
+    def test_legacy_totals_only_identify_a_shared_volume(self):
+        from managed_resources import _check_bindings
+        row = dict(attempt_id="old", roles=None, volumes='{"x":90}')
+        _check_bindings(row, dict(output=("x", 100), scratch=("x", 100)))
+        row["volumes"] = '{"x":80,"y":10}'
+        with self.assertRaises(ValueError):
+            _check_bindings(row, dict(output=("x", 100), scratch=("y", 20)))
+
     @unittest.skipUnless(sys.platform == "linux", "Requires Linux procfs, cgroup v2 and local volumes")
     def test_live_linux_same_device_and_canonical_paths(self):
         from managed_resources import costs, observe
