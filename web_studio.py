@@ -28,13 +28,14 @@ from pathlib import Path
 import diagnostic_report
 import stereo_enum
 from studio_control import LocalControl
+from studio_reports import Download, MAX_REPORT
+from studio_viewer import viewer
 from studio_export import (STUDIO_EXPORT_FORMAT, STUDIO_EXPORT_OPTIONS, _atom_sites, assignment_csv,
                            build_options, peak_index, read_export, read_manifest, validate_candidates)
 from protocol_options import BUDGET_PROFILES, DEFAULT_NMR_METHODS, LAYOUT, TASK_PRESETS, method_map, task_selection
 from solvent_options import POLAR_HBOND_SOLVENTS, SOLVENTS
 
 MAX_BODY = 8*1024*1024
-MAX_REPORT = 32*1024*1024
 LOOPBACK_HOSTS = {'127.0.0.1', 'localhost', '::1'}
 REPORT_CONTENT = ("default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; "
                   "img-src data: blob:; base-uri 'none'; form-action 'none'")
@@ -43,6 +44,17 @@ REPORT_CSP = "sandbox allow-scripts allow-downloads; " + REPORT_CONTENT
 # prefix applies the same content restrictions before any file bytes parse.
 REPORT_PREFIX = ('<!doctype html><meta http-equiv="Content-Security-Policy" content="' + REPORT_CONTENT +
                  '"><meta name="referrer" content="no-referrer">')
+VIEWER = viewer(REPORT_PREFIX)
+FILE_PREFIX = REPORT_PREFIX + """<script>
+document.addEventListener('DOMContentLoaded', () => {
+  for (const link of document.querySelectorAll('a[href]')) {
+    if (!link.getAttribute('href').startsWith('#')) {
+      link.removeAttribute('href');
+      link.setAttribute('aria-disabled','true');
+    }
+  }
+});
+</script>"""
 VERSION = Path(__file__).with_name('VERSION').read_text(encoding='utf-8-sig').strip()
 REPORT_ARTIFACTS = {
     'model_shift_results.csv', 'model_experiment.csv', 'model_assignments.csv',
@@ -631,13 +643,17 @@ class Handler(BaseHTTPRequestHandler):
     def _send(self, status, body, content_type, report=False, attachment=None):
         data = body.encode('utf-8') if isinstance(body, str) else body
         self.send_response(status)
-        self.send_header('Content-Type', content_type+'; charset=utf-8')
+        binary = self.server.control is not None and attachment
+        self.send_header('Content-Type', content_type if binary else content_type+'; charset=utf-8')
         self.send_header('Content-Length', str(len(data)))
         self.send_header('Cache-Control', 'no-store')
         self.send_header('X-Content-Type-Options', 'nosniff')
         if self.server.control is not None:
-            self.send_header('Content-Security-Policy',
-                             "default-src 'none'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'")
+            policy = "default-src 'none'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'"
+            if content_type == 'text/html':
+                policy += ("; frame-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; "
+                           "img-src data: blob:; form-action 'none'")
+            self.send_header('Content-Security-Policy', policy)
             self.send_header('Referrer-Policy', 'no-referrer')
             self.send_header('Cross-Origin-Resource-Policy', 'same-origin')
         if report:
@@ -689,6 +705,10 @@ class Handler(BaseHTTPRequestHandler):
         status, result = self.server.control.handle(self)
         if status >= 400:
             self._drain_rejected()
+        if result is None:
+            return self._send(status, VIEWER, 'text/html')
+        if isinstance(result, Download):
+            return self._send(status, result.content, result.media, attachment=result.name)
         self._send(status, json.dumps(result), 'application/json')
 
     def do_GET(self):
@@ -1311,6 +1331,7 @@ header{position:relative}header .lang-toggle{position:absolute;right:24px;top:12
     <span class="hint">可免等计算，直接交互体验红线预警、2D 误差热图与多范式投票</span>
   </div>
   <div id="reportDropzone" class="dropzone">将诊断报告拖放到此处，或选择文件 / 填写路径预览</div>
+  <p class="hint" id="reportNotice" role="status" hidden>单个 HTML 的配套附件不可用。请打开完整离线目录或已登记报告。本页内嵌的导出功能仍可使用。</p>
   <div class="form-grid">
     <div class="field" style="grid-column:span 2"><label for="report">本地诊断报告.html 绝对路径</label><input id="report" placeholder="例如 D:/project/results/comparison_xxx/sample/诊断报告.html"></div>
   </div>
@@ -2615,6 +2636,7 @@ function _reportUrl(){
 }
 function embedReport(){
   var url=_reportUrl();if(!url)return;
+  el('reportNotice').hidden=true;
   var f=document.getElementById('reportFrame');f.removeAttribute('srcdoc');f.src=url;f.style.display='block';
 }
 function openReport(){
@@ -2622,6 +2644,7 @@ function openReport(){
   window.open(url,'_blank','noopener');
 }
 function loadDemoReport(){
+  el('reportNotice').hidden=true;
   var f=document.getElementById('reportFrame');f.removeAttribute('srcdoc');f.src='/demo-report';f.style.display='block';
 }
 function previewReportFileObject(file){
@@ -2630,6 +2653,7 @@ function previewReportFileObject(file){
   var reader=new FileReader();
   reader.onload=function(){
     var f=document.getElementById('reportFrame');
+    el('reportNotice').hidden=false;
     f.removeAttribute('src');f.srcdoc={{report_prefix}}+reader.result;f.style.display='block';
     showToast('已载入离线报告：'+file.name,'success');
   };
@@ -2688,6 +2712,7 @@ applyTaskPreset(taskPresets.custom);
 updateTaskControls();updatePrepareSummary();
 var STUDIO_ZH_EN={
   '将诊断报告拖放到此处，或选择文件 / 填写路径预览':'Drop the HTML report here, choose a file or enter its path.',
+  '单个 HTML 的配套附件不可用。请打开完整离线目录或已登记报告。本页内嵌的导出功能仍可使用。':'Attachments are unavailable for a single HTML file. Open the full offline folder or a registered report. Embedded exports still work.',
   '备用档 NMR_ctrl · revTPSS/pcSseg-1':'Optional NMR_ctrl · revTPSS/pcSseg-1',
   '常规计算只需 fast 和 acc。备用档已标定，默认关闭。':'Use fast and acc for routine work. The calibrated control is off by default.',
   '① 建项工作台':'① Project Studio','② 报告查看器':'② Report Viewer',
@@ -3105,7 +3130,7 @@ watchStudioText();
     '{{cluster_steps}}', json.dumps(CLUSTER_STEPS, ensure_ascii=False)
 ).replace('{{nmr_method_details}}', json.dumps(method_map({'method_layout': LAYOUT}))).replace(
     '{{design_tokens}}', diagnostic_report.DESIGN_TOKENS
-).replace('{{version}}', VERSION).replace('{{report_prefix}}', json.dumps(REPORT_PREFIX))
+).replace('{{version}}', VERSION).replace('{{report_prefix}}', json.dumps(FILE_PREFIX).replace('</', '<\\/'))
 
 
 def main(argv=None):
