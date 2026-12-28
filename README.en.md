@@ -55,7 +55,7 @@ The [read-only planning API](docs/effective-plan.md) previews effective Studio s
 
 Use the [local project commands](docs/local-project.md) to preview, freeze and verify without a cluster. Local execution remains disabled. The [PBS maintainer procedure](docs/pbs-site-check.md) separates static checks from an optional live submission.
 
-Windows Python callers can use the [WSL2 channel](docs/wsl-channel.md) (Chinese) to transfer Studio data, preview a plan and freeze a project for a selected Linux user. This interface cannot submit jobs.
+Trusted Windows Python callers can use the [WSL2 channel](docs/wsl-channel.md) to transfer Studio data, preview a plan and freeze a project for a selected Linux user. With a private ledger they can also [register jobs, reconnect and mirror published reports](docs/wsl-jobs.md). Both guides are in Chinese. Dispatch requires separate Linux authorization.
 
 The [local job ledger](docs/local-ledger.md) exercises durable admission, cross-project reservations and one-use permits with simulated workers only.
 

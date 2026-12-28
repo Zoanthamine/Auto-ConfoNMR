@@ -23,11 +23,25 @@ def replay(project, *, data_dir=None, prediction=False, analysis=None):
                     prediction=prediction, analysis=analysis)
 
 
-def publish_local(ledger, run_id, *, site, data_dir=None, prediction=False, analysis=None):
+def publish_local(ledger, run_id, *, site, data_dir=None, prediction=False, analysis=None,
+                  expected_version=...):
     """Assess all runs before taking native locks, then check seals under those locks."""
     with ledger._store.transaction() as db:
         row = recovery._project(db, run_id)
     with ledger._store.claims(row["project"]):
+        # All managed publishers take this lock. None explicitly means first publication.
+        if expected_version is not ...:
+            from local_ledger import Conflict
+            import report_store
+            root = Path(row["root"])
+            try:
+                (root / "results/latest.json").lstat()
+            except FileNotFoundError:
+                current = None
+            else:
+                current = report_store.latest(root)["version"]
+            if current != expected_version:
+                raise Conflict("Report version changed")
         verdict = recovery.assess(ledger, run_id, site=site)
         require(verdict["state"] == "succeeded" and verdict["verified"]
                 and set(verdict["verified"]) == set(verdict["candidates"]),

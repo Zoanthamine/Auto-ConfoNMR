@@ -50,7 +50,7 @@ jobs:
         run: python -m unittest discover -s tests -p "test_recovery*.py" -v
       - name: Check complete report publication, sample isolation and result validation
         run: python -m unittest discover -s tests -p "test_report*.py" -v
-      - name: Exercise the fixed WSL channel and local freeze with simulated hosts
+      - name: Exercise WSL freeze, reconnect and report transfer with isolated hosts
         run: python -m unittest discover -s tests -p "test_wsl*.py" -v
       - name: Install the isolated browser for Studio tests
         run: |
