@@ -56,7 +56,41 @@ EXTENSION = (
         seq INTEGER PRIMARY KEY REFERENCES events, kind TEXT NOT NULL, data TEXT NOT NULL
     )""",
 )
-SCHEMA = BASE_SCHEMA + EXTENSION
+# NULL is reserved for a retired claim. SQLite permits multiple NULLs in
+# a unique key, but only one current row per candidate across all runs.
+ATTEMPTS = """CREATE TABLE attempts (
+        attempt_id TEXT PRIMARY KEY NOT NULL, run_id TEXT NOT NULL, project TEXT NOT NULL,
+        candidate TEXT NOT NULL, state TEXT NOT NULL
+            CHECK(state IN ('queued','reserved','registered','permitted','consumed','exited')),
+        uncertain INTEGER NOT NULL DEFAULT 0 CHECK(uncertain IN (0,1)),
+        volumes TEXT, worker TEXT, worker_id TEXT UNIQUE, permit TEXT UNIQUE,
+        current INTEGER DEFAULT 1 CHECK(current IS 1 OR
+            (current IS NULL AND state='exited' AND uncertain=0)),
+        FOREIGN KEY(run_id, project) REFERENCES runs(run_id, project),
+        UNIQUE(project, candidate, current)
+    )"""
+RETRIES = """CREATE TABLE retries (
+        project TEXT NOT NULL, request_key TEXT NOT NULL,
+        run_id TEXT NOT NULL, candidate TEXT NOT NULL,
+        previous TEXT NOT NULL UNIQUE REFERENCES attempts, version INTEGER NOT NULL,
+        attempt_id TEXT NOT NULL UNIQUE REFERENCES attempts,
+        PRIMARY KEY(project, request_key),
+        FOREIGN KEY(run_id, project) REFERENCES runs(run_id, project)
+    )"""
+VERSION = 3
+SCHEMAS = {
+    1: BASE_SCHEMA,
+    2: BASE_SCHEMA + EXTENSION,
+    3: (*BASE_SCHEMA[:3], ATTEMPTS, *BASE_SCHEMA[4:], *EXTENSION, RETRIES),
+}
+
+
+def version(db):
+    return db.execute("PRAGMA user_version").fetchone()[0]
+
+
+def current_attempts(db):
+    return "(SELECT * FROM attempts WHERE current=1)" if version(db) >= 3 else "attempts"
 
 
 def encode(value):
@@ -156,19 +190,37 @@ class Store:
                 os.fsync(stream.fileno())
         with closing(self._connect()) as db:
             db.execute("BEGIN IMMEDIATE")
-            for statement in SCHEMA:
+            for statement in SCHEMAS[VERSION]:
                 db.execute(statement)
             db.execute("INSERT INTO pool VALUES(1,?,?,?,NULL)", (self.instance, self.owner, encode(limits)))
-            db.execute("PRAGMA user_version=2")
+            db.execute(f"PRAGMA user_version={VERSION}")
             db.commit()
 
     def upgrade(self):
         """Explicit opt-in. The transaction validates the original store first."""
         with self.transaction("upgrade") as db:
-            if db.execute("PRAGMA user_version").fetchone()[0] == 1:
+            original = version(db)
+            if original == 3:
+                return
+            if original == 1:
                 for statement in EXTENSION:
                     db.execute(statement)
                 db.execute("PRAGMA user_version=2")
+            if db.execute("SELECT 1 FROM attempts WHERE state!='exited' OR uncertain=1").fetchone():
+                if original == 1:
+                    return  # P06 can still opt into P07 without rebuilding its attempts.
+                raise ValueError("Drain all attempts before upgrading to ledger v3")
+            # Rebuild only the parent table. Its IDs must satisfy all existing
+            # foreign keys again before commit, including event and unit history.
+            db.execute("PRAGMA defer_foreign_keys=ON")
+            db.execute("CREATE TEMP TABLE prior AS SELECT * FROM attempts ORDER BY rowid")
+            db.execute("DROP TABLE attempts")
+            db.execute(ATTEMPTS)
+            db.execute("INSERT INTO attempts SELECT *,1 FROM prior ORDER BY rowid")
+            db.execute(RETRIES)
+            if db.execute("PRAGMA foreign_key_check").fetchone():
+                raise ValueError("Inconsistent attempt history")
+            db.execute("PRAGMA user_version=3")
 
     def _connect(self):
         self._check_root()
@@ -195,8 +247,7 @@ class Store:
                 # A version tag alone does not prove that the claim constraints
                 # and state tables are still the ones used by this release.
                 schema = db.execute("SELECT sql FROM main.sqlite_master WHERE name NOT GLOB 'sqlite_*'")
-                version = db.execute("PRAGMA user_version").fetchone()[0]
-                expected = {1: BASE_SCHEMA, 2: SCHEMA}.get(version)
+                expected = SCHEMAS.get(version(db))
                 if expected is None or {r[0] for r in schema} != set(expected):
                     raise ValueError("Uninitialized or incompatible ledger")
                 row = db.execute("SELECT instance,owner FROM pool WHERE singleton=1").fetchone()

@@ -29,6 +29,8 @@ def _request(key, candidates):
 
 
 def _existing(db, name, key, freeze_id, intent, batch):
+    if _retry_row(db, name, key):
+        raise Conflict("Request key already belongs to a retry")
     row = db.execute("""SELECT r.run_id, r.intent, r.members, p.snapshot
                         FROM runs r LEFT JOIN projects p USING(project)
                         WHERE r.project=? AND r.request_key=?""", (name, key)).fetchone()
@@ -40,6 +42,88 @@ def _existing(db, name, key, freeze_id, intent, batch):
             or json.loads(row["snapshot"])["freeze_id"] != freeze_id):
         raise Conflict("Request key reused with different content")
     return row["run_id"]
+
+
+def _retry_row(db, name, key):
+    if store.version(db) >= 3:
+        return db.execute("SELECT * FROM retries WHERE project=? AND request_key=?", (name, key)).fetchone()
+
+
+def _retry_existing(db, project, key, freeze_id, run_id, candidate, attempt_id, version):
+    """Replay even when the original attempt has since been superseded again."""
+    _request(key, [candidate])
+    if store.version(db) < 3:
+        raise Conflict("Explicit ledger upgrade required for retry")
+    if (type(version) is not int or version < 1
+            or not all(isinstance(v, str) and v for v in (freeze_id, run_id, candidate, attempt_id))):
+        raise Conflict("Invalid retry identity")
+    name = os.path.normcase(os.path.abspath(project))
+    if db.execute("SELECT 1 FROM runs WHERE project=? AND request_key=?", (name, key)).fetchone():
+        raise Conflict("Request key already belongs to an admission")
+    accepted = db.execute("SELECT snapshot FROM projects WHERE project=?", (name,)).fetchone()
+    if not accepted or json.loads(accepted[0])["freeze_id"] != freeze_id:
+        raise Conflict("Different frozen project")
+    row = _retry_row(db, name, key)
+    if row is None:
+        return None
+    if (row["run_id"], row["candidate"], row["previous"], row["version"]) != (
+            run_id, candidate, attempt_id, version):
+        raise Conflict("Request key reused with different retry content")
+    return row["attempt_id"]
+
+
+def _confirmed_exit(db, row, outcome):
+    """Require the control version to identify the managed child's committed exit."""
+    if (not row["entry"] or not row["child"] or not row["receipt"] or row["uncertain"]
+            or row["state"] != "exited" or row["outcome"] != outcome
+            or outcome not in ("verifying", "failed")):
+        return False
+    try:
+        receipt = json.loads(row["receipt"])
+        child = json.loads(row["child"])
+    except (ValueError, TypeError):
+        return False
+    event = db.execute("""SELECT data FROM events JOIN details USING(seq)
+                          WHERE seq=? AND kind='exit' AND state='exited' AND uncertain=0
+                          AND attempt_id=? AND run_id=? AND candidate=?""",
+                       (row["version"], row["attempt_id"], row["run_id"], row["candidate"])).fetchone()
+    if not event or not isinstance(receipt, dict) or not isinstance(child, dict):
+        return False
+    code = receipt.get("returncode")
+    pid = child.get("pid")
+    reaped = receipt.get("reaped")
+    return (event[0] == store.encode(dict(receipt, outcome=outcome))
+            and child.get("unit") == row["attempt_id"] and type(pid) is int and pid > 0
+            and type(code) is int and (code == 0) == (outcome == "verifying")
+            and receipt.get("started") is True and receipt.get("signals") == []
+            and receipt.get("empty") is True and receipt.get("v5_authorized") is True
+            and isinstance(reaped, list)
+            and all(isinstance(item, dict) and type(item.get("pid")) is int
+                    and type(item.get("returncode")) is int for item in reaped)
+            and dict(pid=pid, returncode=code) in reaped)
+
+
+def _retry_commit(db, project, key, freeze_id, run_id, candidate, attempt_id, version, archive):
+    """Called inside the final write transaction, after isolating the previous output."""
+    import managed_jobs as jobs
+    name = os.path.normcase(os.path.abspath(project))
+    existing = _retry_existing(db, name, key, freeze_id, run_id, candidate, attempt_id, version)
+    if existing:
+        return existing
+    row = next((r for r in jobs._rows(db, run_id) if r["candidate"] == candidate), None)
+    if (not row or row["project"] != name or row["attempt_id"] != attempt_id
+            or row["version"] != version or not _confirmed_exit(db, row, "failed")):
+        raise Conflict("No matching current managed failure")
+    if not isinstance(archive, dict) or not archive:
+        raise Conflict("Missing isolation record")
+    new = uuid4().hex
+    db.execute("UPDATE attempts SET current=NULL WHERE attempt_id=?", (attempt_id,))
+    db.execute("""INSERT INTO attempts(attempt_id,run_id,project,candidate,state)
+                  VALUES(?,?,?,?,'queued')""", (new, run_id, name, candidate))
+    db.execute("INSERT INTO retries VALUES(?,?,?,?,?,?,?)",
+               (name, key, run_id, candidate, attempt_id, version, new))
+    jobs._detail(db, new, "retry", previous=attempt_id, archive=archive)
+    return new
 
 
 def _active(db):
@@ -106,7 +190,7 @@ class Ledger:
                 # Claims survive exit. A fresh request key cannot act as a retry.
                 cursor = db.execute("""INSERT INTO attempts(attempt_id,run_id,project,candidate,state)
                                        VALUES(?,?,?,?,'queued')
-                                       ON CONFLICT(project,candidate) DO NOTHING""",
+                                       ON CONFLICT DO NOTHING""",
                                     (aid, run_id, name, cid))
                 if cursor.rowcount != 1:
                     raise Conflict("Candidate already claimed: " + cid)
@@ -120,13 +204,16 @@ class Ledger:
         with self._store.transaction() as db:
             row = db.execute("SELECT run_id FROM runs WHERE project=? AND request_key=?",
                              (name, key)).fetchone()
-            return row[0] if row else None
+            if row:
+                return row[0]
+            retry = _retry_row(db, name, key)
+            return retry["run_id"] if retry else None
 
     def attempts(self, run_id):
         with self._store.transaction() as db:
             return [dict(row) for row in db.execute(
-                """SELECT run_id,attempt_id,project,candidate,state,uncertain
-                   FROM attempts WHERE run_id=? ORDER BY candidate""", (run_id,))]
+                f"""SELECT run_id,attempt_id,project,candidate,state,uncertain
+                    FROM {store.current_attempts(db)} WHERE run_id=? ORDER BY candidate""", (run_id,))]
 
     def events(self, *, after=0, run_id=None):
         with self._store.transaction() as db:

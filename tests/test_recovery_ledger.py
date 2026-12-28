@@ -109,7 +109,8 @@ class RetryTests(LedgerCase):
 
     def test_no_retry_without_authorized_failure_and_exact_exit(self):
         for changes in (dict(started=False), dict(v5_authorized=False), dict(empty=False),
-                        dict(returncode=0), dict(returncode=True), dict(reaped=[])):
+                        dict(returncode=0), dict(returncode=True), dict(reaped=[]),
+                        dict(signals=[dict(pid=101, signal="SIGTERM")])):
             with self.subTest(changes=changes):
                 self.exit(self.b, **changes)
                 with self.assertRaises(local.Conflict):
@@ -121,6 +122,19 @@ class RetryTests(LedgerCase):
             db.execute("DELETE FROM details WHERE seq=?", (self.request["version"],))
         with self.assertRaises(local.Conflict):
             self.retry()
+
+    def test_only_zero_clean_exit_enters_verification(self):
+        with self.db._store.transaction("fixture") as db:
+            db.execute("INSERT INTO units(attempt_id,entry,child) VALUES(?,1,?)",
+                       (self.b, store.encode(dict(pid=101, unit=self.b))))
+            for code, signals, valid in ((0, [], True), (0, [dict(pid=101)], False),
+                                         (3, [], False), (False, [], False)):
+                jobs._exit(db, self.b, "verifying",
+                           dict(started=True, v5_authorized=True, returncode=code, empty=True,
+                                signals=signals, reaped=[dict(pid=101, returncode=code)]))
+                row = jobs._rows(db, self.run_id)[1]
+                self.assertEqual(local._confirmed_exit(db, row, "verifying"), valid)
+                self.assertFalse(local._confirmed_exit(db, row, "failed"))
 
     def test_same_key_race_recovers_one_attempt(self):
         self.exit(self.b)

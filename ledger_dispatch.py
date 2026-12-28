@@ -97,7 +97,7 @@ class Supervisor:
             self._expect(db, aid, "queued")
             db.execute("UPDATE attempts SET state='reserved',volumes=? WHERE attempt_id=?",
                        (store.encode(charges), aid))
-            if roles and db.execute("PRAGMA user_version").fetchone()[0] == 2:
+            if roles and store.version(db) >= 2:
                 db.execute("INSERT INTO bindings VALUES(?,?)", (aid, store.encode(roles)))
             store._checkpoint("reserve.row")
             # The provisional row is already included, exactly once.
