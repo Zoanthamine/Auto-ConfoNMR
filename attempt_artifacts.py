@@ -1,5 +1,5 @@
 """Private attempt evidence. No directory discovery from requests or manifests."""
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 import hashlib
 import os
 from pathlib import Path
@@ -17,11 +17,13 @@ def _file(path):
     return meta
 
 
-def _hash(path):
+def _hash(path, handle=None):
     meta = _file(path)
-    with path.open("rb") as stream:
+    # Windows byte-range locks exclude even a second handle in the same process.
+    with (path.open("rb") if handle is None else nullcontext(handle)) as stream:
         if not os.path.samestat(meta, os.fstat(stream.fileno())):
             raise Conflict("Candidate artifact replaced")
+        stream.seek(0)
         result = hashlib.file_digest(stream, "sha256").hexdigest()
         if _identity(os.fstat(stream.fileno())) != _identity(meta) or not os.path.samestat(meta, _file(path)):
             raise Conflict("Candidate artifact changed")
@@ -46,15 +48,15 @@ def _identity(meta):
     return [meta.st_dev, meta.st_ino, meta.st_size, meta.st_mtime_ns]
 
 
-def inventory(root, cid, *, guarded=False):
+def inventory(root, cid, *, guarded=False, lock_handle=None):
     run, guard, lock = paths(root, cid)
     _checked(run.parent, directory=True)
     if not guarded and os.path.lexists(guard):
         raise Conflict("Candidate guard still present")
-    return _inventory(run, lock)
+    return _inventory(run, lock, lock_handle)
 
 
-def _inventory(run, lock):
+def _inventory(run, lock, lock_handle=None):
     directory = _checked(run, directory=True)
     inode = _file(lock)
     files = {}
@@ -70,7 +72,7 @@ def _inventory(run, lock):
     if "state.json" not in files:
         raise Conflict("Missing candidate identity")
     return dict(files=files, directory_id=_identity(directory), lock_id=_identity(inode),
-                lock_sha256=_hash(lock))
+                lock_sha256=_hash(lock, lock_handle))
 
 
 def digest(inventory):
