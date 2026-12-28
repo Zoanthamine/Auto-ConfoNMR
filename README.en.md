@@ -55,6 +55,8 @@ The [read-only planning API](docs/effective-plan.md) previews effective Studio s
 
 Use the [local project commands](docs/local-project.md) to preview, freeze and verify without a cluster. Local execution remains disabled. The [PBS maintainer procedure](docs/pbs-site-check.md) separates static checks from an optional live submission.
 
+The [local job ledger](docs/local-ledger.md) exercises durable admission, cross-project reservations and one-use permits with simulated workers only.
+
 ~~~bash
 git clone --branch main --single-branch https://github.com/Zoanthamine/Auto-ConfoNMR.git
 cd Auto-ConfoNMR
