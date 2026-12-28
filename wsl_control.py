@@ -14,6 +14,7 @@ PAGE = 256
 STATES = ("queued", "reserved", "registered", "permitted", "consumed", "exited")
 KINDS = ("transition", "entry", "v5", "artifacts", "software", "late", "unknown", "exit",
          "cancel", "withheld", "tool_withheld", "retry")
+TRANSITIONS = ("transition", "exit", "cancel", "unknown", "retry")
 
 
 def matches(pattern, value):
@@ -97,6 +98,7 @@ def _check_view(body, view):
     require(isinstance(events, list) and len(events) <= PAGE and type(view["more"]) is bool
             and (not view["more"] or len(events) == PAGE))
     cursor = body["after"]
+    changes = {}
     for row in events:
         fields(row, ("seq", "utc", "run_id", "candidate", "attempt_id", "state", "uncertain", "kind"))
         _subject(row, run)
@@ -104,8 +106,37 @@ def _check_view(body, view):
         require(number(row["seq"]) and row["seq"] > cursor and row["candidate"] in names
                 and row["kind"] in KINDS)
         cursor = row["seq"]
+        if row["kind"] in TRANSITIONS:
+            changes[row["candidate"]] = row
     require(number(view["cursor"]) and view["cursor"] == cursor)
-    require(view["more"] or all(a["version"] <= cursor for a in attempts))
+    for item in attempts:
+        version = item["version"]
+        change = changes.get(item["candidate"])
+        if version > cursor:
+            require(view["more"])
+        elif version > body["after"] or change:
+            require(change and change["seq"] == version)
+            require(all(change[k] == item[k] for k in ("attempt_id", "state", "uncertain")))
+            require((change["kind"] == "cancel") == item["cancelling"] or item["uncertain"])
+            require((change["kind"] == "exit") == (item["state"] == "exited"))
+    if "attempt_id" in body:
+        require(any(a["candidate"] == body["candidate"] and a["attempt_id"] == body["attempt_id"]
+                    and a["version"] > body["version"] and (a["cancelling"] or a["state"] == "exited")
+                    for a in attempts))
+
+
+def check_progress(previous, current, action):
+    """An empty event page may refresh heartbeat time, never rewrite the same transition."""
+    error = "operation_unknown" if action == "cancel" else "invalid_response"
+    old = {a["candidate"]: a for a in previous["attempts"]}
+    stable = ("attempt_id", "state", "uncertain", "cancelling", "outcome")
+    for item in current["attempts"]:
+        prior = old.get(item["candidate"])
+        require(prior and prior["version"] <= item["version"], error)
+        if prior["version"] == item["version"]:
+            require(all(prior[k] == item[k] for k in stable), error)
+        else:
+            require(item["version"] > previous["cursor"], error)
 
 
 def check_reply(message, result, work_root):

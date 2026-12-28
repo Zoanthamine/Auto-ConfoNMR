@@ -86,7 +86,8 @@ def _exchange(prefix, target, message, work_root=None):
                        data=data, timeout=180)
         return _reply(message, process, work_root)
     except ChannelError as exc:
-        if message["action"] in ("admit", "cancel", "publish") and exc.code not in ERRORS:
+        if (message["action"] in ("admit", "cancel", "publish")
+                and exc.code not in ERRORS - {"wrong_target", "incompatible"}):
             raise ChannelError("operation_unknown") from exc
         # Even a truncated success may follow a committed P05 rename.
         if message["action"] == "create" and exc.code not in ERRORS - {"incompatible", "wrong_target"}:

@@ -7,7 +7,7 @@ from pathlib import Path
 from project_views import atomic_text
 from runtime_files import _checked
 from site_probes import fingerprint
-from wsl_control import members, matches
+from wsl_control import check_progress, members, matches
 from wsl_protocol import ChannelError, PROJECT, SHA, decode, encode, require
 
 
@@ -99,6 +99,8 @@ class WslProject:
             result = self._call(action, **subject, **options)
             if action == "publish":
                 return result
+            if old:
+                check_progress(old, result, action)
             names = [a["candidate"] for a in result["attempts"]]
             require(not prior or prior["candidates"] == names, "conflict")
             try:
