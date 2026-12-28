@@ -102,6 +102,37 @@ class AdmissionTests(LedgerCase):
         self.assertEqual(first["attempt_id"], self.ids(run)[0])
         self.assertEqual(datetime.fromisoformat(first["utc"]).tzinfo, timezone.utc)
 
+    def test_lost_response_replay_does_not_depend_on_a_new_site_probe(self):
+        from local_ledger import Conflict, Ledger
+        with interrupt("admit.after_commit"), self.assertRaises(PowerLoss):
+            self.admit()
+        self.db = Ledger()
+        stored = self.db.lookup(self.project, "client")
+        self.verify.side_effect = AssertionError("an accepted request must not be submitted again")
+        self.assertEqual(self.admit(candidates=["B", "A"]), stored)
+        with self.assertRaises(Conflict):
+            self.admit(freeze_id="c" * 64)
+        with self.assertRaises(Conflict):
+            self.admit(candidates=["B"])
+        self.assertEqual(len(self.db.events()), 2)
+
+    def test_ancestor_alias_cannot_create_an_unfindable_claim(self):
+        real = self.root / "real"
+        real.mkdir()
+        alias = self.root / "alias"
+        original = Path.resolve
+        if os.name == "nt":
+            def resolve(path, *args, **kwargs):
+                if path == alias / "project":
+                    return real / "project"
+                return original(path, *args, **kwargs)
+            self.enterContext(patch.object(Path, "resolve", resolve))
+        else:
+            alias.symlink_to(real, target_is_directory=True)
+        with self.assertRaisesRegex(ValueError, "canonical"):
+            self.admit(project=alias / "project")
+        self.assertEqual(self.db.events(), [])
+
     def test_interrupted_batch_is_rolled_back_even_for_base_exception(self):
         with interrupt("admit.row"), self.assertRaises(PowerLoss):
             self.admit()
@@ -156,3 +187,21 @@ class StorageTests(LedgerCase):
         for kind in ("9p", "drvfs", "nfs4", "cifs"):
             with patch.object(ledger_store, "_filesystem", return_value=kind), self.assertRaises(ValueError):
                 Ledger()
+
+    def test_shared_volume_rejected_before_first_directory_is_created(self):
+        from local_ledger import Ledger
+        parent = self.root / "shared"
+        with (patch("ledger_store._directory", return_value=parent / "state"),
+              patch("ledger_store._filesystem", return_value="nfs4"),
+              self.assertRaises(ValueError)):
+            Ledger.initialize(LIMITS)
+        self.assertFalse(parent.exists())
+
+    def test_incompatible_schema_with_valid_header_does_not_accept_work(self):
+        from local_ledger import Ledger
+        with sqlite3.connect(self.state / "ledger.sqlite3") as db:
+            db.execute("ALTER TABLE attempts ADD COLUMN other_schema INTEGER")
+        db.close()
+        for call in (Ledger, self.admit):
+            with self.subTest(call=call), self.assertRaises(ValueError):
+                call()

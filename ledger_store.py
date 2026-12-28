@@ -69,6 +69,11 @@ def _filesystem(root):
     raise ValueError("Cannot verify the ledger filesystem")
 
 
+def _local_volume(path):
+    if _filesystem(path) not in {"ext4", "ext3", "xfs", "btrfs", "zfs", "overlay", "test"}:
+        raise ValueError("Ledger requires local storage")
+
+
 def _private(path, *, directory=False):
     meta = path.lstat()
     expected = stat.S_ISDIR if directory else stat.S_ISREG
@@ -99,6 +104,9 @@ class Store:
         self.path = self.root / "ledger.sqlite3"
         self.marker = self.root / "instance"
         if initialize is not None:
+            if self.root.resolve() != self.root:
+                raise ValueError("Expected a canonical ledger location")
+            _local_volume(next(parent for parent in self.root.parents if parent.is_dir()))
             # Never reuse a directory, even if a previous initialization failed.
             self.root.mkdir(mode=0o700, parents=True)
         self._check_root()
@@ -118,8 +126,7 @@ class Store:
         _private(self.root, directory=True)
         if self.root.resolve(strict=True) != self.root:
             raise ValueError("Expected a canonical ledger location")
-        if _filesystem(self.root) not in {"ext4", "ext3", "xfs", "btrfs", "zfs", "overlay", "test"}:
-            raise ValueError("Ledger requires local storage")
+        _local_volume(self.root)
 
     def _create(self, limits):
         for path, content in ((self.marker, self.instance), (self.path, "")):
@@ -158,7 +165,11 @@ class Store:
         with closing(self._connect()) as db:
             db.execute("BEGIN IMMEDIATE" if operation else "BEGIN")
             try:
-                if db.execute("PRAGMA user_version").fetchone()[0] != 1:
+                # A version tag alone does not prove that the claim constraints
+                # and state tables are still the ones used by this release.
+                schema = db.execute("SELECT sql FROM main.sqlite_master WHERE name NOT GLOB 'sqlite_*'")
+                if (db.execute("PRAGMA user_version").fetchone()[0] != 1
+                        or {r[0] for r in schema} != set(SCHEMA)):
                     raise ValueError("Uninitialized or incompatible ledger")
                 row = db.execute("SELECT instance,owner FROM pool WHERE singleton=1").fetchone()
                 if not row or tuple(row) != (self.instance, self.owner):

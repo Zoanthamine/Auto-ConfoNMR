@@ -82,3 +82,21 @@ class ReservationTests(LedgerCase):
         with self.assertRaisesRegex(ValueError, "changed"):
             self.manager.reserve(a, **NOW)
         self.assertEqual(self.db.reservations(), [])
+
+    def test_active_attempt_cannot_disappear_with_its_project_metadata(self):
+        first = self.ids(self.admit())
+        other = self.ids(self.admit(project=self.other))[0]
+        for aid in first:
+            self.manager.reserve(aid, **NOW)
+        db = sqlite3.connect(self.state / "ledger.sqlite3")
+        try:
+            db.execute("PRAGMA foreign_keys=OFF")
+            db.execute("DELETE FROM projects WHERE project=(SELECT project FROM attempts WHERE attempt_id=?)",
+                       (first[0],))
+            db.commit()
+        finally:
+            db.close()
+        with self.assertRaises(ValueError):
+            self.manager.reserve(other, **NOW)
+        with self.assertRaises(ValueError):
+            self.db.reservations()
