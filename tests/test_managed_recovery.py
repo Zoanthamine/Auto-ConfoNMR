@@ -1,7 +1,6 @@
 """T22. Missing identity or a stale producer must never manufacture an exit."""
 from dataclasses import replace
 import json
-import sqlite3
 from unittest.mock import patch
 
 from ledger_fixtures import LedgerCase, NOW
@@ -114,18 +113,25 @@ class RecoveryTests(LedgerCase):
         self.assertIsNone(self.row()["receipt"])
         self.assertTrue(self.db.reservations()[0]["uncertain"])
 
+
+class LegacyTests(LedgerCase):
+    def setUp(self):
+        with patch("ledger_store.VERSION", 1):
+            super().setUp()
+
     def test_explicit_upgrade_preserves_v1_charges_and_history(self):
+        run_id = self.admit()
+        aid, _ = self.ids(run_id)
+        manager, worker = self.db.supervise(), self.worker()
+        manager.reserve(aid, **NOW)
+        manager.register(aid, worker)
+        manager.grant(aid, worker, **NOW)
         before = self.db.events()
-        with sqlite3.connect(self.state / "ledger.sqlite3") as db:
-            db.execute("DROP TABLE details")
-            db.execute("DROP TABLE bindings")
-            db.execute("DROP TABLE units")
-            db.execute("PRAGMA user_version=1")
-        db.close()
         reopened = Ledger()
         self.assertEqual(reopened.events(), before)
         jobs.upgrade(reopened)
-        jobs.upgrade(Ledger())
+        with self.assertRaisesRegex(ValueError, "Drain"):
+            jobs.upgrade(Ledger())
         self.assertEqual(Ledger().events(), before)
-        self.assertEqual(self.row()["state"], "permitted")
+        self.assertEqual(jobs.status(reopened, run_id)[0]["state"], "permitted")
         self.assertEqual(len(self.db.reservations()), 1)

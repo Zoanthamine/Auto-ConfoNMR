@@ -12,7 +12,7 @@ import managed_unit
 
 
 def upgrade(ledger):
-    """Extend an existing P06 store explicitly, retaining all active charges."""
+    """Opt into managed records. Retry support requires a drained ledger."""
     ledger._store.upgrade()
 
 
@@ -48,12 +48,12 @@ def _connection(row):
 def _rows(db, run_id):
     # A cursor moves with every event. A control version moves only on a
     # transition, so polling and software telemetry cannot starve cancellation.
-    return db.execute("""
-        SELECT a.*, u.cancelled, u.heartbeat, u.outcome, u.receipt,
+    return db.execute(f"""
+        SELECT a.*, u.cancelled, u.heartbeat, u.outcome, u.receipt, u.entry, u.child,
             (SELECT MAX(e.seq) FROM events e LEFT JOIN details d USING(seq)
              WHERE e.attempt_id=a.attempt_id AND
-             (d.kind IS NULL OR d.kind IN ('cancel','exit','unknown'))) AS version
-        FROM attempts a LEFT JOIN units u USING(attempt_id)
+             (d.kind IS NULL OR d.kind IN ('cancel','exit','unknown','retry'))) AS version
+        FROM {store.current_attempts(db)} a LEFT JOIN units u USING(attempt_id)
         WHERE a.run_id=? ORDER BY a.candidate""", (run_id,)).fetchall()
 
 

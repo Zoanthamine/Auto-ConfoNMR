@@ -21,6 +21,9 @@ def fixed_tool(argv, *, cwd, stdout, **kwargs):
     root = Path(sys.argv[2]).parent
     assert not any(key.startswith("PBS_") for key in os.environ)
     assert folder.is_relative_to(root / "过程文件" / candidate)
+    if (root.parent / (candidate + ".fail")).exists():
+        stdout.write(b"Simulated tool failure\n")
+        return subprocess.CompletedProcess(argv, 7)
     frame = Chem.MolToXYZBlock(Chem.MolFromMolFile(str(root / f"inputs/{candidate}.sdf"),
                                                   removeHs=False)).splitlines()
     frame[1] = "-1.0000"
@@ -51,7 +54,7 @@ if __name__ == "__main__":
     with patch.object(ledger_store, "_directory", return_value=root / "private"):
         if sys.argv[1:2] == ["run"]:
             import managed_v5
-            with patch("sampling.openconf_candidates", return_value=([], {"enabled": False})), \
+            with patch.dict(sys.modules, openconf=None), \
                     patch("subprocess.run", side_effect=fixed_tool), \
                     patch("subprocess.Popen", side_effect=AssertionError("unexpected process")):
                 managed_v5._main()

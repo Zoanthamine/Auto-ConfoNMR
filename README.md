@@ -79,7 +79,7 @@ V4.7 已用 ORCA 7 做优化、频率、单点和 ECD。V5 把剩余的 **GIAO �
 
 用[本地工程冻结命令](docs/local-project.md)预览、建项和只读复查，无需集群配置。本地执行尚未开放。PBS 站点维护者可按[站点验收步骤](docs/pbs-site-check.md)先离线核对，再自行决定是否实测一次提交。
 
-[本地作业台账](docs/local-ledger.md)提供开发者可测试的幂等受理、跨项目资源预留及一次性许可。当前只支持模拟工作进程。
+[本地作业台账](docs/local-ledger.md)提供幂等受理、跨项目资源预留及一次性许可。开发者可在隔离环境验证 [Linux 托管进程](docs/managed-linux.md)和[候选结果核验与显式重试](docs/candidate-recovery.md)。这些内部接口尚未接入 Studio。
 
 ~~~bash
 git clone --branch main --single-branch https://github.com/Zoanthamine/Auto-ConfoNMR.git

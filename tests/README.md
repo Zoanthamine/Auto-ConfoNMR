@@ -11,6 +11,8 @@ python -m unittest discover -s tests -p "test_site*.py" -v
 python -m unittest discover -s tests -p "test_plan*.py" -v
 python -m unittest discover -s tests -p "test_freeze*.py" -v
 python -m unittest discover -s tests -p "test_ledger*.py" -v
+python -m unittest discover -s tests -p "test_managed*.py" -v
+python -m unittest discover -s tests -p "test_recovery*.py" -v
 ~~~
 
 The installation step needs a package source. All test commands run offline.
@@ -29,6 +31,10 @@ The [local ledger tests](../docs/local-ledger.md) create independent temporary
 stores. Use a local temporary filesystem on Linux. These tests run isolated
 Python clients, including deliberately interrupted children, and a simulated
 worker. They do not use a personal ledger, a scheduler or real calculations.
+
+The [recovery suite](../docs/candidate-recovery.md) exercises migration, artifact
+verification, explicit retry and per-stage populations. Linux also runs detached
+guardians with tool doubles, linked file tests and kernel lock contention.
 
 The site suite uses temporary preferences, an empty Python environment, fake
 tools, synthetic dependency listings and simulated ORCA output. It verifies
