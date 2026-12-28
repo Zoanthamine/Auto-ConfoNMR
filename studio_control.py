@@ -26,7 +26,9 @@ def _admitted(handler, origin):
     # origin, a loopback alias or a proxy header cannot substitute for either.
     fields = handler.headers
     authority = origin.removeprefix("http://")
-    if (not ip_address(handler.connection.getsockname()[0]).is_loopback
+    local = handler.connection.getsockname()
+    if (local[:2] != handler.server.server_address[:2]
+            or not ip_address(local[0]).is_loopback
             or not ip_address(handler.client_address[0]).is_loopback
             or fields.defects or fields.get_all("Host") != [authority]):
         return False
