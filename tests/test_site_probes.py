@@ -69,7 +69,9 @@ class ProbeTests(unittest.TestCase):
     def test_matching_openmpi_and_library_origin(self):
         mpi = self.root/'mpi'
         mpirun = self.binary('mpi/bin/mpirun')
-        lib = self.binary('mpi/lib/libmpi.so.40')
+        self.binary('mpi/lib/libmpi.so.40')
+        # Exercise a non-canonical input even on hosts without Windows 8.3 names.
+        lib = str(mpi/'bin'/'..'/'lib'/'libmpi.so.40')
         fake = self.binary('other/libmpi.so.40')
         with patch.object(probes, 'output', return_value='mpirun (Open MPI) 4.1.8'):
             info = probes.mpi_info(mpirun, '4.1.8', {}, 1)
@@ -79,7 +81,8 @@ class ProbeTests(unittest.TestCase):
             self.assertEqual(exc.exception.status, 'version_mismatch')
         listing = 'libmpi.so.40 => %s (0x1234)'
         result = probes.libraries(listing % lib, mpi, 1, parallel=True)
-        self.assertEqual(result['libmpi.so.40']['target'], lib)
+        self.assertEqual(result['libmpi.so.40']['path'], lib)
+        self.assertEqual(result['libmpi.so.40']['target'], str(Path(lib).resolve(strict=True)))
         for text in ('', listing % fake, 'libmpi.so.40 => not found',
                      listing % lib + '\nother.so => not found'):
             with self.assertRaises(probes.Problem):
