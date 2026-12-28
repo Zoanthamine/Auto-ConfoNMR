@@ -8,6 +8,7 @@ python tests/run_offline.py
 python -m unittest discover -s tests -p "test_pbs*.py" -v
 python -m unittest discover -s tests -p "test_portable*.py" -v
 python -m unittest discover -s tests -p "test_site*.py" -v
+python -m unittest discover -s tests -p "test_plan*.py" -v
 ~~~
 
 The installation step needs a package source. All test commands run offline.
@@ -21,6 +22,10 @@ The site suite uses temporary preferences, an empty Python environment, fake
 tools, synthetic dependency listings and simulated ORCA output. It verifies
 the confirmation boundary without running any chemistry. The separate
 [water test](../docs/site-diagnostics.md) is for a trusted Linux installation only.
+
+The [plan suite](../docs/effective-plan.md) uses synthetic Studio structures,
+injected resource observations and in-memory changes to calibration data.
+It exercises both the preview and confirmation paths without a queue or solver.
 
 The PBS suite needs neither a site configuration nor a scheduler.
 
