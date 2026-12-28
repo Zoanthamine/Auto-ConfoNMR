@@ -52,9 +52,13 @@ jobs:
         run: python -m unittest discover -s tests -p "test_report*.py" -v
       - name: Exercise WSL freeze, reconnect and report transfer with isolated hosts
         run: python -m unittest discover -s tests -p "test_wsl*.py" -v
+      - name: Check Studio control access on loopback
+        run: python -m unittest discover -s tests -p "test_studio_control.py" -v
       - name: Install the isolated browser for Studio tests
         run: |
           python -m pip install "playwright>=1.49,<2"
           python -m playwright install --only-shell chromium
       - name: Exercise Studio imports, editing and downloads in Chromium
         run: python -m unittest discover -s tests -p "test_studio_browser.py" -v
+      - name: Verify Studio report isolation in Chromium
+        run: python -m unittest discover -s tests -p "test_studio_sandbox.py" -v

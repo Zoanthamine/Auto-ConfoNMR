@@ -93,9 +93,16 @@ test environment. The first two commands need network access.
 python -m pip install "playwright>=1.49,<2"
 python -m playwright install --only-shell chromium
 python -m unittest discover -s tests -p "test_studio_browser.py" -v
+python -m unittest discover -s tests -p "test_studio_control.py" -v
+python -m unittest discover -s tests -p "test_studio_sandbox.py" -v
 ~~~
 
-The suite uses headless Chromium with a fresh context per test and a Studio
+The control tests use only local HTTP and check access before side effects.
+The sandbox tests open separate modelling and control listeners, exercise
+active report previews in Chromium and verify session isolation. Keep browser
+tracing off for authenticated requests. Both listeners use disposable data.
+
+The import suite uses headless Chromium with a fresh context per test and a Studio
 server on a random loopback port. Browser requests are restricted to that
 server. The tests compare downloaded CSVs, a directory export, a ZIP, a new
 project and a second import. Synthetic cases exercise merged and separate
