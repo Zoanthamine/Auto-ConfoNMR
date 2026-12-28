@@ -165,6 +165,16 @@ class EvidenceTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "Linked"):
                 self.samples()
 
+    def test_discovery_and_plan_use_the_same_directory_spelling(self):
+        # The Windows runner's TEMP contains an 8.3 alias. Exercise the same
+        # absolute vs resolved mismatch even on volumes without short names.
+        self.shifts()
+        demo.paired_inputs(self.root)
+        expected = self.samples()
+        (self.root / "nested").mkdir()
+        self.root = self.root / "nested" / ".."
+        self.assertEqual(self.samples(), expected)
+
 
 class RenderingTests(unittest.TestCase):
     def setUp(self):
