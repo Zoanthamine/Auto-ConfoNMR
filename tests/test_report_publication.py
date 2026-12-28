@@ -199,6 +199,66 @@ class PublicationTests(unittest.TestCase):
             publish_pbs(self.project, self.cfg)
         self.assertEqual(self.latest()[0], old)
 
+    def test_later_render_cannot_damage_an_earlier_sample(self):
+        import report_evidence
+        from report_publication import publish_pbs
+        publish_pbs(self.project, self.cfg)
+        old = self.latest()[0]
+        (self.project / "experiment_z.csv").write_bytes((self.project / "experiment.csv").read_bytes())
+        render = report_evidence.render_sample
+
+        def damage(project, cfg, sample, folder, *args, **kwargs):
+            render(project, cfg, sample, folder, *args, **kwargs)
+            if sample["sample"] == "z":
+                (folder.parent / "single/model_shift_results.csv").write_text("broken")
+
+        with patch.object(report_evidence, "render_sample", side_effect=damage):
+            with self.assertRaises(ValueError):
+                publish_pbs(self.project, self.cfg)
+        self.assertEqual(self.latest()[0], old)
+
+    def test_recheck_both_staged_and_reused_files_after_reading_inputs(self):
+        import report_publication as pub
+        import report_store
+        pub.publish_pbs(self.project, self.cfg)
+        old, _, page = self.latest()
+        for reuse in (False, True):
+            dependencies = pub._dependencies
+            calls = []
+
+            def remove(*args, **kwargs):
+                calls.append(None)
+                if len(calls) == 2:
+                    if reuse:
+                        target = page
+                    else:
+                        target, = self.pointer.parent.glob(".publishing-*/release_*/single/诊断报告.html")
+                    target.unlink()
+                return dependencies(*args, **kwargs)
+
+            with patch.object(pub, "_dependencies", side_effect=remove):
+                with self.assertRaises(ValueError):
+                    pub.publish_pbs(self.project, self.cfg, prediction=not reuse)
+            self.assertEqual(json.loads(self.pointer.read_bytes()), old)
+        pub.publish_pbs(self.project, self.cfg)
+        self.assertNotEqual(report_store.latest(self.project)["version"], old["version"])
+
+    def test_reject_missing_snapshot_or_unusable_html(self):
+        import report_evidence
+        from report_publication import publish_pbs
+        render = report_evidence.render_sample
+        for lose_table in (True, False):
+            def damage(project, cfg, sample, folder, inputs, *args, **kwargs):
+                render(project, cfg, sample, folder, inputs, *args, **kwargs)
+                if lose_table:
+                    (inputs / "experiment.csv").unlink()
+                else:
+                    (folder / "诊断报告.html").write_text("<!DOCTYPE html><html><body></body></html>")
+            with self.subTest(table=lose_table), patch.object(report_evidence, "render_sample", side_effect=damage):
+                with self.assertRaises(ValueError):
+                    publish_pbs(self.project, self.cfg)
+                self.assertFalse(self.pointer.exists())
+
 
 class ManagedPublicationTests(FlowCase):
     def test_full_freeze_required_and_seal_rechecked(self):
