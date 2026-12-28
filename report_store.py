@@ -106,6 +106,8 @@ def verified(results, pointer):
         name = item["sample"]
         if (not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]*", name)
                 or item["folder"] != name or item["report"] != name + "/诊断报告.html"
+                or item["result"] != f"results/{version}/{name}"
+                or item["inputs"] != f"results/{version}/_inputs_{name}"
                 or not files.get(item["report"], {}).get("size")):
             raise ValueError("Invalid report path")
     if (not samples or [s["sample"] for s in samples] != [s["sample"] for s in manifest["inputs"]["samples"]]

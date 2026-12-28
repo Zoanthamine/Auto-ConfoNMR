@@ -1,5 +1,7 @@
 """T28. Evidence is scoped to one sample and frozen before comparison."""
 import configparser
+from contextlib import redirect_stdout
+import io
 import json
 from pathlib import Path
 import shutil
@@ -102,6 +104,12 @@ class EvidenceTests(unittest.TestCase):
             self.assertEqual(sample["module_evidence"]["noe"]["origin"], "shared")
             self.assertEqual(statuses(sample)["noe"], "paired_experiment")
 
+    def test_optional_j_column_is_still_a_shift_sample(self):
+        (self.root / "experiment_red.csv").write_text("signal,nucleus,ppm,j_hz\nH1,H,1.23,6.2\n")
+        (self.root / "assignments_red.csv").write_text(
+            "candidate,signal,atoms,hybridization,carbon_type,heavy_atom\nA,H1,2,sp3,,None\n")
+        self.assertTrue(self.samples()["red"]["paired"])
+
     def test_file_contents_and_absences_change_plan_without_changing_computation(self):
         self.shifts()
         demo.paired_inputs(self.root)
@@ -135,9 +143,32 @@ class EvidenceTests(unittest.TestCase):
         self.assertEqual(set(statuses(sample).values()), {"theory_only"})
         self.assertNotIn(str(self.root), json.dumps(sample))
 
+    def test_report_only_module_path_overrides_the_frozen_default(self):
+        self.settings["模块后处理"]["ecd_experiment"] = "experiment_ecd.csv"
+        self.cfg["module_analysis"] = dict(ecd_experiment="curves/measured.csv")
+        path = self.root / "curves/measured.csv"
+        path.parent.mkdir()
+        path.write_text("wavelength_nm,delta_epsilon\n200,1\n220,2\n")
+        entry = self.samples()["single"]["module_evidence"]["ecd"]
+        self.assertEqual(entry["files"]["ecd_experiment"]["sha256"], nf.digest(path))
+        self.assertEqual(self.settings["模块后处理"]["ecd_experiment"], "experiment_ecd.csv")
+
+    def test_invalid_evidence_location_is_rejected_before_reading(self):
+        self.settings["对比"]["experiment"] = "../experiment.csv"
+        with self.assertRaises(ValueError):
+            self.samples()
+        self.settings["对比"]["experiment"] = "experiment.csv"
+        path = self.root / "experiment.csv"
+        path.write_text("signal,nucleus,ppm\nC1,C,12\n")
+        with patch.object(Path, "open", side_effect=AssertionError("read through link")):
+            (self.root / "experiment_X.csv").hardlink_to(path)
+            with self.assertRaisesRegex(ValueError, "Linked"):
+                self.samples()
+
 
 class RenderingTests(unittest.TestCase):
     def setUp(self):
+        self.enterContext(redirect_stdout(io.StringIO()))
         self.root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
         self.project, self.cfg, self.out, _, _ = demo.make_project(self.root, full=True)
         _, _, self.settings = project_console.sync(self.project, False)
@@ -146,7 +177,7 @@ class RenderingTests(unittest.TestCase):
         self.folder = self.root / "report"
         self.inputs = self.root / "inputs"
         self.enterContext(patch("nmrflow.run_orca", side_effect=AssertionError("recalculation")))
-        self.enterContext(patch("experiment_batch.postprocess_lock", side_effect=AssertionError("nested lock")))
+        self.enterContext(patch("nmrflow.postprocess_lock", side_effect=AssertionError("nested lock")))
         self.enterContext(patch("ecd.plot"))
 
     def plan(self, **options):
@@ -158,7 +189,7 @@ class RenderingTests(unittest.TestCase):
         before = json.dumps(self.cfg, sort_keys=True)
         render_sample(self.project, self.cfg, sample, self.folder, self.inputs, source="published")
         self.assertEqual(json.dumps(self.cfg, sort_keys=True), before)
-        self.assertIn("published", (self.folder / "诊断报告.html").read_text(encoding="utf8"))
+        self.assertTrue("published" in (self.folder / "诊断报告.html").read_text(encoding="utf8"))
         for kind, path in (("j", "coupling/comparison_status.json"), ("noe", "noe/noe_summary.json"),
                            ("ecd", "ecd/metadata.json")):
             metadata = json.loads((self.folder / "module_exports" / path).read_bytes())
@@ -176,6 +207,7 @@ class RenderingTests(unittest.TestCase):
     def test_prediction_excludes_ch2_module_tables_anmr_traces_and_all_ranking(self):
         self.data = self.project
         self.cfg["auto_assign_unassigned"] = True
+        self.cfg["experiment"] = "private.csv"
         self.cfg["module_analysis"]["anmr_files"] = "missing.dat"
         (self.data / "ch2_experimental_peaks.csv").write_text("invalid")
         self.render(self.plan(prediction=True))
@@ -184,11 +216,12 @@ class RenderingTests(unittest.TestCase):
                      "module_exports/ecd/experiment_original.csv"):
             self.assertFalse((self.folder / name).exists(), name)
         self.assertFalse(list(self.inputs.glob("*.csv")))
+        self.assertNotIn("private.csv", (self.folder / "comparison_status.json").read_text(encoding="utf8"))
         data = json.loads((self.folder / "module_exports/spectra/spectrum_protocol.json").read_bytes())
         self.assertFalse(data["experimental"] or data["external_anmr"])
         html = (self.folder / "诊断报告.html").read_text(encoding="utf8")
-        self.assertNotIn('id="v5-scores"', html)
-        self.assertNotIn('data-export-table="rankings"', html)
+        self.assertFalse('id="v5-scores"' in html)
+        self.assertFalse('data-export-table="rankings"' in html)
 
     def test_unassigned_shifts_do_not_suppress_independent_pairs(self):
         demo.paired_inputs(self.data)
@@ -215,3 +248,24 @@ class RenderingTests(unittest.TestCase):
         self.assertEqual(result["experiment_sha256"], nf.digest(path))
         self.assertEqual(nf.digest(self.inputs / path.name), nf.digest(path))
         self.assertFalse((self.folder / "module_exports/ecd/experiment_original.csv").exists())
+
+    def test_two_samples_keep_their_module_evidence_and_shift_status(self):
+        from report_evidence import plan
+        for name in ("red", "blue"):
+            shutil.copyfile(self.project / "experiment.csv", self.data / f"experiment_{name}.csv")
+        shutil.copyfile(self.project / "assignments.csv", self.data / "assignments_red.csv")
+        shutil.copyfile(self.project / "experiment_ecd.csv", self.data / "experiment_ecd_blue.csv")
+        for key in ("experiment_j", "assignments_j"):
+            shutil.copyfile(self.project / (key + ".csv"), self.data / (key + "_red.csv"))
+        samples = plan(self.data, self.cfg, self.settings)
+        self.assertEqual([s["sample"] for s in samples], ["blue", "red"])
+        for sample in samples:
+            with self.subTest(name=sample["sample"]):
+                self.folder = self.root / sample["sample"]
+                self.inputs = self.root / ("_inputs_" + sample["sample"])
+                self.render(sample)
+                red = sample["sample"] == "red"
+                self.assertEqual((self.folder / "comparison_results.json").exists(), red)
+                self.assertEqual((self.folder / "module_exports/coupling/J_comparison_bally.csv").exists(), red)
+                self.assertEqual((self.folder / "module_exports/ecd/experiment_original.csv").exists(), not red)
+                self.assertFalse((self.folder / "module_exports/noe/noe_comparison.csv").exists())
