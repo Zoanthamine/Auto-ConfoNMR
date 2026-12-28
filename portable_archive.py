@@ -57,14 +57,14 @@ def validate_relative_path(name):
     _check_name(name, False, {})
 
 
-def _read_text(stream, name, size):
+def _read_text(stream, name, size, *, preserve_bom=False):
     if name.startswith("inputs/") and size > MAX_STRUCTURE_BYTES:
         raise ValueError("Studio 导出结构文件过大：" + name)
     raw = stream.read(size + 1)
     if len(raw) != size:
         raise ValueError("便携包文件大小不符：" + name)
     try:
-        return raw.decode("utf-8-sig")
+        return raw.decode("utf-8" if preserve_bom else "utf-8-sig")
     except UnicodeError as exc:
         raise ValueError("便携包文件不是 UTF-8 文本：" + name) from exc
 
@@ -118,7 +118,7 @@ def _regular(path, *, directory=False):
     return meta
 
 
-def read_directory(manifest_path):
+def read_directory(manifest_path, *, preserve_bom=False):
     """Read the selected manifest and adjacent v1 data, preserving original newlines."""
     manifest = Path(manifest_path).expanduser()
     root = manifest.parent
@@ -148,7 +148,7 @@ def read_directory(manifest_path):
             with path.open("rb") as stream:
                 if not os.path.samestat(meta, os.fstat(stream.fileno())):
                     raise ValueError("读取期间便携包文件已变更：" + name)
-                files[name] = _read_text(stream, name, meta.st_size)
+                files[name] = _read_text(stream, name, meta.st_size, preserve_bom=preserve_bom)
         return files
     except OSError as exc:
         raise ValueError("无法读取 Studio 导出目录：" + str(exc)) from exc

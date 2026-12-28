@@ -1,0 +1,155 @@
+"""Version 1. One bounded UTF-8 document per process, with no command field."""
+from dataclasses import asdict, dataclass
+import hashlib
+import json
+import math
+from pathlib import PurePosixPath
+import re
+
+import portable_archive as archive
+from personal_site import _check_id, _unique_fields
+from resource_budget import plan_budget
+
+
+VERSION = 1
+MAX_WIRE = 48 << 20
+MAX_FILES = 1024
+PROJECT = re.compile("[a-z0-9][a-z0-9_-]{0,63}")
+SHA = re.compile("[0-9a-f]{64}")
+ERRORS = {"invalid_request", "incompatible", "wrong_target", "wrong_user", "site_unavailable",
+          "unsafe_root", "invalid_input", "linux_space", "resources", "plan_rejected",
+          "project_exists", "creation_failed", "creation_unknown", "probe_failed"}
+
+
+class ChannelError(ValueError):
+    def __init__(self, code):
+        self.code = code
+        super().__init__(code)
+
+
+def require(ok, code="invalid_request"):
+    if not ok:
+        raise ChannelError(code)
+
+
+def fields(data, keys):
+    require(isinstance(data, dict) and data.keys() == set(keys))
+
+
+def _number(text):
+    n = float(text)
+    require(math.isfinite(n))
+    return n
+
+
+def decode(raw):
+    require(isinstance(raw, bytes) and len(raw) <= MAX_WIRE)
+    try:
+        return json.loads(raw.decode("utf-8"), object_pairs_hook=_unique_fields,
+                          parse_float=_number, parse_constant=_number)
+    except (ValueError, RecursionError) as exc:
+        raise ChannelError("invalid_request") from exc
+
+
+def encode(data):
+    try:
+        raw = json.dumps(data, ensure_ascii=False, allow_nan=False, separators=(",", ":")).encode()
+    except (TypeError, ValueError, RecursionError) as exc:
+        raise ChannelError("invalid_request") from exc
+    require(len(raw) <= MAX_WIRE)
+    return raw
+
+
+@dataclass(frozen=True)
+class Target:
+    """Confirmed local settings. Never construct these from imported project data."""
+    distro: str
+    user: str
+    uid: int
+    python: str
+    entry: str
+    site: str
+
+    def __post_init__(self):
+        require(isinstance(self.distro, str) and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}", self.distro))
+        require(isinstance(self.user, str) and self.user != "root"
+                and re.fullmatch("[a-z_][a-z0-9_-]{0,31}", self.user))
+        require(type(self.uid) is int and 0 < self.uid < 2**32 - 1)
+        for path in (self.python, self.entry):
+            require(isinstance(path, str) and path.isprintable() and "\\" not in path
+                    and path.startswith("/") and not path.startswith("//")
+                    and str(PurePosixPath(path)) == path and ".." not in PurePosixPath(path).parts)
+        require(self.entry.endswith("/wsl_entry.py"))
+        try:
+            _check_id(self.site)
+        except ValueError as exc:
+            raise ChannelError("invalid_request") from exc
+
+
+def packet(files):
+    """The bytes hashed here must survive both JSON and P05's text boundary."""
+    require(isinstance(files, dict) and archive.MANIFEST in files and len(files) <= MAX_FILES,
+            "invalid_input")
+    seen, hashes, total = set(), {}, 0
+    try:
+        for name, text in files.items():
+            require(isinstance(name, str) and archive.is_studio_data(name)
+                    and name.casefold() not in seen and isinstance(text, str)
+                    and not text.startswith("\ufeff"))
+            archive.validate_relative_path(name)
+            seen.add(name.casefold())
+            raw = text.encode()
+            total += len(raw)
+            require(total <= archive.MAX_TOTAL_BYTES)
+            if name.startswith("inputs/"):
+                require(len(raw) <= archive.MAX_STRUCTURE_BYTES)
+            hashes[name] = hashlib.sha256(raw).hexdigest()
+    except ValueError as exc:
+        raise ChannelError("invalid_input") from exc
+    return dict(files=dict(files), sha256=hashes)
+
+
+def unpack(data):
+    fields(data, ("files", "sha256"))
+    require(packet(data["files"])["sha256"] == data["sha256"], "invalid_input")
+    return data["files"]
+
+
+def check_body(action, body):
+    if action == "hello":
+        fields(body, ())
+        return
+    require(action in ("probe", "preview", "create"))
+    keys = ["storage"]
+    if action != "probe":
+        keys.extend(("data", "limits", "request"))
+    if action == "create":
+        keys.extend(("project", "plan_id", "accept_changes", "accept_concurrency"))
+    fields(body, keys)
+    fields(body["storage"], ("work", "scratch", "output"))
+    require(all(type(n) is int and 0 < n < 2**63 for n in body["storage"].values()))
+    if action == "create":
+        require(isinstance(body["project"], str) and PROJECT.fullmatch(body["project"]))
+        require(isinstance(body["plan_id"], str) and SHA.fullmatch(body["plan_id"]))
+        require(all(type(body[k]) is bool for k in ("accept_changes", "accept_concurrency")))
+    if action != "probe":
+        unpack(body["data"])
+        try:
+            plan_budget(body["limits"], body["request"])
+        except (ValueError, TypeError) as exc:
+            raise ChannelError("resources") from exc
+
+
+def request(target, action, body, request_id):
+    check_body(action, body)
+    return dict(version=VERSION, id=request_id, action=action, target=asdict(target), body=body)
+
+
+def parse(message):
+    fields(message, ("version", "id", "action", "target", "body"))
+    require(type(message["version"]) is int and message["version"] == VERSION, "incompatible")
+    require(isinstance(message["id"], str) and re.fullmatch("[a-f0-9]{32}", message["id"]))
+    fields(message["target"], Target.__annotations__)
+    target = Target(**message["target"])
+    check_body(message["action"], message["body"])
+    return target
