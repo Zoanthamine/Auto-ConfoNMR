@@ -1,11 +1,12 @@
 """T34. Exercise the HTTP boundary with disposable, loopback-only listeners."""
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack
-from http.client import HTTPConnection
+from http.client import HTTPConnection, HTTPMessage
 import json
 from pathlib import Path
 import socket
 import threading
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
@@ -68,6 +69,19 @@ class ListenerTests(unittest.TestCase):
             fields = [("Host", server.url[7:]), ("Authorization", "Bearer " + token)]
             self.assertEqual(request(server, "GET", "/api/resources/" + rid, fields)[0], code)
 
+    def test_closing_invalidates_host_handles_and_old_tokens(self):
+        with studio.create_server(local_control=True) as first:
+            token = first.control.issue("alice")
+            rid = first.control.register("alice", "project")
+        with self.assertRaises(RuntimeError):
+            first.control.issue("alice")
+        with self.assertRaises(RuntimeError):
+            first.control.register("alice", "site")
+        new = start(self, local_control=True, port=first.server_port)
+        for credential, code in [(token, 403), (new.control.issue("alice"), 404)]:
+            fields = [("Host", new.url[7:]), ("Authorization", "Bearer " + credential)]
+            self.assertEqual(request(new, "GET", "/api/resources/" + rid, fields)[0], code)
+
 
 class AccessTests(unittest.TestCase):
     def setUp(self):
@@ -94,6 +108,24 @@ class AccessTests(unittest.TestCase):
                     self.assertFalse(self.token.encode() in data)
                     self.assertFalse(any(mock.called for mock in calls))
                     self.assertEqual(self.get()[0], 200, "denial consumed a live session")
+
+    def test_listener_endpoint_and_peer_must_all_be_local(self):
+        local = self.server.server_address
+        for index, address in enumerate(["0.0.0.0", "192.0.2.1", "192.0.2.2"]):
+            with self.subTest(endpoint=index):
+                headers = HTTPMessage()
+                fields = self.write.copy()
+                fields[1] = ("Authorization", "Bearer " + self.control.issue("alice"))
+                for key, value in fields:
+                    headers[key] = value
+                endpoints = [local, local, local]
+                endpoints[index] = (address, local[1])
+                handler = SimpleNamespace(
+                    command="POST", path=REVOKE, headers=headers, client_address=endpoints[2],
+                    server=SimpleNamespace(server_address=endpoints[0]),
+                    connection=SimpleNamespace(getsockname=lambda: endpoints[1]))
+                self.assertEqual(self.control.handle(handler)[0], 403)
+                self.assertEqual(self.get(fields=fields[:2])[0], 200)
 
     def test_missing_empty_merged_or_duplicate_security_headers(self):
         cases = []
