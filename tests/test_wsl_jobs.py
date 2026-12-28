@@ -1,5 +1,7 @@
 """T32. Real ledger, isolated receiver and a lossy wsl.exe double."""
 from dataclasses import replace
+import io
+from contextlib import redirect_stderr, redirect_stdout
 import os
 import subprocess
 import sys
@@ -8,6 +10,7 @@ from unittest.mock import patch
 from ledger_fixtures import FREEZE, LedgerCase, NOW
 from site_probes import fingerprint
 from test_wsl_channel import COST, TARGET, Process
+from test_recovery_flow import FlowCase
 import managed_jobs
 import wsl_channel
 import wsl_entry
@@ -66,7 +69,9 @@ class JobTests(Boundary):
         result = self.open().admit("one", ["A", "B"])
         self.assertEqual(result["run_id"], run)
         self.assertEqual(len(result["events"]), 2)
-        self.assertEqual(self.open().query("one")["events"], [])
+        refreshed = self.open().query("one")
+        self.assertEqual(refreshed["events"], [])
+        self.assertEqual(self.open().last("one")["last_event"], result["events"][-1])
         self.assertEqual([r["action"] for r in self.process.requests if r["action"] != "hello"],
                          ["admit", "query", "query"])
         self.assertFalse(self.db.reservations())
@@ -207,3 +212,36 @@ class JobTests(Boundary):
         self.error("invalid_request", self.client.admit, "key", ["A", "A"])
         self.assertFalse(self.process.calls)
         self.assertFalse(hasattr(self.client, "launch"))
+
+
+class PublicationTests(FlowCase):
+    def create(self, **options):
+        self.project = self.root / "p1"
+        return super().create(**options)
+
+    def test_full_managed_publication_compare_and_transfer_without_new_tools(self):
+        import report_store
+        with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+            for candidate in self.members:
+                self.execute(candidate)
+        calls = list(self.calls)
+        channel = wsl_channel.Channel(replace(TARGET, site=self.site["id"]), self.root, COST)
+        client = WslProject(channel, "p1", self.freeze)
+
+        def receiver(args, *, data, timeout):
+            return subprocess.CompletedProcess(args, 0, wsl_entry.respond(data), b"")
+
+        with (patch("wsl_entry._identity"), patch("wsl_entry._on_distro_disk", return_value=True),
+              patch("personal_site.load_site", return_value=self.site),
+              patch.object(channel, "_connect", return_value=([], str(self.root), None)),
+              patch("wsl_channel._run", side_effect=receiver)):
+            self.assertEqual(client.query("first")["run_id"], self.run_id)
+            request = dict(run_id=self.run_id, prediction=True)
+            result = client.publish("first", expected_version=None, **request)
+            with self.assertRaisesRegex(ChannelError, "conflict"):
+                client.publish("first", expected_version=None, **request)
+            version = result["version"]
+            self.assertEqual(client.publish("first", expected_version=version, **request), result)
+            client.transfer(version)
+            self.assertEqual(report_store.latest(self.project), report_store.latest(client.root))
+        self.assertEqual(self.calls, calls)

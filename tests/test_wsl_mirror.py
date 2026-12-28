@@ -186,6 +186,20 @@ class MirrorTests(Boundary):
             self.error("windows_space", self.client.transfer, self.new)
         self.assertEqual(self.latest(), self.old)
 
+    def test_second_metadata_link_added_while_opening(self):
+        pointer = self.source / "latest.json"
+        alias = self.root / "second-pointer"
+        original = Path.open
+
+        def link(path, *args, **kwargs):
+            if path == pointer and not alias.exists():
+                alias.hardlink_to(path)
+            return original(path, *args, **kwargs)
+
+        with patch.object(Path, "open", link):
+            self.error("invalid_report", self.client.manifest)
+        self.assertTrue(alias.exists())
+
     def test_source_metadata_must_be_unlinked_before_open(self):
         for path in (self.project / LOCAL_RECEIPT, self.source / "latest.json",
                      self.source / self.new / "manifest.json"):
