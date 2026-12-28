@@ -125,3 +125,10 @@ class WslProject:
     def publish(self, key, *, run_id, prediction, expected_version):
         return self._update("publish", key, run_id=run_id, prediction=prediction,
                             expected_version=expected_version)
+
+    def manifest(self):
+        return self._call("manifest")["manifest"]
+
+    def transfer(self, version):
+        from wsl_mirror import transfer
+        return transfer(self, version)

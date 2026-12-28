@@ -33,6 +33,9 @@ def check_request(action, body):
     require(isinstance(body, dict) and matches(PROJECT, body.get("project"))
             and matches(SHA, body.get("freeze_id")) and matches(SHA, body.get("root_id")))
     scope = {"project", "freeze_id", "root_id"}
+    if action in ("manifest", "read"):
+        from wsl_delivery import check_read
+        return check_read(action, body, scope)
     extra = dict(admit={"candidates"}, query=set(), cancel={"candidate", "attempt_id", "version"},
                  publish={"expected_version", "prediction"})
     fields(body, scope | {"key", "instance", "run_id", "after"} | extra[action])
@@ -111,7 +114,10 @@ def check_reply(message, result, work_root):
     fields(result, ("payload", "digest"))
     data = result["payload"]
     require(result["digest"] == fingerprint([message, data]))
-    if message["action"] == "publish":
+    if message["action"] in ("manifest", "read"):
+        from wsl_delivery import check_delivery
+        check_delivery(message["action"], body, data)
+    elif message["action"] == "publish":
         fields(data, ("run_id", "version", "input_sha256"))
         require(data["run_id"] == body["run_id"] and matches(RELEASE, data["version"])
                 and matches(SHA, data["input_sha256"]))
@@ -195,5 +201,9 @@ def _job(action, body, site, project):
 def dispatch(message, site, project):
     body, action = message["body"], message["action"]
     require(body["root_id"] == fingerprint(site["work_root"]), "wrong_target")
-    payload = _job(action, body, site, project)
+    if action in ("manifest", "read"):
+        from wsl_delivery import deliver
+        payload = deliver(action, body, site, project)
+    else:
+        payload = _job(action, body, site, project)
     return dict(payload=payload, digest=fingerprint([message, payload]))

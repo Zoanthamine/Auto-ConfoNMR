@@ -20,8 +20,9 @@ SHA = re.compile("[0-9a-f]{64}")
 ERRORS = {"invalid_request", "incompatible", "wrong_target", "wrong_user", "site_unavailable",
           "unsafe_root", "invalid_input", "linux_space", "resources", "plan_rejected",
           "project_exists", "creation_failed", "creation_unknown", "probe_failed",
-          "not_found", "conflict", "operation_unknown", "publication_rejected", "ledger_unavailable"}
-CONTROL = ("admit", "query", "cancel", "publish")
+          "not_found", "conflict", "operation_unknown", "publication_rejected", "ledger_unavailable",
+          "invalid_report", "stale_release"}
+CONTROL = ("admit", "query", "cancel", "publish", "manifest", "read")
 
 
 class ChannelError(ValueError):
