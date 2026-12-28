@@ -109,7 +109,8 @@ def check_capacity(limits, rows, observation):
             raise ValueError("Expected a valid active attempt")
         aid, project = row.get("attempt_id"), row.get("project")
         _name(aid)
-        _name(project)
+        if not isinstance(project, str) or not project or any(c in project for c in "\0\r\n"):
+            raise ValueError("Expected a frozen project path")
         if aid in attempts:
             raise ValueError("Duplicate active attempt")
         attempts.add(aid)

@@ -115,6 +115,34 @@ class PermitTests(LedgerCase):
         self.assertEqual(pending["state"], "consumed")
         self.entry.assert_called_once_with(a)
 
+    def test_takeover_between_commit_and_entry_blocks_stale_caller(self):
+        from local_ledger import Conflict
+        aid = self.ids(self.admit())[0]
+        self.register(aid)
+        permit = self.manager.grant(aid, self.w, **NOW)
+
+        def takeover(name):
+            if name == "entry.before":
+                self.db.supervise()
+
+        with patch("ledger_store._checkpoint", side_effect=takeover), self.assertRaises(Conflict):
+            self.manager.simulate(aid, self.w, permit, **NOW)
+        self.entry.assert_not_called()
+        self.assertTrue(self.db.reservations()[0]["uncertain"])
+
+    def test_unreadable_ledger_between_commit_and_entry_stops_dispatch(self):
+        aid = self.ids(self.admit())[0]
+        self.register(aid)
+        permit = self.manager.grant(aid, self.w, **NOW)
+
+        def disconnect(name):
+            if name == "entry.before":
+                (self.state / "instance").rename(self.state / "disconnected")
+
+        with patch("ledger_store._checkpoint", side_effect=disconnect), self.assertRaises(OSError):
+            self.manager.simulate(aid, self.w, permit, **NOW)
+        self.entry.assert_not_called()
+
     def test_restart_fences_old_supervisor_and_retains_unknown_claims(self):
         from ledger_capacity import CapacityError
         from local_ledger import Ledger, Conflict

@@ -131,6 +131,10 @@ class Supervisor:
         # A crash on either side leaves a charged, consumed attempt. A new
         # supervisor cannot infer whether the simulated action ever ran.
         store._checkpoint("entry.before")
+        # A takeover or loss of storage already visible here must stop this
+        # caller. Never hold the read transaction across the simulated call.
+        with self._store.transaction() as db:
+            self._bound(db, aid, "consumed", worker)
         _simulated_entry(aid)
         store._checkpoint("entry.after")
         with self._store.transaction("exit") as db:

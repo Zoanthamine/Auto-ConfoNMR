@@ -11,6 +11,7 @@ class FrozenFlowTests(LocalCase):
         from local_ledger import Ledger
         self.enterContext(patch("ledger_store._directory", return_value=self.root / "private"))
         self.db = Ledger.initialize(LIMITS)
+        self.project = self.root / "本地　项目"
         scratch = self.root / "scratch"
         scratch.mkdir()
         self.site["scratch_root"] = str(scratch)

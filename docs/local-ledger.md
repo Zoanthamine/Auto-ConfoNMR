@@ -26,6 +26,10 @@ from the V5 configuration. No run IDs or permissions are written into the projec
 | `attempts(run_id)`, `reservations()`, `events(after=…, run_id=…)` | Read current states, all active charges or ordered events. Each event has a sequence number and UTC timestamp. |
 | `supervise()` | Explicitly take over supervision. Fence the old generation and mark all previously active attempts uncertain. |
 
+Supply the canonical project root at admission. Ancestor directory aliases
+are rejected so offline lookup never needs the original filesystem. An exact
+replay looks up the accepted ID without another site probe. Each new
+reservation, grant and permit consumption verifies the project again.
 The user database binds one canonical project root to one snapshot. Within
 that scope, reordering a batch preserves its identity. The same key and
 content return the original ID. A changed intent or batch under the same key
@@ -65,7 +69,10 @@ The supervisor calls reserve, register, grant and simulate, in that order.
 A worker identity includes owner, instance, boot ID, PID, start ticks, process
 group and managed unit. Grant commits a single permit. Only a matching worker
 that successfully commits consumption reaches the fixed simulation boundary.
-The call runs outside the transaction. A normal simulated exit frees the
+The consumer checks its generation again immediately before entry. This
+check and the call are separate operations. A takeover can race a call,
+so recovery retains the charge and never dispatches it again. The call
+runs outside the transaction. A normal simulated exit frees the
 resource charge. It makes no assertion about scientific results.
 
 | Last proven state | Recovery after explicit takeover |
@@ -86,3 +93,5 @@ account's home directory. Use a private local filesystem. Network, PBS shared
 and Windows-mounted directories are unsuitable. Keep the directory and its
 instance marker together. Windows tests replace the location with an isolated
 fixture. They do not enable a Windows production ledger.
+If first use is interrupted after directory creation, preserve the directory
+and investigate the failed setup before taking any recovery action.
