@@ -19,6 +19,8 @@ import time
 import tempfile
 import uuid
 from contextlib import ExitStack, contextmanager
+from contextvars import ContextVar
+from typing import Callable, NamedTuple
 import annpra_nmr
 from protocol_options import cluster_options, coupling_mode, method_map, validate_choices
 from task_requirements import quick_conformers, requirements
@@ -100,6 +102,47 @@ def is_truthy_ch2_lock(value):
 def require(ok, message):
     if not ok:
         raise ValueError(message)
+
+
+class _LocalCandidate(NamedTuple):
+    project: Path
+    candidate: str
+    config: dict
+    event: Callable
+    verify_tool: Callable
+
+
+class _ManagedFailure(RuntimeError):
+    """Keep authorization and storage failures out of scientific fallbacks."""
+
+
+# Only the host worker enters this scope after consuming its permit. Neither
+# configuration fields nor environment variables can establish the scope.
+_local = ContextVar('local_candidate', default=None)
+
+
+def _resources():
+    local = _local.get()
+    return (local.project/'workflow' if local else ROOT)/'resources'
+
+
+def _local_sampling(source, cfg, work):
+    local = _local.get()
+    if not local or cfg is not local.config:
+        return False
+    target = next(c for c in cfg['candidates'] if c['id'] == local.candidate)
+    return (source == Path(target['input']) and
+            work == local.project/'过程文件'/local.candidate/'sampling')
+
+
+def _local_report(kind, *, argv, **details):
+    local = _local.get()
+    try:
+        if kind == 'started':
+            local.verify_tool(argv[0])
+        local.event(kind, argv=argv, **details)
+    except Exception as exc:
+        raise _ManagedFailure('Cannot confirm managed software event') from exc
 
 
 def _process_alive(pid):
@@ -221,6 +264,9 @@ def output_lock(output, guard_name='.workflow.guard'):
     try:
         guard.mkdir()
     except FileExistsError as exc:
+        # A dead PID cannot establish that an entire managed unit exited.
+        if _local.get():
+            raise ValueError('Managed candidate guard already exists: '+str(guard)) from exc
         stale=reclaim_stale_guard(guard)
         if stale is None:
             raise ValueError('Another workflow/postprocessor is using '+str(output)+'; inspect '
@@ -239,7 +285,9 @@ def output_lock(output, guard_name='.workflow.guard'):
            'mechanism':'atomic_directory_and_kernel','kernel_lock_errno':None}
     try:
         save(owner_path,owner)
-        with (output/(guard_name+'.lock' if guard_name != '.workflow.guard' else '.workflow.lock')).open('a+b') as handle:
+        lock_file = output/(guard_name+'.lock' if guard_name != '.workflow.guard' else '.workflow.lock')
+        # Managed first attempts never reuse a lock inode or follow an old link.
+        with lock_file.open('x+b' if _local.get() else 'a+b') as handle:
             handle.seek(0)
             if os.name == 'nt':
                 import msvcrt
@@ -610,14 +658,23 @@ def command(argv, cwd, log, env=None, stdin=None):
     stream = os.environ.get('NMR_STREAM_LOG') == '1'
     detail = stream and (env if env is not None else os.environ).get('NMR_DETAIL_LOG', '1') != '0'
     project = os.environ.get('NMR_PROJECT_DIR')
+
+    def report(kind, **details):
+        local = _local.get()
+        if local or project:
+            details.update(argv=[str(a) for a in argv], cwd=str(cwd), log=str(log))
+            if local:
+                _local_report(kind, **details)
+            else:
+                from project_views import event, refresh_from_env
+                event(project, kind, **details)
+                refresh_from_env()
+
     if stream:
         print('\n=== 软件开始 {} | {} ===\n工作目录：{}\n独立日志：{}'.format(
             time.strftime('%Y-%m-%d %H:%M:%S'), ' '.join(str(a) for a in argv), cwd, log), flush=True)
     with Path(log).open('wb') as out:
-        if project:
-            from project_views import event, refresh_from_env
-            event(project,'started',argv=[str(a) for a in argv],cwd=str(cwd),log=str(log))
-            refresh_from_env()
+        report('started')
         if detail:
             # A temporary input file avoids pipe deadlocks for interactive batch menus.
             with tempfile.TemporaryFile() as inp:
@@ -640,9 +697,7 @@ def command(argv, cwd, log, env=None, stdin=None):
                                     input=stdin.encode() if stdin is not None else None,
                                     stdout=out, stderr=subprocess.STDOUT)
             code = result.returncode
-    if project:
-        event(project,'finished',argv=[str(a) for a in argv],cwd=str(cwd),log=str(log),returncode=code)
-        refresh_from_env()
+    report('finished', returncode=code)
     if stream:
         print('\n=== 软件结束 {} | 返回值 {} | {} ==='.format(time.strftime('%Y-%m-%d %H:%M:%S'),code,log),flush=True)
     require(code == 0, 'Command failed ({}); see {}'.format(code, log))
@@ -693,7 +748,7 @@ GAUSSIAN_SCF_FALLBACKS = (
 
 def orca_input(cfg, geom=None, template=None):
     from solvent_options import orca_text
-    text = orca_text(Path(template or ROOT/'resources/05_tem.inp').read_text(encoding='utf-8'),cfg)
+    text = orca_text(Path(template or _resources()/'05_tem.inp').read_text(encoding='utf-8'),cfg)
     text = re.sub(r'%maxcore\s+\d+', '%maxcore {}'.format(cfg['orca_maxcore_mb']), text, flags=re.I)
     text = re.sub(r'nprocs\s+\d+', 'nprocs {}'.format(cfg['cores']), text, flags=re.I)
     text = re.sub(r'\* xyz\s+0\s+1', '* xyz {} {}'.format(cfg['charge'], cfg['multiplicity']), text)
@@ -757,6 +812,10 @@ def _orca_driver(cfg):
 
 def run_orca(cfg, inp, directory, log):
     driver = _orca_driver(cfg)
+    if _local.get():
+        # Host-only dependency. Ordinary PBS runtime snapshots omit site probes.
+        env = import_module('site_probes').orca_environment(cfg['software'])
+        return command([driver, inp.name], directory, log, env=env)
     env = os.environ.copy()
     env['NMR_DETAIL_LOG'] = '0'
     mpi = cfg['software']['openmpi']
@@ -911,7 +970,7 @@ def shermo_settings(cfg, template):
 def populations(records, cfg, directory, previous=None):
     directory.mkdir(parents=True, exist_ok=True)
     sher = cfg['shermo']
-    settings = shermo_settings(cfg, ROOT/'resources/shermo_settings.ini')
+    settings = shermo_settings(cfg, _resources()/'shermo_settings.ini')
     settings_path = directory/'settings.ini'
     old_settings_match = settings_path.is_file() and settings_path.read_text() == settings
     if not old_settings_match:
@@ -972,7 +1031,7 @@ def deduplicate_optimized(opt_rows, cfg, dedup, previous):
             if not inputs_match:
                 opt_xyz.write_text(payload, encoding='utf-8')
             cluster_dir = Path(tempfile.mkdtemp(prefix='cluster_',dir=str(dedup)))
-            command([ROOT/'resources/isostat', opt_xyz, *cluster_options(cfg,'DFT'),
+            command([_resources()/'isostat', opt_xyz, *cluster_options(cfg,'DFT'),
                      '-nt', cfg['cores']], cluster_dir, cluster_dir/'isostat.log')
             cluster = cluster_dir/'cluster.xyz'
     kept, matched = [], set()
@@ -995,10 +1054,13 @@ def run_candidate(candidate, cfg, run, config_dir=None):
     source = Path(candidate['input']).resolve()
     require(source.exists(), 'Missing input '+str(source))
     validate_input_structure(source, cfg)
-    run.mkdir(parents=True, exist_ok=True)
+    try:
+        run.mkdir(parents=True, exist_ok=_local.get() is None)
+    except FileExistsError as exc:
+        raise ValueError('Candidate output already exists: '+str(run)) from exc
     state = run/'state.json'
     identity = {'config': calculation_config(cfg), 'candidate': candidate, 'input_sha256': digest(source),
-                'resources_sha256': {p.name:digest(p) for p in (ROOT/'resources').iterdir() if p.is_file()}}
+                'resources_sha256': {p.name:digest(p) for p in _resources().iterdir() if p.is_file()}}
     sdf = sdf_reference(source)
     if sdf is not None and sdf != source:
         identity['sdf_sha256'] = digest(sdf)
@@ -1089,7 +1151,7 @@ def run_candidate(candidate, cfg, run, config_dir=None):
         for attempt, template_name in enumerate(opt_templates, 1):
             attempt_dir = work/('opt'+str(attempt))
             try:
-                candidate_opt = orca_opt_freq(ROOT/'resources'/template_name, current_geom, cfg, attempt_dir, 'opt')
+                candidate_opt = orca_opt_freq(_resources()/template_name, current_geom, cfg, attempt_dir, 'opt')
             except ValueError as exc:
                 if not isinstance(exc, RejectedOptimization) and (
                         (attempt_dir/'receipt.json').exists() or 'Unfinished ORCA stage' in str(exc)
@@ -1147,7 +1209,7 @@ def run_candidate(candidate, cfg, run, config_dir=None):
                 continue
         work = run/'conformers'/row['id']
         try:
-            freq = orca_opt_freq(ROOT/'resources/04_orca_freq_tem.inp', row['geometry'], cfg, work/'freq', 'freq')
+            freq = orca_opt_freq(_resources()/'04_orca_freq_tem.inp', row['geometry'], cfg, work/'freq', 'freq')
         except ValueError as exc:
             if 'imaginary/zero frequencies' not in str(exc):
                 raise
@@ -1201,7 +1263,7 @@ def run_candidate(candidate, cfg, run, config_dir=None):
             row['ecd']={}
             for method in modules['ecd_methods']:
                 directory=run/'conformers'/row['id']/('ecd'+method)
-                orca_ecd(ROOT/'resources'/('07_orca_tem'+method+'_ecd.inp'),row['geometry'],cfg,directory)
+                orca_ecd(_resources()/('07_orca_tem'+method+'_ecd.inp'),row['geometry'],cfg,directory)
                 row['ecd'][method]=str(directory/(artifact_stem(directory,cfg,'Orca',directory.name)+'.log'))
     save(run/'conformers.json', {'candidate': candidate['id'], 'config': cfg, 'ensemble_total': len(blocks),
          'dft_selected': len(selected), 'coverage_within_computed_ensemble': covered,
@@ -1492,6 +1554,73 @@ def check_requirements(cfg, modules, *, project_report=False):
         require((ROOT/'resources'/filename).is_file(), 'Missing workflow resource '+filename)
 
 
+def _managed_main(config_path, candidate_id, event, *, freeze_id):
+    """Private host entry after ledger authorization, never a CLI permission."""
+    from project_staging import LOCAL_RECEIPT
+    from runtime_files import _read_member
+
+    require(_local.get() is None and callable(event), 'Invalid local worker context')
+    require(not any(k.startswith('PBS_') for k in os.environ), 'Unexpected PBS environment')
+    require(isinstance(candidate_id, str) and re.fullmatch(r'[A-Za-z0-9_-]+', candidate_id),
+            'Expected one candidate')
+    project = Path(config_path).parent.resolve(strict=True)
+    require(Path(config_path) == project/'job.json', 'Expected canonical local job path')
+    receipt = json.loads(_read_member(project, LOCAL_RECEIPT))
+    recorded = receipt.pop('freeze_id', None)
+    probes = import_module('site_probes')
+    require(recorded == freeze_id == probes.fingerprint(receipt) and
+            receipt.get('backend') == 'local' and receipt.get('root') == str(project),
+            'Different local freeze')
+
+    # The caller checked the full installation and site. Bind the bytes used
+    # here to that same approved record, without importing any project code.
+    def checked(name):
+        data = _read_member(project, name)
+        require(hashlib.sha256(data).hexdigest() == receipt['files'].get(name),
+                'Changed frozen file: '+name)
+        return data
+
+    cfg = json.loads(checked('job.json'))
+    targets = [c for c in cfg['candidates'] if c['id'] == candidate_id]
+    require(len(targets) == 1 and cfg['output_layout'] == 'direct_v1' and cfg['output'] == '过程文件',
+            'Expected one frozen local candidate')
+    source = targets[0]['input']
+    require(source in (f'inputs/{candidate_id}.sdf', f'inputs/{candidate_id}.pdb'),
+            'Unexpected local candidate input')
+    checked(source)
+    if source.endswith('.pdb'):
+        # sampling.sdf_reference would otherwise prefer an unapproved new sibling.
+        require(not os.path.lexists((project/source).with_suffix('.sdf')), 'Unexpected SDF reference')
+    checked('workflow/resources/isostat')
+
+    def verify_tool(program):
+        # Long sampling can separate entry and the next executable by hours.
+        # Compare with the original record, never a reloaded project receipt.
+        if Path(program) == project/'workflow/resources/isostat':
+            checked('workflow/resources/isostat')
+            require(os.access(program, os.X_OK), 'Frozen isostat is not executable')
+            return
+        tools = receipt['tools']
+        names = [key for key in ('python', 'obabel', 'crest', 'orca', 'shermo')
+                 if key in tools and tools[key]['path'] == program]
+        require(names, 'Unrecognized managed program')
+        if 'orca' in names:
+            names.append('openmpi')
+        if 'crest' in names and 'xtb' in tools:
+            names.extend(('xtb', 'xtb_data'))
+        for key in names:
+            expected = tools[key]
+            require(probes.file_info(expected['path']) == expected, 'Changed local tool: '+key)
+
+    token = _local.set(_LocalCandidate(project, candidate_id, cfg, event, verify_tool))
+    try:
+        return main()
+    except _ManagedFailure as exc:
+        raise exc.__cause__ from None
+    finally:
+        _local.reset(token)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('action', choices=['check','run','post','unlock'])
@@ -1501,12 +1630,14 @@ def main():
     parser.add_argument('--force', action='store_true',
                         help='unlock: release the gate even when its owner still looks alive')
     parser.add_argument('--calibration', choices=calibration_profiles.PROFILES)
-    args = parser.parse_args()
+    local = _local.get()
+    args = parser.parse_args(['run', str(local.project/'job.json'), '--candidate='+local.candidate]
+                             if local else None)
     config_path = Path(args.config).resolve()
-    if args.action != 'check':
+    if not local and args.action != 'check':
         from project_staging import require_pbs_project
         require_pbs_project(config_path.parent)
-    cfg = json.loads(config_path.read_text(encoding='utf-8'))
+    cfg = local.config if local else json.loads(config_path.read_text(encoding='utf-8'))
     if args.calibration:
         cfg['calibration'] = args.calibration
     for c in cfg['candidates']:
@@ -1594,7 +1725,12 @@ def main():
 
 
 def execute(action,cfg,output,config_dir,candidate_id=None,candidate_ids=None,*,project_post=False):
-    if action == 'run':
+    local = _local.get()
+    if local:
+        require(action == 'run' and cfg is local.config and config_dir == local.project and
+                output == local.project/'过程文件' and candidate_id == local.candidate and
+                candidate_ids is None and not project_post, 'Different managed candidate')
+    elif action == 'run':
         from project_staging import require_pbs_project
         require_pbs_project(config_dir)
         # Job data never conveys a local worker's permission.
@@ -1608,6 +1744,7 @@ def execute(action,cfg,output,config_dir,candidate_id=None,candidate_ids=None,*,
             available = re.search(r'^MemAvailable:\s+(\d+)',Path('/proc/meminfo').read_text(),re.M)
             require(available and int(available[1]) > (cfg['memory_gb']+4)*1024*1024,
                     'Node available memory is below application memory plus safety margin')
+    if action == 'run':
         selected = [candidate_id] if candidate_id else list(candidate_ids or [])
         targets = [c for c in cfg['candidates'] if c['id'] in selected] if selected else cfg['candidates']
         with candidate_locks(output, [candidate['id'] for candidate in targets]):
