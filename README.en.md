@@ -1,16 +1,20 @@
-# AutoConfoNMR V5.0.0-rc2 (V5.0-rc02)
-
-**RC2 review tools**  An optional fourth column `j_hz` in the shift table takes space-separated absolute coupling constants for ¹H only (e.g. `9.5 6.6`). Leave unresolved values blank. Signal-level matching does not establish atom-pair assignments. StereoCheck v0.2 reviews single-candidate residuals and couplings for NMR_fast, with an initial domain screen of largest ring ≤8 and rotatable bonds ≤4. Its features do not yield standalone ANN-PRA or DP5 probabilities. These checks, J, NOE and ECD do not alter DP4+ or STS rankings.
+# AutoConfoNMR V5.0.0-rc2
 
 [简体中文](README.md) · **English** · [MIT License](LICENSE)
 
 Predict solution spectra for one structure or compare candidate structures against experimental data. Web Studio connects numbered 2D structures to 3D conformers, peak assignments and calculation settings. The offline report combines ¹³C and ¹H chemical shifts, proton–proton coupling constants (JHH), nuclear Overhauser effect (NOE) distances and electronic circular dichroism (ECD).
 
+|Available data|Where to start|
+|---|---|
+|Structures only|Predict spectra and inspect conformer populations. Once you have experimental data and assignments, rerun the comparison using the existing calculations.|
+|One candidate with assigned shifts|Read the primary model, conclusion and local outliers in [StereoCheck v0.3](#stereocheck-v03).|
+|Several candidates for the same spectrum|Check assignments and population coverage for each candidate, then compare [DP4+ and STS rankings](#diagnostic-report). Review each structure separately with StereoCheck. A relative winner may still fit poorly.|
+
 **What changed in V5?** ORCA 7 now handles shielding and coupling calculations as well as geometry, frequencies, single points and ECD. On a 150-molecule shielding benchmark, the accurate method used 40.2% fewer core-hours than Gaussian 16 mPW1PW91/6-311+G(d,p). Carbon MAE remained at 1.459 ppm and proton MAE improved from 0.100 to 0.095 ppm. Wall time increased with the smaller core allocation.
 
-[Studio](#web-studio) · [Methods](#choosing-an-nmr-method) · [Install](#installation) · [Create a project](#creating-a-project) · [Submit](#submission-and-recovery) · [Experimental data](#experimental-data) · [Read the report](#diagnostic-report) · [Conformers](#conformer-search-and-populations) · [Benchmarks](#shielding-benchmark) · [Calibration](#calibration-and-scoring) · [Licenses](#references-and-licenses)
+[Studio](#web-studio) · [Methods](#choosing-an-nmr-method) · [Install](#installation) · [Create a project](#creating-a-project) · [Submit](#submission-and-recovery) · [Experimental data](#experimental-data) · [Read the report](#diagnostic-report) · [StereoCheck](#stereocheck-v03) · [Conformers](#conformer-search-and-populations) · [Benchmarks](#shielding-benchmark) · [Calibration](#calibration-and-scoring) · [Licenses](#references-and-licenses)
 
-> This release candidate targets Linux clusters running PBS. Offline tests cover setup, portable exports, atom matching and report generation. End-to-end cluster validation is in progress. Keep the workflow snapshot of each existing project. The V4 Slurm and local execution commands do not apply here.
+> Routine submission targets Linux clusters running PBS. Studio supports modeling, export and report previews. It cannot launch calculations directly. End-to-end cluster validation is in progress. Keep the workflow snapshot of each existing project. The V4 Slurm and local execution commands do not apply here.
 
 ## Web Studio
 
@@ -41,25 +45,13 @@ V4.7 used Gaussian 16 for DP4+ shielding and a separate ωB97X-D/6-31G(d) calcul
 
 **The supplementary NMR calculations for this project's subsequent papers used fast and acc only.** All three methods use RIJCOSX, AutoAux, SmartSCF and NoUseSym. Each uses its own references and error distributions. When rankings disagree, review assignments, conformers and solvent transfer first.
 
-Earlier project trials did not show consistent discrimination from ANN-PRA or DP5. ANN-PRA lacks network weights trained and validated for these ORCA features. The DP5 local error model has not been validated for these settings either. Both are disabled.
+Earlier project trials did not show consistent discrimination from ANN-PRA or DP5. ANN-PRA lacks network weights trained and validated for these ORCA features. The DP5 local error model has not been validated for these settings either. Both are disabled. [StereoCheck v0.3](#stereocheck-v03) reports an anomaly score. It does not estimate ANN-PRA or DP5 probabilities.
 
 ## Installation
 
 ### Local interface and offline tests
 
 Python 3.12 is recommended. Use an activated Python environment on Windows for the pip and Studio commands. Structure preparation alone requires no cluster installation.
-
-Run `python site_doctor.py` to check modeling prerequisites even when RDKit is missing. The [site and task checks](docs/site-diagnostics.md) leave PBS configuration untouched and start no calculations by default.
-
-The [read-only planning API](docs/effective-plan.md) previews effective Studio settings, changes and per-candidate budgets. Project creation and PBS submission remain separate.
-
-Use the [local project commands](docs/local-project.md) to preview, freeze and verify without a cluster. Local execution remains disabled. The [PBS maintainer procedure](docs/pbs-site-check.md) separates static checks from an optional live submission.
-
-Trusted Windows Python callers can use the [WSL2 channel](docs/wsl-channel.md) to transfer Studio data, preview a plan and freeze a project for a selected Linux user. With a private ledger they can also [register jobs, reconnect and mirror published reports](docs/wsl-jobs.md). Both guides are in Chinese. Dispatch requires separate Linux authorization.
-
-The [Studio access guide](docs/studio-control.md) describes the opt-in loopback service for trusted Python hosts. A host can [register one published sample and download its public attachments](docs/studio-attachments.md). Both guides are in Chinese. Normal Studio sessions keep the existing modelling API and sandboxed previews. Neither listener can start jobs.
-
-The [local job ledger](docs/local-ledger.md) exercises durable admission, cross-project reservations and one-use permits with simulated workers only.
 
 ~~~bash
 git clone --branch main --single-branch https://github.com/Zoanthamine/Auto-ConfoNMR.git
@@ -83,6 +75,18 @@ python test_gaussian_disabled.py --joint ../v5-demo-report
 These tests use simulated quantum chemistry outputs and never submit to PBS. Verify software, MPI and actual calculations on your cluster separately.
 
 The last command generates an A/B report with 45 distinct attachments. Each candidate's population table appears in both the overview and the details, so the [browser tests](tests/README.md#studio-browser-round-trips) click 47 links. Other reports vary with the data and enabled modules.
+
+### Choosing a runtime
+
+|Task|Entry point and limits|
+|---|---|
+|Check dependencies and settings|Run `python site_doctor.py` for [environment checks](docs/site-diagnostics.md), even if RDKit is missing. The default check leaves PBS unchanged and runs no calculations. The [read-only plan](docs/effective-plan.md) shows effective settings and per-candidate budgets.|
+|Prepare a local project or configure PBS|Use the [local project commands](docs/local-project.md) to preview, freeze and verify a project without PBS. They launch no calculations. Cluster administrators can follow the [PBS site checks](docs/pbs-site-check.md).|
+|Connect Windows to WSL2|A trusted Python client can [preview and freeze a project](docs/wsl-channel.md). With a private ledger it can also [register jobs, reconnect and resume report transfers](docs/wsl-jobs.md). Linux dispatch requires separate authorization.|
+|Validate managed Linux execution|The [job ledger](docs/local-ledger.md) tracks cross-project reservations and single-use permits. [Process supervision](docs/managed-linux.md) and [candidate retries](docs/candidate-recovery.md) are internal APIs for isolated testing. Studio does not expose them.|
+|Access report files|Studio sandboxes report previews. A trusted Python host can start a separate [loopback service](docs/studio-control.md) to [register a published sample and download its verified public attachments](docs/studio-attachments.md).|
+
+The WSL2 and Studio access guides are in Chinese.
 
 ### Linux cluster
 
@@ -125,7 +129,7 @@ bash 00_new_project.sh /path/to/V5_demo --inputs /path/A.sdf /path/B.sdf \
   --task-preset full_evidence --ecd-solvent methanol --ecd-methods 01,02 --ecd-states 50
 ~~~
 
-Use `--no-openconf` for CREST alone. Only if a reserve calculation is needed, add `--nmr-methods NMR_fast,NMR_acc,NMR_ctrl`. Preparation freezes a workflow snapshot. Check `project.ini`, `计算方案.md` (plan), `参数预览/` (input previews) and the multi-candidate `input_hydrogen_alignment.json`. The PBS name uses up to 15 characters derived from the project name.
+For a single NMR level, pass `--nmr-methods NMR_fast` or `--nmr-methods NMR_acc` when creating a project directly. Use `--no-openconf` for CREST alone. Only if a reserve calculation is needed, add `--nmr-methods NMR_fast,NMR_acc,NMR_ctrl`. Preparation freezes a workflow snapshot. Check `project.ini`, `计算方案.md` (plan), `参数预览/` (input previews) and the multi-candidate `input_hydrogen_alignment.json`. The PBS name uses up to 15 characters derived from the project name.
 
 ## Submission and recovery
 
@@ -165,6 +169,8 @@ C3,C,174.2
 H1,H,1.23
 ~~~
 
+For experimental couplings, add an optional fourth column `j_hz` to `experiment.csv`. Enter space-separated magnitudes in Hz for ¹H rows only, for example `H1,H,1.23,9.5 6.6`. Leave unresolved values blank. Signal-level matching cannot identify a coupling partner. For assigned pairs, use `experiment_j.csv` and `assignments_j.csv` below.
+
 **Assignments** in `assignments.csv`. The same experimental methyl signal can have different atom IDs across structures.
 
 ~~~csv
@@ -181,8 +187,9 @@ B,H1,12;13;14,sp3,,None
 
 - Use one-based calculation atom IDs from `过程文件/<candidate>/sampling/atom_map.json`. Separate equivalent atoms with semicolons. Cover each signal for every candidate. The ORCA adapter handles zero-based indexing.
 - Specify `sp2` or `sp3` for DP4+. Leave the carbon class blank for protons. Use `None` when no heavy-atom correction is needed. Check skipped STS branches if corrections are unavailable. By default, exclude O–H, N–H and S–H signals across all candidates, including chelated phenolic OH. Contact occupancy is diagnostic only. On import, topology checks legacy X-C=O labels and missing C–Cl, C–Br and C–I flags. Changes appear in `sts_topology_audit.csv`. STS is skipped when the required heavy-atom correction is unavailable.
-- Give distinguishable CH₂ protons individual rows. Default `shift_rank` calls the higher shift Ha and the lower Hb within each method. These labels alone do not establish spatial orientation. Use `strict_assigned` or `locked_ch2_sites` when physical assignments are known. Review the J and NOE endpoints afterwards.
-- Each scored nucleus needs at least three valid signals. This example permits carbon scoring only. With insufficient carbon data, proton DP4+ can still run if enough proton signals are available.
+- **Unresolved CH₂.** Keep one experimental signal and map both protons in one row, for example `9;10`. Studio preserves the mapping for each candidate on export and reimport. A merged peak supplies no measured separation. Do not duplicate it as two identical shifts.
+- **Resolved CH₂.** Give each proton its own row. Default `shift_rank` calls the higher shift Ha and the lower Hb within each method. These labels alone do not establish spatial orientation. Use `strict_assigned` or `locked_ch2_sites` when physical assignments are known. Review the J and NOE endpoints afterwards.
+- For DP4+, each scored nucleus needs at least three valid signals. This example permits carbon scoring only. With insufficient carbon data, proton DP4+ can still run if enough proton signals are available. [StereoCheck](#stereocheck-v03) has separate minimum counts for both nuclei.
 
 |File|Header|
 |---|---|
@@ -198,7 +205,7 @@ For NOE, `A,N1,9;10;11,8` maps a methyl group to H8. Use positive intensities an
 
 ## Diagnostic report
 
-Read `version` from `results/latest.json` and open `results/<version>/<sample>/诊断报告.html` locally. Run `bash 03_compare.sh --prediction-only` to exclude all experimental inputs. See the [publication and verification guide](docs/report-publication.md) (Chinese).
+A project report requires successful verification of every candidate. Read `version` from `results/latest.json` and follow `samples[].report` in `results/<version>/manifest.json` to the sample’s `诊断报告.html`. If publication fails for any sample, the previous release stays available. Run `bash 03_compare.sh --prediction-only` to exclude all experimental inputs from this comparison. See the [publication and verification guide](docs/report-publication.md) (Chinese).
 
 Keep the sample directory intact for relative download links. Selecting or dropping a single HTML file into Studio keeps embedded exports available, but cannot load companion files. Legacy directory previews retain their existing attachment allowlist.
 
@@ -216,6 +223,26 @@ The 12-core run ranked **fus_01** first by both scores at all three levels. Its 
 |Can I audit an individual prediction?|`per_conformer_shielding.csv`, `weighted_shielding.csv`, `weighted_JHH_fast.csv` and pairwise J/NOE tables. Simulated ¹H spectra can use first-order J splitting.|
 |Does ECD agreement depend on shifting?|`ecd_methods.svg`, `ecd_metrics.csv`, `ecd_shift_scan.csv` and `ecd_cotton_effects.csv`|
 |How do I preserve the analysis?|Archive `comparison_results.json`, `solvent_provenance.json`, `module_exports/`, experiments, snapshots and receipts. Within-sample regression residuals differ from external prediction errors.|
+
+## StereoCheck v0.3
+
+**Start with the row marked ★, then read the final conclusion and warnings.** StereoCheck reviews each candidate using existing shieldings and measured shifts. No additional quantum chemistry run is required. Lower scores indicate better overall agreement. Negative scores are normal and zero has no special meaning. The score cannot be converted into a probability that a structure is correct. It does not change DP4+ or STS rankings.
+
+- **Eligibility.** Each participating method needs at least six independent ¹³C signals, five independent ¹H signals and at least one carbon stereocenter with three or more signals within three bonds. Check the reported reason if a candidate was skipped.
+- **Model.** Use the row for the method you ran (`NMR_fast` or `NMR_acc`). When both are present, signal labels and experimental shifts must match. Read the joint result first and use the individual rows as cross-checks. `NMR_ctrl` does not enter the score. `full` denotes the model for a new scaffold. `Gxx` denotes a model trained with the corresponding scaffold group held out.
+- **Cutoffs.** Use the lower and upper cutoffs on the same row. Classification uses unrounded values. Scores from different models are on different scales.
+
+|Score|Initial assessment|What to check|
+|---|---|---|
+|Below the lower cutoff|Low residuals|Look for independent evidence. Other configurations may also fit.|
+|Between the cutoffs, including both endpoints|Insufficient evidence|Check peak assignments and conformer populations, then review assigned JHH or NOE data.|
+|Above the upper cutoff|Priority review|Start with the largest local outliers. Inspect nearby signed carbon and proton errors, ring CH₂ separations and gem-dimethyl shift differences.|
+
+**Why the final assessment may differ.** A low-residual result changes to insufficient evidence if Fast and Acc disagree in classification, the Fast population sensitivity interval spans a cutoff, or an assigned ³JHH pair with explicit `bond_count=3` has an absolute error of at least 2.5 Hz. Missing experimental J values carry no penalty. For a largest ring above eight atoms or more than four rotatable bonds, the score is exploratory and receives no classification.
+
+In the `fus_revised` replay, the joint `G02` model used cutoffs of −0.2229 and 0.2480. `fus_01` scored −1.0644 (low residuals) and `fus_02` scored 7.6390 (priority review). These cutoffs are specific to this model.
+
+Under the sample’s `module_exports/stereocheck/`, see `stereocheck_summary.csv`, `stereocheck_results.json` and `report_<candidateID>.html` for each successfully scored candidate. Use local outliers to prioritize sites for review. The molecular cutoffs do not apply to individual sites. With Fast, check `module_exports/population/summary.json` for population sensitivity.
 
 ## Conformer search and populations
 
