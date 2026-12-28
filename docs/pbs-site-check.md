@@ -33,6 +33,9 @@ Set `PY` to the absolute Python path from your site configuration. Choose a
 small, non-confidential neutral singlet with explicit hydrogens in a 3D SDF
 (`SDF`). Use a fresh absolute project path (`PROJECT`) on shared storage,
 outside the checkout, without spaces, commas or line breaks.
+The project volume must support exclusive directory rename on Linux
+(`renameat2` with `RENAME_NOREPLACE`) and executing the frozen isostat helper.
+If the filesystem rejects publication, stop and check with the site operator.
 
 ~~~bash
 "$PY" -B cluster_config.py check

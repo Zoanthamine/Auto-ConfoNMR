@@ -2,6 +2,7 @@
 import contextlib
 import io
 import json
+import os
 from unittest.mock import patch
 
 import check_pbs_site
@@ -12,6 +13,7 @@ from test_portable_project import StudioProjectCase
 class OwnerCheckTests(StudioProjectCase):
     def setUp(self):
         super().setUp()
+        (self.project.parent / "isostat").chmod(0o755)
         self.spawn = self.enterContext(patch("subprocess.Popen", side_effect=AssertionError))
         source = self.project.parent / "A.sdf"
         source.write_text("""A
@@ -81,6 +83,14 @@ $$$$
         (self.workflow / "resources/isostat").write_bytes(b"another executable")
         pc.manifest(self.project, self.workflow)
         self.check("FAIL site")
+
+    def test_helper_without_execute_permission(self):
+        if os.name == "nt":
+            with patch("os.access", return_value=False):
+                self.check("FAIL site")
+        else:
+            (self.workflow / "resources/isostat").chmod(0o644)
+            self.check("FAIL site")
 
     def test_frozen_site_and_job_drift(self):
         config = self.workflow / "config/cluster.json"

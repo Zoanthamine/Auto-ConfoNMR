@@ -1,6 +1,7 @@
 """Offline consistency check for a freshly prepared PBS project. See docs/pbs-site-check.md."""
 import hashlib
 import json
+import os
 from pathlib import Path
 import shlex
 import sys
@@ -77,6 +78,7 @@ def main(argv):
         for name in cluster_config.EXTERNAL_RESOURCES:
             require(_read_member(workflow, "resources/" + name)
                     == _read_member(Path(site["resource_bundle"]), name))
+            require(os.access(workflow / "resources" / name, os.X_OK))
         require(json.loads(text(workflow, "config/cluster.json"), object_pairs_hook=unique) == site)
         require(text(workflow, "cluster_runtime.sh") == cluster_config.runtime_text(site))
         for name, entry in pc.entry_scripts(site["python"]):
