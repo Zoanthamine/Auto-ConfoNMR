@@ -1,0 +1,66 @@
+# 从建模到确认工程
+
+## 不配置站点也能建模
+
+运行 `python web_studio.py`，可跳过首次向导，直接在第 02 步批量选择 A.sdf、B.sdf。在第 03 步留空峰表或选择仅结构，在第 04 步下载 ZIP。新开工作台导入这个包，核对候选顺序与零峰。批量读取完成前不能导出，同批任一失败都不会只加入部分候选。
+
+- **练习包**　用「选择运行环境」里的练习入口。它丢弃包内峰表与归属，清除上一份实验的草稿、映射和原包，只恢复候选与计算设置。示例峰表只供查看。普通 ZIP 导入会完整恢复实验，单独导入配置会保留当前实验。v1 包不能自动判断峰表来自模拟还是实测。
+- **交付目标**　普通工作台只在当前浏览器的同一来源记住目标提示。端口变化可能需要重选。切换目标不改变方法，不检查主机，不启动 WSL。选择 PBS 后请在登录节点检查工作台显示的后续命令。目录操作里的直接建项沿用已有 PBS 配置。导出、建项均不代表提交成功。
+- **本机建项**　把下载的 ZIP 交给下述独立建项页。普通工作台与报告不持有建项会话。ZIP 内的脚本、路径和软件设置不能授权探测或执行。
+
+## 在受信桌面打开确认页
+
+先按[站点诊断](site-diagnostics.md)准备本人的站点和工作根，程序目录外另备一个空的私有状态目录。在 Linux 仅允许本人访问（0700），Windows 使用本人的私有目录和 ACL。它保存默认选择和确认摘要，不能放在导入目录、共享目录或网页服务根目录。仅在受信本机使用，不转发端口。
+
+以下示例假定已确认并保存的个人站点名为 laptop。在已安装项目依赖的桌面环境另装 Playwright 和带窗口的 Chromium。只安装 headless shell 足以运行测试，桌面使用需要完整浏览器。
+
+~~~sh
+python -m pip install "playwright>=1.49,<2"
+python -m playwright install chromium
+python studio_setup.py --profiles profiles.json --state /private/studio
+~~~
+
+`profiles.json` 由本人在导出包之外编写。每个键对应一个已确认的站点 ID。请将示例替换成目标端实测的[资源上限](effective-plan.md)，包括适用的 cgroup、宿主和站点限制。请求量为每个候选的预算。内存与预留量按字节填写，界面换算为 GiB，MaxCore 使用每进程 MB。例中 8 核、31 GiB 留出 4 GiB 后，按每组 4 核与 12 GiB 最多可容纳两组，默认只使用一组。
+
+~~~json
+{
+  "laptop": {
+    "limits": {"affinity_cores":8, "available_bytes":33285996544, "reserve_bytes":4294967296},
+    "request": {"cores":4, "memory_bytes":12884901888, "orca_maxcore_mb":2048, "concurrent":1}
+  }
+}
+~~~
+
+Windows 要经 WSL2 建项时，在对应条目增加下面的 `wsl` 对象。别名由宿主选定，target.site 指向 Linux 用户预先保存的站点。只用[已核对的 P10 目标](wsl-channel.md)。通道不唤醒已停止的发行版，单独探测只检查身份、站点、目录和存储，按实际任务检查依赖在预览时进行。数据经标准输入传输，Windows 只为已核验的数据文件建立临时目录。未配置该对象时不会加载通道。
+
+~~~json
+{
+  "target": {"distro":"Ubuntu", "user":"alice", "uid":1000, "python":"/home/alice/env/bin/python",
+             "entry":"/home/alice/Auto-ConfoNMR/wsl_entry.py", "site":"laptop"},
+  "output":"D:/NMR/reports",
+  "storage":{"work":1073741824, "scratch":2147483648, "output":1073741824}
+}
+~~~
+
+## 确认时看什么
+
+1. 选站点和检查用途。每次点击轻量探测都会复查。可能启动受信解释器、动态库或 MPI 诊断。`unverified` 表示尚未实际计算。水分子自检需要按站点说明取得单独授权并由命令行确认，网页不能启动。
+2. 核对预算。保存偏好只记录站点和预算。若原站点已移除或预算超限，重新选择或清除。清除不会删除站点配置和工程。
+3. 选择 ZIP（最大 8 MiB），预览将要冻结的设置。检查 A/B、峰数、方法、采样、每组及合计资源、输入摘要和站点指纹。无实验时按纯预测准备。科学调整、额外并发和实测来源需分别核对。最后一项只确认创建工程。
+4. 计划在当前会话内有效 300 秒，宿主最多保留最近 64 份。创建时重读所选 ZIP 并重建计划。收到 409 时检查列出的差异，再重新预览。创建成功后记录工程 ID。目录名就是这个 ID，位于对应工作根下。关闭页面后重新运行宿主并输入 ID 可查看当时的确认摘要。如需验证当前工程文件、站点与工具，另用 [local_project.py check](local-project.md)。
+5. 会话最长 900 秒。刷新页面不会自动恢复会话，重新启动受信宿主即可。建项期间若断连、会话失效或收到 `creation_unknown`，先去目标工作根核对工程和 plan_id，不要直接重发。WSL 操作一旦交给目标端，浏览器关闭不能撤回。没有作业提交、资源预留或执行许可。
+
+## 进程内接入
+
+宿主用 `start_server(local_control=True)` 创建[独立控制实例](studio-control.md)。只向已核实的所有者调用 `server.control.enable_projects(owner, Projects(state, sites))`。字典的值为 `Site(profile_loader, limits, request)`，或 `Site(None, limits, request, channel=channel)`。使用独立隔离窗口和 `studio_setup.connect(page, server, owner)` 打开 `/wizard`。会话由宿主通过内存交付，不写入日志、地址、下载或持久存储。关闭时停止服务器并调用 server_close。
+
+| 请求 | 内容与边界 |
+|---|---|
+| GET /api/sites | 本人登记的别名、通道、资源限制和有效默认选择 |
+| POST /api/sites/probe | site 和 task，限 model、quick 或 refine |
+| POST /api/sites/save、/api/sites/clear | 保存 site 与 request，清除使用空对象 |
+| POST /api/projects/plan | site、request、zip_base64。返回 review_id、plan、有效期和实验峰数 |
+| POST /api/projects/create | 重传当前输入和预算，携带 review_id、plan_id、confirm、accept_changes、accept_concurrency 和 accept_experiment。201 返回工程 ID 与确认摘要 |
+| GET /api/projects/ID | 读取本人留存的确认摘要和冻结 ID，不查询作业 |
+
+写操作限同源 JSON，凭证不合格返回 403，未知或他人的资源返回 404。控制实例只信任宿主选择的目录与程序，假设其他进程不会并发替换私有目录。

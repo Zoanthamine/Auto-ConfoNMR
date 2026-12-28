@@ -302,6 +302,24 @@ class ProjectBrowser(Fixture):
         expect(self.page.locator("#summary")).to_contain_text(created["freeze_id"])
         self.capture("reopened", record)
 
+    def test_desktop_host_only_delivers_sessions_to_its_own_wizard(self):
+        import studio_setup
+        profile = self.root / "profiles.json"
+        profile.write_text(json.dumps({"offline": dict(limits=LIMITS, request=REQUEST)}), encoding="utf8")
+        with patch("personal_site.load_site", return_value=self.site) as load:
+            server = start(self, local_control=True)
+            server.control.enable_projects("alice", studio_setup.profiles(self.state, profile))
+            studio_setup.connect(self.page, server, "alice")
+            self.page.select_option("#site", "offline")
+            load.assert_not_called()
+            self.action("probe", "sites/probe")
+            load.assert_called_once_with("offline")
+        self.assertFalse(self.projects())
+        profile.write_text(json.dumps({"offline": dict(limits=LIMITS, request=REQUEST,
+                                                       python="ignored?")}), encoding="utf8")
+        with self.assertRaises(ValueError):
+            studio_setup.profiles(self.state, profile)
+
     def test_budget_drift_and_expiry_are_visible_conflicts(self):
         self.action("plan", "projects/plan")
         self.page.fill("#cores", "3")

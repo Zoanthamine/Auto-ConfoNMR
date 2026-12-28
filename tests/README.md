@@ -99,12 +99,20 @@ python -m playwright install --only-shell chromium
 python -m unittest discover -s tests -p "test_studio_browser.py" -v
 python -m unittest discover -s tests -p "test_studio_sandbox.py" -v
 python -m unittest discover -s tests -p "test_studio_downloads.py" -v
+python -m unittest discover -s tests -p "test_studio_oobe.py" -v
+python -m unittest discover -s tests -p "test_studio_projects.py" -v
 ~~~
 
 The control tests use only local HTTP and check access before side effects.
 The sandbox tests open separate modelling and control listeners, exercise
 active report previews in Chromium and verify session isolation. Keep browser
 tracing off for authenticated requests. Both listeners use disposable data.
+
+The [onboarding and confirmation tests](../docs/studio-projects.md) exercise
+two SDF files without the WSL channel, practice data isolation, personal
+preferences, conflicts and a real project freeze with inert tool fixtures.
+Set `STUDIO_WIZARD_EVIDENCE` to a private directory for screenshots and selected
+JSON results. Never collect network traces of an authenticated session.
 
 The [registered report tests](../docs/studio-attachments.md) use a simulated
 A/B publication. The offline example contains 45 distinct files linked from

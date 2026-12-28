@@ -81,6 +81,7 @@ The last command generates an A/B report with 45 distinct attachments. Each cand
 |Task|Entry point and limits|
 |---|---|
 |Check dependencies and settings|Run `python site_doctor.py` for [environment checks](docs/site-diagnostics.md), even if RDKit is missing. The default check leaves PBS unchanged and runs no calculations. The [read-only plan](docs/effective-plan.md) shows effective settings and per-candidate budgets.|
+|Review and create a project|Studio starts in modeling and export mode. The practice ZIP option excludes sample peaks. Use [studio_setup.py](docs/studio-projects.md) to check a registered site, review the budget and freeze a project. No job is submitted.|
 |Prepare a local project or configure PBS|Use the [local project commands](docs/local-project.md) to preview, freeze and verify a project without PBS. They launch no calculations. Cluster administrators can follow the [PBS site checks](docs/pbs-site-check.md).|
 |Connect Windows to WSL2|A trusted Python client can [preview and freeze a project](docs/wsl-channel.md). With a private ledger it can also [register jobs, reconnect and resume report transfers](docs/wsl-jobs.md). Linux dispatch requires separate authorization.|
 |Validate managed Linux execution|The [job ledger](docs/local-ledger.md) tracks cross-project reservations and single-use permits. [Process supervision](docs/managed-linux.md) and [candidate retries](docs/candidate-recovery.md) are internal APIs for isolated testing. Studio does not expose them.|
