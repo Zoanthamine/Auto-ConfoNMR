@@ -1,0 +1,95 @@
+"""Real Linux observations plus isolated hierarchy and cross-project checks."""
+import os
+from pathlib import Path
+import sys
+import unittest
+from unittest.mock import patch
+
+from ledger_capacity import volume_costs
+from ledger_fixtures import FREEZE, LIMITS, LedgerCase, verified
+
+
+class ResourceTests(LedgerCase):
+    def setUp(self):
+        super().setUp()
+        self.snap = verified(self.project, site={}, freeze_id=FREEZE)
+        self.project.mkdir()
+        Path(self.snap["scratch"]).mkdir()
+
+    def group(self, path, cpu, memory, used):
+        path.mkdir(exist_ok=True)
+        (path / "cgroup.controllers").write_text("cpu memory")
+        (path / "cpu.max").write_text(cpu)
+        (path / "memory.max").write_text(str(memory))
+        (path / "memory.current").write_text(str(used))
+        return path
+
+    def test_nested_cpu_and_memory_take_tightest_live_layer(self):
+        from managed_resources import _cgroup
+        self.group(self.root, "max 100000", "max", 9000)
+        parent = self.group(self.root / "batch", "225099 100000", 9000, 8100)
+        leaf = self.group(parent / "worker", "300000 100000", 2400, 500)
+        expected = dict(quota_millicores=2250, cgroup_remaining_bytes=900)
+        self.assertEqual(_cgroup(self.root, "0::/batch/worker\n"), expected)
+        # A parent may enforce CPU without delegating the CPU controller.
+        (leaf / "cgroup.controllers").write_text("memory")
+        (leaf / "cpu.max").unlink()
+        self.assertEqual(_cgroup(self.root, "0::/batch/worker"), expected)
+        (parent / "memory.current").write_text("9000")
+        with self.assertRaises(ValueError):
+            _cgroup(self.root, "0::/batch/worker")
+
+    def test_missing_or_malformed_limits_never_imply_unbounded(self):
+        from managed_resources import _cgroup
+        self.group(self.root, "max 100000", "max", 2000)
+        leaf = self.group(self.root / "worker", "max 0", 9000, 1500)
+        for entry in ("0::/worker", "0::/../", "1:cpu:/other\n0::/", ""):
+            with self.subTest(entry=entry), self.assertRaises(ValueError):
+                _cgroup(self.root, entry)
+        (leaf / "cpu.max").write_text("max 100000")
+        (leaf / "memory.current").unlink()
+        with self.assertRaises((OSError, ValueError)):
+            _cgroup(self.root, "0::/worker")
+
+    def test_positive_claims_only_and_no_windows_host_fallback(self):
+        from managed_resources import costs
+        for amount in (None, 0, True, -1, 1.1):
+            with self.subTest(amount=amount), self.assertRaises(ValueError):
+                costs(self.snap, output_bytes=amount, scratch_bytes=123)
+        with patch.object(sys, "platform", "win32"), self.assertRaises(ValueError):
+            costs(self.snap, output_bytes=321, scratch_bytes=123)
+
+    def test_all_charged_projects_and_uncertain_attempts_share_free_bytes(self):
+        import managed_resources as resources
+        self.admit()
+        aid = self.ids(self.admit(project=self.other))[0]
+        self.db.supervise().reserve(aid, site={}, costs=dict(output=("old", 20), scratch=("s", 5)),
+                                    observation=dict(limits=LIMITS, free={"old": 25, "s": 30}))
+        self.db.supervise()  # Uncertain remains charged.
+        volumes = {"first": ("new", 80), "second": ("old", 25),
+                   "first-scratch": ("s", 29), "second-scratch": ("s", 30)}
+        with (patch.object(resources, "_linux"), patch.object(resources, "_limits", return_value=LIMITS),
+              patch.object(resources, "_volume", side_effect=lambda path: volumes[path.name])):
+            result = resources.observe(self.db, self.snap)
+            self.assertEqual(result, dict(limits=LIMITS, free={"new": 80, "old": 25, "s": 29}))
+            with self.assertRaises(ValueError):
+                resources.observe(self.db, dict(self.snap, scratch=self.snap["project"]))
+            volumes["second"] = ("moved", 50)
+            with self.assertRaises(ValueError):
+                resources.observe(self.db, self.snap)
+
+    @unittest.skipUnless(sys.platform == "linux", "Requires Linux procfs, cgroup v2 and local volumes")
+    def test_live_linux_same_device_and_canonical_paths(self):
+        from managed_resources import costs, observe
+        self.admit()
+        charges = volume_costs(costs(self.snap, output_bytes=70, scratch_bytes=30))
+        self.assertEqual(list(charges.values()), [100])
+        observation = observe(self.db, self.snap)
+        self.assertEqual(observation["free"].keys(), charges.keys())
+        limits = observation["limits"]
+        self.assertGreater(limits["available_bytes"], 0)
+        self.assertEqual(limits["affinity_cores"], len(os.sched_getaffinity(0)))
+        self.assertEqual(limits["reserve_bytes"], LIMITS["reserve_bytes"])
+        (self.project / "过程文件").symlink_to(self.root, target_is_directory=True)
+        with self.assertRaises(ValueError):
+            observe(self.db, self.snap)
