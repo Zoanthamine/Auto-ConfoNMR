@@ -1,9 +1,7 @@
 """T24. Real frozen V5 control flow with fake tools, process identity and exit."""
 from concurrent.futures import ThreadPoolExecutor
 import io
-import json
 import os
-from pathlib import Path
 import subprocess
 import sys
 from unittest.mock import patch
@@ -149,6 +147,35 @@ class RecoveryTests(FlowCase):
                 self.assertTrue((self.output / "B").is_dir())
                 path.write_bytes(raw)
 
+    def test_zero_exit_requires_attempt_evidence_even_if_public_files_are_intact(self):
+        before = snapshot(self.output / "A")
+        with self.ledger._store.transaction("fixture") as db:
+            db.execute("""DELETE FROM details WHERE kind='artifacts' AND seq IN
+                          (SELECT seq FROM events WHERE candidate='A')""")
+        review = self.assess()
+        self.assertEqual(review["state"], "blocked")
+        self.assertEqual(review["verified"], [])
+        self.assertEqual(review["retryable"], [])
+        with self.assertRaises(Conflict):
+            self.retry(**self.request_b)
+        self.assertEqual(snapshot(self.output / "A"), before)
+
+    def test_heartbeat_during_site_probe_does_not_change_attempt_identity(self):
+        self.retry(**self.request_b)
+        b = self.row("B")
+        with self.ledger._store.transaction("fixture") as db:
+            db.execute("UPDATE attempts SET state='consumed' WHERE attempt_id=?", (b["attempt_id"],))
+            db.execute("INSERT INTO units(attempt_id) VALUES(?)", (b["attempt_id"],))
+
+        def pulse(*args, **kwargs):
+            with self.ledger._store.transaction("fixture") as db:
+                db.execute("UPDATE units SET heartbeat='2026-01-01T00:00:00+00:00' WHERE attempt_id=?",
+                           (b["attempt_id"],))
+            return self.diagnose(*args, **kwargs)
+
+        self.probe.side_effect = pulse
+        self.assertEqual(self.assess()["state"], "incomplete")
+
     def test_stale_guard_or_replaced_lock_never_reclaimed(self):
         guard = self.output / ".workflow.guard_cand_B"
         guard.mkdir()
@@ -172,7 +199,7 @@ class RecoveryTests(FlowCase):
                 self.retry(**self.request_b)
         self.assertTrue((self.output / "B").is_dir())
 
-    def test_lost_response_or_uncommitted_retry_preserves_failure(self):
+    def test_uncommitted_retry_preserves_failure(self):
         from ledger_fixtures import interrupt, PowerLoss
         failed = snapshot(self.output / "B")
         with interrupt("retry.before_commit"), self.assertRaises(PowerLoss):
@@ -181,6 +208,13 @@ class RecoveryTests(FlowCase):
         self.assertIsNone(self.ledger.lookup(self.project, self.request_b["key"]))
         self.assertTrue(any(snapshot(p) == failed for p in self.output.rglob("B") if p.is_dir()))
         self.assertEqual(self.ledger.reservations(), [])
+
+    def test_lost_commit_response_recovers_without_files_or_a_second_move(self):
+        from ledger_fixtures import interrupt, PowerLoss
+        with interrupt("retry.after_commit"), self.assertRaises(PowerLoss):
+            self.retry(**self.request_b)
+        self.project.rename(self.root / "offline")
+        self.assertEqual(self.retry(**self.request_b), self.row("B")["attempt_id"])
 
 
 class OtherOutcomes(FlowCase):

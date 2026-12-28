@@ -87,9 +87,27 @@ def _main():
         if not accepted:
             raise Conflict("Cancelled or stale software event")
 
+    import attempt_artifacts as artifacts
     import nmrflow
-    nmrflow._managed_main(Path(row["root"]) / "job.json", row["candidate"], event,
-                          freeze_id=json.loads(row["snapshot"])["freeze_id"])
+    root, cid = Path(row["root"]), row["candidate"]
+    artifacts.require_fresh(root, cid)
+    finished = False
+    try:
+        nmrflow._managed_main(root / "job.json", cid, event,
+                              freeze_id=json.loads(row["snapshot"])["freeze_id"])
+        finished = True
+    finally:
+        # Only a worker which actually reached a tool in a fresh V5 directory
+        # can attest to its outputs. A missing seal never permits adoption.
+        if number and (root / "过程文件" / cid / "state.json").is_file():
+            digest = artifacts.digest(artifacts.inventory(root, cid))
+            with ledger._store.transaction("artifacts") as db:
+                now = db.execute("""SELECT a.*,u.entry,u.child FROM attempts a JOIN units u
+                                    USING(attempt_id) WHERE attempt_id=?""", (aid,)).fetchone()
+                if (not _parent(ledger, now) or now["child"] != store.encode(asdict(child))
+                        or managed_unit.current(ledger._store.instance, aid) != child):
+                    raise Conflict("Stale managed child")
+                jobs._detail(db, aid, "artifacts", digest=digest, finished=finished)
 
 
 if __name__ == "__main__":

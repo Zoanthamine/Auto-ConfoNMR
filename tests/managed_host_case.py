@@ -21,6 +21,9 @@ def fixed_tool(argv, *, cwd, stdout, **kwargs):
     root = Path(sys.argv[2]).parent
     assert not any(key.startswith("PBS_") for key in os.environ)
     assert folder.is_relative_to(root / "过程文件" / candidate)
+    if (root.parent / (candidate + ".fail")).exists():
+        stdout.write(b"Simulated tool failure\n")
+        return subprocess.CompletedProcess(argv, 7)
     frame = Chem.MolToXYZBlock(Chem.MolFromMolFile(str(root / f"inputs/{candidate}.sdf"),
                                                   removeHs=False)).splitlines()
     frame[1] = "-1.0000"
