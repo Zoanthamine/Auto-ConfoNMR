@@ -6,6 +6,7 @@ from pathlib import Path
 import shutil
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from openpyxl import load_workbook
 
@@ -41,6 +42,7 @@ class ReportValidation(unittest.TestCase):
         root = Path(temporary.name)
         with redirect_stdout(io.StringIO()):
             project, cls.cfg, cls.output, _, _ = make_project(root, full=True)
+            cls.project = project
             _, cfg, settings = project_console.sync(project, False)
             batch = experiment_batch.run_batch(project, cfg, settings)
         cls.folder = root / "review"
@@ -127,3 +129,36 @@ class ReportValidation(unittest.TestCase):
                 book.save(path)
             with self.assertRaises(ValueError):
                 self.validate()
+
+    def test_j_matrix_is_compared_to_weighted_fc(self):
+        with original(self.modules / "coupling/coupling_JHH_fast.xlsx") as path:
+            with closing(load_workbook(path)) as book:
+                book["Bally参考_A"]["C10"] = 0.05
+                book.save(path)
+            with self.assertRaises(ValueError):
+                self.validate()
+
+    def test_noe_header_alone_loses_pairs(self):
+        with original(self.modules / "noe/noe_distances_B.csv") as path:
+            path.write_bytes(path.read_bytes().splitlines(keepends=True)[0])
+            with self.assertRaises(ValueError):
+                self.validate()
+
+    def test_bad_render_cannot_replace_a_committed_report(self):
+        import report_evidence
+        from report_publication import publish_pbs
+        from report_store import latest
+
+        render = report_evidence.render_sample
+
+        def damage(project, cfg, sample, folder, *args, **kwargs):
+            render(project, cfg, sample, folder, *args, **kwargs)
+            change(folder / "model_shift_results.csv", "fitted_ppm", "999")
+
+        with redirect_stdout(io.StringIO()), patch("nmrflow.command", side_effect=AssertionError("unexpected engine")):
+            publish_pbs(self.project, self.cfg, prediction=True)
+            old = latest(self.project)
+            with patch.object(report_evidence, "render_sample", side_effect=damage):
+                with self.assertRaisesRegex(ValueError, "fitted_ppm"):
+                    publish_pbs(self.project, self.cfg)
+            self.assertEqual(latest(self.project), old)
