@@ -10,7 +10,7 @@ import report_store as store
 from site_probes import fingerprint
 from test_wsl_jobs import Boundary
 import wsl_mirror as mirror
-from wsl_protocol import ChannelError
+from wsl_delivery import validate
 
 
 class Interrupted(BaseException):
@@ -151,13 +151,13 @@ class MirrorTests(Boundary):
         for name in ("../x", "S/../bad", "S/00.bin:ads", "S/NUL.txt", "s/x", "manifest.JSON",
                      "S/01.BIN", "S/a.", "S/00.bin/sub", "/a", "C:/abs", "S/a\\x"):
             with self.subTest(name=name), self.assertRaises(ValueError):
-                mirror.validate(dict(base, files=dict(base["files"], **{name:base["files"]["S/00.bin"]})),
-                                self.freeze)
+                validate(dict(base, files=dict(base["files"], **{name:base["files"]["S/00.bin"]})),
+                         self.freeze)
         for size in (True, -1, 2**63, 1.5):
             with self.assertRaises(ValueError):
                 bad = dict(base["files"])
                 bad["S/00.bin"] = dict(bad["S/00.bin"], size=size)
-                mirror.validate(dict(base, files=bad), self.freeze)
+                validate(dict(base, files=bad), self.freeze)
         self.assertFalse(self.stage.exists())
 
     def test_malformed_or_cross_version_reply_never_commits(self):

@@ -12,8 +12,8 @@ from project_views import atomic_text, publish_directory
 import report_store as store
 from runtime_files import _checked
 from wsl_control import RELEASE, matches
-from wsl_delivery import BATCH, MAX_RANGES, digest, pointer, raw_manifest, validate
-from wsl_jobs import directory, locked, record
+from wsl_delivery import BATCH, MAX_RANGES, digest, pointer, raw_manifest
+from wsl_jobs import check_parents, directory, locked, record
 from wsl_protocol import ChannelError, require
 
 
@@ -26,6 +26,7 @@ def _exists(path):
 
 
 def _valid(path, item):
+    check_parents(path)
     if not _exists(path):
         return False
     meta = _checked(path, directory=False)
@@ -39,23 +40,28 @@ def _valid(path, item):
 
 
 @contextmanager
-def _replacement(path):
+def _replacement(path, staging):
     # A killed writer can leave a temporary file. Keep it outside the release inventory.
-    stage = next(p for p in path.parents if matches(RELEASE, p.name) and p.parent.name == "staging")
-    fd, name = tempfile.mkstemp(dir=stage.parent, prefix=".partial-")
+    check_parents(path)
+    fd, name = tempfile.mkstemp(dir=staging, prefix=".partial-")
     temp = Path(name)
     try:
         with os.fdopen(fd, "wb") as stream:
             yield stream
             stream.flush()
             os.fsync(stream.fileno())
-        publish_directory(temp, path, replace=True)
+        # The network wait above can outlive the directories we inspected earlier.
+        check_parents(path)
+        if _exists(path):
+            require(_checked(path, directory=False).st_nlink == 1, "mirror_conflict")
+        os.replace(temp, path)
     finally:
+        check_parents(temp)
         temp.unlink(missing_ok=True)
 
 
-def _write(path, data):
-    with _replacement(path) as stream:
+def _write(path, data, *, staging):
+    with _replacement(path, staging) as stream:
         stream.write(data)
 
 
@@ -71,7 +77,7 @@ def _copy(client, ref, stage, pending):
         size = item["size"]
         if size > BATCH:
             checksum = hashlib.sha256()
-            with _replacement(stage / name) as stream:
+            with _replacement(stage / name, stage.parent) as stream:
                 for offset in range(0, size, BATCH):
                     data, = _fetch(client, ref, [[index, offset, min(BATCH, size-offset)]])
                     checksum.update(data)
@@ -87,7 +93,7 @@ def _copy(client, ref, stage, pending):
             ranges.append([i, 0, row["size"]])
         for (_, member, row), data in zip(pending, _fetch(client, ref, ranges)):
             require(digest(data) == row["sha256"], "invalid_report")
-            _write(stage / member, data)
+            _write(stage / member, data, staging=stage.parent)
         del pending[:len(ranges)]
 
 
@@ -110,7 +116,7 @@ def _stage(client, staging, manifest, ref):
     _copy(client, ref, stage, pending)
     path = stage / "manifest.json"
     if not _valid(path, dict(sha256=ref["manifest_sha256"], size=len(raw))):
-        _write(path, raw)
+        _write(path, raw, staging=staging)
     store.verified(staging, ref)
     return copied, reused
 
@@ -126,6 +132,7 @@ def _transfer(client, version):
     require(manifest["version"] == version, "stale_release")
     ref = pointer(manifest)
     destination = results / version
+    check_parents(destination)
     exists = _exists(destination)
     if exists:
         # Includes a crash after the directory rename but before latest.json.
@@ -135,10 +142,13 @@ def _transfer(client, version):
         copied, reused = _stage(client, staging, manifest, ref)
     require(pointer(client.manifest()) == ref and record(latest) == before, "stale_release")
     if not exists:
+        check_parents(staging / version)
+        store.verified(staging, ref)
         require(not _exists(destination), "mirror_conflict")
         publish_directory(staging / version, destination)
     store.verified(results, ref)
     if before != ref:
+        check_parents(latest)
         atomic_text(latest, store.encoded(ref) + "\n")
     return dict(version=version, copied=copied, reused=reused)
 

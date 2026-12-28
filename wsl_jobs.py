@@ -1,8 +1,8 @@
 """Trusted host API. Local records are replaceable observations, never dispatch authority."""
 from contextlib import contextmanager
 from dataclasses import asdict
+import errno
 import os
-from pathlib import Path
 
 from project_views import atomic_text
 from runtime_files import _checked
@@ -11,11 +11,19 @@ from wsl_control import check_progress, members, matches
 from wsl_protocol import ChannelError, PROJECT, SHA, decode, encode, require
 
 
+def check_parents(path):
+    for parent in reversed(path.parents):
+        _checked(parent, directory=True)
+
+
 def directory(path):
     try:
+        check_parents(path)
         path.mkdir(mode=0o700, exist_ok=True)
         _checked(path, directory=True)
     except (ValueError, OSError) as exc:
+        if getattr(exc, "errno", None) == errno.ENOSPC:
+            raise ChannelError("windows_space") from exc
         raise ChannelError("mirror_conflict") from exc
     return path
 
@@ -23,6 +31,7 @@ def directory(path):
 @contextmanager
 def locked(path):
     """An OS lock survives neither process death nor a closed handle. Never unlink it."""
+    check_parents(path)
     try:
         with path.open("xb"):
             pass
@@ -43,6 +52,7 @@ def locked(path):
 
 
 def record(path):
+    check_parents(path)
     try:
         meta = _checked(path, directory=False)
     except FileNotFoundError:
@@ -59,8 +69,6 @@ class WslProject:
         self.target = channel.target
         output = channel.output
         require(output.is_absolute() and ".." not in output.parts)
-        for parent in (*reversed(output.parents), output):
-            _checked(parent, directory=True)
         namespace = fingerprint([asdict(self.target), self.scope])
         self.root = directory(output / ("wsl-" + namespace))
         self.index = directory(self.root / "jobs")
@@ -104,6 +112,7 @@ class WslProject:
             names = [a["candidate"] for a in result["attempts"]]
             require(not prior or prior["candidates"] == names, "conflict")
             try:
+                check_parents(path)
                 atomic_text(path, encode(dict(candidates=names, view=result)).decode())
             except OSError as exc:
                 if action in ("cancel", "admit"):

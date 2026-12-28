@@ -103,13 +103,20 @@ def _chunk(root, name, expected, offset, length):
 def _deliver(action, body, site, project):
     import local_project
     from project_staging import LOCAL_RECEIPT
+    _checked(project, directory=True)
+    require(_checked(project / LOCAL_RECEIPT, directory=False).st_nlink == 1)
     receipt = local_project._read_record(project, LOCAL_RECEIPT, "freeze_id")
     require(receipt["backend"] == "local" and receipt["site"] == site["id"]
             and receipt["root"] == str(project) and receipt["freeze_id"] == body["freeze_id"])
     results = project / "results"
+    _checked(results, directory=True)
+    require(_checked(results / "latest.json", directory=False).st_nlink == 1)
     current = decode(_read_member(results, "latest.json"))
     version = current["version"]
     require(matches(RELEASE, version))
+    root = results / version
+    _checked(root, directory=True)
+    require(_checked(root / "manifest.json", directory=False).st_nlink == 1)
     if action == "manifest":
         manifest = store.verified(results, current)
         validate(manifest, body["freeze_id"])
@@ -118,7 +125,6 @@ def _deliver(action, body, site, project):
     require(version == body["version"] and current["manifest_sha256"] == body["manifest_sha256"],
             "stale_release")
     # Full inventory at both ends of transfer. Pin intermediate reads to those same manifest bytes.
-    root = results / version
     raw = _read_member(root, "manifest.json")
     require(digest(raw) == body["manifest_sha256"])
     manifest = decode(raw)
