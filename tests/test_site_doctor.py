@@ -7,6 +7,11 @@ import sys
 import tempfile
 import unittest
 import venv
+from contextlib import redirect_stdout
+from io import StringIO
+from unittest.mock import patch
+
+import site_doctor
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -63,4 +68,32 @@ class DoctorCLI(unittest.TestCase):
             with self.subTest(option=option):
                 self.cli(option, '', code=1)
         self.cli('--save', 'bad', '--orca', 'orca --flag', code=1)
+        for flag in ('--sa', '--confirm'):
+            proc = subprocess.run([sys.executable, '-B', ROOT/'site_doctor.py', flag, 'example'],
+                                  cwd=self.root, env=self.env, capture_output=True, timeout=10)
+            self.assertEqual(proc.returncode, 2)
         self.assertEqual(list(self.root.rglob('*.json')), [])
+
+    def test_only_explicit_water_confirmation_can_trigger_the_driver(self):
+        dest = self.root/'evidence'
+        settings = ['--orca', sys.executable, '--openmpi', str(self.root)]
+        with patch('orca_smoke.run_water', return_value={}) as run, \
+                patch('site_doctor.probes.orca_environment', return_value={}), \
+                patch('site_doctor.diagnose') as check:
+            def invoke(*args, status='unverified'):
+                check.return_value = {'status': status, 'fingerprint': 'sample'}
+                stream = StringIO()
+                with patch.object(sys, 'argv', ['site_doctor.py', *args]), redirect_stdout(stream):
+                    site_doctor.main()
+                return json.loads(stream.getvalue())
+
+            self.assertEqual(invoke('water', *settings)['status'], 'unverified')
+            flag = ['--confirm-smoke', str(dest)]
+            for task in ('quick', 'model', 'refine-xyz'):
+                self.assertEqual(invoke(task, *flag)['status'], 'blocked')
+            self.assertEqual(invoke('water', '--save', 'lab', *flag)['status'], 'blocked')
+            self.assertEqual(invoke('water', *settings, *flag, status='blocked')['status'], 'blocked')
+            run.assert_not_called()
+            self.assertFalse(dest.exists())
+            self.assertEqual(invoke('water', *settings, *flag)['status'], 'verified')
+            run.assert_called_once_with(sys.executable, str(dest), env={}, confirmed=True)

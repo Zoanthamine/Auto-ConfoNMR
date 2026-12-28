@@ -179,10 +179,14 @@ def main():
     parser.add_argument('--conformers-only', action='store_true', help='free energy without NMR')
     parser.add_argument('--with-sdf', action='store_true', help='authoritative SDF alongside XYZ')
     parser.add_argument('--timeout', type=float, default=10, help='seconds per probe')
+    parser.add_argument('--confirm-smoke', metavar='NEW_DIRECTORY',
+                        help='water only: explicitly run 1, 2 and 4 process single points')
     args = parser.parse_args()
     try:
         if '' in vars(args).values():
             raise ValueError('Empty selections are not allowed')
+        if args.confirm_smoke and (args.task != 'water' or args.save or args.pbs):
+            raise ValueError('Confirm the water task separately from saving or PBS checks')
         settings = {k: getattr(args, k) for k in TOOLS + SETTINGS if getattr(args, k)}
         modules = dict(ecd=True, ecd_methods=args.ecd) if args.ecd else {}
         if args.coupling:
@@ -200,6 +204,15 @@ def main():
             result = diagnose(site, args.task, modules=modules, timeout=args.timeout, with_sdf=args.with_sdf)
             if args.save:
                 result['saved'] = str(personal_site.save_site(site, confirmed=True))
+            if args.confirm_smoke and result['status'] == 'unverified':
+                from orca_smoke import run_water
+                software = site['software']
+                try:
+                    result['smoke'] = run_water(software['orca'], args.confirm_smoke,
+                                                env=probes.orca_environment(software), confirmed=True)
+                    result['status'] = 'verified'
+                except ValueError as exc:
+                    result.update(status='blocked', error=str(exc))
     except (ValueError, OSError, KeyError, TypeError, AttributeError) as exc:
         result = dict(schema_version=1, status='blocked', error=str(exc),
                       task='pbs' if args.pbs is not None else args.task)
