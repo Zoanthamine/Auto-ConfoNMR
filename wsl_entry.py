@@ -29,7 +29,7 @@ import local_project
 import managed_resources
 import personal_site
 from resource_budget import plan_budget
-from wsl_protocol import ChannelError, MAX_WIRE, VERSION, decode, encode, parse, require
+from wsl_protocol import CONTROL, ChannelError, MAX_WIRE, VERSION, decode, encode, parse, require
 
 
 def _identity(target):
@@ -87,6 +87,15 @@ def _dispatch(message):
     if action == "hello":
         require("work_root" in site, "site_unavailable")
         return dict(target=asdict(target), work_root=site["work_root"])
+    if action in CONTROL:
+        from wsl_control import dispatch
+        root = Path(site["work_root"])
+        try:
+            ledger_store._private(root, directory=True)
+            require(root.resolve(strict=True) == root and _on_distro_disk(root), "unsafe_root")
+        except (OSError, ValueError, RuntimeError) as exc:
+            raise ChannelError("unsafe_root") from exc
+        return dispatch(message, site, root / body["project"])
     result = dict(volumes=_storage(site, body["storage"]))
     if action == "probe":
         return result
@@ -129,6 +138,8 @@ def respond(raw):
     except Exception:
         # Never expose a traceback or silently retry a possibly committed write.
         error = "creation_unknown" if meta["action"] == "create" else "probe_failed"
+        if meta["action"] in CONTROL:
+            error = "operation_unknown"
         return encode(dict(meta, error=error))
 
 

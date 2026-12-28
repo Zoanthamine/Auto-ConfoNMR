@@ -19,7 +19,9 @@ PROJECT = re.compile("[a-z0-9][a-z0-9_-]{0,63}")
 SHA = re.compile("[0-9a-f]{64}")
 ERRORS = {"invalid_request", "incompatible", "wrong_target", "wrong_user", "site_unavailable",
           "unsafe_root", "invalid_input", "linux_space", "resources", "plan_rejected",
-          "project_exists", "creation_failed", "creation_unknown", "probe_failed"}
+          "project_exists", "creation_failed", "creation_unknown", "probe_failed",
+          "not_found", "conflict", "operation_unknown", "publication_rejected", "ledger_unavailable"}
+CONTROL = ("admit", "query", "cancel", "publish")
 
 
 class ChannelError(ValueError):
@@ -117,6 +119,9 @@ def unpack(data):
 
 
 def check_body(action, body):
+    if action in CONTROL:
+        from wsl_control import check_request
+        return check_request(action, body)
     if action == "hello":
         fields(body, ())
         return
@@ -177,6 +182,9 @@ def _sealed(record, key, version):
 
 def _check_result(message, result, work_root):
     action, body = message["action"], message["body"]
+    if action in CONTROL:
+        from wsl_control import check_reply
+        return check_reply(message, result, work_root)
     if action == "hello":
         fields(result, ("target", "work_root"))
         require(fingerprint(result["target"]) == fingerprint(message["target"]))

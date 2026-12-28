@@ -2,9 +2,11 @@
 from dataclasses import replace
 import os
 import subprocess
+import sys
 from unittest.mock import patch
 
 from ledger_fixtures import FREEZE, LedgerCase, NOW
+from site_probes import fingerprint
 from test_wsl_channel import COST, TARGET, Process
 import managed_jobs
 import wsl_channel
@@ -17,7 +19,7 @@ class Boundary(LedgerCase):
     def setUp(self):
         super().setUp()
         self.project.mkdir(mode=0o700)
-        self.site = dict(work_root=str(self.root), python=TARGET.python, id=TARGET.site)
+        self.site = dict(work_root=str(self.root), python=sys.executable, id=TARGET.site)
         self.enterContext(patch("personal_site.load_site", return_value=self.site))
         self.enterContext(patch("wsl_entry._identity"))
         self.enterContext(patch("wsl_entry._on_distro_disk", return_value=True))
@@ -28,6 +30,9 @@ class Boundary(LedgerCase):
         self.process.fail = self.respond
         self.change = None
         self.channel = wsl_channel.Channel(TARGET, self.root, COST)
+        if os.name == "nt":
+            connect = self.channel._connect
+            self.channel._connect = lambda: (connect()[0], str(self.root), None)
         self.client = self.open()
 
     def open(self, project="first", freeze=FREEZE):
@@ -129,7 +134,11 @@ class JobTests(Boundary):
         original = self.client.admit("one", ["A"])
         for mutation in (dict(cursor=False), dict(run_id="f"*32), dict(attempts=[]),
                          dict(events=original["events"]), dict(extra="bad")):
-            self.change = lambda action, reply: reply["result"].update(mutation)
+            def change(action, reply):
+                result = reply["result"]
+                result["payload"].update(mutation)
+                result["digest"] = fingerprint([self.process.requests[-1], result["payload"]])
+            self.change = change
             self.error("invalid_response", self.client.query, "one")
             self.assertEqual(self.client.last("one"), original)
 

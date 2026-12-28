@@ -86,6 +86,8 @@ def _exchange(prefix, target, message, work_root=None):
                        data=data, timeout=180)
         return _reply(message, process, work_root)
     except ChannelError as exc:
+        if message["action"] in ("admit", "cancel", "publish") and exc.code not in ERRORS:
+            raise ChannelError("operation_unknown") from exc
         # Even a truncated success may follow a committed P05 rename.
         if message["action"] == "create" and exc.code not in ERRORS - {"incompatible", "wrong_target"}:
             raise ChannelError("creation_unknown") from exc
@@ -112,16 +114,12 @@ class Channel:
         self.storage = dict(storage)
         self.start = start
 
-    def _call(self, action, manifest=None, **options):
+    def _connect(self, storage=None):
         t = self.target
-        body = deepcopy(dict(storage=self.storage, **options))
-        if manifest is not None:
-            body["data"] = _snapshot(manifest)
-        message = request(t, action, body, uuid4().hex)
         require(t.distro in _names(), "distribution_missing")
         if not self.start:
             require(t.distro in _names("--running"), "distribution_stopped")
-        windows = windows_volumes(t.distro, self.output, body["storage"])
+        windows = windows_volumes(t.distro, self.output, storage) if storage is not None else None
         prefix = ["--distribution", t.distro, "--user", t.user, "--cd", "/", "--exec"]
         for flag, expected in (("-u", str(t.uid)), ("-un", t.user)):
             result = _run([*prefix, "/usr/bin/id", flag])
@@ -130,8 +128,25 @@ class Channel:
                                  ("-f", t.entry, "entry_missing")):
             require(not _run([*prefix, "/usr/bin/test", flag, path]).returncode, code)
         hello = _exchange(prefix, t, request(t, "hello", {}, uuid4().hex))
+        return prefix, hello["work_root"], windows
+
+    def _control(self, action, body):
+        from site_probes import fingerprint
+        t = self.target
+        message = request(t, action, dict(deepcopy(body), root_id="0"*64), uuid4().hex)
+        prefix, root, _ = self._connect()
+        message["body"]["root_id"] = fingerprint(root)
+        return _exchange(prefix, t, message, root)["payload"]
+
+    def _call(self, action, manifest=None, **options):
+        t = self.target
+        body = deepcopy(dict(storage=self.storage, **options))
+        if manifest is not None:
+            body["data"] = _snapshot(manifest)
+        message = request(t, action, body, uuid4().hex)
+        prefix, root, windows = self._connect(body["storage"])
         mount = _mount(prefix, Path(manifest).parent) if manifest is not None else None
-        result = _exchange(prefix, t, message, hello["work_root"])
+        result = _exchange(prefix, t, message, root)
         result["windows"] = windows
         if manifest is not None:
             result.update(transfer="stdin", mount=mount)
