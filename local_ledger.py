@@ -1,6 +1,7 @@
 """Durable local admission. This host-side API never runs a calculation."""
 import json
 import os
+from copy import deepcopy
 from pathlib import Path
 from uuid import uuid4
 
@@ -36,8 +37,9 @@ class Ledger:
 
     @classmethod
     def initialize(cls, limits):
-        if not isinstance(limits, dict):
-            raise ValueError("Expected an explicit user resource pool")
+        from ledger_capacity import validate_limits
+        limits = deepcopy(limits)
+        validate_limits(limits)
         store.Store(initialize=limits)
         return cls()
 
@@ -107,3 +109,8 @@ class Ledger:
     def reservations(self):
         with self._store.transaction() as db:
             return _active(db)
+
+    def supervise(self):
+        """Explicit takeover fences the previous supervisor, including stale workers."""
+        from ledger_dispatch import Supervisor
+        return Supervisor(self._store)
