@@ -88,6 +88,9 @@ def plan(project, cfg, settings, *, prediction=False):
 
     root = Path(project).absolute()
     _checked(root, directory=True)
+    # Reject a linked root first, then match discover()'s resolved paths
+    # even when Windows supplied a short (8.3) name for a parent directory.
+    root = root.resolve(strict=True)
     # Report-time overrides are effective only for this publication. Keep
     # per-sample selections and the original INI unchanged for the next run.
     if settings.has_section("模块后处理"):
