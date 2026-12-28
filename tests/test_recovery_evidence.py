@@ -207,6 +207,12 @@ class RefinedTests(unittest.TestCase):
         self.calculate()
         result = inspect(self.project)
         self.assertEqual(result["dft_selected"], 5)
+        stages = result["accounting"]["stages"]
+        self.assertEqual(stages["optimization"]["retained"], 5)
+        self.assertEqual(stages["dft_dedup"]["excluded"], ["c0005"])
+        self.assertEqual(stages["sp_gate"]["excluded"], ["c0003"])
+        self.assertEqual(stages["positive_frequency"]["excluded"], ["c0002"])
+        self.assertEqual(stages["property_selection"]["excluded"], ["c0004"])
         self.assertEqual(result["records"], 2)
         self.assertEqual(result["nmr_ids"], ["c0001"])
         self.assertLess(result["coverage_within_computed_ensemble"], 1.0)

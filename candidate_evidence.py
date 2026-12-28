@@ -170,14 +170,16 @@ def _inspect(root, candidate):
         require(source.suffix != ".xyz" or cfg["input_energy_model"] == "gfn2",
                 "Unknown external energy model")
         rows = conformer_exports.electronic_records(blocks, cfg["shermo"]["T"])
+        accounting = dict(weight_sum=sum(row["weight"] for row in rows))
+        require(abs(accounting["weight_sum"] - 1) < 1e-8, "Unnormalized GFN2 populations")
         result = dict(records=rows, dft_selected=0, coverage_within_computed_ensemble=1.0,
                       weight_model="gfn2_electronic_energy", nmr_ids=[], exclusions=[])
         require(not (run / "conformers").exists(), "Unexpected DFT artifacts")
     else:
-        result = refinement(run, resources, cfg, blocks, ref, stereo, files)
+        result, accounting = refinement(run, resources, cfg, blocks, ref, stereo, files)
     expected = dict(candidate=candidate, config=cfg, ensemble_total=len(blocks), **result)
     check_json(actual, expected, "conformer manifest")
-    return dict(candidate=candidate, conformers_sha256=sha, ensemble_total=len(blocks),
+    return dict(candidate=candidate, conformers_sha256=sha, ensemble_total=len(blocks), accounting=accounting,
                 records=len(result["records"]), dft_selected=result["dft_selected"],
                 weight_model=result["weight_model"], nmr_ids=result["nmr_ids"],
                 coverage_within_computed_ensemble=result["coverage_within_computed_ensemble"])

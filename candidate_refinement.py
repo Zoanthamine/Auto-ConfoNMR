@@ -10,6 +10,7 @@ import polyol
 import sampling
 import solvent_options
 
+from candidate_accounting import trace
 from candidate_identity import check_json, read_json
 
 
@@ -152,7 +153,7 @@ class _Refinement:
             if window is not None:
                 window = float(window)
                 kept.sort(key=lambda r: r["sp_energy"])
-        records, excluded, anchor = [], [], None
+        attempted, records, excluded, anchor = [], [], [], None
         for row in kept:
             cid = row["id"]
             if anchor is not None:
@@ -162,6 +163,7 @@ class _Refinement:
                     excluded.append(dict(id=cid, delta_sp_kcal=delta))
                     self.exclusions.append(dict(excluded[-1], reason=reason))
                     continue
+            attempted.append(cid)
             folder = self.run / "conformers" / cid / "freq"
             result, log, _ = self._geometry(folder, row["geometry"], "04_orca_freq_tem.inp", "freq")
             if result is None:
@@ -180,7 +182,7 @@ class _Refinement:
                                               frequency_attempted=len(kept)-len(excluded),
                                               excluded_before_frequency=excluded)
             check_json(read_json(self.run / "sampling/hbond_selection.json"), audit, "polyol selection")
-        return records
+        return attempted, records
 
     def populations(self, records):
         settings = self.run / "shermo/settings.ini"
@@ -261,8 +263,8 @@ def refinement(run, resources, cfg, blocks, ref, stereo, files):
     check = _Refinement(run, resources, cfg, files)
     window, limit = cfg.get("gfn2_energy_window_kcal"), cfg["max_conformers"]
     audit = {}
+    pool = v5.select_ensemble(blocks, 0, window)
     if cfg.get("hbond_profile") == "polyol":
-        pool = v5.select_ensemble(blocks, 0, window)
         selected, audit = polyol.stratified_selection(pool, limit, ref["mol"] if ref else None, rms,
                                                       cfg.get("hbond_reserve_slots"))
         audit["gfn2_window_kcal"] = window
@@ -273,12 +275,18 @@ def refinement(run, resources, cfg, blocks, ref, stereo, files):
         selected = v5.select_ensemble(blocks, limit, window)
     rows = [check.optimize(frame, ref, stereo) for frame in selected]
     kept = check.deduplicate([r for r in rows if r])
-    records = check.frequencies(kept, audit)
+    attempted, records = check.frequencies(kept, audit)
     ids, covered = check.populations(records)
     require(not check.remaining, "Unexpected stage log or receipt")
     target = cfg["population_coverage"]
-    return dict(dft_selected=len(selected), coverage_within_computed_ensemble=covered,
-                target_population_coverage=target, actual_nmr_coverage=covered,
-                coverage_shortfall=covered < target - 1e-9, records=records, nmr_ids=ids,
-                exclusions=check.exclusions, weight_model="orca_shermo_free_energy",
-                **({"hbond_selection": audit} if audit else {}))
+    accounting = trace(ensemble=[f"c{i:04d}" for i in range(1, len(blocks) + 1)],
+                       window=[f"c{i:04d}" for i, _, _ in pool],
+                       selected=[f"c{i:04d}" for i, _, _ in selected],
+                       optimized=[r["id"] for r in rows if r], unique=[r["id"] for r in kept],
+                       frequency=attempted, records=records, chosen=ids, covered=covered)
+    result = dict(dft_selected=len(selected), coverage_within_computed_ensemble=covered,
+                  target_population_coverage=target, actual_nmr_coverage=covered,
+                  coverage_shortfall=covered < target - 1e-9, records=records, nmr_ids=ids,
+                  exclusions=check.exclusions, weight_model="orca_shermo_free_energy",
+                  **({"hbond_selection": audit} if audit else {}))
+    return result, accounting
