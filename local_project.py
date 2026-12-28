@@ -7,6 +7,7 @@ from contextlib import redirect_stdout
 from copy import deepcopy
 import hashlib
 import json
+import os
 from pathlib import Path
 import sys
 
@@ -119,6 +120,13 @@ def _validate(project, plan, cfg, tools, *, expected_files=None):
     expected["resources/isostat"] = tools["isostat"]["sha256"]
     if runtime != expected:
         raise ValueError("Unexpected or changed workflow dependency")
+    if not os.access(project / "workflow/resources/isostat", os.X_OK):
+        raise ValueError("Frozen isostat is not executable on the project volume")
+    output = project / "过程文件"
+    if cfg["output"] != output.name or cfg["output_layout"] != "direct_v1":
+        raise ValueError("Unexpected local output location")
+    if os.path.lexists(output):
+        _checked(output, directory=True)
     for name, digest in plan["template_sha256"].items():
         if runtime.get("resources/" + name) != digest:
             raise ValueError("Changed template: " + name)

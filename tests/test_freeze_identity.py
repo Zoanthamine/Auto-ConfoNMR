@@ -1,6 +1,7 @@
 """T16/T17. Verify the published snapshot independently of the viewer."""
 from concurrent.futures import ThreadPoolExecutor
 import json
+import os
 from pathlib import Path
 import shutil
 from unittest.mock import patch
@@ -92,6 +93,38 @@ class FrozenIdentityTests(LocalCase):
         path.write_text(json.dumps(receipt), encoding="utf8")
         with self.assertRaisesRegex(ValueError, "workflow"):
             local.check(self.project, site=self.site)
+
+    def test_frozen_helper_must_remain_executable_on_the_project_volume(self):
+        import local_project as local
+        self.create()
+        helper = self.project / "workflow/resources/isostat"
+        if os.name == "nt":
+            access = os.access
+
+            def deny_helper(path, mode):
+                return False if Path(path) == helper and mode == os.X_OK else access(path, mode)
+
+            self.enterContext(patch("os.access", side_effect=deny_helper))
+        else:
+            helper.chmod(0o644)
+        with self.assertRaisesRegex(ValueError, "isostat"):
+            local.check(self.project, site=self.site)
+
+    def test_output_must_be_absent_or_a_real_project_directory(self):
+        import local_project as local
+        self.create()
+        output = self.project / "过程文件"
+        output.write_text("occupied")
+        with self.assertRaises(ValueError):
+            local.check(self.project, site=self.site)
+        output.unlink()
+        if os.name != "nt":
+            output.symlink_to(self.root, target_is_directory=True)
+            with self.assertRaises(ValueError):
+                local.check(self.project, site=self.site)
+            output.unlink()
+        output.mkdir()
+        local.check(self.project, site=self.site)
 
     def test_local_publication_is_exclusive(self):
         import local_project as local
