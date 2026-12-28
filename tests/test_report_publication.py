@@ -149,6 +149,56 @@ class PublicationTests(unittest.TestCase):
         with self.assertRaisesRegex(AssertionError, "queue"):
             console.compare(self.project)
 
+    def test_batch_failure_never_advances_first_sample(self):
+        import experiment_batch
+        import report_evidence
+        _, cfg, settings = console.sync(self.project, write=False)
+        experiment_batch.run_batch(self.project, cfg, settings)
+        old = self.latest()[0]
+        marker = self.project / "最终结果/最新_single_结果位置.txt"
+        original = marker.read_bytes()
+        (self.project / "experiment_z.csv").write_bytes((self.project / "experiment.csv").read_bytes())
+        render = report_evidence.render_sample
+
+        def fail_second(project, cfg, sample, *args, **kwargs):
+            if sample["sample"] == "z":
+                raise OSError("interrupted second export")
+            render(project, cfg, sample, *args, **kwargs)
+
+        with patch.object(report_evidence, "render_sample", side_effect=fail_second):
+            with self.assertRaisesRegex(OSError, "second export"):
+                experiment_batch.run_batch(self.project, cfg, settings)
+        self.assertEqual(marker.read_bytes(), original)
+        self.assertEqual(self.latest()[0], old)
+        self.assertFalse(list(self.pointer.parent.glob(".publishing-*")))
+
+    def test_failure_at_pointer_replacement_does_not_commit_an_orphan(self):
+        import report_store
+        from report_publication import publish_pbs
+        publish_pbs(self.project, self.cfg)
+        old = self.latest()[0]
+        write = report_store.atomic_text
+
+        def fail_pointer(path, text):
+            if path == self.pointer:
+                raise OSError("pointer not writable")
+            write(path, text)
+
+        with patch.object(report_store, "atomic_text", side_effect=fail_pointer):
+            with self.assertRaisesRegex(OSError, "pointer"):
+                publish_pbs(self.project, self.cfg, prediction=True)
+        self.assertEqual(self.latest()[0], old)
+        self.assertEqual(report_store.latest(self.project)["version"], old["version"])
+
+    def test_tampered_source_blocks_reuse(self):
+        from report_publication import publish_pbs
+        publish_pbs(self.project, self.cfg)
+        old = self.latest()[0]
+        Path(self.log).write_text("altered")
+        with self.assertRaises(ValueError):
+            publish_pbs(self.project, self.cfg)
+        self.assertEqual(self.latest()[0], old)
+
 
 class ManagedPublicationTests(FlowCase):
     def test_full_freeze_required_and_seal_rechecked(self):
