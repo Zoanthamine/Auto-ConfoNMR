@@ -106,6 +106,7 @@ class Onboarding(unittest.TestCase):
         page.select_option("#studioTarget", "pbs")
         page.click("#rememberTarget")
         page.reload()
+        page.click("#openSetup")
         expect(page.locator("#studioTarget")).to_have_value("pbs")
         expect(page.locator("#targetSummary")).to_contain_text("待在集群建项")
         expect(page.locator("#clusterCommands")).to_contain_text("bash 01_submit.sh")
