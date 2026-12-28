@@ -7,6 +7,7 @@ python -m pip install -r requirements.txt scipy
 python tests/run_offline.py
 python -m unittest discover -s tests -p "test_pbs*.py" -v
 python -m unittest discover -s tests -p "test_portable*.py" -v
+python -m unittest discover -s tests -p "test_site*.py" -v
 ~~~
 
 The installation step needs a package source. All test commands run offline.
@@ -15,6 +16,11 @@ exported, explicitly simulated report. To keep that report, pass
 `--report ../my-new-demo` to the first test command. Use a new path outside
 the checkout. Do not use `-O` or `PYTHONOPTIMIZE`.
 Review logs and saved reports for local paths and hostnames before sharing.
+
+The site suite uses temporary preferences, an empty Python environment, fake
+tools, synthetic dependency listings and simulated ORCA output. It verifies
+the confirmation boundary without running any chemistry. The separate
+[water test](../docs/site-diagnostics.md) is for a trusted Linux installation only.
 
 The PBS suite needs neither a site configuration nor a scheduler.
 

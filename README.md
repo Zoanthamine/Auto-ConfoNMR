@@ -73,6 +73,8 @@ V4.7 已用 ORCA 7 做优化、频率、单点和 ECD。V5 把剩余的 **GIAO �
 
 推荐 Python 3.12。以下为 Bash 示例。Windows 可在已激活的 Python 环境中运行相同的 pip 和工作台命令。只做结构编辑和导出时无需安装集群软件。
 
+先运行 `python site_doctor.py` 可检查建模环境，即使缺少 RDKit 也会给出诊断。参见[个人站点与按任务自检](docs/site-diagnostics.md)。默认检查不启动计算，不更改 PBS 配置。
+
 ~~~bash
 git clone --branch main --single-branch https://github.com/Zoanthamine/Auto-ConfoNMR.git
 cd Auto-ConfoNMR

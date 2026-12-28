@@ -117,11 +117,23 @@ class ProbeTests(unittest.TestCase):
 
     def test_optional_graph_and_free_energy_profiles(self):
         self.assertNotIn('rdkit', doctor.task_needs('quick-xyz', {})['packages'])
+        report = doctor.task_needs('quick-xyz', {}, project_report=True)
+        self.assertTrue(report['alignment'])
+        self.assertCountEqual(report['packages'], ['rdkit', 'numpy'])
         self.assertIn('rdkit', doctor.task_needs('quick-xyz', {}, with_sdf=True)['packages'])
         req = doctor.task_needs('refine-xyz', {'base': 'conformers', 'ecd': True})
         self.assertIn('matplotlib', req['packages'])
         self.assertNotIn('openpyxl', req['packages'])
         self.assertNotIn('crest', req['tools'])
+
+    def test_report_needs_alignment_but_not_studio_drawing(self):
+        with patch.object(probes, 'output', return_value='["1.0", "test"]') as run:
+            probes.package_info(sys.executable, 'rdkit', 1, alignment=True)
+            self.assertIn('rdFMCS', run.call_args.args[0][-1])
+            self.assertNotIn('rdMolDraw2D', run.call_args.args[0][-1])
+            probes.package_info(sys.executable, 'rdkit', 1, studio=True)
+            self.assertIn('rdMolDraw2D', run.call_args.args[0][-1])
+            self.assertNotIn('rdFMCS', run.call_args.args[0][-1])
 
     def test_invalid_interpreters_and_ambiguous_launchers(self):
         for version in ('3.8.10', '3.x', '3.12.1\n3.9.1'):

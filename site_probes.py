@@ -80,12 +80,16 @@ def registry_info(path, timeout):
     return info
 
 
-def package_info(python, name, timeout):
+def package_info(python, name, timeout, *, studio=False, alignment=False):
     # Import the bindings actually used by stereo_enum, including native extensions.
-    statement = {
-        'rdkit': ('from rdkit.Chem import AllChem, rdCIPLabeler, rdDepictor, rdMolDescriptors, '
-                  'rdDetermineBonds; from rdkit.Chem.Draw import rdMolDraw2D'),
-    }.get(name, '')
+    statement = ''
+    if name == 'rdkit':
+        statement = 'from rdkit import Chem'
+        if studio:
+            statement += ('; from rdkit.Chem import AllChem, rdCIPLabeler, rdDepictor, rdMolDescriptors, '
+                          'rdDetermineBonds; from rdkit.Chem.Draw import rdMolDraw2D')
+        if alignment:
+            statement += '; from rdkit.Chem import rdFMCS'
     if not name.isidentifier():
         raise ValueError('Invalid package name')
     code = ('import json, ' + name + ' as pkg\n' + statement +

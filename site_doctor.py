@@ -48,12 +48,14 @@ TOOLS = ('orca', 'openmpi', 'crest', 'obabel', 'xtb', 'isostat', 'shermo')
 SETTINGS = ('python', 'mpi_version', 'cpu_flag', 'work_root', 'scratch_root', 'xtb_data')
 
 
-def task_needs(task, modules, *, with_sdf=False):
+def task_needs(task, modules, *, with_sdf=False, project_report=False):
     """Profiles are capability queries. Scientific job validation stays in nmrflow."""
     if task not in TASKS:
         raise ValueError('Unknown task')
     if with_sdf and not task.endswith('-xyz'):
         raise ValueError('Select an XYZ task for a companion SDF')
+    if project_report and task in ('model', 'water'):
+        raise ValueError('Project reports require a conformer or NMR task')
     if task not in ('refine', 'refine-xyz') and modules:
         raise ValueError('Choose optional modules only for refinement')
     if task == 'model':
@@ -78,7 +80,8 @@ def task_needs(task, modules, *, with_sdf=False):
     else:
         modules['base'] = base
     sampling = not task.endswith('-xyz')
-    return requirements(options({'modules': modules}), sampling=sampling, authoritative=sampling or with_sdf)
+    return requirements(options({'modules': modules}), sampling=sampling,
+                        authoritative=sampling or with_sdf, project_report=project_report)
 
 
 def parallel_checks(report, site, timeout):
@@ -112,11 +115,11 @@ def linux_only():
     raise probes.Problem('unsupported', 'The local ORCA probe requires Linux')
 
 
-def diagnose(site, task='model', *, modules=None, timeout=10, with_sdf=False):
+def diagnose(site, task='model', *, modules=None, timeout=10, with_sdf=False, project_report=False):
     if type(timeout) not in (float, int) or not 0 < timeout <= 120:
         raise ValueError('Probe timeout must be in (0, 120] seconds')
     site = personal_site.validate_site(site)
-    needed = task_needs(task, modules, with_sdf=with_sdf)
+    needed = task_needs(task, modules, with_sdf=with_sdf, project_report=project_report)
     report = Report()
     if task != 'water':
         report.check('registry', 'Restore the V5 registry.', probes.registry_info, REGISTRY, timeout)
@@ -125,7 +128,8 @@ def diagnose(site, task='model', *, modules=None, timeout=10, with_sdf=False):
                     probes.python_info, python, timeout):
         for name in needed['packages']:
             report.check(name, 'Check the package and native bindings in the selected Python.',
-                         probes.package_info, python, name, timeout)
+                         probes.package_info, python, name, timeout, studio=task == 'model',
+                         alignment=needed.get('alignment', False))
     if task == 'model':
         report.check('version_file', 'Restore VERSION.', probes.file_info, RESOURCES.parent/'VERSION',
                      timeout=timeout)
@@ -152,7 +156,8 @@ def diagnose(site, task='model', *, modules=None, timeout=10, with_sdf=False):
     for name in needed['templates']:
         report.check(name, 'Restore the workflow resource.', probes.file_info,
                      RESOURCES/name, timeout=timeout)
-    return report.finish(task, site, {'modules': modules or {}, 'with_sdf': with_sdf})
+    return report.finish(task, site, {'modules': modules or {}, 'with_sdf': with_sdf,
+                                      'project_report': project_report})
 
 
 def select_site(args, settings):
@@ -178,6 +183,7 @@ def main():
     parser.add_argument('--coupling', action='store_true')
     parser.add_argument('--conformers-only', action='store_true', help='free energy without NMR')
     parser.add_argument('--with-sdf', action='store_true', help='authoritative SDF alongside XYZ')
+    parser.add_argument('--project-report', action='store_true', help='include project report dependencies')
     parser.add_argument('--timeout', type=float, default=10, help='seconds per probe')
     parser.add_argument('--confirm-smoke', metavar='NEW_DIRECTORY',
                         help='water only: explicitly run 1, 2 and 4 process single points')
@@ -195,13 +201,14 @@ def main():
             modules['base'] = 'conformers'
         if args.pbs is not None:
             from cluster_config import load_site
-            if args.task != 'model' or settings or modules or args.with_sdf:
+            if args.task != 'model' or settings or modules or args.with_sdf or args.project_report:
                 raise ValueError('Supply only a PBS configuration path')
             load_site(args.pbs)
             result = dict(schema_version=1, task='pbs', status='configured')
         else:
             site = select_site(args, settings)
-            result = diagnose(site, args.task, modules=modules, timeout=args.timeout, with_sdf=args.with_sdf)
+            result = diagnose(site, args.task, modules=modules, timeout=args.timeout,
+                              with_sdf=args.with_sdf, project_report=args.project_report)
             if args.save:
                 result['saved'] = str(personal_site.save_site(site, confirmed=True))
             if args.confirm_smoke and result['status'] == 'unverified':
