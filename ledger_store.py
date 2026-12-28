@@ -43,6 +43,9 @@ BASE_SCHEMA = (
 # Preserve v1 exactly. Old ledgers stay readable until explicit, in-place
 # extension. Never create a second pool or reinterpret an old simulation.
 EXTENSION = (
+    """CREATE TABLE bindings (
+        attempt_id TEXT PRIMARY KEY NOT NULL REFERENCES attempts, roles TEXT NOT NULL
+    )""",
     """CREATE TABLE units (
         attempt_id TEXT PRIMARY KEY NOT NULL REFERENCES attempts,
         cancelled INTEGER NOT NULL DEFAULT 0 CHECK(cancelled IN (0,1)),

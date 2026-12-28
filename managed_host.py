@@ -10,9 +10,10 @@ if __name__ == "__main__":
     # -I keeps the project, working directory and PYTHONPATH out of imports.
     sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from ledger_capacity import CapacityError
+from ledger_capacity import CapacityError, check_capacity, volume_costs
 from ledger_dispatch import Supervisor
-from local_ledger import Conflict, Ledger
+import ledger_store
+from local_ledger import Conflict, Ledger, _active
 import managed_jobs as jobs
 import managed_unit
 
@@ -26,6 +27,7 @@ def launch(ledger, run_id, *, site, output_bytes, scratch_bytes):
     """Start watchers only. The Linux ledger is the durable readback interface."""
     if sys.platform != "linux":
         raise ValueError("Native Linux supervision required")
+    import fcntl
     from personal_site import validate_site
     site = validate_site(site)
     estimates = dict(output_bytes=output_bytes, scratch_bytes=scratch_bytes)
@@ -40,7 +42,16 @@ def launch(ledger, run_id, *, site, output_bytes, scratch_bytes):
         aid = row["attempt_id"]
         request = dict(instance=ledger._store.instance, epoch=manager._epoch, aid=aid,
                        site=site, estimates=estimates)
-        with (ledger._store.root / (aid + ".log")).open("ab") as log:
+        path = ledger._store.root / (aid + ".log")
+        flags = os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK
+        with os.fdopen(os.open(path, flags, 0o600), "ab") as log:
+            ledger_store._private(path)
+            # stdout inherits this open file description across exec and
+            # keeps the lock even after the launching client disconnects.
+            try:
+                fcntl.flock(log, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                continue
             worker = subprocess.Popen([sys.executable, "-IB", str(Path(__file__).resolve())],
                                       stdin=subprocess.PIPE, stdout=log, stderr=subprocess.STDOUT,
                                       cwd=ledger._store.root, env=_environment(),
@@ -68,7 +79,16 @@ def _serve(ledger, *, instance, epoch, aid, site, estimates):
     worker = managed_unit.current(instance, aid)
     while True:
         try:
+            # A cheap, read-only rejection avoids repeated installation
+            # probes while a sibling owns the only slot. Reserve rechecks.
+            with ledger._store.transaction() as db:
+                manager._expect(db, aid, "queued")
+                active = _active(db)
+                limits = json.loads(db.execute("SELECT limits FROM pool").fetchone()[0])
             charges = resources.costs(frozen, **estimates)
+            active.append(dict(attempt_id=aid, project=row["project"], state="reserved",
+                               uncertain=False, volumes=volume_costs(charges), budget=frozen["budget"]))
+            check_capacity(limits, active, observe())
             manager.reserve(aid, site=site, observation=observe, costs=charges)
             break
         except CapacityError:
@@ -77,7 +97,12 @@ def _serve(ledger, *, instance, epoch, aid, site, estimates):
             time.sleep(1)
     try:
         manager.register(aid, worker)
-        token = manager.grant(aid, worker, site=site, observation=observe)
+        while True:
+            try:
+                token = manager.grant(aid, worker, site=site, observation=observe)
+                break
+            except CapacityError:
+                time.sleep(1)
         jobs.Session(manager, aid, worker).run(token, site=site, observation=observe)
     except Exception as exc:
         with ledger._store.transaction("interrupted") as db:

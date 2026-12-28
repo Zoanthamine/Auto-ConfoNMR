@@ -75,13 +75,17 @@ def _main():
         nonlocal number
         number += 1
         with ledger._store.transaction("software") as db:
-            now = db.execute("""SELECT a.*,u.entry,u.child FROM attempts a
+            now = db.execute("""SELECT a.*,u.entry,u.child,u.cancelled FROM attempts a
                                 JOIN units u USING(attempt_id) WHERE attempt_id=?""", (aid,)).fetchone()
             active = (_parent(ledger, now) and now["child"] == store.encode(asdict(child))
                       and managed_unit.current(ledger._store.instance, aid) == child)
-            accepted = jobs._report(db, aid, number, kind, values, active=active)
+            if active and kind == "started" and now["cancelled"]:
+                jobs._detail(db, aid, "tool_withheld", number=number)
+                accepted = False
+            else:
+                accepted = jobs._report(db, aid, number, kind, values, active=active)
         if not accepted:
-            raise Conflict("Stale software event")
+            raise Conflict("Cancelled or stale software event")
 
     import nmrflow
     nmrflow._managed_main(Path(row["root"]) / "job.json", row["candidate"], event,

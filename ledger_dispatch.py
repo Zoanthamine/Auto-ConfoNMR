@@ -90,12 +90,15 @@ class Supervisor:
     def reserve(self, aid, *, site, observation, costs=None):
         """Move one queued candidate into the pool, or roll back the entire decision."""
         self._verify(aid, "queued", site)
-        charges = volume_costs({} if costs is None else costs)
+        roles = {} if costs is None else deepcopy(costs)
+        charges = volume_costs(roles)
         observation = self._observe(observation)
         with self._store.transaction("reserve") as db:
             self._expect(db, aid, "queued")
             db.execute("UPDATE attempts SET state='reserved',volumes=? WHERE attempt_id=?",
                        (store.encode(charges), aid))
+            if roles and db.execute("PRAGMA user_version").fetchone()[0] == 2:
+                db.execute("INSERT INTO bindings VALUES(?,?)", (aid, store.encode(roles)))
             store._checkpoint("reserve.row")
             # The provisional row is already included, exactly once.
             _capacity(db, observation)

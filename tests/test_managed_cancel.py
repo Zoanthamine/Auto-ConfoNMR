@@ -71,6 +71,8 @@ class CancelTests(LedgerCase):
         session = self.jobs.Session(self.manager, self.aid, self.worker_id)
 
         def observe(process, *, pulse, authorize):
+            with self.db._store.transaction("fixture") as db:
+                db.execute("UPDATE units SET child='{}' WHERE attempt_id=?", (self.aid,))
             self.assertFalse(pulse())
             if cancel:
                 self.cancel()

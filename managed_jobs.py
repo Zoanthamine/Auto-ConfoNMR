@@ -5,6 +5,7 @@ import json
 import time
 
 from ledger_dispatch import Worker
+from ledger_capacity import CapacityError
 import ledger_store as store
 from local_ledger import Conflict
 import managed_unit
@@ -101,7 +102,8 @@ def _exit(db, aid, outcome, receipt):
 
 
 def _not_started(db, aid):
-    _exit(db, aid, "cancelled", dict(started=False, returncode=None, signals=[], reaped=[], empty=True))
+    _exit(db, aid, "cancelled", dict(started=False, v5_authorized=False, returncode=None,
+                                     signals=[], reaped=[], empty=True))
 
 
 def cancel(ledger, *, run_id, candidate, attempt_id, version):
@@ -210,9 +212,17 @@ class Session:
             return row
 
     def run(self, permit, *, site, observation):
-        self._identity()
-        self.manager._consume(self.aid, self.worker, permit, site=site,
-                              observation=observation, managed=True)
+        while True:
+            self._identity()
+            try:
+                self.manager._consume(self.aid, self.worker, permit, site=site,
+                                      observation=observation, managed=True)
+                break
+            except CapacityError:
+                # Only retry a rolled-back check, never the entry below.
+                if not callable(observation):
+                    raise
+                time.sleep(1)
         try:
             self._run(site)
         except Exception as exc:
@@ -234,10 +244,13 @@ class Session:
             raise Conflict("Missing complete unit exit evidence")
         with self.store.transaction("exit") as db:
             self._check(db)
+            authorized = db.execute("SELECT child IS NOT NULL FROM units WHERE attempt_id=?",
+                                    (self.aid,)).fetchone()[0]
             withheld = db.execute("""SELECT 1 FROM events JOIN details USING(seq)
-                                     WHERE attempt_id=? AND kind='withheld'""", (self.aid,)).fetchone()
+                                     WHERE attempt_id=? AND kind IN ('withheld','tool_withheld')""",
+                                  (self.aid,)).fetchone()
             if (receipt["signals"] or withheld) and self._cancelled(db):
                 outcome = "cancelled"
             else:
-                outcome = "failed" if code else "verifying"
-            _exit(db, self.aid, outcome, dict(started=not withheld, **receipt))
+                outcome = "failed" if code or not authorized else "verifying"
+            _exit(db, self.aid, outcome, dict(started=True, v5_authorized=bool(authorized), **receipt))

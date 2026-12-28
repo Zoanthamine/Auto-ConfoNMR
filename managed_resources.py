@@ -6,6 +6,7 @@ import re
 import sys
 
 import ledger_store as store
+from ledger_capacity import volume_costs
 
 
 def _linux():
@@ -105,13 +106,36 @@ def _limits(snapshot):
                 reserve_bytes=snapshot["budget"]["limits"]["reserve_bytes"])
 
 
+def _check_bindings(row, volumes):
+    if row["attempt_id"] is None:
+        return  # Queued, not yet charged.
+    devices = {device for device, _ in volumes.values()}
+    if row["roles"] is None:
+        # P06 retained only totals. A multi-device assignment cannot be inferred.
+        totals = json.loads(row["volumes"] or "null")
+        if (len(devices) != 1 or not isinstance(totals, dict) or set(totals) != devices
+                or any(type(size) is not int or size <= 0 for size in totals.values())):
+            raise ValueError("Cannot confirm legacy storage devices")
+        return
+    roles = json.loads(row["roles"])
+    if (not isinstance(roles, dict) or roles.keys() != volumes.keys()
+            or any(not isinstance(claim, list) or len(claim) != 2
+                   or type(claim[1]) is not int or claim[1] <= 0
+                   or claim[0] != volumes[role][0] for role, claim in roles.items())):
+        raise ValueError("Storage role changed device")
+    totals = volume_costs({role: tuple(claim) for role, claim in roles.items()})
+    if store.encode(totals) != row["volumes"]:
+        raise ValueError("Storage role totals differ from the reservation")
+
+
 def observe(ledger, snapshot):
     """Read all active bindings first. Probe outside SQLite, without usage credits."""
     _linux()
     with ledger._store.transaction() as db:
         rows = db.execute("""
-            SELECT p.snapshot, a.volumes FROM projects p LEFT JOIN attempts a
+            SELECT p.snapshot, a.attempt_id, a.volumes, b.roles FROM projects p LEFT JOIN attempts a
             ON p.project=a.project AND a.state NOT IN ('queued','exited')
+            LEFT JOIN bindings b ON b.attempt_id=a.attempt_id
             WHERE p.project=? OR a.attempt_id IS NOT NULL""", (snapshot["project"],)).fetchall()
     accepted = store.encode(snapshot)
     if not any(row["snapshot"] == accepted for row in rows):
@@ -119,9 +143,7 @@ def observe(ledger, snapshot):
     free = {}
     for row in rows:
         volumes = _volumes(json.loads(row["snapshot"]))
-        devices = {device for device, _ in volumes.values()}
-        if row["volumes"] is not None and set(json.loads(row["volumes"])) != devices:
-            raise ValueError("Cannot confirm reserved storage devices")
+        _check_bindings(row, volumes)
         for device, amount in volumes.values():
             free[device] = min(amount, free.get(device, amount))
     return dict(limits=_limits(snapshot), free=free)

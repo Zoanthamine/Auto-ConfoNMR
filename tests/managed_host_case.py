@@ -3,6 +3,7 @@ import os
 from pathlib import Path
 import subprocess
 import sys
+import time
 from unittest.mock import patch
 
 HERE = Path(__file__).resolve()
@@ -26,6 +27,15 @@ def fixed_tool(argv, *, cwd, stdout, **kwargs):
     name = Path(argv[0]).name
     if name == "obabel.exe":
         output = argv[argv.index("-O") + 1]
+        if output == "molecule.mol2":
+            assert Path(argv[1]) == root / f"inputs/{candidate}.sdf"
+            if (root.parent / "hold").exists():
+                (root.parent / (candidate + ".ready")).touch()
+                deadline = time.monotonic() + 30
+                while (root.parent / "hold").exists():
+                    if time.monotonic() > deadline:
+                        raise TimeoutError("Fixture synchronization failed")
+                    time.sleep(.02)
     elif name == "crest.exe":
         stdout.write(b"CREST terminated normally\n")
         output = "crest_ensemble.xyz" if "-mdopt" in argv else "crest_conformers.xyz"
