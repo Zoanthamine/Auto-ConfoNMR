@@ -746,15 +746,25 @@ def orca_opt_freq_input(template, cfg, geom=None):
     return text
 
 
-def _orca_env(cfg):
+def _orca_driver(cfg):
+    """Resolve PBS wrapper names before replacing PATH or entering a stage directory."""
+    name = cfg.get('software', {}).get('orca')
+    require(isinstance(name, str) and name, 'Missing orca')
+    driver = name if Path(name).is_absolute() else shutil.which(name)
+    require(driver and Path(driver).is_absolute(), 'Missing or non-absolute orca: '+name)
+    return driver
+
+
+def run_orca(cfg, inp, directory, log):
+    driver = _orca_driver(cfg)
     env = os.environ.copy()
     env['NMR_DETAIL_LOG'] = '0'
     mpi = cfg['software']['openmpi']
-    orca_dir = str(Path(cfg['software']['orca']).parent)
+    orca_dir = str(Path(driver).parent)
     env['PATH'] = mpi + '/bin:' + orca_dir + ':/usr/bin:/bin'
     env['LD_LIBRARY_PATH'] = mpi + '/lib:' + orca_dir + ':' + env.get('LD_LIBRARY_PATH', '')
     env.update(OMP_NUM_THREADS='1', OPENBLAS_NUM_THREADS='1', MKL_NUM_THREADS='1', OMPI_MCA_btl='self,vader,tcp')
-    return env
+    command([driver, inp.name], directory, log, env=env)
 
 
 def orca_opt_freq(template, geom, cfg, directory, stage):
@@ -779,7 +789,7 @@ def orca_opt_freq(template, geom, cfg, directory, stage):
     require(not log.exists(), 'Unfinished ORCA stage {}; archive it before retrying'.format(directory))
     with inp.open('w', encoding='utf-8', newline='\n') as handle:
         handle.write(text)
-    command([cfg['software']['orca'], inp.name], directory, log, env=_orca_env(cfg))
+    run_orca(cfg, inp, directory, log)
     artifacts = {'xyz_sha256': digest(xyz_out) if xyz_out.is_file() else None} if stage == 'opt' else {}
     try:
         result = orca_read(log, stage, xyz_path=xyz_path)
@@ -829,7 +839,7 @@ def orca_ecd(template_path, geom, cfg, directory):
     if log.exists():
         require(False, 'Unfinished ORCA ECD stage {}; archive it before retrying'.format(directory))
     inp.write_bytes(text.encode('utf-8'))
-    command([cfg['software']['orca'], inp.name], directory, log, env=_orca_env(cfg))
+    run_orca(cfg, inp, directory, log)
     result = orca_ecd_read(log)
     require(rms(geom, result['geometry']) < 1e-4, 'ORCA ECD geometry changed')
     require(len(result['transitions']) == expected_states, 'Incomplete/unexpected ORCA ECD state count')
@@ -860,7 +870,7 @@ def orca_sp(geom, cfg, directory):
     else:
         require(not log.exists(), 'Unfinished ORCA stage {}; archive before retry'.format(directory))
         with inp.open('w',encoding='utf-8',newline='\n') as stream:stream.write(text)
-        command([cfg['software']['orca'], inp.name], directory, log, env=_orca_env(cfg))
+        run_orca(cfg, inp, directory, log)
     output = log.read_text(errors='replace')
     values = re.findall(r'FINAL SINGLE POINT ENERGY\s+('+NUMBER+')', output)
     require('ORCA TERMINATED NORMALLY' in output and len(values) == 1, 'ORCA output invalid')
@@ -1440,17 +1450,20 @@ def module_preflight(cfg, config_dir, modules):
                   flush=True)
 
 
-def check_requirements(cfg, modules):
+def check_requirements(cfg, modules, *, project_report=False):
     """Check the frozen job environment without starting any external tools."""
     from sampling import sdf_reference
 
     inputs = [Path(c['input']) for c in cfg['candidates']]
     needed = requirements(modules,
                           sampling=any(p.suffix.lower() != '.xyz' for p in inputs),
+                          project_report=project_report,
                           authoritative=any(sdf_reference(p) is not None for p in inputs))
     for name in needed['tools']:
         if name == 'isostat':
             path = ROOT/'resources'/'isostat'
+        elif name == 'orca':
+            path = _orca_driver(cfg)
         else:
             path = cfg.get('software', {}).get(name)
             require(isinstance(path, str) and path, 'Missing {}: {}'.format(name, path))
@@ -1465,7 +1478,7 @@ def check_requirements(cfg, modules):
         try:
             import_module(name)
             if name == 'rdkit':
-                import_module('rdkit.Chem')
+                import_module('rdkit.Chem.rdFMCS' if needed['alignment'] else 'rdkit.Chem')
         except (ImportError, OSError) as exc:
             raise ValueError('Cannot import {}: {}'.format(name, exc)) from exc
     for filename in needed['templates']:
@@ -1532,10 +1545,11 @@ def main():
         require(args.action == 'run', '--candidates is only valid with run')
         unknown = [cid for cid in batch if cid not in known]
         require(not unknown, 'Unknown candidate ID(s): ' + ','.join(unknown))
+    project_report = config_path.name == 'job.json' and (config_path.parent/'project.ini').is_file()
     if args.action == 'check':
         from module_options import options
         modules=options(cfg)
-        check_requirements(cfg, modules)
+        check_requirements(cfg, modules, project_report=project_report)
         module_preflight(cfg, config_path.parent, modules)
         for c in cfg['candidates']:
             require(Path(c['input']).exists(), 'Missing input '+c['input'])
@@ -1560,7 +1574,7 @@ def main():
         return
     project = config_path.parent
     auto_post = (args.action == 'run' and not args.candidate and bool(os.environ.get('PBS_JOBID'))
-                 and config_path.name == 'job.json' and (project/'project.ini').is_file())
+                 and project_report)
     output = Path(cfg['output'])
     execute(args.action, cfg, output, project, candidate_id=args.candidate,
             candidate_ids=batch or None, project_post=auto_post)

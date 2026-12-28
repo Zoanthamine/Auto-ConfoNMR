@@ -103,7 +103,9 @@ class WorkflowCheckTests(unittest.TestCase):
     def test_fixed_nmr_accepts_a_wrapper_on_path_and_checks_report_packages(self):
         self.refine()
         self.cfg.update(modules={"base": "nmr", "spectra": False}, methods=["NMR_fast"])
-        wrapper = Path(sys.executable)
+        wrapper = self.root / ("site-driver.exe" if os.name == "nt" else "site-driver")
+        wrapper.touch()
+        wrapper.chmod(0o755)
         self.cfg["software"]["orca"] = wrapper.name
         search_path = str(wrapper.parent) + os.pathsep + os.environ.get("PATH", os.defpath)
         with patch.dict(os.environ, PATH=search_path):
@@ -111,6 +113,38 @@ class WorkflowCheckTests(unittest.TestCase):
             with patch.dict(sys.modules, {"openpyxl": None}):
                 with self.assertRaisesRegex(ValueError, "openpyxl"):
                     self.check()
+            # Intercept every driver call before a process can start. The job
+            # keeps its original software entry even when a wrapper is used.
+            cfg = self.cfg
+            self.enterContext(patch.object(nmrflow, "orca_input", return_value=""))
+            self.enterContext(patch.object(nmrflow, "orca_opt_freq_input", return_value=""))
+            self.enterContext(patch("module_options.ecd_orca_text", return_value=""))
+            for stage, run in (
+                ("opt", lambda d: nmrflow.orca_opt_freq(None, [], cfg, d, "opt")),
+                ("sp", lambda d: nmrflow.orca_sp([], cfg, d)),
+                ("ecd", lambda d: nmrflow.orca_ecd(self.xyz, [], cfg, d)),
+                ("nmr", lambda d: nmrflow.orca7.run(d, cfg, "NMR_fast", [])),
+            ):
+                with self.subTest(stage=stage):
+                    with self.assertRaisesRegex(AssertionError, "tool invoked"):
+                        run(self.root / stage)
+                    args, kwargs = nmrflow.command.call_args
+                    self.assertEqual(args[0][0], str(wrapper))
+                    self.assertIn(str(wrapper.parent), kwargs["env"]["PATH"])
+                    self.assertEqual(cfg["software"]["orca"], wrapper.name)
+
+    def test_conformer_project_needs_report_packages_even_for_fast_xyz(self):
+        self.cfg["modules"]["conformer_weight"] = "gfn2_energy"
+        with patch.dict(sys.modules, {"rdkit": None, "numpy": None, "openpyxl": None}):
+            self.check()  # Standalone jobs export only conformer tables.
+        (self.root / "project.ini").touch()
+        self.check()  # Import native extensions before temporarily masking them.
+        for missing in ("numpy", "rdkit", "rdkit.Chem.rdFMCS"):
+            with self.subTest(missing=missing), patch.dict(sys.modules, {missing: None}):
+                with self.assertRaisesRegex(ValueError, missing):
+                    self.check()
+        with patch.dict(sys.modules, {"openpyxl": None}):
+            self.check()
 
     def test_direct_xyz_with_authoritative_sdf_needs_rdkit(self):
         self.refine()

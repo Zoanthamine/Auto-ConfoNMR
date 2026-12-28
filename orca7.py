@@ -139,7 +139,7 @@ def read(log,cfg,method,geom):
 
 
 def run(directory,cfg,method,geom):
-    from nmrflow import command,save,digest,_orca_env
+    from nmrflow import run_orca,save,digest
     directory.mkdir(parents=True,exist_ok=True)
     inp,log,receipt = (directory/name for name in ('nmr.inp','nmr.log','receipt.json'))
     if receipt.exists():
@@ -147,7 +147,7 @@ def run(directory,cfg,method,geom):
     else:
         require(not log.exists(), "Unfinished ORCA property, archive before retry: "+str(log))
         inp.write_bytes(deck(cfg,method,geom).encode())
-        command([cfg['software']['orca'],inp.name],directory,log,env=_orca_env(cfg))
+        run_orca(cfg,inp,directory,log)
         values(log,cfg,method,geom)
         save(receipt,dict(stage=method,status='complete',engine=REG['engine'],input_sha256=digest(inp),output_sha256=digest(log)))
     return str(log)
