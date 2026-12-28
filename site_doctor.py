@@ -41,63 +41,168 @@ class Report:
                     fingerprint=probes.fingerprint(identity), items=self.items)
 
 
-def diagnose(site, task='model', *, modules=None, timeout=10):
+TASKS = ('model', 'quick', 'quick-xyz', 'refine', 'refine-xyz', 'water')
+RESOURCES = Path(__file__).resolve().parent/'resources'
+REGISTRY = RESOURCES.parent/'profiles/v5_orca7/v5_registry.json'
+TOOLS = ('orca', 'openmpi', 'crest', 'obabel', 'xtb', 'isostat', 'shermo')
+SETTINGS = ('python', 'mpi_version', 'cpu_flag', 'work_root', 'scratch_root', 'xtb_data')
+
+
+def task_needs(task, modules, *, with_sdf=False):
+    """Profiles are capability queries. Scientific job validation stays in nmrflow."""
+    if task not in TASKS:
+        raise ValueError('Unknown task')
+    if with_sdf and not task.endswith('-xyz'):
+        raise ValueError('Select an XYZ task for a companion SDF')
+    if task not in ('refine', 'refine-xyz') and modules:
+        raise ValueError('Choose optional modules only for refinement')
+    if task == 'model':
+        return dict(packages=('rdkit',), tools=(), templates=())
+    if task == 'water':
+        return dict(packages=(), tools=('orca', 'openmpi'), templates=())
+    modules = dict(modules or {})
+    base = modules.pop('base', 'nmr')
+    if base not in ('nmr', 'conformers'):
+        raise ValueError('Invalid refinement base')
+    methods = modules.get('ecd_methods', [])
+    if (set(modules) - {'ecd', 'ecd_methods', 'coupling', 'spectra', 'noe'}
+            or any(type(v) is not bool for k, v in modules.items() if k != 'ecd_methods')
+            or ('ecd_methods' in modules and
+                (not modules.get('ecd') or not isinstance(methods, list) or not methods
+                 or any(m not in ('01', '02', '03') for m in methods) or len(set(methods)) != len(methods)))):
+        raise ValueError('Invalid module selection')
+    from module_options import options
+    from task_requirements import requirements
+    if task.startswith('quick'):
+        modules.update(base='conformers', conformer_weight='gfn2_energy')
+    else:
+        modules['base'] = base
+    sampling = not task.endswith('-xyz')
+    return requirements(options({'modules': modules}), sampling=sampling, authoritative=sampling or with_sdf)
+
+
+def parallel_checks(report, site, timeout):
+    sw = site['software']
+    if sys.platform != 'linux':
+        report.check('platform', 'Check on the selected Linux host.', linux_only)
+        return
+    report.check('cpu', 'Check the CPU requirement of this distribution.',
+                 probes.processor, site.get('cpu_flag'))
+    if not all(sw.get(k) for k in ('orca', 'openmpi')):
+        return
+    mpi = Path(sw['openmpi'])
+    launcher = mpi/'bin/mpirun'
+    worker = Path(sw['orca']).parent/'orca_leanscf_mpi'
+    if not report.check('environment', 'Use paths without search separators.', probes.orca_paths, sw):
+        return
+    env = probes.orca_environment(sw)
+    if report.items['openmpi']['status'] == 'ok':
+        report.check('mpi_version', 'Select the matching Open MPI distribution.', probes.mpi_info,
+                     str(launcher), site.get('mpi_version'), env, timeout)
+    if report.items['orca']['status'] == 'ok':
+        report.check('orca_libraries', 'Check shared driver libraries.', probes.linked_info,
+                     sw['orca'], mpi, env, timeout, False)
+        if report.check('orca_leanscf_mpi', 'Check shared ORCA 7 workers.', probes.file_info,
+                        worker, executable=True, timeout=timeout):
+            report.check('mpi_libraries', 'Check the worker and its resolved MPI libraries.',
+                         probes.linked_info, str(worker), mpi, env, timeout, True)
+
+
+def linux_only():
+    raise probes.Problem('unsupported', 'The local ORCA probe requires Linux')
+
+
+def diagnose(site, task='model', *, modules=None, timeout=10, with_sdf=False):
+    if type(timeout) not in (float, int) or not 0 < timeout <= 120:
+        raise ValueError('Probe timeout must be in (0, 120] seconds')
     site = personal_site.validate_site(site)
+    needed = task_needs(task, modules, with_sdf=with_sdf)
     report = Report()
+    if task != 'water':
+        report.check('registry', 'Restore the V5 registry.', probes.registry_info, REGISTRY, timeout)
     python = site['python']
     if report.check('python', 'Select an executable Python 3 interpreter.',
                     probes.python_info, python, timeout):
-        report.check('rdkit', 'Check RDKit and its native bindings in the selected Python.',
-                     probes.package_info, python, 'rdkit', timeout)
-    report.check('loopback', 'Allow local loopback sockets.', probes.model_environment)
-    if 'work_root' not in site:
-        report.check('work_root', 'Select a writable directory.', probes.writable, Path.cwd())
-    for key in ('work_root', 'scratch_root'):
-        if key in site:
-            report.check(key, 'Select a writable directory.', probes.writable, site[key])
-    return report.finish(task, site, modules)
+        for name in needed['packages']:
+            report.check(name, 'Check the package and native bindings in the selected Python.',
+                         probes.package_info, python, name, timeout)
+    if task == 'model':
+        report.check('version_file', 'Restore VERSION.', probes.file_info, RESOURCES.parent/'VERSION',
+                     timeout=timeout)
+        report.check('loopback', 'Allow local loopback sockets.', probes.model_environment)
+    report.check('work_root', 'Select a writable directory.', probes.writable,
+                 site.get('work_root', Path.cwd()))
+    if task != 'model' and 'scratch_root' in site:
+        report.check('scratch_root', 'Select writable scratch space.', probes.writable, site['scratch_root'])
+    sw = site['software']
+    tools = list(needed['tools'])
+    if 'crest' in tools and 'xtb' in sw:
+        tools.append('xtb')
+        data = site.get('xtb_data')
+        report.check('xtb_data', 'Select the xTB parameter directory.', probes.file_info,
+                     Path(data)/'param_gfn2-xtb.txt' if data else None, timeout=timeout)
+    for name in tools:
+        path = sw.get(name)
+        if name == 'openmpi' and path:
+            path = Path(path)/'bin/mpirun'
+        report.check(name, 'Select a trusted executable by absolute path.', probes.file_info,
+                     path, executable=True, timeout=timeout)
+    if 'openmpi' in tools:
+        parallel_checks(report, site, timeout)
+    for name in needed['templates']:
+        report.check(name, 'Restore the workflow resource.', probes.file_info,
+                     RESOURCES/name, timeout=timeout)
+    return report.finish(task, site, {'modules': modules or {}, 'with_sdf': with_sdf})
 
 
-def select_site(args):
+def select_site(args, settings):
     if args.site:
-        if args.python or any(getattr(args, k) for k in TOOLS):
-            raise ValueError('Use a saved site or explicit settings, not both')
+        if settings:
+            raise ValueError('Choose either a saved site or explicit settings')
         return personal_site.load_site(args.site)
+    software = {k: settings.pop(k) for k in TOOLS if k in settings}
     return dict(schema_version=1, id=args.save or 'current', kind='local',
-                python=args.python or sys.executable,
-                software={k: getattr(args, k) for k in TOOLS if getattr(args, k)})
-
-
-TOOLS = ('orca', 'openmpi', 'crest', 'obabel', 'xtb', 'isostat', 'shermo')
+                python=settings.pop('python', sys.executable), software=software, **settings)
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+    parser.add_argument('task', choices=TASKS, nargs='?', default='model')
     source = parser.add_mutually_exclusive_group()
     source.add_argument('--pbs', metavar='CLUSTER_JSON', help='validate the legacy PBS configuration only')
     source.add_argument('--site', metavar='ID', help='use a saved personal site')
     source.add_argument('--save', metavar='ID', help='explicitly save local settings for later reuse')
-    parser.add_argument('--python', metavar='PATH')
-    for name in TOOLS:
-        parser.add_argument('--' + name, metavar='PATH')
+    for name in TOOLS + SETTINGS:
+        parser.add_argument('--' + name.replace('_', '-'))
+    parser.add_argument('--ecd', nargs='+', choices=['01', '02', '03'])
+    parser.add_argument('--coupling', action='store_true')
+    parser.add_argument('--conformers-only', action='store_true', help='free energy without NMR')
+    parser.add_argument('--with-sdf', action='store_true', help='authoritative SDF alongside XYZ')
+    parser.add_argument('--timeout', type=float, default=10, help='seconds per probe')
     args = parser.parse_args()
     try:
         if '' in vars(args).values():
             raise ValueError('Empty selections are not allowed')
+        settings = {k: getattr(args, k) for k in TOOLS + SETTINGS if getattr(args, k)}
+        modules = dict(ecd=True, ecd_methods=args.ecd) if args.ecd else {}
+        if args.coupling:
+            modules['coupling'] = True
+        if args.conformers_only:
+            modules['base'] = 'conformers'
         if args.pbs is not None:
             from cluster_config import load_site
-            if not args.pbs or args.python or any(getattr(args, k) for k in TOOLS):
+            if args.task != 'model' or settings or modules or args.with_sdf:
                 raise ValueError('Supply only a PBS configuration path')
             load_site(args.pbs)
             result = dict(schema_version=1, task='pbs', status='configured')
         else:
-            site = select_site(args)
-            result = diagnose(site)
+            site = select_site(args, settings)
+            result = diagnose(site, args.task, modules=modules, timeout=args.timeout, with_sdf=args.with_sdf)
             if args.save:
                 result['saved'] = str(personal_site.save_site(site, confirmed=True))
     except (ValueError, OSError, KeyError, TypeError, AttributeError) as exc:
         result = dict(schema_version=1, status='blocked', error=str(exc),
-                      task='pbs' if args.pbs is not None else 'model')
+                      task='pbs' if args.pbs is not None else args.task)
         if args.site:
             result['fallback'] = 'export_only'
     print(json.dumps(result, sort_keys=True, indent=2))
