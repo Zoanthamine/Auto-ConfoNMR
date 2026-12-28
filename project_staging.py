@@ -2,7 +2,7 @@
 from contextlib import contextmanager
 import ctypes
 import os
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 import shutil
 import sys
 import tempfile
@@ -29,6 +29,8 @@ def destination(path, source):
     path = Path(path)
     if path.name in ("", ".", "..") or any(c in str(path) for c in "\r\n\0"):
         raise ValueError("Invalid project directory")
+    if sys.platform == "win32" and (path.name.endswith((" ", ".")) or PureWindowsPath(path.name).is_reserved()):
+        raise ValueError("Windows cannot preserve this project directory name")
     final = path.parent.resolve() / path.name
     if final == source.resolve() or source.resolve() in final.parents:
         raise ValueError("项目必须建在程序目录外，防止递归复制；建议建在个人主目录下")

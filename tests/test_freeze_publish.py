@@ -29,6 +29,13 @@ class PublicationTests(StudioProjectCase):
                 self.build()
         self.assertFalse(self.project.exists())
 
+    def test_windows_project_name_must_round_trip(self):
+        from project_staging import destination
+        with patch("sys.platform", "win32"):
+            for name in ("trial.", "trial ", "aux.txt", "COM1"):
+                with self.subTest(name=name), self.assertRaisesRegex(ValueError, "Windows"):
+                    destination(self.project.with_name(name), self.source)
+
     def test_interruption_before_publication(self):
         start = set(self.project.parent.iterdir())
 
