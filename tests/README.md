@@ -10,6 +10,7 @@ python -m unittest discover -s tests -p "test_portable*.py" -v
 python -m unittest discover -s tests -p "test_site*.py" -v
 python -m unittest discover -s tests -p "test_plan*.py" -v
 python -m unittest discover -s tests -p "test_freeze*.py" -v
+python -m unittest discover -s tests -p "test_ledger*.py" -v
 ~~~
 
 The installation step needs a package source. All test commands run offline.
@@ -23,6 +24,11 @@ The freeze tests cover local consent, INI round trips, rendered inputs, drift,
 concurrent creation, installation files and a read-only PBS snapshot check.
 Linux submission tests use fake scheduler commands. Maintainers can follow the
 [PBS site procedure](../docs/pbs-site-check.md) separately.
+
+The [local ledger tests](../docs/local-ledger.md) create independent temporary
+stores. Use a local temporary filesystem on Linux. These tests run isolated
+Python clients, including deliberately interrupted children, and a simulated
+worker. They do not use a personal ledger, a scheduler or real calculations.
 
 The site suite uses temporary preferences, an empty Python environment, fake
 tools, synthetic dependency listings and simulated ORCA output. It verifies

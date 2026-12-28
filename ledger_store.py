@@ -1,0 +1,186 @@
+"""One explicitly provisioned, private SQLite database per Linux user."""
+from contextlib import closing, contextmanager
+from datetime import datetime, timezone
+import json
+import os
+from pathlib import Path
+import sqlite3
+import stat
+import sys
+from uuid import uuid4
+
+
+SCHEMA = (
+    """CREATE TABLE pool (
+        singleton INTEGER PRIMARY KEY CHECK(singleton=1),
+        instance TEXT NOT NULL, owner TEXT NOT NULL, limits TEXT NOT NULL, epoch TEXT
+    )""",
+    """CREATE TABLE projects (
+        project TEXT PRIMARY KEY NOT NULL, root TEXT NOT NULL, snapshot TEXT NOT NULL
+    )""",
+    """CREATE TABLE runs (
+        run_id TEXT PRIMARY KEY NOT NULL,
+        project TEXT NOT NULL REFERENCES projects,
+        request_key TEXT NOT NULL, intent TEXT NOT NULL, members TEXT NOT NULL,
+        UNIQUE(project, request_key), UNIQUE(run_id, project)
+    )""",
+    """CREATE TABLE attempts (
+        attempt_id TEXT PRIMARY KEY NOT NULL, run_id TEXT NOT NULL, project TEXT NOT NULL,
+        candidate TEXT NOT NULL, state TEXT NOT NULL
+            CHECK(state IN ('queued','reserved','registered','permitted','consumed','exited')),
+        uncertain INTEGER NOT NULL DEFAULT 0 CHECK(uncertain IN (0,1)),
+        volumes TEXT, worker TEXT, worker_id TEXT UNIQUE, permit TEXT UNIQUE,
+        FOREIGN KEY(run_id, project) REFERENCES runs(run_id, project),
+        UNIQUE(project, candidate)
+    )""",
+    """CREATE TABLE events (
+        seq INTEGER PRIMARY KEY AUTOINCREMENT, utc TEXT NOT NULL,
+        run_id TEXT NOT NULL REFERENCES runs, candidate TEXT NOT NULL,
+        attempt_id TEXT NOT NULL REFERENCES attempts, state TEXT NOT NULL, uncertain INTEGER NOT NULL
+    )""",
+)
+
+
+def encode(value):
+    return json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False)
+
+
+def _directory():
+    # No path from a project, environment override, scratch volume or request.
+    if sys.platform != "linux":
+        raise ValueError("Local supervision requires a private Linux user directory")
+    import pwd
+    home = Path(pwd.getpwuid(os.getuid()).pw_dir)
+    return home / ".local/state/Auto-ConfoNMR/ledger-v1"
+
+
+def _filesystem(root):
+    if sys.platform != "linux":  # Only the isolated test fixture replaces _directory.
+        return "test"
+    fd = os.open(root, os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        info = Path(f"/proc/self/fdinfo/{fd}").read_bytes().splitlines()
+        mount = next((row.split()[1] for row in info if row.startswith(b"mnt_id:")), None)
+        for row in Path("/proc/self/mountinfo").read_bytes().splitlines():
+            if row.split()[0] == mount:
+                return row.split(b" - ", 1)[1].split()[0].decode("ascii")
+    finally:
+        os.close(fd)
+    raise ValueError("Cannot verify the ledger filesystem")
+
+
+def _local_volume(path):
+    if _filesystem(path) not in {"ext4", "ext3", "xfs", "btrfs", "zfs", "overlay", "test"}:
+        raise ValueError("Ledger requires local storage")
+
+
+def _private(path, *, directory=False):
+    meta = path.lstat()
+    expected = stat.S_ISDIR if directory else stat.S_ISREG
+    if (not expected(meta.st_mode) or (not directory and meta.st_nlink != 1)
+            or getattr(meta, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT):
+        raise ValueError("Unsafe ledger path")
+    if os.name == "posix" and (meta.st_uid != os.getuid() or meta.st_mode & 0o077):
+        raise ValueError("Expected private user-owned ledger storage")
+
+
+def _checkpoint(point):
+    """Fault-injection seam. Runtime calls cannot supply hooks."""
+
+
+def event(db, attempt_id):
+    now = datetime.now(timezone.utc).isoformat(timespec="microseconds")
+    cursor = db.execute("""INSERT INTO events(utc,run_id,candidate,attempt_id,state,uncertain)
+                           SELECT ?,run_id,candidate,attempt_id,state,uncertain
+                           FROM attempts WHERE attempt_id=?""", (now, attempt_id))
+    if cursor.rowcount != 1:
+        raise ValueError("Cannot record missing attempt")
+
+
+class Store:
+    def __init__(self, *, initialize=None):
+        self.root = _directory()
+        self.owner = str(os.getuid()) if hasattr(os, "getuid") else "isolated-test"
+        self.path = self.root / "ledger.sqlite3"
+        self.marker = self.root / "instance"
+        if initialize is not None:
+            if self.root.resolve() != self.root:
+                raise ValueError("Expected a canonical ledger location")
+            _local_volume(next(parent for parent in self.root.parents if parent.is_dir()))
+            # Never reuse a directory, even if a previous initialization failed.
+            self.root.mkdir(mode=0o700, parents=True)
+        self._check_root()
+        if initialize is not None:
+            self.instance = uuid4().hex
+            self._create(initialize)
+        _private(self.marker)
+        self.instance = self.marker.read_text(encoding="ascii")
+        if len(self.instance) != 32:
+            raise ValueError("Invalid ledger instance")
+        with self.transaction() as db:
+            if db.execute("PRAGMA quick_check").fetchone()[0] != "ok" or db.execute(
+                    "PRAGMA foreign_key_check").fetchone():
+                raise ValueError("Unconfirmed ledger integrity")
+
+    def _check_root(self):
+        _private(self.root, directory=True)
+        if self.root.resolve(strict=True) != self.root:
+            raise ValueError("Expected a canonical ledger location")
+        _local_volume(self.root)
+
+    def _create(self, limits):
+        for path, content in ((self.marker, self.instance), (self.path, "")):
+            fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+            with os.fdopen(fd, "wb") as stream:
+                stream.write(content.encode("ascii"))
+                stream.flush()
+                os.fsync(stream.fileno())
+        with closing(self._connect()) as db:
+            db.execute("BEGIN IMMEDIATE")
+            for statement in SCHEMA:
+                db.execute(statement)
+            db.execute("INSERT INTO pool VALUES(1,?,?,?,NULL)", (self.instance, self.owner, encode(limits)))
+            db.execute("PRAGMA user_version=1")
+            db.commit()
+
+    def _connect(self):
+        self._check_root()
+        _private(self.path)
+        _private(self.marker)
+        if self.marker.read_text(encoding="ascii") != self.instance:
+            raise ValueError("Ledger instance changed")
+        db = sqlite3.connect(self.path.as_uri() + "?mode=rw", uri=True, timeout=15, isolation_level=None)
+        try:
+            db.row_factory = sqlite3.Row
+            db.execute("PRAGMA foreign_keys=ON")
+            db.execute("PRAGMA synchronous=FULL")
+            return db
+        except BaseException:
+            db.close()
+            raise
+
+    @contextmanager
+    def transaction(self, operation=None):
+        """Fresh connections for threads/processes. Never retry an uncertain commit."""
+        with closing(self._connect()) as db:
+            db.execute("BEGIN IMMEDIATE" if operation else "BEGIN")
+            try:
+                # A version tag alone does not prove that the claim constraints
+                # and state tables are still the ones used by this release.
+                schema = db.execute("SELECT sql FROM main.sqlite_master WHERE name NOT GLOB 'sqlite_*'")
+                if (db.execute("PRAGMA user_version").fetchone()[0] != 1
+                        or {r[0] for r in schema} != set(SCHEMA)):
+                    raise ValueError("Uninitialized or incompatible ledger")
+                row = db.execute("SELECT instance,owner FROM pool WHERE singleton=1").fetchone()
+                if not row or tuple(row) != (self.instance, self.owner):
+                    raise ValueError("Ledger belongs to another instance or user")
+                yield db
+                if operation:
+                    _checkpoint(operation + ".before_commit")
+                db.commit()
+            except BaseException:
+                if db.in_transaction:
+                    db.rollback()
+                raise
+        if operation:
+            _checkpoint(operation + ".after_commit")
