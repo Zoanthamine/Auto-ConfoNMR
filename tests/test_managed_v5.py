@@ -4,18 +4,22 @@ import os
 from pathlib import Path
 import subprocess
 import sys
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from rdkit import Chem
 
 import nmrflow
 import sampling
+from local_ledger import Conflict
 from test_freeze_local import LocalCase, snapshot
 
 
 class ManagedV5Tests(LocalCase):
     def setUp(self):
         original = nmrflow.run_candidate
+        self.openconf = sampling.openconf_candidates
+        self.orca = nmrflow.run_orca
         super().setUp()
         _, receipt = self.create(edits=dict(task_preset="conformers_only", modules=dict(conformer_weight="gfn2_energy")))
         self.freeze_id = receipt["freeze_id"]
@@ -153,3 +157,86 @@ class ManagedV5Tests(LocalCase):
         cfg = json.loads(self.config.read_bytes())
         with self.assertRaisesRegex(ValueError, "allocation"):
             sampling.sample(self.project / "inputs/A.sdf", cfg, self.output / "A/sampling")
+
+    def reject_late_change(self, tool):
+        def late(candidate, cfg, run, config_dir):
+            tool.write_bytes(b"changed after entry")
+            nmrflow.command([tool], run, run / "late.log")
+
+        with patch("nmrflow.run_candidate", late), self.assertRaises(ValueError):
+            self.entry()
+        self.assertEqual(self.events, [])
+
+    def test_guard_isostat_again_after_long_sampling(self):
+        self.reject_late_change(self.workflow / "resources/isostat")
+
+    def test_guard_site_tool_again_after_long_sampling(self):
+        self.reject_late_change(Path(self.site["software"]["crest"]))
+
+    def test_managed_orca_uses_the_exact_probe_environment(self):
+        self.project = self.root / "refine"
+        self.config = self.project / "job.json"
+        _, receipt = self.create()
+        self.freeze_id = receipt["freeze_id"]
+        env = {"PATH": "approved", "LD_LIBRARY_PATH": "approved"}
+
+        def stage(candidate, cfg, run, config_dir):
+            self.orca(cfg, run / "trial.inp", run, run / "trial.log")
+
+        with (patch("nmrflow.run_candidate", stage),
+              patch("site_probes.orca_environment", return_value=env) as probe,
+              patch("subprocess.run", return_value=subprocess.CompletedProcess([], 0)) as tool):
+            self.entry()
+        probe.assert_called_once()
+        self.assertEqual(tool.call_args.kwargs["env"], env)
+
+    def openconf_stage(self, candidate, cfg, run, config_dir):
+        work = run / "sampling"
+        work.mkdir(parents=True)
+        module = SimpleNamespace(generate_conformers=None, preset_config=None)
+        ref = {"mol": SimpleNamespace(ToBinary=lambda: b"fixture")}
+        with patch.dict(sys.modules, openconf=module), patch("sampling._load_rdkit_ref_mol", return_value=ref):
+            self.openconf(Path(candidate["input"]), None, [["C", 0, 0, 0]], cfg, work)
+
+    def test_openconf_is_isolated_reported_and_redacted_even_on_failure(self):
+        failed = subprocess.CompletedProcess([], 7, stdout="", stderr="fixture")
+        with patch("nmrflow.run_candidate", self.openconf_stage), patch("subprocess.run", return_value=failed) as tool:
+            self.entry()
+        self.assertEqual(tool.call_args.args[0][1], "-IB")
+        self.assertEqual(tool.call_args.kwargs["cwd"], self.output / "A/sampling")
+        self.assertEqual([kind for kind, _ in self.events], ["started", "finished"])
+        self.assertEqual(self.events[-1][1]["returncode"], 7)
+        self.assertNotIn("from openconf import", json.dumps(self.events))
+        report = json.loads((self.output / "A/sampling/openconf_report.json").read_bytes())
+        self.assertEqual(report["status"], "fallback_to_crest")
+
+    def test_openconf_timeout_does_not_publish_inline_program(self):
+        timeout = subprocess.TimeoutExpired(["-c", sampling._OPENCONF_SUBPROCESS_SCRIPT], 300)
+        with patch("nmrflow.run_candidate", self.openconf_stage), patch("subprocess.run", side_effect=timeout):
+            self.entry()
+        self.assertEqual([kind for kind, _ in self.events], ["started", "finished"])
+        self.assertEqual(self.events[-1][1]["error"], "TimeoutExpired")
+        report = (self.output / "A/sampling/openconf_report.json").read_text(encoding="utf-8")
+        self.assertNotIn("from openconf import", report + json.dumps(self.events))
+
+    def test_openconf_authorization_errors_never_allow_fallback(self):
+        def deny(kind, **values):
+            raise Conflict("lost authorization")
+
+        with (patch("nmrflow.run_candidate", self.openconf_stage),
+              patch("subprocess.run", side_effect=AssertionError("unexpected call")) as tool,
+              self.assertRaisesRegex(Conflict, "lost authorization")):
+            nmrflow._managed_main(self.config, "A", deny, freeze_id=self.freeze_id)
+        tool.assert_not_called()
+        self.assertFalse((self.output / "A/sampling/openconf_report.json").exists())
+
+    def test_openconf_event_io_failure_never_allows_fallback(self):
+        def fail_finish(kind, **values):
+            if kind == "finished":
+                raise OSError("lost ledger")
+
+        failed = subprocess.CompletedProcess([], 7, stdout="", stderr="fixture")
+        with (patch("nmrflow.run_candidate", self.openconf_stage),
+              patch("subprocess.run", return_value=failed),
+              self.assertRaisesRegex(OSError, "lost ledger")):
+            nmrflow._managed_main(self.config, "A", fail_finish, freeze_id=self.freeze_id)

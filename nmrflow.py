@@ -109,6 +109,11 @@ class _LocalCandidate(NamedTuple):
     candidate: str
     config: dict
     event: Callable
+    verify_tool: Callable
+
+
+class _ManagedFailure(RuntimeError):
+    """Keep authorization and storage failures out of scientific fallbacks."""
 
 
 # Only the host worker enters this scope after consuming its permit. Neither
@@ -128,6 +133,16 @@ def _local_sampling(source, cfg, work):
     target = next(c for c in cfg['candidates'] if c['id'] == local.candidate)
     return (source == Path(target['input']) and
             work == local.project/'过程文件'/local.candidate/'sampling')
+
+
+def _local_report(kind, *, argv, **details):
+    local = _local.get()
+    try:
+        if kind == 'started':
+            local.verify_tool(argv[0])
+        local.event(kind, argv=argv, **details)
+    except Exception as exc:
+        raise _ManagedFailure('Cannot confirm managed software event') from exc
 
 
 def _process_alive(pid):
@@ -649,7 +664,7 @@ def command(argv, cwd, log, env=None, stdin=None):
         if local or project:
             details.update(argv=[str(a) for a in argv], cwd=str(cwd), log=str(log))
             if local:
-                local.event(kind, **details)
+                _local_report(kind, **details)
             else:
                 from project_views import event, refresh_from_env
                 event(project, kind, **details)
@@ -797,6 +812,10 @@ def _orca_driver(cfg):
 
 def run_orca(cfg, inp, directory, log):
     driver = _orca_driver(cfg)
+    if _local.get():
+        # Host-only dependency. Ordinary PBS runtime snapshots omit site probes.
+        env = import_module('site_probes').orca_environment(cfg['software'])
+        return command([driver, inp.name], directory, log, env=env)
     env = os.environ.copy()
     env['NMR_DETAIL_LOG'] = '0'
     mpi = cfg['software']['openmpi']
@@ -1548,8 +1567,8 @@ def _managed_main(config_path, candidate_id, event, *, freeze_id):
     require(Path(config_path) == project/'job.json', 'Expected canonical local job path')
     receipt = json.loads(_read_member(project, LOCAL_RECEIPT))
     recorded = receipt.pop('freeze_id', None)
-    encoded = json.dumps(receipt, sort_keys=True, allow_nan=False).encode()
-    require(recorded == freeze_id == hashlib.sha256(encoded).hexdigest() and
+    probes = import_module('site_probes')
+    require(recorded == freeze_id == probes.fingerprint(receipt) and
             receipt.get('backend') == 'local' and receipt.get('root') == str(project),
             'Different local freeze')
 
@@ -1573,9 +1592,31 @@ def _managed_main(config_path, candidate_id, event, *, freeze_id):
         # sampling.sdf_reference would otherwise prefer an unapproved new sibling.
         require(not os.path.lexists((project/source).with_suffix('.sdf')), 'Unexpected SDF reference')
     checked('workflow/resources/isostat')
-    token = _local.set(_LocalCandidate(project, candidate_id, cfg, event))
+
+    def verify_tool(program):
+        # Long sampling can separate entry and the next executable by hours.
+        # Compare with the original record, never a reloaded project receipt.
+        if Path(program) == project/'workflow/resources/isostat':
+            checked('workflow/resources/isostat')
+            require(os.access(program, os.X_OK), 'Frozen isostat is not executable')
+            return
+        tools = receipt['tools']
+        names = [key for key in ('python', 'obabel', 'crest', 'orca', 'shermo')
+                 if key in tools and tools[key]['path'] == program]
+        require(names, 'Unrecognized managed program')
+        if 'orca' in names:
+            names.append('openmpi')
+        if 'crest' in names and 'xtb' in tools:
+            names.extend(('xtb', 'xtb_data'))
+        for key in names:
+            expected = tools[key]
+            require(probes.file_info(expected['path']) == expected, 'Changed local tool: '+key)
+
+    token = _local.set(_LocalCandidate(project, candidate_id, cfg, event, verify_tool))
     try:
         return main()
+    except _ManagedFailure as exc:
+        raise exc.__cause__ from None
     finally:
         _local.reset(token)
 

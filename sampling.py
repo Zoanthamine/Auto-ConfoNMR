@@ -10,6 +10,9 @@ import subprocess
 import sys
 
 from nmrflow import (
+    _ManagedFailure,
+    _local,
+    _local_report,
     _local_sampling,
     _resources,
     command,
@@ -290,6 +293,27 @@ _OPENCONF_SUBPROCESS_SCRIPT = (
 )
 
 
+def _run_openconf(work, args):
+    local = _local.get()
+    prefix = [sys.executable, '-IB', '-c'] if local else [sys.executable, '-c']
+    if local:
+        # Record the tool identity, never the embedded program text.
+        details = dict(argv=[*prefix, '<OpenConf>'], cwd=str(work), log=str(work/'openconf_report.json'))
+        _local_report('started', **details)
+    try:
+        proc = subprocess.run([*prefix, _OPENCONF_SUBPROCESS_SCRIPT, *args],
+                              cwd=work if local else None, capture_output=True, text=True, timeout=300)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        if not local:
+            raise
+        _local_report('finished', **details, returncode=None, error=type(exc).__name__)
+        # TimeoutExpired includes the full command in its message.
+        raise RuntimeError('OpenConf subprocess failed: '+type(exc).__name__) from None
+    if local:
+        _local_report('finished', **details, returncode=proc.returncode)
+    return proc
+
+
 def openconf_candidates(source, mol2, geom, cfg, work):
     """Generate independent torsional Monte Carlo conformers in an isolated subprocess."""
     oc_cfg = cfg.get('openconf') or {}
@@ -325,14 +349,8 @@ def openconf_candidates(source, mol2, geom, cfg, work):
         from openconf import generate_conformers, preset_config  # noqa: F401
         num_threads = min(int(cfg['cores']), 4)
         reference.write_bytes(ref_info['mol'].ToBinary())
-        proc = subprocess.run(
-            [
-                sys.executable, '-c', _OPENCONF_SUBPROCESS_SCRIPT,
-                str(reference), str(raw_xyz),
-                str(report['preset']), str(num_threads), str(report['random_seed']), str(report['max_out']),
-            ],
-            capture_output=True, text=True, timeout=300,
-        )
+        proc = _run_openconf(work, [str(reference), str(raw_xyz), str(report['preset']),
+                                    str(num_threads), str(report['random_seed']), str(report['max_out'])])
         if proc.returncode != 0:
             err = (proc.stderr or proc.stdout or '').strip()
             detail = err.splitlines()[-1] if err else 'process terminated abnormally'
@@ -350,6 +368,8 @@ def openconf_candidates(source, mol2, geom, cfg, work):
         out_xyz.write_text(''.join(xyz_text(g, c) for c, g in kept), encoding='utf-8')
         save(work / 'openconf_report.json', report)
         return kept, report
+    except _ManagedFailure:
+        raise
     except Exception as exc:
         report['status'] = 'fallback_to_crest'
         report['warning'] = str(exc)
