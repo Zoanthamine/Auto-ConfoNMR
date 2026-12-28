@@ -9,6 +9,8 @@ import unittest
 from unittest.mock import patch
 
 import wsl_channel as client
+from resource_budget import plan_budget
+from site_probes import fingerprint
 from wsl_protocol import ChannelError, Target, decode, encode, packet, unpack
 
 
@@ -49,15 +51,23 @@ class Process:
                 msg = json.loads(kw["input"])
                 self.requests.append(msg)
                 action = msg["action"]
-                result = {"volumes": {}}
+                result = {"volumes": dict(roles=dict(work="dev", scratch="dev"),
+                                          volumes={"dev": dict(required_bytes=500, free_bytes=501)})}
                 if action == "hello":
-                    result = dict(target=msg["target"])
+                    result = dict(target=msg["target"], work_root="/work")
                 if action in ("preview", "create"):
                     result.update(sha256=msg["body"]["data"]["sha256"])
+                    result["live"] = OPTIONS["limits"]
                     if action == "preview":
-                        result["plan"] = dict(plan_id=PLAN, input_sha256=result["sha256"])
+                        plan = dict(version=1, input_sha256=result["sha256"], budget=plan_budget(**OPTIONS),
+                                    site_fingerprint="c"*64, changes=[], config={})
+                        result["plan"] = dict(plan, plan_id=fingerprint(plan))
                     else:
-                        result["receipt"] = dict(plan_id=PLAN, backend="local", freeze_id="b"*64)
+                        receipt = dict(schema_version=1, plan_id=PLAN, backend="local", root="/work/p1",
+                                       site="lab", site_fingerprint="c"*64, status="unverified", tools={},
+                                       files={"inputs/A.pdb": result["sha256"]["inputs/A.pdb"],
+                                              "plan.json": "b"*64, "job.json": "d"*64})
+                        result["receipt"] = dict(receipt, freeze_id=fingerprint(receipt))
                 reply = dict(version=1, action=action, id=msg["id"], result=result)
                 if self.fail:
                     return self.fail(action, reply)
@@ -141,6 +151,51 @@ class TransportTests(unittest.TestCase):
     def test_no_success_from_exit_status(self):
         self.process.fail = lambda a, r: subprocess.CompletedProcess([], 0, b"{}", b"")
         self.error("invalid_response", self.channel.probe)
+
+    def tamper(self, kind, change):
+        def fake(action, reply):
+            if action == kind:
+                change(reply["result"])
+            return subprocess.CompletedProcess([], 0, encode(reply), b"")
+        self.process.fail = fake
+
+    def test_hello_requires_integer_uid(self):
+        self.tamper("hello", lambda r: r["target"].update(uid=1000.0))
+        self.error("wrong_target", self.channel.probe)
+
+    def test_no_empty_or_undercharged_volume_receipts(self):
+        for change in (lambda r: r.update(volumes={}),
+                       lambda r: r["volumes"]["volumes"]["dev"].update(required_bytes=300),
+                       lambda r: r["volumes"]["volumes"]["dev"].update(free_bytes=400)):
+            self.tamper("probe", change)
+            self.error("invalid_response", self.channel.probe)
+
+    def test_preview_is_bound_to_actual_budget_and_hash(self):
+        def swap(result):
+            plan = result["plan"]
+            del plan["plan_id"]
+            plan["budget"]["v5"]["cores"] += 1
+            plan["plan_id"] = fingerprint(plan)
+        for change in (swap, lambda r: r["plan"].update(plan_id=PLAN),
+                       lambda r: r["live"].update(available_bytes=1)):
+            self.tamper("preview", change)
+            self.error("invalid_response", self.channel.preview, self.manifest, **OPTIONS)
+
+    def test_ambiguous_receipts_include_valid_hashes_for_other_projects(self):
+        self.channel.create(self.manifest, project="p1", plan_id=PLAN, **OPTIONS)
+        for wrong in (dict(root="/else/p1"), dict(site="other"), dict(files={}),
+                      dict(plan_id="b"*64), dict(backend="pbs"), dict(schema_version=True)):
+            def swap(result):
+                receipt = result["receipt"]
+                del receipt["freeze_id"]
+                receipt.update(wrong)
+                receipt["freeze_id"] = fingerprint(receipt)
+            self.tamper("create", swap)
+            self.error("creation_unknown", self.channel.create, self.manifest, project="p1",
+                       plan_id=PLAN, **OPTIONS)
+        self.tamper("create", lambda r: r["receipt"].update(freeze_id=PLAN))
+        self.error("creation_unknown", self.channel.create, self.manifest, project="p1", plan_id=PLAN,
+                   **OPTIONS)
 
     def test_timeout_after_create_is_unknown_no_retry(self):
         def fail(action, reply):
