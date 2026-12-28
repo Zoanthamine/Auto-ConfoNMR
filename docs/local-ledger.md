@@ -1,8 +1,9 @@
 # Local job ledger
 
-This is a host-side API for testing state transitions. It has no command
-runner, web route or production worker. It leaves the V5 candidate locks and
-PBS records alone. To exercise it in disposable stores on Python 3.12, run
+This host-side API still supports isolated state transition tests.
+The [managed Linux host](managed-linux.md) adds a separate internal execution
+path. Neither interface exposes a web route. V5 candidate locks and PBS
+records remain separate. To exercise the ledger on Python 3.12, run
 
 ~~~sh
 python -B -m unittest discover -s tests -p "test_ledger*.py" -v
@@ -60,8 +61,8 @@ For example, 8 cores and 31 GiB with a 4 GiB reserve allow two groups of
 4 cores and 12 GiB. A second project must share those two slots. If the first
 group has already used 6 GiB reflected in current available memory, a second
 reservation needs at least 22 GiB available, including the reserve.
-These measurements are trusted test inputs. Real host sampling and process
-ownership checks are outside this module.
+The simulation supplies these measurements as test inputs. The managed host
+samples Linux resources and checks process ownership outside this module.
 
 ## Permit and crash boundaries
 
