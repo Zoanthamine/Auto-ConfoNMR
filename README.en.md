@@ -57,6 +57,8 @@ Use the [local project commands](docs/local-project.md) to preview, freeze and v
 
 Trusted Windows Python callers can use the [WSL2 channel](docs/wsl-channel.md) to transfer Studio data, preview a plan and freeze a project for a selected Linux user. With a private ledger they can also [register jobs, reconnect and mirror published reports](docs/wsl-jobs.md). Both guides are in Chinese. Dispatch requires separate Linux authorization.
 
+The [Studio access guide](docs/studio-control.md) (Chinese) describes the opt-in loopback service for trusted Python hosts. Normal Studio sessions keep the existing modelling API and sandboxed report previews. Neither listener can start jobs.
+
 The [local job ledger](docs/local-ledger.md) exercises durable admission, cross-project reservations and one-use permits with simulated workers only.
 
 ~~~bash

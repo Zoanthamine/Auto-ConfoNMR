@@ -81,6 +81,8 @@ V4.7 已用 ORCA 7 做优化、频率、单点和 ECD。V5 把剩余的 **GIAO �
 
 Windows 上的受信 Python 调用者可通过 [WSL2 固定动作通道](docs/wsl-channel.md)向指定 Linux 用户传入 Studio 数据、预览和建项。已有私有台账时，还可[登记作业、断线对账和回传报告](docs/wsl-jobs.md)。派发由 Linux 端另行授权。
 
+[普通建模和本机控制的权限说明](docs/studio-control.md)列出了各入口的访问范围。默认工作台不启动控制服务，旧版报告和拖入的 HTML 继续在沙箱中预览。
+
 [本地作业台账](docs/local-ledger.md)提供幂等受理、跨项目资源预留及一次性许可。开发者可在隔离环境验证 [Linux 托管进程](docs/managed-linux.md)和[候选结果核验与显式重试](docs/candidate-recovery.md)。这些内部接口尚未接入 Studio。
 
 ~~~bash

@@ -1,0 +1,55 @@
+# Studio 本机控制权限
+
+日常建模继续运行 `python web_studio.py`。普通工作台可以按原有规则准备工程、导出便携包和预览报告。显式远程模式及额外允许来源仍然适用于旧建模接口，旧客户端仍可省略 Origin。旧接口有文件写入能力，只在可信环境开放。配置 `--report-root` 限制旧预览的目录，不会把整台建模服务器改成只读服务。
+
+## 哪个端口可以做什么
+
+| 入口 | 身份与限制 | 允许的操作 |
+|---|---|---|
+| 默认工作台 | 原 Host 与来源策略 | 原建模、导入、导出和预览接口 |
+| 报告视图 | iframe 沙箱。通过 HTTP 打开的报告另有响应头沙箱 | 自包含脚本和下载。旧目录预览仍限定原有附件类型 |
+| 独立控制实例 | 回环、精确 Host、有效会话，写入另需匹配 Origin | 查看本人登记的资源类型、撤销当前会话 |
+
+控制实例只供受信 Python 宿主嵌入。它不提供登录页、远程会话签发、站点探测、建项、提交、取消、发布或下载接口。关闭实例清空内存中的会话和登记信息，不触碰工程、台账和运行中的作业。普通启动不会创建控制端口。
+
+## 在本机验证一次授权
+
+以下示例从进程内签发一份 60 秒会话，并在同一个进程中读取资源的最小描述。每次启动使用独立的端口和内存表。宿主负责核实用户身份，应使用稳定且无歧义的主体标识。不要从导入文件、URL 或客户端请求确定所有者。
+
+~~~python
+from http.client import HTTPConnection
+import json
+from web_studio import start_server
+
+server, thread, origin = start_server(local_control=True)
+try:
+    owner = "local-example"
+    resource = server.control.register(owner, "project")
+    token = server.control.issue(owner, ttl=60)
+    conn = HTTPConnection(*server.server_address[:2], timeout=5)
+    try:
+        conn.request("GET", "/api/resources/" + resource,
+                     headers={"Authorization": "Bearer " + token})
+        response = conn.getresponse()
+        metadata = json.loads(response.read())
+        assert response.status == 200 and metadata == {"id": resource, "kind": "project"}
+        conn.request("POST", "/api/session/revoke",
+                     headers={"Authorization": "Bearer " + token, "Origin": origin})
+        response = conn.getresponse()
+        assert response.status == 200 and json.loads(response.read())["ok"]
+    finally:
+        conn.close()
+finally:
+    server.shutdown()
+    thread.join()
+    server.server_close()
+~~~
+
+- 监听仅支持 127.0.0.1 和 ::1，localhost 固定为 127.0.0.1。使用服务器返回的地址，Host 和 Origin 必须匹配其实际端口和表示法。不得同时启用远程许可、额外来源或报告目录。
+- GET / 只说明服务身份。资源类别限 site、project、run、report，ID 由服务器生成。GET 读取可省略 Origin，提供时必须精确匹配。POST 撤销只作用于随请求传入的会话，需带 Origin 和零长度正文。两个接口都不接受查询参数或文件路径。
+- 会话默认 900 秒，可缩短至 1 秒。到期后由受信宿主重新核实身份。缺少授权、令牌失效、来源或请求格式不符会收到 403。有效会话查询不存在或不属于自己的 ID 均收到 404。同一所有者的另一会话不受撤销影响。
+- 令牌代表该用户的访问权。只经私下的内存通道传递，用 Authorization 头随请求发送。不要写入 URL、日志、Cookie、浏览器存储、报告、便携包或自动化跟踪。实际浏览器登录交付尚未开放。回环 HTTP 不防范本机恶意程序、能读取浏览器内存的扩展或令牌泄露，不应代理或转发端口。
+
+## 为什么预览要分两种情况
+
+从服务读取的 HTML 即使独立打开，也由响应头强制沙箱。选文件和拖放通过 FileReader 进入 iframe 的 srcdoc，文件本身没有 HTTP 响应头。因此在文件内容前加入同一套内容限制，iframe 负责沙箱。两种方式都不授予同源权限。报告脚本可绘图和更新交互内容，不能通过 fetch 访问控制端口。用户仍需核实点击的链接和下载内容。打开单独的 HTML 不会自动登记附件或工程。
