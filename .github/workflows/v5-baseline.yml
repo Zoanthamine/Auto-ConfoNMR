@@ -64,3 +64,5 @@ jobs:
         run: python -m unittest discover -s tests -p "test_studio_sandbox.py" -v
       - name: Verify registered report downloads in Chromium
         run: python -m unittest discover -s tests -p "test_studio_downloads.py" -v
+      - name: Check report attachment boundaries
+        run: python -m unittest discover -s tests -p "test_studio_attachments.py" -v

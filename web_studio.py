@@ -28,7 +28,7 @@ from pathlib import Path
 import diagnostic_report
 import stereo_enum
 from studio_control import LocalControl
-from studio_reports import Download, MAX_REPORT
+from studio_reports import Download, MAX_REPORT, Member
 from studio_viewer import viewer
 from studio_export import (STUDIO_EXPORT_FORMAT, STUDIO_EXPORT_OPTIONS, _atom_sites, assignment_csv,
                            build_options, peak_index, read_export, read_manifest, validate_candidates)
@@ -731,23 +731,20 @@ class Handler(BaseHTTPRequestHandler):
             params = urllib.parse.parse_qs(parsed.query)
             try:
                 path = _local_path((params.get('path') or [''])[0])
-                target = path.resolve()
+                target = path
                 root = self.server.report_root
                 if target.suffix.lower() != '.html' or (
-                        not (root in target.parents if root else target.name == path.name == '诊断报告.html')):
+                        not (root in target.parents if root else target.name == '诊断报告.html')):
                     raise ValueError('报告应为诊断报告.html 或位于 --report-root 内')
-                if target.stat().st_size > MAX_REPORT or not target.is_file():
-                    raise ValueError('报告不是可预览的 HTML 文件，或文件过大')
+                page = Member(target)
                 if artifact_request:
                     name = (params.get('file') or [''])[0]
                     if not _report_artifact(name):
                         raise ValueError('报告附件类型不受支持')
-                    artifact = (target.parent/name).resolve()
-                    if target.parent not in artifact.parents or artifact.stat().st_size > MAX_REPORT:
-                        raise ValueError('报告附件超出范围或大小限制')
-                    content = artifact.read_bytes()
+                    artifact = target.parent/name
+                    content = Member(artifact).read()
                 else:
-                    report = target.read_text(encoding='utf-8')
+                    report = page.read().decode('utf-8')
                     def artifact_link(match):
                         name = match[1]
                         if not _report_artifact(name):

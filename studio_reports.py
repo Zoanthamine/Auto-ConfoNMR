@@ -1,6 +1,7 @@
 """Read-only Studio projection of one sample in a trusted P09 publication."""
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import hashlib
+import json
 import os
 from pathlib import Path
 import re
@@ -23,37 +24,69 @@ class Download:
     content: bytes
 
 
+def _identity(meta):
+    return meta.st_dev, meta.st_ino
+
+
+def _file_identity(meta):
+    if meta.st_nlink != 1 or meta.st_size > MAX_REPORT:
+        raise ValueError("Invalid report file")
+    return _identity(meta), meta.st_size, meta.st_mtime_ns
+
+
+def _directories(path):
+    # Walk from the volume down: never inspect a child through a redirected parent.
+    return tuple(_identity(_checked(part, directory=True)) for part in reversed(path.parents))
+
+
 @dataclass(frozen=True)
 class Member:
     path: Path
-    size: int
-    sha256: str
+    size: int | None = None
+    sha256: str | None = None
+    _pin: tuple = field(init=False)
+
+    def __post_init__(self):
+        identity = self._inspect()
+        if self.size is not None and not 0 < self.size == identity[1][1]:
+            raise ValueError("Invalid report size")
+        object.__setattr__(self, "_pin", identity)
+
+    def _inspect(self):
+        parents = _directories(self.path)
+        return parents, _file_identity(_checked(self.path, directory=False))
 
     def read(self):
-        meta = _checked(self.path, directory=False)
-        if meta.st_nlink != 1 or not 0 < self.size == meta.st_size <= MAX_REPORT:
-            raise ValueError("Invalid attachment")
+        if self._inspect() != self._pin:
+            raise ValueError("Replaced report member")
+        expected = self._pin[1]
         with self.path.open("rb") as stream:
-            opened = os.fstat(stream.fileno())
-            if opened.st_nlink != 1 or not os.path.samestat(meta, opened):
-                raise ValueError("Changed attachment")
-            content = stream.read(self.size + 1)
-        if len(content) != self.size or hashlib.sha256(content).hexdigest() != self.sha256:
-            raise ValueError("Invalid attachment contents")
+            if _file_identity(os.fstat(stream.fileno())) != expected:
+                raise ValueError("Changed report handle")
+            content = stream.read(expected[1] + 1)
+            if _file_identity(os.fstat(stream.fileno())) != expected or self._inspect() != self._pin:
+                raise ValueError("Report changed during read")
+        if (len(content) != expected[1] or
+                (self.sha256 is not None and hashlib.sha256(content).hexdigest() != self.sha256)):
+            raise ValueError("Invalid report contents")
         return content
 
 
 class RegisteredReport:
     def __init__(self, project, sample):
         project = Path(project)
-        if not project.is_absolute() or ".." in project.parts:
+        if not project.is_absolute() or ".." in project.parts or project.drive.startswith("\\"):
             raise ValueError("Expected an absolute private project directory")
-        _checked(project, directory=True)
-        manifest = report_store.latest(project)
+        results = project / "results"
+        pointer = json.loads(Member(results / "latest.json").read())
+        if not re.fullmatch(r"release_[0-9a-f]{32}", pointer["version"]):
+            raise ValueError("Invalid report version")
+        root = results / pointer["version"]
+        self.manifest = Member(root / "manifest.json", sha256=pointer["manifest_sha256"])
+        manifest = report_store.verified(results, pointer)
         rows = [row for row in manifest["samples"] if row["sample"] == sample]
         if len(rows) != 1:
             raise ValueError("Unknown or ambiguous report sample")
-        root = project / "results" / manifest["version"]
         page = rows[0]["report"]
         self.page = Member(root / page, **manifest["files"][page])
         self.files = {}
@@ -63,7 +96,7 @@ class RegisteredReport:
             if not path.startswith(prefix):
                 continue
             relative = path[len(prefix):]
-            if not re.fullmatch(r"[A-Za-z0-9_/-]+\.(csv|xyz|json|svg)", relative):
+            if not re.fullmatch(r"(?:[A-Za-z0-9_-]+/)*[A-Za-z0-9_-]+\.(csv|xyz|json|svg)", relative):
                 raise ValueError("Invalid public name")
             key = secrets.token_hex(16)
             self._keys[relative] = key
@@ -71,6 +104,7 @@ class RegisteredReport:
         self.preview()
 
     def preview(self):
+        self.manifest.read()
         html = diagnostic_report.registered_links(self.page.read().decode("utf-8"), self._keys)
         files = {key: dict(name=item.path.name, type=_TYPES[item.path.suffix],
                            size=item.size, sha256=item.sha256) for key, item in self.files.items()}
@@ -78,4 +112,8 @@ class RegisteredReport:
 
     def download(self, key):
         item = self.files[key]
+        # Check the pinned release, not the current latest pointer. A new
+        # publication never changes what a previously issued ID can return.
+        self.manifest.read()
+        self.page.read()
         return Download(item.path.name, _TYPES[item.path.suffix], item.read())
