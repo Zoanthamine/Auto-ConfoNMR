@@ -75,3 +75,26 @@ class CurveTests(unittest.TestCase):
                          + b"".join(row.replace(b",", b",999,", 1) for row in rows[1:]))
         with self.assertRaises(ValueError):
             self.validate(self.report)
+
+    def test_measured_lines_come_from_this_samples_private_tables(self):
+        path = self.report / "module_exports/spectra/spectrum_peaks.csv"
+        data = path.read_bytes()
+        self.addCleanup(path.write_bytes, data)
+        remaining = [row for row in data.splitlines(keepends=True) if b"experimental_line" not in row]
+        self.assertLess(len(b"".join(remaining)), len(data))
+        path.write_bytes(b"".join(remaining))
+        with self.assertRaises(ValueError):
+            self.validate(self.report)
+
+    def test_ecd_comparison_includes_copy_metrics_and_scan(self):
+        root = self.report / "module_exports/ecd"
+        for name in ("experiment_original.csv", "A/ecd_metrics.csv", "B/ecd_shift_scan.csv"):
+            with self.subTest(file=name):
+                path = root / name
+                data = path.read_bytes()
+                try:
+                    path.write_bytes(b"damaged\n")
+                    with self.assertRaises(ValueError):
+                        self.validate(self.report)
+                finally:
+                    path.write_bytes(data)
