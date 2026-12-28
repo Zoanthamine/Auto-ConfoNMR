@@ -156,6 +156,41 @@ class JobTests(Boundary):
         self.assertEqual([e["seq"] for e in page["events"] + tail["events"]], list(range(2, 265)))
         self.assertEqual(tail["attempts"][0]["version"], 1)
 
+    def corrupt(self, change):
+        def alter(action, reply):
+            result = reply["result"]
+            change(result["payload"])
+            result["digest"] = fingerprint([self.process.requests[-1], result["payload"]])
+        self.change = alter
+
+    def test_mismatched_protocol_after_admission_is_unknown(self):
+        self.change = lambda action, reply: reply.update(version=2)
+        self.error("operation_unknown", self.client.admit, "one", ["A"])
+        self.assertTrue(self.db.lookup(self.project, "one"))
+        self.assertIsNone(self.client.last("one"))
+
+    def test_event_and_attempt_must_describe_the_same_admission(self):
+        self.corrupt(lambda data: data["events"][0].update(attempt_id="d"*32))
+        self.error("operation_unknown", self.client.admit, "one", ["A"])
+        self.assertIsNone(self.client.last("one"))
+
+    def test_same_control_version_cannot_change_identity_or_outcome(self):
+        before = self.client.admit("one", ["A"])
+        for mutation in (dict(attempt_id="e"*32),
+                         dict(state="exited", connection="closed", outcome="cancelled")):
+            self.corrupt(lambda data: data["attempts"][0].update(mutation))
+            self.error("invalid_response", self.client.query, "one")
+            self.assertEqual(self.client.last("one"), before)
+
+    def test_cancel_response_must_show_progress_on_requested_attempt(self):
+        before = self.client.admit("one", ["A"])
+        args = {k: before["attempts"][0][k] for k in ("run_id", "candidate", "attempt_id", "version")}
+        self.corrupt(lambda data: data.update(before, events=[]))
+        self.error("operation_unknown", self.client.cancel, "one", **args)
+        self.assertEqual(self.client.last("one"), before)
+        self.change = None
+        self.assertEqual(self.client.query("one")["attempts"][0]["outcome"], "cancelled")
+
     def test_publication_requires_bound_run_and_complete_evidence(self):
         run = self.client.admit("one", ["A"])["run_id"]
         self.error("conflict", self.client.publish, "one", run_id="a"*32,
