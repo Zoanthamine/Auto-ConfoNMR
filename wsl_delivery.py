@@ -6,9 +6,10 @@ from pathlib import Path
 
 import portable_archive
 import report_store as store
-from runtime_files import _checked, _read_member
+from runtime_files import _checked
+from site_probes import fingerprint
 from wsl_control import RELEASE, matches, number
-from wsl_protocol import ChannelError, SHA, decode, fields, require
+from wsl_protocol import ChannelError, MAX_WIRE, SHA, decode, fields, require
 
 
 BATCH = 12 << 20
@@ -100,36 +101,46 @@ def _chunk(root, name, expected, offset, length):
     return base64.b64encode(data).decode("ascii")
 
 
+def _metadata(path):
+    meta = _checked(path, directory=False)
+    require(meta.st_nlink == 1 and meta.st_size <= MAX_WIRE)
+    with path.open("rb") as stream:
+        opened = os.fstat(stream.fileno())
+        require(opened.st_nlink == 1 and os.path.samestat(meta, opened))
+        raw = stream.read(meta.st_size + 1)
+        require(len(raw) == meta.st_size and os.fstat(stream.fileno()).st_nlink == 1)
+    return raw
+
+
 def _deliver(action, body, site, project):
-    import local_project
     from project_staging import LOCAL_RECEIPT
     _checked(project, directory=True)
-    require(_checked(project / LOCAL_RECEIPT, directory=False).st_nlink == 1)
-    receipt = local_project._read_record(project, LOCAL_RECEIPT, "freeze_id")
+    receipt = decode(_metadata(project / LOCAL_RECEIPT))
+    require(isinstance(receipt, dict))
+    seal = receipt.pop("freeze_id")
+    require(seal == body["freeze_id"] == fingerprint(receipt))
     require(receipt["backend"] == "local" and receipt["site"] == site["id"]
-            and receipt["root"] == str(project) and receipt["freeze_id"] == body["freeze_id"])
+            and receipt["root"] == str(project) and number(receipt["schema_version"])
+            and receipt["schema_version"] == 1)
     results = project / "results"
     _checked(results, directory=True)
-    require(_checked(results / "latest.json", directory=False).st_nlink == 1)
-    current = decode(_read_member(results, "latest.json"))
+    current = decode(_metadata(results / "latest.json"))
     version = current["version"]
     require(matches(RELEASE, version))
     root = results / version
     _checked(root, directory=True)
-    require(_checked(root / "manifest.json", directory=False).st_nlink == 1)
+    raw = _metadata(root / "manifest.json")
+    require(digest(raw) == current["manifest_sha256"])
+    manifest = decode(raw)
+    validate(manifest, body["freeze_id"])
+    require(pointer(manifest) == current)
     if action == "manifest":
-        manifest = store.verified(results, current)
-        validate(manifest, body["freeze_id"])
-        require(pointer(manifest) == current)
+        require(store.verified(results, current) == manifest)
+        require(decode(_metadata(results / "latest.json")) == current, "stale_release")
         return dict(pointer=current, manifest=manifest)
     require(version == body["version"] and current["manifest_sha256"] == body["manifest_sha256"],
             "stale_release")
     # Full inventory at both ends of transfer. Pin intermediate reads to those same manifest bytes.
-    raw = _read_member(root, "manifest.json")
-    require(digest(raw) == body["manifest_sha256"])
-    manifest = decode(raw)
-    validate(manifest, body["freeze_id"])
-    require(pointer(manifest) == current)
     names = sorted(manifest["files"])
     chunks = []
     for index, offset, length in body["ranges"]:

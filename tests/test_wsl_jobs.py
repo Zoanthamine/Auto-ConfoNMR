@@ -190,7 +190,7 @@ class JobTests(Boundary):
     def test_cancel_response_must_show_progress_on_requested_attempt(self):
         before = self.client.admit("one", ["A"])
         args = {k: before["attempts"][0][k] for k in ("run_id", "candidate", "attempt_id", "version")}
-        self.corrupt(lambda data: data.update(before, events=[]))
+        self.corrupt(lambda data: data.update(attempts=before["attempts"], cursor=before["cursor"], events=[]))
         self.error("operation_unknown", self.client.cancel, "one", **args)
         self.assertEqual(self.client.last("one"), before)
         self.change = None

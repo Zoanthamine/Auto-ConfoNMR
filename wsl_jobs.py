@@ -111,6 +111,8 @@ class WslProject:
                 check_progress(old, result, action)
             names = [a["candidate"] for a in result["attempts"]]
             require(not prior or prior["candidates"] == names, "conflict")
+            events = result["events"]
+            result["last_event"] = events[-1] if events else old["last_event"]
             try:
                 check_parents(path)
                 atomic_text(path, encode(dict(candidates=names, view=result)).decode())
