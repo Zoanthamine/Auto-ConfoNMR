@@ -11,7 +11,6 @@ from unittest.mock import patch
 from rdkit import Chem
 
 import nmrflow as v5
-import sampling
 from managed_host_case import fixed_tool
 from test_freeze_local import LocalCase, snapshot
 
@@ -25,17 +24,21 @@ def inspect(project):
 
 class SamplingTests(LocalCase):
     def setUp(self):
-        runner = v5.run_candidate
+        self.runner = v5.run_candidate
         super().setUp()
         quick = dict(task_preset="conformers_only", modules=dict(conformer_weight="gfn2_energy"))
         _, receipt = self.create(edits=quick)
         self.folder = self.project / "过程文件/A"
+        self.freeze_id = receipt["freeze_id"]
+        self.calculate(fixed_tool)
+
+    def calculate(self, tool):
         job = self.project / "job.json"
-        with (patch.object(v5, "run_candidate", runner), patch.dict(os.environ, {}, clear=True),
+        with (patch.object(v5, "run_candidate", self.runner), patch.dict(os.environ, {}, clear=True),
               patch.object(sys, "argv", ["test", "run", str(job), "--candidate", "A"]),
-              patch.object(sampling, "openconf_candidates", return_value=([], {"enabled": False})),
-              patch("subprocess.run", side_effect=fixed_tool)):
-            v5._managed_main(job, "A", lambda *a, **k: None, freeze_id=receipt["freeze_id"])
+              patch.dict(sys.modules, openconf=None),
+              patch("subprocess.run", side_effect=tool)):
+            v5._managed_main(job, "A", lambda *a, **k: None, freeze_id=self.freeze_id)
 
     def test_quick_read_only(self):
         before = snapshot(self.project)
@@ -90,6 +93,41 @@ class SamplingTests(LocalCase):
             inspect(self.project)
         self.assertEqual(snapshot(self.project), before)
 
+    def test_each_cluster_requires_its_own_source_representative(self):
+        # Produce real V5 receipts over a cluster with no matching input or
+        # two outputs sharing the same single input.
+        for duplicate in (False, True):
+            def tool(argv, *, cwd, stdout, **kwargs):
+                result = fixed_tool(argv, cwd=cwd, stdout=stdout, **kwargs)
+                if Path(cwd).name == "gfn2":
+                    path = Path(cwd) / "cluster.xyz"
+                    frame = path.read_text()
+                    path.write_text(frame * 2 if duplicate else frame.replace("-1.0000", "-45.0000"))
+                return result
+
+            with self.subTest(duplicate=duplicate):
+                self.folder.parent.rename(self.root / f"previous-{duplicate}")
+                self.calculate(tool)
+                with self.assertRaises(ValueError):
+                    inspect(self.project)
+
+    def test_gff_precluster_cannot_supply_an_unrelated_frame(self):
+        def tool(argv, *, cwd, stdout, **kwargs):
+            result = fixed_tool(argv, cwd=cwd, stdout=stdout, **kwargs)
+            if Path(cwd).name == "crest_gff":
+                if Path(argv[0]).name == "crest.exe":
+                    path = Path(cwd) / "crest_conformers.xyz"
+                    path.write_text(path.read_text() * 201)
+                else:
+                    path = Path(cwd) / "cluster.xyz"
+                    path.write_text(path.read_text().replace("-1.0000", "-45.0000"))
+            return result
+
+        self.folder.parent.rename(self.root / "previous")
+        self.calculate(tool)
+        with self.assertRaises(ValueError):
+            inspect(self.project)
+
 
 def corrupt_manifest(folder, manifest):
     """Change both public files together to exercise checks beyond the digest."""
@@ -131,6 +169,7 @@ class RefinedTests(unittest.TestCase):
         stage = directory.name
         self.calls.append(stage)
         text = ("Program Version 7.0.0\nFINAL SINGLE POINT ENERGY -1.1\n"
+                f"Program running with {cfg['cores']} parallel MPI-processes\n"
                 "CARTESIAN COORDINATES (ANGSTROEM)\n----\n" + ATOMS + "\n")
         if stage.startswith("opt"):
             text += "THE OPTIMIZATION HAS CONVERGED\n"
@@ -240,6 +279,38 @@ class RefinedTests(unittest.TestCase):
                 finally:
                     log.write_bytes(raw)
                     path.write_bytes(receipt)
+
+    def test_receipted_log_still_needs_geometry_mode_numbers_and_mpi_evidence(self):
+        self.calculate()
+        changes = [(stage, "H 1 0 0", "H 5 0 0") for stage in ("opt1", "sp", "nmrNMR_fast", "coupling")]
+        changes.append(("sp", "parallel MPI-processes", "missing"))
+        for stage, old, new in changes:
+            with self.subTest(stage=stage, marker=old):
+                log, = (self.work / stage).glob("*.log")
+                path = log.parent / "receipt.json"
+                data, receipt = log.read_bytes(), path.read_bytes()
+                self.assertIn(old.encode(), data)
+                log.write_bytes(data.replace(old.encode(), new.encode()))
+                v5.save(path, dict(json.loads(receipt), output_sha256=v5.digest(log)))
+                try:
+                    with self.assertRaises(ValueError):
+                        inspect(self.project)
+                finally:
+                    log.write_bytes(data)
+                    path.write_bytes(receipt)
+
+    def test_duplicated_frequency_index_before_receipts_are_written(self):
+        tool = self.orca
+
+        def duplicate(cfg, inp, directory, log):
+            tool(cfg, inp, directory, log)
+            if directory.name == "freq":
+                log.write_text(log.read_text().replace("6: 1 cm", "7: 1 cm"))
+
+        self.orca = duplicate
+        self.calculate()
+        with self.assertRaises(ValueError):
+            inspect(self.project)
 
     def test_replaced_authoritative_sdf_even_if_geometry_unchanged(self):
         sdf = self.source.with_suffix(".sdf")

@@ -54,7 +54,7 @@ if __name__ == "__main__":
     with patch.object(ledger_store, "_directory", return_value=root / "private"):
         if sys.argv[1:2] == ["run"]:
             import managed_v5
-            with patch("sampling.openconf_candidates", return_value=([], {"enabled": False})), \
+            with patch.dict(sys.modules, openconf=None), \
                     patch("subprocess.run", side_effect=fixed_tool), \
                     patch("subprocess.Popen", side_effect=AssertionError("unexpected process")):
                 managed_v5._main()

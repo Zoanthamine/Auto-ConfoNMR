@@ -1,6 +1,7 @@
 """T24. Real frozen V5 control flow with fake tools, process identity and exit."""
 from concurrent.futures import ThreadPoolExecutor
 import io
+import json
 import os
 import subprocess
 import sys
@@ -17,12 +18,14 @@ from test_plan_budget import LIMITS
 
 
 class FlowCase(LocalCase):
+    members = ("A", "B")
+
     def setUp(self):
         original = nmrflow.run_candidate
         super().setUp()
         self.enterContext(patch.object(nmrflow, "run_candidate", original))
         self.enterContext(patch.dict(os.environ, {}, clear=True))
-        self.enterContext(patch("sampling.openconf_candidates", return_value=([], {"enabled": False})))
+        self.enterContext(patch.dict(sys.modules, openconf=None))
         self.enterContext(patch("ledger_store._directory", return_value=self.root / "private"))
         self.ledger = Ledger.initialize(LIMITS)
         _, receipt = self.create(edits=dict(task_preset="conformers_only",
@@ -30,7 +33,7 @@ class FlowCase(LocalCase):
         self.freeze = receipt["freeze_id"]
         self.output = self.project / "过程文件"
         self.run_id = self.ledger.admit(self.project, key="first", site=self.site, freeze_id=self.freeze,
-                                        candidates=["A", "B"])
+                                        candidates=self.members)
         self.calls = []
 
     def execute(self, cid, *, fail=False):
@@ -199,6 +202,43 @@ class RecoveryTests(FlowCase):
                 self.retry(**self.request_b)
         self.assertTrue((self.output / "B").is_dir())
 
+    def test_mismatched_child_and_malformed_evidence_block_only_affected_member(self):
+        aid = self.request_b["attempt_id"]
+        with self.ledger._store.transaction("fixture") as db:
+            child = db.execute("SELECT child FROM units WHERE attempt_id=?", (aid,)).fetchone()[0]
+            db.execute("UPDATE units SET child=? WHERE attempt_id=?",
+                       (ledger_store.encode(dict(json.loads(child), start_ticks=777)), aid))
+        self.assertEqual(self.assess()["state"], "blocked")
+        with self.ledger._store.transaction("fixture") as db:
+            db.execute("UPDATE units SET child=? WHERE attempt_id=?", (child, aid))
+            db.execute("""UPDATE details SET data='{}' WHERE kind='artifacts' AND
+                          seq IN (SELECT seq FROM events WHERE attempt_id=?)""", (aid,))
+        self.assertEqual(self.assess()["verified"], ["A"])
+        with self.assertRaises(Conflict):
+            self.retry(**self.request_b)
+
+    def during_archive(self, relative):
+        path = self.output / relative
+        saved = os.fsync
+        injected = []
+
+        def change(fd):
+            saved(fd)
+            if not injected and list(self.output.glob(".failed-*/inventory.json")):
+                injected.append(True)
+                path.write_bytes(path.read_bytes() + b" ")
+
+        with patch("os.fsync", side_effect=change), self.assertRaises(Conflict):
+            self.retry(**self.request_b)
+        self.assertTrue(injected)
+        self.assertEqual(self.row("B")["attempt_id"], self.request_b["attempt_id"])
+
+    def test_changed_failure_during_archive_never_queued(self):
+        self.during_archive("B/state.json")
+
+    def test_changed_peer_during_archive_never_queued(self):
+        self.during_archive("A/sampling/receipt.json")
+
     def test_uncommitted_retry_preserves_failure(self):
         from ledger_fixtures import interrupt, PowerLoss
         failed = snapshot(self.output / "B")
@@ -215,6 +255,33 @@ class RecoveryTests(FlowCase):
             self.retry(**self.request_b)
         self.project.rename(self.root / "offline")
         self.assertEqual(self.retry(**self.request_b), self.row("B")["attempt_id"])
+
+
+class AdmissionRace(FlowCase):
+    members = ("B",)
+
+    def test_first_admission_cannot_steal_retry_key_during_isolation(self):
+        import attempt_artifacts
+        self.execute("B", fail=True)
+        request = self.request("B")
+        isolate = attempt_artifacts.isolate
+        admissions = []
+
+        def interleave(*args, **kwargs):
+            first = pool.submit(Ledger().admit, self.project, key=request["key"], site=self.site,
+                                freeze_id=self.freeze, candidates=["A"])
+            admissions.append(first)
+            try:
+                first.result(timeout=.5)
+            except (Conflict, TimeoutError):
+                pass
+            return isolate(*args, **kwargs)
+
+        with ThreadPoolExecutor(1) as pool, patch.object(attempt_artifacts, "isolate", interleave):
+            new = self.retry(**request)
+        with self.assertRaises(Conflict):
+            admissions[0].result()
+        self.assertEqual(self.row("B")["attempt_id"], new)
 
 
 class OtherOutcomes(FlowCase):
