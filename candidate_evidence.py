@@ -50,6 +50,70 @@ def _crest(stage, name, elements):
     return kept
 
 
+def _representatives(tagged, blocks, cfg):
+    mapping = sampling._gfn2_cluster_sources(tagged, blocks, cfg)
+    representatives = {row["representative_input_frame"] for row in mapping["clusters"]}
+    require(None not in representatives and len(representatives) == len(blocks),
+            "Cluster output lacks a distinct input representative")
+    return mapping
+
+
+def _openconf(folder, cfg, report, elements, ref):
+    """Only a successful independent refinement contributes an OpenConf pool."""
+    settings = cfg.get("openconf") or {}
+    summary = report["source_summary"]
+    data = summary["openconf"]
+    status = data["status"]
+    contributed = status == "ok"
+    fallback = status == "mdopt_fallback_to_crest"
+    check_json(report["openconf_mdopt_fallback"], fallback, "OpenConf fallback")
+    require(("OpenConf" in summary["initial_pool_sources"]) == contributed
+            and ("OpenConf-GFN2" in report["stereochemistry_rejections"]) == contributed,
+            "Unexpected OpenConf contribution")
+    receipt = folder / "openconf_report.json"
+    candidates = folder / "openconf_candidates.xyz"
+    pool = folder / "gfn2_openconf_pool.xyz"
+    stage = folder / "gfn2_openconf"
+    if not contributed and not fallback:
+        require(not any(p.exists() for p in (pool, candidates, stage)), "Unexpected OpenConf files")
+    if not settings.get("enabled", True):
+        check_json(data, dict(enabled=False, status="disabled", generated=0, accepted=0), "disabled OpenConf")
+        require(not receipt.exists(), "Unexpected OpenConf report")
+        return
+
+    check_json(read_json(receipt), data, "OpenConf report")
+    maximum = sampling.openconf_max_out(settings)
+    count = data["generated"]
+    require(type(count) is int and 0 <= count <= maximum, "Invalid OpenConf count")
+    warning = data["warning"]
+    require((warning is None if contributed else isinstance(warning, str) and warning.strip()),
+            "Invalid OpenConf warning")
+    expected = dict(enabled=True, status=status, generated=count, accepted=0, warning=warning,
+                    preset=settings.get("preset", "ensemble"), max_out=maximum,
+                    random_seed=settings.get("random_seed", 64281))
+    unsupported = set(elements) - sampling.FREE_SASA_ELEMENTS
+    if unsupported and ref is not None:
+        require(status == "skipped_unclassifiable_elements" and count == 0, "Unsafe OpenConf elements")
+    elif contributed or fallback:
+        # V5 deletes the raw generator file. Verify the retained structures,
+        # their count and the exact bytes handed to the independent mdopt.
+        frames = v5.xyz_read(candidates)
+        require(ref is not None and len(frames) <= count, "Invalid OpenConf candidates")
+        _, rejected = sampling.filter_rdkit_chemistry(frames, ref)
+        require(not rejected and all(re.fullmatch(r"source=OpenConf conf_id=\d+", c) for c, _ in frames),
+                "Invalid OpenConf atom or frame identity")
+        check_json(digest(candidates), digest(pool), "OpenConf refinement pool")
+        check_json(digest(pool), digest(stage / "input.xyz"), "OpenConf refinement input")
+        expected.update(accepted=len(frames), rejected=count-len(frames))
+        if fallback:
+            expected["openconf_mdopt_fallback"] = True
+        else:
+            check_json(summary["initial_pool_sources"]["OpenConf"], len(frames), "OpenConf pool count")
+    else:
+        require(status == "fallback_to_crest", "Unexplained OpenConf status")
+    check_json(data, expected, "OpenConf settings or counts")
+
+
 def _sample(folder, cfg, identity, report, elements, ref, stereo):
     final = folder / "gfn2.xyz"
     receipt = dict(source_sha256=identity["input_sha256"], output_sha256=digest(final))
@@ -78,17 +142,25 @@ def _sample(folder, cfg, identity, report, elements, ref, stereo):
     check_json(report["stereochemistry_rejections"].get(label, []), rejected, label)
     require(passed, "Empty filtered CREST ensemble")
     if stage == "crest_gff":
+        check_json([report["gff_raw_count"], report["gff_filtered_count"]],
+                   [len(raw), len(passed)], "GFF counts")
+        checked = (folder / stage / "stereo_checked.xyz").read_text(encoding="utf-8")
+        require(checked == "".join(v5.xyz_text(g, c) for c, g in passed), "Changed GFF input")
         limit = cfg.get("sampling_gfn2_max_frames")
         if limit is None:
             limit = sampling.DEFAULT_GFN2_MAX_FRAMES
         reduced = 0 < limit < len(passed)
         check_json(report["gff_preclustered"], reduced, "GFF preclustering")
         if reduced:
-            passed = v5.xyz_read(folder / stage / "cluster.xyz")
+            reduced_blocks = v5.xyz_read(folder / stage / "cluster.xyz")
+            _representatives([(label, c, g) for c, g in passed], reduced_blocks, cfg)
+            passed = reduced_blocks
             if len(passed) > limit:
                 passed = sorted(passed, key=lambda b: v5.ensemble_energy(b[0]))[:limit]
+        check_json(report["gff_sent_to_gfn2"], len(passed), "GFF pool size")
     pool_text = (folder / "gfn2_crest_pool.xyz").read_text(encoding="utf-8")
     require(pool_text == "".join(v5.xyz_text(g, c) for c, g in passed), "Changed CREST pool")
+    _openconf(folder, cfg, report, elements, ref)
     pools = summary["initial_pool_sources"]
     tagged = []
     for source, key in ((label, "gfn2_crest"), ("OpenConf", "gfn2_openconf")):
@@ -105,7 +177,7 @@ def _sample(folder, cfg, identity, report, elements, ref, stereo):
         tagged.extend((source, c, g) for c, g in kept)
     checked = (folder / "gfn2/stereo_checked.xyz").read_text(encoding="utf-8")
     require(checked == "".join(v5.xyz_text(g, c) for _, c, g in tagged), "Changed cluster input")
-    check_json(summary["gfn2_true_sources"], sampling._gfn2_cluster_sources(tagged, blocks, cfg),
+    check_json(summary["gfn2_true_sources"], _representatives(tagged, blocks, cfg),
                "GFN2 source mapping")
     return blocks
 

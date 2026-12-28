@@ -21,7 +21,12 @@ def _verify_orca(log, cores):
             and not re.search(r"SCF (?:NOT CONVERGED|DID NOT CONVERGE)|error termination|aborting the run",
                               text, re.I), "Invalid ORCA termination: " + str(log))
     ranks = re.findall(r"Program running with\s+(\d+)\s+parallel MPI-processes", text)
-    require(all(int(n) == cores for n in ranks), "ORCA process count changed")
+    require((cores == 1 or ranks) and all(int(n) == cores for n in ranks), "ORCA process count changed")
+    return text
+
+
+def _check_geometry(text, geom):
+    require(rms(v5._orca_last_cartesian(text), geom) < 1e-4, "ORCA geometry mismatch")
 
 
 class _Refinement:
@@ -45,18 +50,23 @@ class _Refinement:
         self.remaining.remove(path)
         self.remaining.remove(log)
         require(inp.read_bytes() == deck.encode(), "Wrong ORCA input: " + stem)
-        _verify_orca(log, self.cfg["cores"])
+        text = _verify_orca(log, self.cfg["cores"])
         receipt = read_json(path)
         check_json(receipt.pop("input_sha256"), digest(inp), inp)
         check_json(receipt.pop("output_sha256"), digest(log), log)
-        return log, receipt
+        return log, receipt, text
 
     def _geometry(self, directory, geom, template, stage):
         deck = v5.orca_opt_freq_input(self.resources / template, self.cfg, geom)
-        log, receipt = self._stage(directory, stage, deck)
+        log, receipt, text = self._stage(directory, stage, deck)
         xyz = log.with_suffix(".xyz") if stage == "opt" else None
         if xyz:
             check_json(receipt.pop("xyz_sha256"), digest(xyz) if xyz.exists() else None, xyz)
+        else:
+            _check_geometry(text, geom)
+            section = text.rpartition("VIBRATIONAL FREQUENCIES")[2].partition("NORMAL MODES")[0]
+            modes = re.findall(r"^\s*(\d+):\s+[-+]?\d+(?:\.\d+)?\s+cm\*\*-1", section, re.M)
+            require(list(map(int, modes)) == list(range(3 * len(geom))), "Wrong ORCA mode indices")
         # An ordinary failed process is not a scientific exclusion. Only
         # V5's explicitly receipted rejections may drop an attempted frame.
         try:
@@ -74,8 +84,8 @@ class _Refinement:
         solvation = self.cfg.get("opt_solvation", "none")
         solvent = self.cfg.get("solvent", "chloroform") if solvation == "cpcm" else None
         check_json(receipt, dict(stage=stage, opt_solvation=solvation, solvent=solvent), directory)
-        if stage == "freq":
-            require(rms(geom, result["geometry"]) < 1e-4, "Changed frequency geometry")
+        if xyz:
+            _check_geometry(text, result["geometry"])
         return result, str(log), xyz
 
     def optimize(self, frame, ref, stereo):
@@ -135,9 +145,9 @@ class _Refinement:
     def _single_point(self, row):
         stage = self.run / "conformers" / row["id"] / "sp"
         deck = v5.orca_input(self.cfg, row["geometry"], self.resources / "05_tem.inp")
-        log, receipt = self._stage(stage, "sp", deck)
+        log, receipt, text = self._stage(stage, "sp", deck)
         check_json(receipt, dict(solvation=solvent_options.metadata(self.cfg)), stage)
-        text = log.read_text(errors="replace")
+        _check_geometry(text, row["geometry"])
         value, = re.findall(r"FINAL SINGLE POINT ENERGY\s+(" + v5.NUMBER + ")", text)
         energy = float(value)
         require(math.isfinite(energy) and text.count("ORCA TERMINATED NORMALLY") == 1,
@@ -234,7 +244,7 @@ class _Refinement:
             receipt = log.parent / "receipt.json"
             self.remaining.remove(receipt)
             self.remaining.remove(log)
-            _verify_orca(log, self.cfg["cores"])
+            _check_geometry(_verify_orca(log, self.cfg["cores"]), geom)
             check_json(read_json(receipt), dict(stage=method, status="complete", engine=orca7.REG["engine"],
                                        input_sha256=digest(log.with_suffix(".inp")), output_sha256=digest(log)),
                   receipt)
@@ -250,7 +260,7 @@ class _Refinement:
                 path = self.resources / f"07_orca_tem{mid}_ecd.inp"
                 deck = module_options.ecd_orca_text(path.read_text(encoding="utf-8"), self.cfg, geom)
                 # artifact_stem uses the actual ECD subdirectory name.
-                log, receipt = self._stage(work / ("ecd" + mid), "ecd", deck)
+                log, receipt, _ = self._stage(work / ("ecd" + mid), "ecd", deck)
                 states = self.modules["ecd_states"]
                 check_json(receipt, dict(stage="ecd", engine="orca", ecd_states=states), log)
                 result = v5.orca_ecd_read(log)
