@@ -98,6 +98,19 @@ class PublicationTests(unittest.TestCase):
             publish_pbs(self.project, self.cfg)
         self.assertFalse(self.pointer.exists())
 
+    def test_stereocheck_does_not_borrow_an_untracked_structure(self):
+        from report_publication import publish_pbs
+        def stereocheck():
+            publish_pbs(self.project, self.cfg)
+            _, _, page = self.latest()
+            return page, (page.parent / "module_exports/stereocheck/stereocheck_results.json").read_bytes()
+        page, previous = stereocheck()
+        extra = self.project / "normalized/A.sdf"
+        extra.parent.mkdir(exist_ok=True)
+        extra.write_text("invalid")
+        page.unlink()
+        self.assertEqual(stereocheck()[1], previous)
+
     def test_same_inputs_are_serialized_and_every_attachment_is_checked(self):
         from report_publication import publish_pbs
         def caller(_):

@@ -65,6 +65,26 @@ class ReportValidation(unittest.TestCase):
         self.assertEqual(counts["ecd_curves"], 4)
         self.assertGreater(counts["noe_pairs"], 0)
 
+    def test_module_pairing_must_match_the_checked_sample(self):
+        import json
+        for name, key in (("coupling/comparison_status.json", "experiment_status"),
+                          ("spectra/spectrum_protocol.json", "j_experiment_status"),
+                          ("noe/noe_summary.json", "experiment_status"),
+                          ("ecd/metadata.json", "experiment_status")):
+            with self.subTest(name=name), original(self.modules / name) as path:
+                metadata = json.loads(path.read_bytes())
+                self.assertEqual(metadata[key], "paired_experiment")
+                metadata[key] = "theory_only"
+                path.write_text(json.dumps(metadata), encoding="utf8")
+                with self.assertRaises(ValueError):
+                    self.validate()
+
+    def test_copied_experiment_reference_survives_directory_rename(self):
+        import json
+        path = self.modules / "ecd/metadata.json"
+        name = json.loads(path.read_bytes())["settings"]["ecd_experiment"]
+        self.assertEqual((path.parent / name).read_bytes(), (self.inputs / "ecd_experiment.csv").read_bytes())
+
     def test_nonempty_does_not_mean_usable(self):
         for name in ("model_shift_results.csv", "module_exports/spectra/spectrum_peaks.csv",
                      "module_exports/conformers/A/populations.csv",
