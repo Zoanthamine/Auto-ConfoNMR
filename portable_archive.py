@@ -118,8 +118,8 @@ def _regular(path, *, directory=False):
     return meta
 
 
-def read_directory(manifest_path, *, preserve_bom=False):
-    """Read the selected manifest and adjacent v1 data, preserving original newlines."""
+def read_directory(manifest_path, *, strict_transfer=False):
+    """Read adjacent v1 data. For transfer, preserve BOMs and reject shared files."""
     manifest = Path(manifest_path).expanduser()
     root = manifest.parent
     seen, files = {}, {}
@@ -142,13 +142,16 @@ def read_directory(manifest_path, *, preserve_bom=False):
                         paths.append((name, member))
         for name, path in paths:
             meta = _regular(path)
+            if strict_transfer and meta.st_nlink != 1:
+                raise ValueError("不能传输硬链接文件：" + name)
             total += meta.st_size
             if total > MAX_TOTAL_BYTES:
                 raise ValueError("便携包内容超出安全上限")
             with path.open("rb") as stream:
-                if not os.path.samestat(meta, os.fstat(stream.fileno())):
+                opened = os.fstat(stream.fileno())
+                if not os.path.samestat(meta, opened) or (strict_transfer and opened.st_nlink != 1):
                     raise ValueError("读取期间便携包文件已变更：" + name)
-                files[name] = _read_text(stream, name, meta.st_size, preserve_bom=preserve_bom)
+                files[name] = _read_text(stream, name, meta.st_size, preserve_bom=strict_transfer)
         return files
     except OSError as exc:
         raise ValueError("无法读取 Studio 导出目录：" + str(exc)) from exc

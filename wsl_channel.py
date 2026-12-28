@@ -116,7 +116,7 @@ def _snapshot(manifest):
     try:
         for folder in path.parents:
             portable_archive._regular(folder, directory=True)
-        return packet(portable_archive.read_directory(path, preserve_bom=True))
+        return packet(portable_archive.read_directory(path, strict_transfer=True))
     except (ValueError, OSError) as exc:
         raise ChannelError("invalid_input") from exc
 
