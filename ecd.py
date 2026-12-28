@@ -236,7 +236,7 @@ def export_all(cfg,output,config_dir,destination=None,*,evidence=None):
     unpaired = evidence['status'] == 'unpaired_for_sample'
     save(pending/'metadata.json',{'status':'unpaired_for_sample' if unpaired else 'ecd_exports_complete',
          'experiment_status':evidence['status'],
-         'settings':dict(a, ecd_experiment=str(exp_path) if exp_path is not None else None),
+         'settings':dict(a, ecd_experiment='experiment_original.csv' if exp_path is not None else None),
          'comparison':comparison,'modules':m,'coverage':coverage,'provenance':provenance,
          'experimental_sha256':digest(exp_path) if exp is not None else None,
          'units':'delta_epsilon: L mol^-1 cm^-1; ORCA R: 10^-40 cgs',

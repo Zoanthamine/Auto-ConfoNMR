@@ -256,8 +256,12 @@ def reclaim_stale_guard(guard):
     return owner
 
 
+class GateBusy(ValueError):
+    """A gate is already held. Retrying acquisition never retries the protected work."""
+
+
 @contextmanager
-def output_lock(output, guard_name='.workflow.guard'):
+def output_lock(output, guard_name='.workflow.guard', *, reclaim=True):
     """One atomic shared gate on every node; kernel locks provide an extra check."""
     output.mkdir(parents=True, exist_ok=True)
     guard=output/guard_name
@@ -267,16 +271,18 @@ def output_lock(output, guard_name='.workflow.guard'):
         # A dead PID cannot establish that an entire managed unit exited.
         if _local.get():
             raise ValueError('Managed candidate guard already exists: '+str(guard)) from exc
+        if not reclaim:
+            raise GateBusy('Existing workflow guard: '+str(guard)) from exc
         stale=reclaim_stale_guard(guard)
         if stale is None:
-            raise ValueError('Another workflow/postprocessor is using '+str(output)+'; inspect '
+            raise GateBusy('Another workflow/postprocessor is using '+str(output)+'; inspect '
                              +str(guard/'owner.json')+' (a gate left by a crashed run can be removed '
                              'with: nmrflow.py unlock <job.json>)') from exc
         print('Workflow gate left by crashed run reclaimed: '+str(stale),file=sys.stderr)
         try:
             guard.mkdir()
         except FileExistsError as retry_exc:
-            raise ValueError('Another workflow/postprocessor is using '+str(output)+'; inspect '
+            raise GateBusy('Another workflow/postprocessor is using '+str(output)+'; inspect '
                              +str(guard/'owner.json')) from retry_exc
     owner_path=guard/'owner.json'
     owner={'token':uuid.uuid4().hex,'pid':os.getpid(),'host':socket.gethostname(),
@@ -286,6 +292,9 @@ def output_lock(output, guard_name='.workflow.guard'):
     try:
         save(owner_path,owner)
         lock_file = output/(guard_name+'.lock' if guard_name != '.workflow.guard' else '.workflow.lock')
+        if not reclaim and os.path.lexists(lock_file):
+            from runtime_files import _checked
+            require(_checked(lock_file, directory=False).st_nlink == 1, 'Linked workflow lock')
         # Managed first attempts never reuse a lock inode or follow an old link.
         with lock_file.open('x+b' if _local.get() else 'a+b') as handle:
             handle.seek(0)
@@ -312,9 +321,11 @@ def output_lock(output, guard_name='.workflow.guard'):
                         raise ValueError('Another workflow/postprocessor is using '+str(output)) from exc
                     else:
                         raise ValueError('Workflow lock service failed for '+str(output)+': '+str(exc)) from exc
-                yield
+                yield handle
             finally:
-                if acquired:unlock()
+                if acquired:
+                    handle.seek(0)  # msvcrt unlocks relative to the current offset.
+                    unlock()
     finally:
         if owner_path.is_file():
             require(json.loads(owner_path.read_text(encoding='utf-8'))['token']==owner['token'],'Workflow gate ownership changed; retained '+str(guard))
@@ -341,17 +352,19 @@ def unlock_project(output, force=False, guard_name='.workflow.guard'):
 
 
 @contextmanager
-def candidate_locks(output, candidate_ids):
+def candidate_locks(output, candidate_ids, *, reclaim=True):
     with ExitStack() as locks:
+        handles = {}
         for cid in sorted(candidate_ids):
             require(re.fullmatch(r'[A-Za-z0-9_-]+', cid) is not None, 'Invalid candidate ID: '+cid)
-            locks.enter_context(output_lock(output, guard_name='.workflow.guard_cand_'+cid))
-        yield
+            handles[cid] = locks.enter_context(output_lock(
+                output, guard_name='.workflow.guard_cand_'+cid, reclaim=reclaim))
+        yield handles
 
 
 @contextmanager
-def _project_post_guard(output, candidates):
-    with output_lock(output, guard_name='.workflow.guard_post'):
+def _project_post_guard(output, candidates, *, reclaim=True):
+    with output_lock(output, guard_name='.workflow.guard_post', reclaim=reclaim):
         incomplete = [c['id'] for c in candidates if not candidate_complete(output/c['id'])]
         require(not incomplete, 'All candidates must be complete before postprocessing. 计算未完成或产物校验失败：'
                 + ', '.join(incomplete))
@@ -359,10 +372,10 @@ def _project_post_guard(output, candidates):
 
 
 @contextmanager
-def postprocess_lock(output, candidates):
-    with candidate_locks(output, [candidate['id'] for candidate in candidates]):
-        with _project_post_guard(output, candidates):
-            yield
+def postprocess_lock(output, candidates, *, reclaim=True):
+    with candidate_locks(output, [candidate['id'] for candidate in candidates], reclaim=reclaim) as handles:
+        with _project_post_guard(output, candidates, reclaim=reclaim):
+            yield handles
 
 
 def digest(path):

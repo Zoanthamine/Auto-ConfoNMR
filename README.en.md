@@ -192,7 +192,7 @@ For NOE, `A,N1,9;10;11,8` maps a methyl group to H8. Use positive intensities an
 
 ## Diagnostic report
 
-Open `results/comparison_<timestamp>/<sample>/诊断报告.html` locally. The **fus_revised** input contains 13 carbon and seven proton signals before filtering. Only NMR shifts have matching experiments. JHH, NOE and ECD are predictions for this sample. The cluster acceptance run additionally checks the calibrated reserve method.
+Read `version` from `results/latest.json` and open `results/<version>/<sample>/诊断报告.html` locally. Run `bash 03_compare.sh --prediction-only` to exclude all experimental inputs. See the [publication and verification guide](docs/report-publication.md) (Chinese). The **fus_revised** input contains 13 carbon and seven proton signals before filtering. Only NMR shifts have matching experiments. JHH, NOE and ECD are predictions for this sample. The cluster acceptance run additionally checks the calibrated reserve method.
 
 ![Local diagnostic report showing DP4+ and STS for both candidates](docs/images/fus-report-en.png)
 

@@ -499,6 +499,11 @@ def _heat_views(mol, c_map, h_map, kept_h_orig=None, h_labels=None, ch_info=None
 
 
 # --------------------------------------------------------------------------- data
+def _can_export_rankings(data):
+    return len(data["candidates"]) > 1 and any(
+        _rankings(entry) for entry in data["statistics"].values())
+
+
 def _rankings(entry):
     if not isinstance(entry, dict):
         return {}
@@ -529,6 +534,30 @@ def _candidate_charge(destination, result, candidate):
             if isinstance(cfg, dict) and type(cfg.get('charge')) is int:
                 return cfg['charge']
     return 0
+
+
+def _scope_warnings(modules, status, ecd):
+    """Show the denominator of coverage and the limits of the plotted spectra."""
+    summaries = _read_json(modules/'conformers/summary.json')
+    for row in status.get('provenance', []):
+        cid = row.get('candidate')
+        size = summaries.get(cid, {}).get('ensemble_size')
+        if size is not None and 'ensemble_total' in row and 'dft_selected' in row:
+            yield (f'{cid} 采样 {row["ensemble_total"]}，入选精修 {row["dft_selected"]}，'
+                   f'合格构象 {size}。性质覆盖率仅针对合格集合。')
+    spectra = _read_json(modules/'spectra/spectrum_protocol.json')
+    strong = [item for item in spectra.get('warnings', [])
+              if isinstance(item, dict) and item.get('kind') == 'strong_coupling_possible']
+    if strong:
+        yield f'{len(strong)} 组候选与方法存在强耦合风险，一级近似谱可能不准确。'
+    settings = ecd.get('settings', {})
+    if 'ecd_min_nm' in settings and 'ecd_max_nm' in settings:
+        low, high = settings['ecd_min_nm'], settings['ecd_max_nm']
+        centers = [float(row['wavelength_nm']) for table in (modules/'ecd').glob('*/method*/transitions.csv')
+                   for row in _read_csv(table)]
+        if centers and not any(low <= nm <= high for nm in centers):
+            yield (f'ECD 的 {len(centers)} 个原始跃迁中心均在 {low:g}–{high:g} nm 窗口外。'
+                   '窗口内曲线可能来自展宽尾部。')
 
 
 def collect(destination, residuals=None, report=None, warnings=None):
@@ -563,7 +592,8 @@ def collect(destination, residuals=None, report=None, warnings=None):
     coverage = status.get('coverage_warnings') or []
     conformer_risks = status.get('conformer_risk_warnings') or []
     data['conformer_risk_warnings'] = list(conformer_risks)
-    data['warnings'] = list(dict.fromkeys([*coverage, *conformer_risks, *data['warnings']]))
+    data['warnings'] = list(dict.fromkeys([*coverage, *conformer_risks, *data['warnings'],
+                                           *_scope_warnings(modules, status, data['ecd'])]))
     candidates = {cid for entries in data['descriptive'].values() for cid in entries}
     candidates.update(row['candidate'] for row in status.get('provenance', []) if 'candidate' in row)
     for key, entry in data['statistics'].items():
@@ -1686,7 +1716,7 @@ def _step3(data, escape):
         escape(coupling_text), escape(ecd_text)))
     consensus = _consensus_svg(data, escape)
     export_btn = ('<div class="toolbar-inline"><button type="button" class="export-csv-btn" data-export-table="rankings">'
-                  '导出排序 CSV</button></div>') if rows else ''
+                  '导出排序 CSV</button></div>') if _can_export_rankings(data) else ''
     return ('<section id="step3"><h2>多候选排序</h2><div class="step3-grid"><div>'
             +_compact_table(['方法','首选候选','概率／得分'],leaders,escape)+summary+export_btn+'</div>'
             +consensus+'</div><details class="report-details" id="ranking-details"><summary>展开各分支和核种的完整排名</summary>'
@@ -3089,7 +3119,7 @@ setTimeout(reportFrameHeight,100);setTimeout(reportFrameHeight,700);
     if data['ann_pra']:
         sections.append(('ann-pra','ANN-PRA'))
     if not conformers_only:
-        sections.append(('step3','候选排序'))
+        if data['statistics']: sections.append(('step3','候选排序'))
         if data.get('v5_candidates'): sections.append(('v5-scores','分档标定'))
         if data.get('conformer_populations'): sections.append(('conformers','构象能量与布居'))
     if data.get('structures_3d'):
@@ -3123,7 +3153,9 @@ setTimeout(reportFrameHeight,100);setTimeout(reportFrameHeight,700);
         body += _conformer_section(data, escape)
     else:
         body += (_step1(data, escape)+(_dp5_section(data, escape) if data.get('dp5_scores') else '')+_polyol_section(data, escape)
-                 +_stereocheck_section(data, escape)+_population_section(data, escape)+_ann_section(data, escape)+_step3(data, escape))
+                 +_stereocheck_section(data, escape)+_population_section(data, escape)+_ann_section(data, escape))
+        if data['statistics']:
+            body += _step3(data, escape)
     if data.get('v5_candidates'):
         def _fmt_v5(row, k):
             raw = row.get(k, '')
@@ -3192,9 +3224,10 @@ setTimeout(reportFrameHeight,100);setTimeout(reportFrameHeight,700);
     body += '<section id="downloads"><h2>下载与核对</h2>'
     body += '<p class="portable-note">跨机便携提示：本报告为 100% 离线单文件；即使脱离原结果文件夹，仍可直接从当前页面导出表格。</p>'
     body += '<div class="toolbar-inline">'
-    if not conformers_only:
-        body += ('<button type="button" class="export-csv-btn" data-export-table="residuals">从本页导出当前残差 CSV</button>'
-                 '<button type="button" class="export-csv-btn" data-export-table="rankings">从本页导出排序 CSV</button>')
+    if data.get('residuals'):
+        body += '<button type="button" class="export-csv-btn" data-export-table="residuals">从本页导出当前残差 CSV</button>'
+    if _can_export_rankings(data):
+        body += '<button type="button" class="export-csv-btn" data-export-table="rankings">从本页导出排序 CSV</button>'
     body += '</div>'
     if conformers_only:
         body += '<p><a href="module_exports/conformers/summary.json">构象汇总 JSON</a></p>'

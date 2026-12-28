@@ -12,6 +12,7 @@ conformer_exports coupling coupling_methods diagnostic_report dp5_single ecd ecd
 experiment_batch init_project isomer_align model_numbering module_options nmr_assignment
 nmrflow noe orca7 polyol population_sensitivity portable_archive postprocess progress_status
 project_console project_options project_staging project_views protocol_options report_structure3d
+report_store report_publication report_evidence report_validation report_curves
 runtime_files sampling sc03_core solvent_options spectrum stereo_enum stereocheck
 stereocheck_v03 studio_export task_requirements v5_workbook workflow_log
 """.split()

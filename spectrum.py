@@ -475,7 +475,12 @@ def _external_traces(cfg, config_dir, pending, peaks, simulated, field_mhz):
                           'delta_ppm': round(position, 4), 'source': 'anmr_peak',
                           'note': '{}|{:.3f}'.format(path.name, height)})
         from nmrflow import digest
-        detail.append({'file': str(path), 'sha256':digest(path), 'nucleus': nucleus, 'points': len(trace['ppm']),
+        source = str(path)
+        if Path(config_dir).name.startswith('_inputs_'):
+            # Preserve a usable reference when the whole release is renamed.
+            import os
+            source = Path(os.path.relpath(path, pending)).as_posix()
+        detail.append({'file': source, 'sha256':digest(path), 'nucleus': nucleus, 'points': len(trace['ppm']),
                        'peaks': len(found), 'overlaid_with': overlay, 'image': target.name})
     return detail
 
@@ -528,19 +533,17 @@ def _apply_literature_scaling(entry, sigma, element):
     return None
 
 
-def _load_descriptive_fits(output, final):
+def _load_descriptive_fits(output, final, *, standalone=False):
     """Load per-(method, candidate, element) linear regression fits if exported."""
-    for candidate_path in (final.parent.parent / 'comparison_results.json',
-                           Path(output) / 'exports' / 'comparison_results.json'):
-        if candidate_path.is_file():
-            try:
-                data = json.loads(candidate_path.read_text(encoding='utf-8-sig'))
-                fits = data.get('descriptive_fits')
-                if isinstance(fits, dict):
-                    return fits
-            except (OSError, ValueError):
-                continue
-    return {}
+    # The legacy standalone exporter writes to output/exports. An explicit
+    # report destination can only use the fit produced for that same sample.
+    source = Path(output) / 'exports' if standalone else final.parent.parent
+    path = source / 'comparison_results.json'
+    if not path.is_file():
+        return {}
+    data = json.loads(path.read_text(encoding='utf-8-sig'))
+    fits = data.get('descriptive_fits')
+    return fits if isinstance(fits, dict) else {}
 
 
 def _delta_table(cfg, output, method, carbon_types=None, fits=None, literature_scaling=None):
@@ -696,7 +699,7 @@ def export_all(cfg, output, config_dir, destination=None, *, evidence=None):
     matrices = weighted_coupling(cfg, output)
     carbon_types = _carbon_types(cfg, config_dir)
     final = Path(destination) if destination is not None else output/'module_exports/spectra'
-    descriptive_fits = _load_descriptive_fits(output, final)
+    descriptive_fits = _load_descriptive_fits(output, final, standalone=destination is None)
     literature_scaling = {}  # V5 uses the same STX150 profiles as DP4+.
     parent = final.parent
     parent.mkdir(parents=True,exist_ok=True)
