@@ -4,6 +4,7 @@ import argparse
 import csv
 import errno
 import hashlib
+from importlib import import_module
 import json
 import calibration_profiles
 import math
@@ -20,6 +21,7 @@ import uuid
 from contextlib import ExitStack, contextmanager
 import annpra_nmr
 from protocol_options import cluster_options, coupling_mode, method_map, validate_choices
+from task_requirements import quick_conformers, requirements
 import orca7
 
 ROOT = Path(__file__).resolve().parent
@@ -1023,7 +1025,7 @@ def run_candidate(candidate, cfg, run, config_dir=None):
         save(sampling_dir/'atom_map.json', [
             {'input_serial': i, 'calculation_atom': i, 'element': atom[0]}
             for i, atom in enumerate(blocks[0][1], 1)])
-    if modules['base']=='conformers' and modules['conformer_weight']=='gfn2_energy':
+    if quick_conformers(modules):
         from conformer_exports import electronic_records
         require(source.suffix.lower()!='.xyz' or cfg.get('input_energy_model')=='gfn2',
                 'Fast XYZ input requires explicit input_energy_model=gfn2; arbitrary energies cannot be labelled GFN2')
@@ -1438,6 +1440,38 @@ def module_preflight(cfg, config_dir, modules):
                   flush=True)
 
 
+def check_requirements(cfg, modules):
+    """Check the frozen job environment without starting any external tools."""
+    from sampling import sdf_reference
+
+    inputs = [Path(c['input']) for c in cfg['candidates']]
+    needed = requirements(modules,
+                          sampling=any(p.suffix.lower() != '.xyz' for p in inputs),
+                          authoritative=any(sdf_reference(p) is not None for p in inputs))
+    for name in needed['tools']:
+        if name == 'isostat':
+            path = ROOT/'resources'/'isostat'
+        else:
+            path = cfg.get('software', {}).get(name)
+            require(isinstance(path, str) and path, 'Missing {}: {}'.format(name, path))
+            if name == 'openmpi':
+                require(Path(path).is_absolute(), 'Expected absolute openmpi root: '+path)
+                path = Path(path)/'bin'/('mpirun.exe' if os.name == 'nt' else 'mpirun')
+            elif not Path(path).is_absolute():
+                path = shutil.which(path)
+        require(path and Path(path).is_file(), 'Missing {}: {}'.format(name, path))
+        require(os.access(path, os.X_OK), 'Software not executable: {} ({})'.format(name, path))
+    for name in needed['packages']:
+        try:
+            import_module(name)
+            if name == 'rdkit':
+                import_module('rdkit.Chem')
+        except (ImportError, OSError) as exc:
+            raise ValueError('Cannot import {}: {}'.format(name, exc)) from exc
+    for filename in needed['templates']:
+        require((ROOT/'resources'/filename).is_file(), 'Missing workflow resource '+filename)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('action', choices=['check','run','post','unlock'])
@@ -1501,30 +1535,7 @@ def main():
     if args.action == 'check':
         from module_options import options
         modules=options(cfg)
-        quick=modules['base']=='conformers' and modules['conformer_weight']=='gfn2_energy'
-        pdb=any(not c['input'].lower().endswith('.xyz') for c in cfg['candidates'])
-        required_sw = ('orca', 'openmpi', 'crest', 'shermo', 'obabel')
-        for name in required_sw:
-            if quick and (not pdb or name in ('orca','openmpi','shermo')):continue
-            path = cfg['software'].get(name)
-            require(bool(path), 'Missing {}: {}'.format(name,path))
-            resolved = path if Path(path).is_absolute() else shutil.which(path)
-            require(resolved and Path(resolved).exists(), 'Missing {}: {}'.format(name,path))
-            if name != 'openmpi':
-                require(os.access(resolved,os.X_OK), 'Software not executable: '+path)
-        import numpy
-        import openpyxl
-        if modules['ecd']:
-            import matplotlib
-        opt_engine = cfg.get('opt_engine', 'orca_b97_3c')
-        req_templates = ['05_tem.inp','isostat','shermo_settings.ini']
-        req_templates += ['03_orca_opt_tem1.inp','03_orca_opt_tem2.inp','04_orca_freq_tem.inp']
-        for filename in req_templates:
-            require((ROOT/'resources'/filename).exists(), 'Missing workflow resource '+filename)
-        c_templates = []
-        ecd_tpls = (['07_orca_tem'+m+'_ecd.inp' for m in modules['ecd_methods']] if modules['ecd'] else [])
-        for filename in c_templates + ecd_tpls:
-            require((ROOT/'resources'/filename).exists(),'Missing module template '+filename)
+        check_requirements(cfg, modules)
         module_preflight(cfg, config_path.parent, modules)
         for c in cfg['candidates']:
             require(Path(c['input']).exists(), 'Missing input '+c['input'])
@@ -1538,16 +1549,13 @@ def main():
                     c['id'], ','.join(heavy_halogens)), flush=True)
             if c['input'].lower().endswith('.xyz'):
                 blocks=xyz_read(c['input'])
-                if quick or cfg.get('hbond_profile') == 'polyol':
+                if quick_conformers(modules) or cfg.get('hbond_profile') == 'polyol':
                     require(cfg.get('input_energy_model')=='gfn2','Fast or polyol XYZ input requires explicit input_energy_model=gfn2')
                     for comment,_ in blocks:ensemble_energy(comment)
                 select_ensemble(blocks, cfg['max_conformers'], cfg.get('gfn2_energy_window_kcal'))
-            else:
-                require(bool(cfg['software'].get('crest')) and bool(cfg['software'].get('obabel')),
-                        'CREST iMTD-GC sampling requires crest and obabel in software')
-                if cfg.get('sampling_solvation', 'alpb') == 'alpb':
-                    from solvent_options import crest_alpb_solvent
-                    crest_alpb_solvent(cfg)
+            elif cfg.get('sampling_solvation', 'alpb') == 'alpb':
+                from solvent_options import crest_alpb_solvent
+                crest_alpb_solvent(cfg)
         print('Configuration and input checks passed; no computation submitted')
         return
     project = config_path.parent
