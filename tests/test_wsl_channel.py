@@ -122,6 +122,27 @@ class TransportTests(unittest.TestCase):
         self.error("distribution_missing", self.channel.probe)
         self.assertFalse(any("--exec" in a for a, _ in self.process.calls))
 
+    def test_linked_manifest_table_and_structure_rejected_before_open(self):
+        for name in ("studio_export.json", "experiment.csv", "inputs/A.pdb"):
+            with self.subTest(name=name):
+                path = self.root / name
+                path.touch()
+                link = self.root / "outside"
+                link.hardlink_to(path)
+                try:
+                    with patch.object(client.portable_archive, "_read_text",
+                                      wraps=client.portable_archive._read_text) as read:
+                        self.error("invalid_input", self.channel.preview, self.manifest, **OPTIONS)
+                        self.assertNotIn(name, [call.args[1] for call in read.call_args_list])
+                finally:
+                    link.unlink()
+        self.assertFalse(self.process.calls)
+
+    def test_source_bom_must_not_be_normalized(self):
+        self.manifest.write_bytes(b"\xef\xbb\xbf{}")
+        self.error("invalid_input", self.channel.preview, self.manifest, **OPTIONS)
+        self.assertFalse(self.process.calls)
+
     def test_stopped_requires_explicit_start(self):
         self.process.running = False
         self.error("distribution_stopped", self.channel.probe)
