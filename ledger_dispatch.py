@@ -1,4 +1,4 @@
-"""User-wide reservations and simulated supervision. No process launcher."""
+"""User-wide reservations, single-use permits and the simulation boundary."""
 from copy import deepcopy
 from dataclasses import asdict, dataclass
 import json
@@ -12,7 +12,7 @@ from local_ledger import Conflict
 
 @dataclass(frozen=True)
 class Worker:
-    """Trusted supervisor observations, simulated until process management exists."""
+    """Trusted supervisor observations. A PID alone cannot identify a worker."""
     owner: str
     instance: str
     boot_id: str
@@ -116,8 +116,7 @@ class Supervisor:
             store.event(db, aid)
         return token
 
-    def simulate(self, aid, worker, permit, *, site, observation):
-        """Consume once, then simulate outside the transaction. Never replay on error."""
+    def _consume(self, aid, worker, permit, *, site, observation, managed=False):
         self._verify(aid, "permitted", site)
         observation = deepcopy(observation)
         with self._store.transaction("consume") as db:
@@ -127,7 +126,13 @@ class Supervisor:
                                     WHERE attempt_id=? AND state='permitted' AND permit=?""", (aid, permit))
             if changed.rowcount != 1:
                 raise Conflict("Permit already consumed")
+            if managed:
+                db.execute("INSERT INTO units(attempt_id) VALUES(?)", (aid,))
             store.event(db, aid)
+
+    def simulate(self, aid, worker, permit, *, site, observation):
+        """Consume once, then simulate outside the transaction. Never replay on error."""
+        self._consume(aid, worker, permit, site=site, observation=observation)
         # A crash on either side leaves a charged, consumed attempt. A new
         # supervisor cannot infer whether the simulated action ever ran.
         store._checkpoint("entry.before")

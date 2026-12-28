@@ -8,6 +8,7 @@ import signal
 import subprocess
 import sys
 import time
+from unittest.mock import patch
 
 
 SCRIPT = Path(__file__).resolve()
@@ -36,7 +37,7 @@ def payload(case):
         os.setsid()
         wait_until(lambda: os.getppid() == supervisor)
         Path("adopted").write_text(str(os.getpid()))
-    if case in ("resist", "fence", "outsider"):
+    if case in ("resist", "fence", "outsider", "unreadable"):
         def receive(sig, frame):
             with Path(case + ".signals").open("a") as stream:
                 print(sig, file=stream)
@@ -103,12 +104,17 @@ def supervise(case):
         authorization.append(time.monotonic())
         if case == "fence" and len(authorization) == 2:
             raise PermissionError("Supervisor replaced")
-        yield
+        if case == "unreadable":
+            # Access was lost while waiting for the cancellation transaction.
+            with patch.object(Path, "read_bytes", side_effect=PermissionError):
+                yield
+        else:
+            yield
 
     try:
         result = unit.monitor(root, pulse=pulse, authorize=authorize, grace=.1)
     except PermissionError:
-        if case != "fence":
+        if case not in ("fence", "unreadable"):
             raise
         DONE.touch()
         result = dict(refused=True, returncode=root.wait(timeout=5))

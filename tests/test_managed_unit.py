@@ -76,6 +76,12 @@ class UnitTests(unittest.TestCase):
         first, second = receipt["authorization"]
         self.assertGreaterEqual(second - first, .099)
 
+    def test_child_read_denied_while_waiting_for_signal_authorization(self):
+        receipt = self.run_unit("unreadable")
+        self.assertEqual(receipt["returncode"], 0)
+        self.assertFalse((self.root / "unreadable.signals").exists())
+        self.assertTrue(receipt["refused"])
+
     def test_lost_authority_stops_escalation(self):
         receipt = self.run_unit("fence")
         self.assertTrue(receipt["refused"])

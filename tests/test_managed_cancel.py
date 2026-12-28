@@ -1,4 +1,5 @@
 """T21. Exercise cancellation at each durable boundary without real software."""
+from dataclasses import replace
 from unittest.mock import patch
 
 from ledger_fixtures import LedgerCase, NOW
@@ -13,8 +14,9 @@ class CancelTests(LedgerCase):
         self.run_id = self.admit()
         self.aid, self.bid = self.ids(self.run_id)
         self.manager = self.db.supervise()
-        self.worker_id = self.worker()
+        self.worker_id = replace(self.worker(), instance=self.db._store.instance, unit=self.aid)
         self.enterContext(patch("managed_unit.matches", return_value=True))
+        self.enterContext(patch("managed_unit.current", return_value=self.worker_id))
 
     def row(self):
         return self.jobs.status(Ledger(), self.run_id)[0]

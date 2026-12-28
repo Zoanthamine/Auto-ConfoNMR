@@ -10,7 +10,7 @@ import sys
 from uuid import uuid4
 
 
-SCHEMA = (
+BASE_SCHEMA = (
     """CREATE TABLE pool (
         singleton INTEGER PRIMARY KEY CHECK(singleton=1),
         instance TEXT NOT NULL, owner TEXT NOT NULL, limits TEXT NOT NULL, epoch TEXT
@@ -39,6 +39,21 @@ SCHEMA = (
         attempt_id TEXT NOT NULL REFERENCES attempts, state TEXT NOT NULL, uncertain INTEGER NOT NULL
     )""",
 )
+
+# Preserve v1 exactly. Old ledgers stay readable until explicit, in-place
+# extension. Never create a second pool or reinterpret an old simulation.
+EXTENSION = (
+    """CREATE TABLE units (
+        attempt_id TEXT PRIMARY KEY NOT NULL REFERENCES attempts,
+        cancelled INTEGER NOT NULL DEFAULT 0 CHECK(cancelled IN (0,1)),
+        heartbeat TEXT, entry INTEGER NOT NULL DEFAULT 0 CHECK(entry IN (0,1)),
+        outcome TEXT, receipt TEXT
+    )""",
+    """CREATE TABLE details (
+        seq INTEGER PRIMARY KEY REFERENCES events, kind TEXT NOT NULL, data TEXT NOT NULL
+    )""",
+)
+SCHEMA = BASE_SCHEMA + EXTENSION
 
 
 def encode(value):
@@ -95,6 +110,7 @@ def event(db, attempt_id):
                            FROM attempts WHERE attempt_id=?""", (now, attempt_id))
     if cursor.rowcount != 1:
         raise ValueError("Cannot record missing attempt")
+    return cursor.lastrowid
 
 
 class Store:
@@ -140,8 +156,16 @@ class Store:
             for statement in SCHEMA:
                 db.execute(statement)
             db.execute("INSERT INTO pool VALUES(1,?,?,?,NULL)", (self.instance, self.owner, encode(limits)))
-            db.execute("PRAGMA user_version=1")
+            db.execute("PRAGMA user_version=2")
             db.commit()
+
+    def upgrade(self):
+        """Explicit opt-in. The transaction validates the original store first."""
+        with self.transaction("upgrade") as db:
+            if db.execute("PRAGMA user_version").fetchone()[0] == 1:
+                for statement in EXTENSION:
+                    db.execute(statement)
+                db.execute("PRAGMA user_version=2")
 
     def _connect(self):
         self._check_root()
@@ -168,8 +192,9 @@ class Store:
                 # A version tag alone does not prove that the claim constraints
                 # and state tables are still the ones used by this release.
                 schema = db.execute("SELECT sql FROM main.sqlite_master WHERE name NOT GLOB 'sqlite_*'")
-                if (db.execute("PRAGMA user_version").fetchone()[0] != 1
-                        or {r[0] for r in schema} != set(SCHEMA)):
+                version = db.execute("PRAGMA user_version").fetchone()[0]
+                expected = {1: BASE_SCHEMA, 2: SCHEMA}.get(version)
+                if expected is None or {r[0] for r in schema} != set(expected):
                     raise ValueError("Uninitialized or incompatible ledger")
                 row = db.execute("SELECT instance,owner FROM pool WHERE singleton=1").fetchone()
                 if not row or tuple(row) != (self.instance, self.owner):
