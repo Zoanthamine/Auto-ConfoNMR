@@ -13,6 +13,7 @@ import nmrflow
 import project_console as pc
 from project_staging import require_pbs_project
 from runtime_files import _read_member, runtime_paths
+from task_requirements import quick_conformers
 
 
 def require(condition):
@@ -78,26 +79,28 @@ def main(argv):
                     == _read_member(Path(site["resource_bundle"]), name))
         require(json.loads(text(workflow, "config/cluster.json"), object_pairs_hook=unique) == site)
         require(text(workflow, "cluster_runtime.sh") == cluster_config.runtime_text(site))
-        for name, action in pc.ENTRIES.items():
-            entry = text(project, name).splitlines()
-            python = shlex.quote(site["python"])
-            require(entry[-1] == f'exec {python} "$PROJECT_DIR/workflow/project_console.py" {action} "$PROJECT_DIR" "$@"')
+        for name, entry in pc.entry_scripts(site["python"]):
+            require(text(project, name) == entry)
         stage = "job"
         job = json.loads(text(project, "job.json"), object_pairs_hook=unique)
         require_pbs_project(project)
         nmrflow.validate_config(job)
         require(not job.get("allow_local_compute") and job["software"] == site["software"])
         require(text(project, "project.ini") == pc.settings_text(job))
+        require(len(job["candidates"]) == 1 and job["charge"] == 0 and job["multiplicity"] == 1)
+        require(quick_conformers(job["modules"]) and job["sampling_engine"] == "crest_gfn2_quick")
+        require(job["openconf"]["enabled"] is False)
         for candidate in job["candidates"]:
             path = Path(candidate["input"])
-            require(path.parent == Path("inputs") and path.stem == candidate["id"])
+            require(path.parent == Path("inputs") and path.stem == candidate["id"] and path.suffix.lower() == ".sdf")
             require(_read_member(project, path))
         stage = "scheduler arguments"
         args = cluster_config.scheduler_arguments(site, job)
         require(args[:3] == ["-q", "pub_cpu", "-l"] and args.count("-q") == 1)
-        require(str(job["cores"]) in args[3] and "{" not in args[3] and "}" not in args[3])
+        require(args[3] in (f'nodes=1:ppn={job["cores"]}', f'select=1:ncpus={job["cores"]}'))
         require(args[4:6] == ["-l", "walltime=" + site["scheduler"]["walltime"]])
         require(args[6:] == site["scheduler"]["extra_qsub_args"])
+        require(not any(arg.startswith(("-l", "-q")) for arg in args[6:]))
         require(all(arg and "mem=" not in arg.lower() for arg in args))
     except (OSError, ValueError, TypeError, KeyError, IndexError, AttributeError, OverflowError, RuntimeError):
         # Site exceptions can include hostnames, private paths and account identifiers.

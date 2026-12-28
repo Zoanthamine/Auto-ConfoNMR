@@ -64,6 +64,19 @@ $$$$
         pc.manifest(self.project, self.workflow)
         self.check("FAIL PBS script")
 
+    def test_full_dft_job_cannot_pass_as_the_documented_quick_check(self):
+        source = self.project.parent / "A.sdf"
+        self.project = self.project.parent / "full"
+        with contextlib.redirect_stdout(io.StringIO()):
+            pc.prepare(self.project, [source])
+        self.check("FAIL job")
+
+    def test_extra_entry_command_even_with_correct_final_line(self):
+        entry = self.project / "01_submit.sh"
+        contents = entry.read_text(encoding="utf-8")
+        entry.write_text(contents.replace("exec ", "echo unexpected\nexec "), encoding="utf-8")
+        self.check("FAIL site")
+
     def test_replaced_helper_even_with_updated_manifest(self):
         (self.workflow / "resources/isostat").write_bytes(b"another executable")
         pc.manifest(self.project, self.workflow)
@@ -83,10 +96,13 @@ $$$$
         job.write_text(json.dumps(dict(json.loads(job.read_bytes()), cores=1)), encoding="utf-8")
         self.check("FAIL job")
 
-    def test_unexpanded_core_placeholder(self):
-        for directory in (self.source, self.workflow):
-            config = directory / "config/cluster.json"
-            text = config.read_text(encoding="utf-8")
-            config.write_text(text.replace("{cores}", "{{cores}}"), encoding="utf-8")
-        pc.manifest(self.project, self.workflow)
-        self.check("FAIL scheduler arguments")
+    def test_node_resource_requires_one_node_and_the_exact_core_count(self):
+        original = json.loads((self.source / "config/cluster.json").read_bytes())
+        for request in ("nodes=1:ppn={{cores}}", "nodes=2:ppn={cores}", "nodes=1:ppn={cores}0"):
+            with self.subTest(request=request):
+                original["scheduler"]["node_resource"] = request
+                for directory in (self.source, self.workflow):
+                    config = directory / "config/cluster.json"
+                    config.write_text(json.dumps(original), encoding="utf-8")
+                pc.manifest(self.project, self.workflow)
+                self.check("FAIL scheduler arguments")

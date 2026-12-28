@@ -23,8 +23,9 @@ git rev-parse HEAD
 
 Follow the [installation instructions](../README.en.md#installation). Use your
 own trusted Python 3.12 and site configuration in `config/cluster.json`. Keep
-that file private. This check assumes the supported `pub_cpu` queue, one node,
-and no PBS memory override. Stop if the site requires a different policy.
+that file private. This procedure checks the `pub_cpu` queue and a single node
+with `nodes=1:ppn={cores}` or `select=1:ncpus={cores}`, without extra resource
+or queue switches. Stop if the site requires a different policy.
 
 ## Prepare and inspect without submitting
 
@@ -51,8 +52,8 @@ PBS. Expect exit 0 and `PASS PBS snapshot`. On failure, stop at the named stage.
 | project | The final directory exists and the path is usable by the submission helper. |
 | manifest | The workflow inventory matches the reviewed runtime files and generated site artifacts. Every entry of `程序版本SHA256.json` matches the corresponding file. |
 | PBS script | The rendered script matches the template. Its `WORKFLOW_HOME` names the final workflow even when PBS copies the script elsewhere. |
-| site | Frozen settings match this checkout's site, runtime exports and four entry commands. |
-| job | V5 accepts the settings, the software matches the site, and `project.ini` matches the generated job. |
+| site | Frozen settings, isostat, runtime exports and all four scripts match this installation. |
+| job | V5 settings, site software and INI agree for one SDF with neutral singlet settings, quick GFN2 sampling, electronic weights and OpenConf disabled. |
 | scheduler arguments | Queue, resource expansion and wall time pass the static checks. Review account flags privately. |
 
 This checks consistency of a fresh project you created yourself. It cannot

@@ -194,7 +194,8 @@ def publish_overview(project, cfg, *, plan=None):
         print(warning, flush=True)
 
 
-def install_entries(project,workflow,python=None):
+def entry_scripts(python):
+    """Render the complete PBS entry points for installation and static checks."""
     for name,action in ENTRIES.items():
         script='''#!/usr/bin/env bash
 set -Eeuo pipefail
@@ -205,6 +206,11 @@ exec {python} "$PROJECT_DIR/workflow/project_console.py" {action} "$PROJECT_DIR"
 '''.format(python=shlex.quote(python or PY),action=action)
         note = {'compare':'# 自动检查所有实验表后逐一比较；仅检查用：bash 03_compare.sh --check-only\n', 'collect':'# 收集所有已完成样品及历史比较结果，不提交计算。\n'}.get(action, '')
         script=script.replace('set -Eeuo pipefail',note+'set -Eeuo pipefail')
+        yield name, script
+
+
+def install_entries(project,workflow,python=None):
+    for name, script in entry_scripts(python):
         atomic_text(project/name,script);(project/name).chmod(0o755)
 
 
