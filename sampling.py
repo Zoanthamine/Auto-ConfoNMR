@@ -391,6 +391,11 @@ def imtd_options_for(cfg, tier, *, gfn2=False):
     return {'ewin': ewin, 'quick': quick}
 
 
+def fallback_tier(cfg, heavy_atoms):
+    flexible = cfg.get('budget_profile') in ('flexible', 'very_flexible')
+    return 'flexible' if flexible or heavy_atoms > RIGID_MAX_HEAVY_ATOMS else 'rigid'
+
+
 def classify_molecule(ref_info, geom, cfg):
     """Determine rigid/flexible sampling tier and CREST iMTD-GC search defaults."""
     heavy_atoms = sum(1 for a in geom if str(a[0]).capitalize() != 'H')
@@ -407,7 +412,7 @@ def classify_molecule(ref_info, geom, cfg):
         tier = 'rigid' if (rotatable_bonds <= RIGID_MAX_ROTATABLE and heavy_atoms <= RIGID_MAX_HEAVY_ATOMS) else 'flexible'
         tier_source = 'rdkit'
     else:
-        tier = 'flexible' if (cfg.get('budget_profile') in ('flexible', 'very_flexible') or heavy_atoms > RIGID_MAX_HEAVY_ATOMS) else 'rigid'
+        tier = fallback_tier(cfg, heavy_atoms)
         tier_source = 'fallback'
 
     search = imtd_options_for(cfg, tier)

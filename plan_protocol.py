@@ -7,7 +7,9 @@ import nmrflow
 import orca7
 from project_options import extend_methods, project_config, project_settings
 from protocol_options import task_selection
-from sampling import imtd_options_for
+from polyol import DEFAULT_CAP
+from sampling import DEFAULT_GFN2_MAX_FRAMES, fallback_tier, imtd_options_for
+from solvent_options import canonical_solvent
 from studio_export import STUDIO_EXPORT_OPTIONS, build_options
 
 
@@ -26,11 +28,19 @@ def _select_preset(options, name):
     options.update(task_preset=name, nmr_methods=task["methods"])
 
 
-def _proposal(original, edits, recommend_polyol):
+def _proposal(original, resolved, edits, recommend_polyol):
     if not isinstance(edits, dict) or edits.keys() - EDITABLE:
         raise ValueError("Unknown plan edit")
+    if type(recommend_polyol) is not bool:
+        raise ValueError("Expected a boolean polyol recommendation")
+    for key in ("task_preset", "solvent", "budget_profile", "sampling_engine", "sampling_solvation",
+                "opt_engine", "opt_solvation", "nmr_profile", "clustering_profile"):
+        if key in edits and (not isinstance(edits[key], str) or not edits[key].strip()):
+            raise ValueError(f"Invalid {key} edit")
     options = deepcopy(original)
-    if "task_preset" in edits and edits["task_preset"] != "custom":
+    if edits.get("task_preset") == "custom":
+        options.update(nmr_methods=resolved["methods"], modules=deepcopy(resolved["modules"]))
+    elif "task_preset" in edits:
         _select_preset(options, edits["task_preset"])
     for key, value in deepcopy(edits).items():
         if key in ("modules", "module_analysis"):
@@ -39,12 +49,19 @@ def _proposal(original, edits, recommend_polyol):
             options.setdefault(key, {}).update(value)
         else:
             options[key] = value
+    if recommend_polyol or options.get("hbond_profile") == "polyol":
+        for key, forced in (("opt_engine", "orca_b97_3c"), ("opt_solvation", "cpcm"),
+                            ("nmr_profile", "orca7")):
+            if key in edits and edits[key] != forced:
+                raise ValueError(f"Conflicting polyol edit: {key}")
+    elif edits.get("hbond_reserve_slots") is not None:
+        raise ValueError("hbond_reserve_slots requires polyol")
     if recommend_polyol:
         # Clicking the Studio recommendation also selects standard NMR.
         # Merely asking for the CLI polyol profile does not.
         options.update(hbond_profile="polyol", opt_engine="orca_b97_3c", opt_solvation="cpcm")
         if not options.get("cap"):
-            options.update(cap=15, budget_profile="flexible")
+            options.update(cap=DEFAULT_CAP, budget_profile="flexible")
         options.setdefault("modules", {})["conformer_weight"] = "free_energy"
         if options.get("task_preset") != "conformers_only":
             _select_preset(options, "standard_nmr")
@@ -84,6 +101,15 @@ def scientific_settings(cfg):
     for key in ("cores", "memory_gb", "orca_maxcore_mb", "candidates", "output", "output_layout",
                 "sampling_crest_quick", "sampling_ewin"):
         result.pop(key, None)
+    # A custom budget label matters only through its effect on graph-free
+    # tier selection. Above the heavy atom cutoff the fallback is always flexible.
+    result.pop("budget_profile", None)
+    if cfg["sampling_tier"] == "auto":
+        result["fallback_tier"] = fallback_tier(cfg, 0)
+    if cfg["sampling_gfn2_max_frames"] is None:
+        result["sampling_gfn2_max_frames"] = DEFAULT_GFN2_MAX_FRAMES
+    if result["modules"]["ecd"]:
+        result["modules"]["ecd_solvent"] = canonical_solvent(cfg["modules"]["ecd_solvent"])
     result["sampling"] = _sampling(cfg)
     result["calibration"] = cfg["calibration"]
     result["calibration_sources"] = {mid: orca7.provenance(cfg["solvent"], mid)
@@ -97,6 +123,7 @@ def _comparison(cfg):
     result.update({"modules." + key: value for key, value in cfg["modules"].items()})
     result.pop("modules")
     result["modules.ecd_methods"] = sorted(cfg["modules"]["ecd_methods"])
+    result["modules.ecd_solvent"] = canonical_solvent(cfg["modules"]["ecd_solvent"])
     result["hbond_profile"] = cfg.get("hbond_profile", "off")
     return result
 
@@ -108,12 +135,10 @@ def plan_protocol(options, candidates, resources, *, edits=None, recommend_polyo
     template.pop("software")
     template.update(candidates=candidates, **resources)
     original = _resolve(template, options)
-    proposed = _proposal(options, {} if edits is None else edits, recommend_polyol)
+    proposed = _proposal(options, original, {} if edits is None else edits, recommend_polyol)
     cfg = _resolve(template, proposed, append_methods)
 
     before, after = _comparison(original), _comparison(cfg)
-    # Preserve intent lost during resolution, including the pyridine exception.
-    before["sampling_solvation"] = options.get("sampling_solvation", "alpb")
     changes = []
 
     def compare(key, left, right, kind):
@@ -121,8 +146,19 @@ def plan_protocol(options, candidates, resources, *, edits=None, recommend_polyo
             changes.append(dict(field=key, before=left, after=right, kind=kind))
 
     for key in sorted(before.keys() | after.keys()):
-        kind = "normalization" if key == "budget_profile" else "science"
-        compare(key, before.get(key), after.get(key), kind)
+        compare(key, before.get(key), after.get(key), "science")
+    # An explicit ALPB request can be overridden even when the old job
+    # already used gas. Compare the proposed intent as well as effective jobs.
+    if before["sampling_solvation"] == after["sampling_solvation"]:
+        compare("sampling_solvation", proposed.get("sampling_solvation", "alpb"),
+                cfg["sampling_solvation"], "science")
+    compare("budget_profile", original["budget_profile"], cfg["budget_profile"], "normalization")
+    if before["modules.ecd_solvent"] == after["modules.ecd_solvent"]:
+        compare("modules.ecd_solvent", original["modules"]["ecd_solvent"],
+                cfg["modules"]["ecd_solvent"], "normalization")
+    if before["sampling_gfn2_max_frames"] == after["sampling_gfn2_max_frames"]:
+        compare("sampling_gfn2_max_frames", original["sampling_gfn2_max_frames"],
+                cfg["sampling_gfn2_max_frames"], "normalization")
     compare("task_preset", options.get("task_preset", original["task_preset"]),
             cfg["task_preset"], "normalization")
     if original["solvent"] == cfg["solvent"]:

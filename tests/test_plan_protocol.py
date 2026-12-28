@@ -97,6 +97,39 @@ class ProtocolTests(unittest.TestCase):
     def test_invalid_edits_do_not_weaken_the_request(self):
         for edits in (dict(allow_local_compute=True), dict(software={}), dict(cap=-1),
                       dict(sampling_crest_quick=1), dict(modules=dict(dp5=True)),
+                      dict(sampling_solvation=False), dict(opt_engine=""),
+                      dict(hbond_reserve_slots=3),
                       dict(sp_freq_window_kcal=float("nan"))):
             with self.subTest(edits=edits), self.assertRaises(ValueError):
                 protocol(edits=edits)
+
+    def test_compare_both_effective_and_requested_pyridine_sampling(self):
+        source = dict(solvent="pyridine", sampling_solvation="none")
+        converted = protocol(source, edits=dict(sampling_solvation="alpb"))
+        self.assertEqual(changes(converted)["sampling_solvation"], ("alpb", "none"))
+        restored = protocol(dict(solvent="pyridine"), edits=dict(solvent="chloroform"))
+        self.assertEqual(changes(restored)["sampling_solvation"], ("none", "alpb"))
+
+    def test_effective_defaults_and_solvent_aliases(self):
+        result = protocol(FULL, edits=dict(sampling_gfn2_max_frames=None,
+                                          modules=dict(ecd_solvent="MeOH")))
+        self.assertEqual(changes(result), {})
+        self.assertIn("modules.ecd_solvent", changes(result, "normalization"))
+        self.assertIn("sampling_gfn2_max_frames", changes(result, "normalization"))
+
+    def test_same_cap_can_change_tier_when_no_graph_is_available(self):
+        self.assertEqual(changes(protocol(edits=dict(cap=10))), {})
+        result = protocol(dict(budget_profile="flexible"), edits=dict(cap=15))
+        self.assertEqual(changes(result)["fallback_tier"], ("flexible", "rigid"))
+
+    def test_preserve_resolved_legacy_methods_and_reject_conflicting_overrides(self):
+        result = protocol(dict(task_preset="economy_nmr"), edits=dict(task_preset="custom"))
+        self.assertEqual(result["config"]["methods"], ["NMR_fast"])
+        with self.assertRaises(ValueError):
+            protocol(dict(hbond_profile="polyol"), edits=dict(opt_solvation="none"))
+
+    def test_only_selected_stages_affect_sampling(self):
+        disabled = protocol(edits=dict(sampling_auto_fallback=False))
+        self.assertNotIn("crest_gfn2", disabled["sampling"])
+        quick = protocol(dict(sampling_engine="crest_gfn2_quick"), edits=dict(sampling_tier="rigid"))
+        self.assertEqual(quick["sampling"], {"crest_gfn2": {"rigid": dict(quick=True, ewin=5)}})
