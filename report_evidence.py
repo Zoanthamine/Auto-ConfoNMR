@@ -135,14 +135,14 @@ def _copy(sample, record, target):
     require(digest(target) == record["sha256"], "Evidence changed: " + path.name)
 
 
-def _snapshot(sample, inputs, cfg):
-    """Only the selected evidence goes into a fresh per-sample input directory."""
-    inputs.mkdir()
+def _layout(sample, inputs, cfg):
+    """Map evidence to private destinations identically for copying and audit."""
+    copies = {}
     for key, record in sample["shifts"].items():
         if record:
-            _copy(sample, record, inputs / (key + ".csv"))
+            copies[inputs / (key + ".csv")] = record
     if sample["ch2"]:
-        _copy(sample, sample["ch2"], inputs / "ch2_experimental_peaks.csv")
+        copies[inputs / "ch2_experimental_peaks.csv"] = sample["ch2"]
     analysis = mo.analysis(cfg)
     evidence = {}
     for kind, pairing in sample["module_evidence"].items():
@@ -151,18 +151,55 @@ def _snapshot(sample, inputs, cfg):
             analysis[key] = key + ".csv"
             if key in pairing["files"]:
                 files[key] = inputs / analysis[key]
-                _copy(sample, pairing["files"][key], files[key])
+                copies[files[key]] = pairing["files"][key]
         evidence[kind] = dict(status=pairing["status"], origin=pairing["origin"], files=files)
     traces = []
     for index, record in enumerate(sample["traces"]):
         target = Path(f"trace_{index}") / Path(record["path"]).name
-        _copy(sample, record, inputs / target)
+        copies[inputs / target] = record
         traces.append(target.as_posix())
     analysis["anmr_files"] = ",".join(traces)
     point = dict(cfg, experiment="experiment.csv", assignments="assignments.csv", module_analysis=analysis,
                  auto_assign_unassigned=sample["shift_status"] == "auto_sorted_unassigned")
+    return point, evidence, copies
+
+
+def _snapshot(sample, inputs, cfg):
+    inputs.mkdir()
+    point, evidence, copies = _layout(sample, inputs, cfg)
+    for path, record in copies.items():
+        _copy(sample, record, path)
     save(inputs / "job_post.json", point)
     return point, evidence
+
+
+def validate_snapshot(inputs, sample, cfg):
+    point, _, copies = _layout(sample, inputs, cfg)
+    require(json.loads(_read_member(inputs, "job_post.json")) == point, "Changed sample settings")
+    check = json.loads(_read_member(inputs, "data_check.json"))
+    for key in ("sample", "module_evidence", "shift_status"):
+        require(check[key] == sample[key], "Changed sample evidence: " + key)
+    for path, record in copies.items():
+        require(path.is_file() and digest(path) == record["sha256"], "Missing or changed input: " + path.name)
+
+
+def check_rendered_sample(folder, paired):
+    page = _read_member(folder, "诊断报告.html").decode("utf8")
+    require(page.startswith("<!DOCTYPE html>") and page.endswith("</body></html>")
+            and '<section id="downloads">' in page and '<section id="conformers"' in page,
+            "Incomplete diagnostic report")
+    if not paired:
+        require('id="v5-scores"' not in page and 'data-export-table="rankings"' not in page,
+                "Ranking without a shift comparison")
+        return
+    inputs = folder.parent / ("_inputs_" + folder.name)
+    check = json.loads(_read_member(inputs, "data_check.json"))
+    require('id="v5-scores"' in page, "Missing comparison section")
+    for key in ("experiment", "assignments", "ch2_experimental_peaks"):
+        expected = check.get(key + "_sha256")
+        if expected:
+            path = inputs / (key + ".csv")
+            require(path.is_file() and digest(path) == expected, "Missing or changed evidence: " + key)
 
 
 def _conformers(point, output, folder):

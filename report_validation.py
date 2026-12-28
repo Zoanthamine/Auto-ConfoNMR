@@ -103,6 +103,47 @@ def _conformers(root, output, candidates, top_n):
     return states
 
 
+def _pair_inputs(folder, kind):
+    inputs = folder.parent / ("_inputs_" + folder.name)
+    keys = module_options.EVIDENCE_FILES[kind]
+    prefix = "model_" if (inputs / f"model_{keys[0]}.csv").is_file() else ""
+    return {key: inputs / f"{prefix}{key}.csv" for key in keys}
+
+
+def _j_comparison(folder, states, fc):
+    """Aggregate signed pairs first, then take magnitudes only when requested."""
+    from coupling import _error_metrics, pair_key
+
+    files = _pair_inputs(folder, "j")
+    mapping = _index(_rows(files["j_assignments"], "candidate signal atoms_a atoms_b"), "candidate signal")
+    expected, main = {}, {}
+    for peak in _rows(files["j_experiment"], "signal mode j_hz"):
+        signal, mode, obs = peak["signal"], peak["mode"], _number(peak["j_hz"])
+        main[signal,] = dict(Mode=mode, Experimental_Hz=obs)
+        for cid in states:
+            assignment = mapping[cid, signal]
+            left, right = (list(map(int, assignment[k].split(";"))) for k in ("atoms_a", "atoms_b"))
+            values = [fc[cid, pair_key(a, b)] for a in left for b in right]
+            raw = sum(values) / len(values)
+            hz = BALLY_FACTOR*raw
+            if mode == "magnitude":
+                hz = abs(hz)
+            expected[cid, signal] = dict(mode=mode, bond_count=int(peak.get("bond_count") or 3),
+                                         experimental_hz=obs, fc_raw_hz=raw, bally_j_hz=hz, error_hz=hz-obs)
+            main[signal,][cid+"_Bally_Hz"] = hz
+    root = folder / "module_exports/coupling"
+    _verify(root / "J_comparison_bally.csv", "candidate signal", expected)
+    metrics = {}
+    for cid in states:
+        errors = [row["error_hz"] for key, row in expected.items() if key[0] == cid]
+        values = _error_metrics(errors)
+        metrics[cid, "bally"] = dict(N_signals=values["n_signals"], MAE_Hz=values["MAE_hz"],
+                                     RMSE_Hz=values["RMSE_hz"], MaxErr_Hz=values["MaxErr_hz"],
+                                     MeanSignedErr_Hz=values["mean_signed_error_hz"])
+    _workbook(root / "coupling_JHH_fast.xlsx",
+              {"Main": ("Signal", main), "J_Metrics": ("Candidate Method", metrics)})
+
+
 def _j_workbook(path, states, fc):
     from coupling import pair_key, worksheet_title
     from openpyxl import load_workbook
@@ -154,11 +195,14 @@ def _properties(folder, cfg, states, modules, counts):
                     entry["shielding_ppm"] += weight*value
     if modules["coupling"]:
         coupling = folder / "module_exports/coupling"
-        require(raw_j and _read(coupling / "comparison_status.json")["status"], "Incomplete coupling report")
+        info = _read(coupling / "comparison_status.json")
+        require(raw_j and info["status"], "Incomplete coupling report")
         _verify(coupling / "per_conformer_J.csv", "candidate conformer atom_a atom_b", raw_j)
         _verify(coupling / "weighted_JHH_fast.csv", "candidate pair",
                 {k: dict(weighted_fc_hz=v, JHH_fast_hz=v*BALLY_FACTOR) for k, v in fc.items()})
         _j_workbook(coupling / "coupling_JHH_fast.xlsx", states, dict(fc))
+        if info["experiment_status"] == "paired_experiment":
+            _j_comparison(folder, states, dict(fc))
         counts["j_pairs"] = len(fc)
     if modules["base"] == "nmr":
         require(raw, "No shieldings")
@@ -232,6 +276,21 @@ def _comparison(folder, cfg, states, averages, result, counts):
     """Use method inputs, assignments, raw shielding and scores as independent witnesses."""
     keys = "method candidate signal"
     mapping = _index(_rows(folder / "assignment_snapshot.csv", keys+" atoms nucleus"), keys)
+    artifacts = _read(folder / "reproducibility_manifest.json")["comparison_artifact_sha256"]
+    if "model_numbering.json" in artifacts or (folder / "model_numbering.json").is_file():
+        for name in ("model_numbering.json", "model_experiment.csv", "model_assignments.csv"):
+            require(artifacts[name] == digest(folder / name), f"Model snapshot changed: {name}")
+        numbering = _read(folder / "model_numbering.json")
+        names = numbering["source_signals"]
+        inputs = folder.parent / ("_inputs_" + folder.name)
+        peaks = _rows(inputs / "experiment.csv", "signal nucleus ppm")
+        renamed = (dict(p, signal=names.get(p["signal"], p["signal"])) for p in peaks)
+        _verify(folder / "model_experiment.csv", "signal", _index(renamed, "signal"))
+        # Per-method CH2 ranks can differ. Only the primary method defines this file.
+        assignments = _index(_rows(folder / "model_assignments.csv", "candidate signal atoms"), "candidate signal")
+        for (method, cid, signal), entry in mapping.items():
+            if method == numbering["method"]:
+                require(assignments[cid, signal]["atoms"] == entry["atoms"], "Model assignment changed")
     summary, signals = {}, {}
     for method in cfg["methods"]:
         stats = result["statistics"]
@@ -276,8 +335,16 @@ def _comparison(folder, cfg, states, averages, result, counts):
         def subset(rows):
             return {k: v for k, v in rows.items() if k[0] == method}
 
+        profile = orca7.SHIELD[method]
+        names = [profile["dp4plus_profile"], profile["sts_profile"], "tms_6solv.json", "v5_registry.json"]
+        heavy = profile.get("sts_heavy_profile")
+        if heavy and (orca7.ROOT / heavy).is_file():
+            names.append(heavy)
+        sources = {(name,): dict(method=method, solvent=cfg["solvent"], sha256=digest(orca7.ROOT / name))
+                   for name in names}
         _workbook(folder / f"{method}_comparison.xlsx",
-                  {"候选比较": ("method candidate", subset(summary)), "逐信号": (keys, subset(signals))})
+                  {"候选比较": ("method candidate", subset(summary)), "逐信号": (keys, subset(signals)),
+                   "标定来源": ("profile", sources)})
     require(signals.keys() == mapping.keys(), "Unexpected assignment set")
     _verify(folder / "v5_candidates.csv", "method candidate", summary)
     _verify(folder / "v5_signals.csv", keys, signals)
@@ -285,19 +352,21 @@ def _comparison(folder, cfg, states, averages, result, counts):
 
 
 def _noe(root, cfg, output, states, counts):
-    from noe import _contacts
+    from noe import _contacts, _compare
     info = _read(root / "noe_summary.json")
     if info["status"] == "rdkit_unavailable":
         return
     from isomer_align import load_candidate_mol
     require(set(info["weight_model"]) == set(states), "NOE candidate mismatch")
     total = 0
+    mols = {}
     for candidate in cfg["candidates"]:
         cid = candidate["id"]
         if cid in info["unavailable_candidates"]:
             continue
         frames = states[cid]["records"]
         mol = load_candidate_mol(output, cid, frames[0]["geometry"], candidate["input"], cfg.get("charge", 0))
+        mols[cid] = mol
         expected = {}
         for contact in _contacts(mol, frames).values():
             if contact["r_eff_angstrom"] <= 5.0:
@@ -306,6 +375,14 @@ def _noe(root, cfg, output, states, counts):
                                                          "r_max_angstrom", "r_stddev_angstrom", "mean_r6")}
         _verify(root / f"noe_distances_{cid}.csv", "atoms_a atoms_b", expected)
         total += len(expected)
+    if info["status"] == "comparison_complete":
+        frames = {cid: states[cid]["records"] for cid in mols}
+        evidence = dict(files=_pair_inputs(root.parent.parent, "noe"))
+        rows, metrics = _compare(mols, frames, evidence)
+        require(metrics == info["comparison"], "NOE comparison metrics mismatch")
+        for row in rows:
+            row["is_reference"] = str(row["is_reference"])
+        _verify(root / "noe_comparison.csv", "candidate signal", _index(rows, "candidate signal"))
     counts["noe_pairs"] = total
 
 
@@ -326,15 +403,7 @@ def _ecd(root, cfg, states, counts):
                     centers += 1
                     inside += settings["ecd_min_nm"] <= t["wavelength_nm"] <= settings["ecd_max_nm"]
             _verify(folder / "transitions.csv", "conformer state", expected)
-            grid = list(_rows(folder / "curves.csv", "wavelength_nm raw_delta_epsilon display_delta_epsilon"))
-            require(grid, f"Missing ECD curve: {cid}/{method}")
-            for i, row in enumerate(grid):
-                _number(row["display_delta_epsilon"])
-                raw = sum(_number(row[k])*r["nmr_weight"] for k, r in selected.items())
-                _check(row, dict(wavelength_nm=settings["ecd_min_nm"]+i*settings["ecd_step_nm"],
-                                 raw_delta_epsilon=raw), (cid, method, i))
-            require(abs(_number(grid[-1]["wavelength_nm"])-settings["ecd_max_nm"]) <= settings["ecd_step_nm"]*.5+1e-8,
-                    f"Truncated ECD curve: {cid}/{method}")
+            # validate_curves independently rebuilds the grid and every ordinate.
             curves += 1
     counts.update(ecd_curves=curves, ecd_transitions=centers, ecd_in_window=inside)
 
@@ -342,14 +411,15 @@ def _ecd(root, cfg, states, counts):
 def validate_report(folder, cfg, output, *, paired=False):
     """Return checked counts. A failed check blocks the entire pending publication."""
     import diagnostic_report
+    from report_curves import validate_curves
+    from report_evidence import check_rendered_sample
+
     folder = Path(folder)
     root = folder / "module_exports"
     modules = module_options.options(cfg)
     counts = {}
     try:
-        html = (folder / "诊断报告.html").read_text(encoding="utf-8")
-        require(html.startswith("<!DOCTYPE html>") and 'id="conformers"' in html
-                and html.rstrip().endswith("</html>"), "Incomplete diagnostic report")
+        check_rendered_sample(folder, paired)
         candidates = [c["id"] for c in cfg["candidates"]]
         states = _conformers(root / "conformers", Path(output), candidates, module_options.analysis(cfg)["top_n"])
         counts["conformers"] = sum(len(state["records"]) for state in states.values())
@@ -374,6 +444,7 @@ def validate_report(folder, cfg, output, *, paired=False):
         if shifts or model.exists():
             keys = "method candidate signal"
             _verify(model, keys, _index(shifts, keys))
+        validate_curves(folder, cfg, output, states)
     except (OSError, ArithmeticError, LookupError, TypeError, ValueError, csv.Error, BadZipFile, StopIteration) as exc:
         raise ValueError(f"Invalid report {folder.name}: {exc}") from exc
     return counts
