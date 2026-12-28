@@ -6,7 +6,7 @@ import re
 import sys
 
 import ledger_store as store
-from ledger_capacity import volume_costs
+from ledger_capacity import CapacityError, volume_costs
 
 
 def _linux():
@@ -85,7 +85,7 @@ def _cgroup(root, membership):
                     continue
                 key, amount = "cgroup_remaining_bytes", _number(maximum) - used
             if amount <= 0:
-                raise ValueError("No remaining cgroup capacity")
+                raise CapacityError("No remaining cgroup capacity")
             limits[key] = min(amount, limits.get(key, amount))
         if node == root:
             return limits
@@ -100,8 +100,10 @@ def _limits(snapshot):
     limits = _cgroup(root, Path("/proc/self/cgroup").read_text())
     available = re.search(rb"^MemAvailable:[ \t]+([0-9]+) kB$", Path("/proc/meminfo").read_bytes(), re.M)
     cores = len(os.sched_getaffinity(0))
-    if not available or not int(available[1]) or not cores:
+    if not available or not cores:
         raise ValueError("Cannot confirm available memory or CPU affinity")
+    if not int(available[1]):
+        raise CapacityError("No available memory")
     return dict(limits, available_bytes=int(available[1]) * 1024, affinity_cores=cores,
                 reserve_bytes=snapshot["budget"]["limits"]["reserve_bytes"])
 

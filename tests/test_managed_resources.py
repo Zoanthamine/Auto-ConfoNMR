@@ -5,7 +5,7 @@ import sys
 import unittest
 from unittest.mock import patch
 
-from ledger_capacity import volume_costs
+from ledger_capacity import CapacityError, volume_costs
 from ledger_fixtures import FREEZE, LIMITS, LedgerCase, verified
 
 
@@ -35,9 +35,23 @@ class ResourceTests(LedgerCase):
         (leaf / "cgroup.controllers").write_text("memory")
         (leaf / "cpu.max").unlink()
         self.assertEqual(_cgroup(self.root, "0::/batch/worker"), expected)
-        (parent / "memory.current").write_text("9000")
-        with self.assertRaises(ValueError):
-            _cgroup(self.root, "0::/batch/worker")
+        for used in (9000, 9001):
+            (parent / "memory.current").write_text(str(used))
+            with self.assertRaises(CapacityError):
+                _cgroup(self.root, "0::/batch/worker")
+
+    def test_zero_available_memory_is_retryable_but_missing_evidence_is_not(self):
+        import managed_resources as resources
+        with patch.object(Path, "read_bytes") as read, patch.object(Path, "read_text"), \
+                patch.object(resources, "_cgroup", return_value={}), \
+                patch.object(os, "sched_getaffinity", create=True, return_value={0}):
+            mount = b"1 0 0:1 / /sys/fs/cgroup rw - cgroup2 cgroup rw"
+            read.side_effect = [mount, b"MemAvailable:  0 kB\n", mount, b"missing\n"]
+            with self.assertRaises(CapacityError):
+                resources._limits(self.snap)
+            with self.assertRaises(ValueError) as missing:
+                resources._limits(self.snap)
+            self.assertNotIsInstance(missing.exception, CapacityError)
 
     def test_missing_or_malformed_limits_never_imply_unbounded(self):
         from managed_resources import _cgroup
