@@ -60,3 +60,5 @@ jobs:
           python -m playwright install --only-shell chromium
       - name: Exercise Studio imports, editing and downloads in Chromium
         run: python -m unittest discover -s tests -p "test_studio_browser.py" -v
+      - name: Verify Studio report isolation in Chromium
+        run: python -m unittest discover -s tests -p "test_studio_sandbox.py" -v

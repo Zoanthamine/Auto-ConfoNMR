@@ -36,7 +36,13 @@ from solvent_options import POLAR_HBOND_SOLVENTS, SOLVENTS
 MAX_BODY = 8*1024*1024
 MAX_REPORT = 32*1024*1024
 LOOPBACK_HOSTS = {'127.0.0.1', 'localhost', '::1'}
-REPORT_CSP = "sandbox allow-scripts allow-downloads; default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:"
+REPORT_CONTENT = ("default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; "
+                  "img-src data: blob:; base-uri 'none'; form-action 'none'")
+REPORT_CSP = "sandbox allow-scripts allow-downloads; " + REPORT_CONTENT
+# A srcdoc has no HTTP response. Its iframe supplies the sandbox, and this
+# prefix applies the same content restrictions before any file bytes parse.
+REPORT_PREFIX = ('<!doctype html><meta http-equiv="Content-Security-Policy" content="' + REPORT_CONTENT +
+                 '"><meta name="referrer" content="no-referrer">')
 VERSION = Path(__file__).with_name('VERSION').read_text(encoding='utf-8-sig').strip()
 REPORT_ARTIFACTS = {
     'model_shift_results.csv', 'model_experiment.csv', 'model_assignments.csv',
@@ -636,6 +642,7 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header('Cross-Origin-Resource-Policy', 'same-origin')
         if report:
             self.send_header('Content-Security-Policy', REPORT_CSP)
+            self.send_header('Referrer-Policy', 'no-referrer')
         if attachment:
             self.send_header('Content-Disposition', f'attachment; filename="{attachment}"')
         self.end_headers()
@@ -1315,7 +1322,7 @@ header{position:relative}header .lang-toggle{position:absolute;right:24px;top:12
   </div>
   <div class="field"><label for="reportFile">选择本机 HTML 文件预览</label>
     <input id="reportFile" type="file" accept=".html,text/html" onchange="previewLocalReport(this)"></div>
-  <iframe id="reportFrame" sandbox="allow-scripts allow-downloads" allowfullscreen class="report-frame" style="display:none" title="诊断报告预览"></iframe>
+  <iframe id="reportFrame" sandbox="allow-scripts allow-downloads" referrerpolicy="no-referrer" allowfullscreen class="report-frame" style="display:none" title="诊断报告预览"></iframe>
 </section>
 </main>
 <script>
@@ -2623,7 +2630,7 @@ function previewReportFileObject(file){
   var reader=new FileReader();
   reader.onload=function(){
     var f=document.getElementById('reportFrame');
-    f.removeAttribute('src');f.srcdoc=reader.result;f.style.display='block';
+    f.removeAttribute('src');f.srcdoc={{report_prefix}}+reader.result;f.style.display='block';
     showToast('已载入离线报告：'+file.name,'success');
   };
   reader.onerror=function(){showToast('无法读取本机报告文件')};
@@ -3098,7 +3105,7 @@ watchStudioText();
     '{{cluster_steps}}', json.dumps(CLUSTER_STEPS, ensure_ascii=False)
 ).replace('{{nmr_method_details}}', json.dumps(method_map({'method_layout': LAYOUT}))).replace(
     '{{design_tokens}}', diagnostic_report.DESIGN_TOKENS
-).replace('{{version}}', VERSION)
+).replace('{{version}}', VERSION).replace('{{report_prefix}}', json.dumps(REPORT_PREFIX))
 
 
 def main(argv=None):
