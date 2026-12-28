@@ -214,6 +214,8 @@ def check(project, *, site):
     project = project.resolve(strict=True)
     _inside(project, site)
     receipt = _read_record(project, LOCAL_RECEIPT, "freeze_id")
+    if not isinstance(receipt.get("files"), dict):
+        raise ValueError("Missing frozen file inventory")
     plan = _read_record(project, "plan.json", "plan_id")
     if (receipt["schema_version"] != 1 or receipt["backend"] != "local" or receipt["root"] != str(project)
             or receipt["site"] != site["id"] or receipt["plan_id"] != plan["plan_id"]
