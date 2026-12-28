@@ -139,3 +139,39 @@ class Onboarding(unittest.TestCase):
         page.click("#subtabGrid")
         page.select_option("#assignmentMode", "unassigned")
         self.export("example")
+
+    def test_never_export_a_partial_batch(self):
+        page = self.page
+        files = read_zip(case_zip("zero"))
+        pending = []
+        def delay(route):
+            if route.request.post_data_json["name"] == "B":
+                pending.append(route)
+            else:
+                route.continue_()
+        page.route("**/api/custom-candidate", delay)
+        with page.expect_request(lambda req: req.url.endswith("/custom-candidate")
+                                 and req.post_data_json["name"] == "B"):
+            page.set_input_files("#customFiles", [
+                dict(name=c + ".sdf", mimeType="chemical/x-mdl-sdfile", buffer=files[f"inputs/{c}.sdf"].encode())
+                for c in "AB"])
+        for selector in ("#exportZipBtn", "#prepareBtn"):
+            self.assertTrue(page.is_disabled(selector))
+        pending[0].continue_()
+        expect(page.locator("#variants .card")).to_have_count(2)
+        self.export("whole-batch")
+
+    def test_never_apply_a_late_candidate_to_a_replacement_project(self):
+        page = self.page
+        pending = []
+        page.route("**/api/custom-candidate", pending.append)
+        page.fill("#customName", "X")
+        page.fill("#customStruct", "CCO")
+        with page.expect_request("**/api/custom-candidate"):
+            page.click('button[onclick="addCustomCandidate()"]')
+        page.click("#openSetup")
+        self.upload("#practiceZip", case_zip("merged"))
+        with page.expect_response("**/api/custom-candidate"):
+            pending[0].continue_()
+        self.export("late")
+        self.assertEqual(page.input_value("#customStruct"), "")

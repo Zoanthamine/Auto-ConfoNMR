@@ -58,6 +58,19 @@ def _conflict(error, differences=None, **extra):
         dict(field=error, before=None, after=None)], **extra)
 
 
+def _request_changes(review, request):
+    # Even a rejected request can explain which integers are no longer the same.
+    # Do not reflect arbitrary client fields in errors.
+    if not isinstance(request, dict):
+        return []
+    budget = review["plan"]["budget"]
+    previous = dict(cores=budget["v5"]["cores"], memory_bytes=budget["memory_bytes"],
+                    orca_maxcore_mb=budget["v5"]["orca_maxcore_mb"], concurrent=budget["concurrent"])
+    current = {key: request[key] for key in previous if type(request.get(key)) is int}
+    current.setdefault("concurrent", 1)
+    return list(_diff(previous, current, "request"))
+
+
 def _write(path, data):
     personal_site._replace(path, json.dumps(data, allow_nan=False).encode("utf8"))
 
@@ -161,13 +174,16 @@ class Projects:
     def _read(self, path, prefix, preference):
         if path == "/api/sites":
             saved = None
+            invalid = False
             if os.path.lexists(preference):
-                saved = _decode(_read_member(self.root, preference.name), "/api/sites/save")
-                if saved["site"] not in self.sites:
-                    saved = None
-                else:
+                try:
+                    saved = _decode(_read_member(self.root, preference.name), "/api/sites/save")
                     plan_budget(self.sites[saved["site"]].limits, saved["request"])
-            return 200, dict(sites=[s.describe(k) for k, s in self.sites.items()], preference=saved)
+                except (KeyError, ValueError, TypeError, RecursionError):
+                    invalid = True
+                    saved = None
+            return 200, dict(sites=[s.describe(k) for k, s in self.sites.items()],
+                             preference=saved, preference_invalid=invalid)
         # The HTTP guard accepts only a 32-hex project ID here. This is the
         # confirmation record, not an assertion about current tools or job state.
         project = path.rsplit("/", 1)[1]
@@ -248,7 +264,7 @@ class Projects:
                 raise
             if getattr(exc, "code", None) == "creation_unknown":
                 return _conflict("creation_unknown", project_id=review["project"])
-            return _conflict("recheck_required")
+            return _conflict("recheck_required", _request_changes(review, body["request"]))
 
         record = dict(site=body["site"], project_id=project, plan=plan, peaks=peaks,
                       freeze_id=receipt["freeze_id"])

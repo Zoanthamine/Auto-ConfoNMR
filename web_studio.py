@@ -963,7 +963,7 @@ iframe.report-frame:fullscreen{width:100vw;height:100vh;min-height:0;border:0;bo
 }
 .toast{
   padding:var(--space-3);border-radius:var(--radius-sm);background:var(--ink);color:white;
-  box-shadow:var(--shadow-card);font-size:13px;pointer-events:auto
+  box-shadow:var(--shadow-card);font-size:13px;pointer-events:none
 }
 .toast.error{background:var(--danger)}
 .toast.success{background:var(--ok)}
@@ -1086,7 +1086,8 @@ header{position:relative}header .lang-toggle{position:absolute;right:24px;top:12
     <li data-step="4"><a href="#studioStep4"><span>04</span><b>计算与建项</b></a></li>
   </ol></nav>
   <div class="portable-bar" aria-label="跨电脑便携恢复">
-    <div><b>跨机便携工作流</b> · 用便携 <code>.zip</code> 恢复结构与实验数据，单独的 <code>studio_export.json</code> 仅载入建项配置</div>
+    <div><b>跨机便携工作流</b> · 用便携 <code>.zip</code> 恢复结构与实验数据，单独的 <code>studio_export.json</code> 仅载入建项配置
+      <div class="hint">练习 ZIP 请从上方「选择运行环境」载入，以排除示例峰。</div></div>
     <label class="chk">导入配置/便携包：<input id="importExportFile" type="file" accept=".json,.zip,application/json,application/zip" onchange="importStudioBundle(this)"></label>
   </div>
   <h2 id="studioStep1">1 · 输入结构与识别手性中心和 E/Z 双键</h2>
@@ -1311,7 +1312,7 @@ header{position:relative}header .lang-toggle{position:absolute;right:24px;top:12
       </div>
     </div></details>
     <div class="field"><label for="mode">执行模式</label>
-      <select id="mode"><option value="export">导出候选与建项配置</option><option value="prepare">直接建项</option></select>
+      <select id="mode"><option value="export">导出候选与建项配置</option><option value="prepare">直接建项（旧版 PBS）</option></select>
     </div>
   </div>
   <div id="solvationRisk" class="risk-callout" role="status" hidden>
@@ -1382,6 +1383,7 @@ var clusterSteps={{cluster_steps}}, nmrMethodDetails={{nmr_method_details}};
 state.assignmentRows=[];state.ch2Locks=new Map();state.alignmentVersion=0;state.assignmentInput='';
 state.observations=[];state.gridSource=null;state.originalBundle=null;
 state.sourceVersion=0;state.importVersion=0;state.importing=false;state.readingCsv=false;
+state.pendingCandidates=new Set();
 function el(id){return document.getElementById(id)}
 var targetHints={
   model:'仅建模与导出。无需 WSL、计算程序或实验峰。',
@@ -1391,7 +1393,7 @@ var targetHints={
 function selectTarget(target){
   el('studioTarget').value=Object.hasOwn(targetHints,target)?target:'model';
   el('mode').value='export';
-  el('setupHint').textContent=el('targetSummary').textContent=targetHints[el('studioTarget').value];
+  el('setupHint').textContent=targetHints[el('studioTarget').value];
 }
 function showSetup(open){
   el('setupChoices').hidden=!open;
@@ -1533,7 +1535,7 @@ function updateOptimizationFeedback(){
   return !invalid;
 }
 function experimentPayload(chosen){
-  if(state.importing||state.readingCsv)throw new Error('正在读取数据，请稍候');
+  if(state.importing||state.readingCsv||state.pendingCandidates.size)throw new Error('正在读取数据，请稍候');
   var mode=el('assignmentMode').value;
   var empty={experiment_rows:[],assignment_rows:[]};
   if(mode==='structure')return empty;
@@ -1557,6 +1559,8 @@ function experimentPreview(chosen){
   catch(error){return {error:error.message,experiment_rows:[],assignment_rows:[]}}
 }
 function updatePrepareSummary(){
+  el('targetSummary').textContent=el('mode').value==='prepare'?
+    '目录操作将按旧版 PBS 设置建项，不提交作业。':targetHints[el('studioTarget').value];
   var chosen=selectedVariants(),data=experimentPreview(chosen),rows=data.experiment_rows;
   var busy=state.preparing||Boolean(data.error);
   el('prepareBtn').disabled=el('exportZipBtn').disabled=busy;
@@ -1614,7 +1618,10 @@ function fillNmrExample(){
 }
 function loadMolFile(el){
   var f=el.files&&el.files[0];if(!f)return;
-  var r=new FileReader();r.onload=function(){document.getElementById('smiles').value=r.result;inspect();};r.readAsText(f);
+  readCandidates(async current=>{
+    var text=await f.text();
+    if(current()){document.getElementById('smiles').value=text;await inspect()}
+  });
 }
 function syncCenterCards(){
   var grouped={};
@@ -2257,33 +2264,46 @@ async function addReferenceCandidate(){
     result.variant.is_reference=true;state.customVariants.unshift(result.variant);renderVariants();
   }catch(error){showToast(friendlyError(error.message),'error')}
 }
+// A full ZIP replacement starts a new set. Old reads cannot append candidates
+// to that set, clear its fields, or re-enable export during another upload.
+async function readCandidates(read){
+  var pending=state.pendingCandidates, key={};
+  pending.add(key);updatePrepareSummary();
+  var current=()=>state.pendingCandidates===pending;
+  try{await read(current)}
+  catch(error){if(current())showToast(friendlyError(error.message),'error')}
+  finally{pending.delete(key);if(current())updatePrepareSummary()}
+}
 function addCustomCandidate(){
   var name=document.getElementById('customName').value.trim()||('custom_'+(state.customVariants.length+1));
   var text=document.getElementById('customStruct').value;
   if(!text.trim()){showToast('请填写自定义结构的 SMILES 或 PDB/MOL 文本');return}
-  post('/api/custom-candidate',{name:name,structure:text}).then(function(d){
+  readCandidates(async current=>{
+    var d=await post('/api/custom-candidate',{name:name,structure:text});
+    if(!current())return;
     if(d.ok===false){showToast(friendlyError(d.error));return}
     state.customVariants.push(d.variant);
     renderVariants();
     document.getElementById('customName').value='';
     document.getElementById('customStruct').value='';
-  }).catch(function(error){showToast(friendlyError(error.message),'error')});
+  });
 }
-async function uploadCustomFiles(el){
+function uploadCustomFiles(el){
   var files=Array.prototype.slice.call(el.files||[]);
   if(!files.length)return;
-  var version=state.importVersion;
   el.value='';
-  for(var file of files){
-    var stem=file.name.replace(/\\.[^.]+$/,'');
-    try{
-      var d=await post('/api/custom-candidate',{name:stem,structure:await file.text()});
-      if(version!==state.importVersion)return;
-      if(d.ok===false)throw new Error(d.error);
-      state.customVariants.push(d.variant);
-      renderVariants();
-    }catch(error){showToast(file.name+'：'+friendlyError(error.message),'error')}
-  }
+  readCandidates(async current=>{
+    var batch=[];
+    for(var file of files){
+      var stem=file.name.replace(/\\.[^.]+$/,''), text=await file.text();
+      if(!current())return;
+      var d=await post('/api/custom-candidate',{name:stem,structure:text});
+      if(!current())return;
+      if(d.ok===false)throw new Error(file.name+'：'+d.error);
+      batch.push(d.variant);
+    }
+    state.customVariants.push(...batch);renderVariants();
+  });
 }
 function toggleAllVariants(flag){
   allVariants().forEach(function(v){v.selected=flag});
@@ -2501,6 +2521,7 @@ function downloadCurrentCsv(kind){
   }catch(error){showToast(error.message,'error')}
 }
 async function buildPrepareBody(requireDir){
+  if(state.pendingCandidates.size)throw new Error('正在读取数据，请稍候');
   var chosen=selectedVariants();
   if(!chosen.length)throw new Error('请先加入主结构、枚举异构体或添加自定义候选');
   if(chosen.some(function(v){return !v.is_custom||v.is_reference})&&structure()!==state.structure){
@@ -2576,7 +2597,7 @@ async function exportPortableZip(){
     var disp=resp.headers.get('Content-Disposition')||'', m=disp.match(/filename="([^"]+)"/);
     var fname=(m&&m[1])||'confonmr_portable.zip';
     downloadBlob(fname,await resp.blob());
-    out.textContent='已生成跨机便携迁移包：'+fname+'\\n解压后在任意有 Auto-ConfoNMR 程序的电脑或集群运行：\\n  bash cluster_bootstrap.sh /path/to/Auto-ConfoNMR [新项目名]';
+    out.textContent='已生成跨机便携迁移包：'+fname+'\\n'+targetHints[el('studioTarget').value];
     showToast('已开始下载便携迁移包 '+fname,'success');
   }catch(error){
     out.textContent='打包失败：'+error.message;showToast(friendlyError(error.message),'error');
@@ -2646,6 +2667,8 @@ async function importStudioBundle(input,practice=false){
       return;
     }
     state.sourceVersion++;state.structureVersion++;state.inspectRequest++;
+    state.pendingCandidates=new Set();
+    el('customName').value=el('customStruct').value=el('molfile').value='';
     state.readingCsv=false;state.gridSource=null;state.observations=[];
     state.originalBundle=practice?null:new File([buf],file.name,{type:'application/zip'});
     el('demoPeaks').hidden=true;
@@ -2776,6 +2799,9 @@ var STUDIO_ZH_EN={
   'PBS · 导出后待在集群建项。请在登录节点核对下方命令。':'PBS · After export, review the commands below on the login node to create the project.',
   '下载 ZIP 后，在受信宿主打开的建项确认页选择站点、检查预算与计划。':'Download the ZIP. Choose a site and check the budget and plan in the project wizard opened by your trusted host.',
   '练习包只载入结构与配置':'Practice ZIP · structures and settings only',
+  '练习 ZIP 请从上方「选择运行环境」载入，以排除示例峰。':'For practice ZIPs, use Choose environment above to exclude example peaks.',
+  '目录操作将按旧版 PBS 设置建项，不提交作业。':'Directory creation uses legacy PBS settings. No jobs are submitted.',
+  '正在读取数据，请稍候':'Reading inputs. Please wait.',
   '请选择练习 ZIP。':'Choose a practice ZIP.',
   '查看示例峰表':'View example peaks','示例仅供阅读，不写入项目。':'Read-only example, excluded from your project.',
   '将诊断报告拖放到此处，或选择文件 / 填写路径预览':'Drop the HTML report here, choose a file or enter its path.',
@@ -2838,7 +2864,7 @@ var STUDIO_ZH_EN={
   'GFN2 能量窗 kcal/mol（留空按档位）':'GFN2 Energy Window kcal/mol (blank=preset)',
   '构象采样引擎':'Conformer Sampling Engine','CREST 隐式溶剂':'CREST Implicit Solvent',
   'OpenConf 补充构象':'OpenConf Extra Conformers','执行模式':'Execution Mode',
-  '导出候选与建项配置':'Export Candidates & Config','直接建项':'Create Project Directly',
+  '导出候选与建项配置':'Export Candidates & Config','直接建项（旧版 PBS）':'Create project (legacy PBS)',
   '极性溶剂 / 多供氢基团风险':'Polar Solvent / Multi-H-Bond Donor Risk','应用多氢键方案':'Apply H-Bond Profile',
   '建项前摘要':'Pre-build Summary','待选择候选':'No Candidates Selected','可执行预检':'Ready for Preflight',
   '有构象风险':'Conformer Risk','需修正设置':'Fix Settings','需重新枚举':'Re-enumerate Needed','正在建项':'Building Project',

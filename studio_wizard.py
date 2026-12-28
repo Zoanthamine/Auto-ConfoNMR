@@ -224,7 +224,8 @@ pre{max-height:340px;overflow:auto;margin-top:8px;padding:12px;background:#f3f6f
     if (code === 403) {
       current.token = null;
       display(null);
-      status('会话不可用，请从受信应用重新打开。','Open a new session from the trusted app.',true);
+      if (creating) status('会话已失效。请先在原站点核对建项结果，勿重发。','Session expired. Check the original site before any retry.',true);
+      else status('会话不可用，请从受信应用重新打开。','Open a new session from the trusted app.',true);
       return;
     }
     if (creating || code === 409) display(null);
@@ -348,7 +349,7 @@ pre{max-height:340px;overflow:auto;margin-top:8px;padding:12px;background:#f3f6f
     for (const id of ['bundle','projectId','cores','memory','maxcore','concurrent']) $(id).value = '';
     display(null);
     if (!/^[a-f0-9]{64}$/.test(token)) return failure(403,{});
-    await send('sites',null,({sites,preference}) => {
+    await send('sites',null,({sites,preference,preference_invalid}) => {
       current.sites = sites;
       $('site').append(new Option('—',''));
       for (const site of sites) $('site').append(new Option(site.id + ' · ' + site.backend,site.id));
@@ -357,6 +358,7 @@ pre{max-height:340px;overflow:auto;margin-top:8px;padding:12px;background:#f3f6f
         siteDefaults(preference.request);
       } else siteDefaults();
       if (!sites.length) status('没有已登记的站点。','No registered sites.',true);
+      else if (preference_invalid) status('已保存的偏好已失效，请重新选择或清除。','Saved preference unavailable. Choose again or clear it.',true);
       else status('已连接本机会话。','Local session connected.');
     });
   };
