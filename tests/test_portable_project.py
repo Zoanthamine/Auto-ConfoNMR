@@ -47,7 +47,7 @@ def portable_payload():
     }
 
 
-class PortableProjectTests(unittest.TestCase):
+class StudioProjectCase(unittest.TestCase):
     def setUp(self):
         root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
         self.project = root / "project"
@@ -70,6 +70,11 @@ class PortableProjectTests(unittest.TestCase):
         (self.source / "config/cluster.json").write_text(json.dumps(site), encoding="utf-8")
         self.enterContext(patch.object(pc, "ROOT", self.source))
         self.enterContext(patch.object(pc, "load_site", return_value=site))
+
+
+class PortableProjectTests(StudioProjectCase):
+    def setUp(self):
+        super().setUp()
         self.enterContext(contextlib.redirect_stdout(io.StringIO()))
         self.payload = portable_payload()
         studio.api_prepare(dict(self.payload, mode="export", directory=str(self.export)))
