@@ -1,4 +1,5 @@
 """T31. Exercise the fixed receiver and the real local freeze without WSL or chemistry."""
+from copy import deepcopy
 from unittest.mock import patch
 from uuid import uuid4
 
@@ -19,12 +20,13 @@ class ReceiverTests(LocalCase):
         self.identity = self.enterContext(patch.object(entry, "_identity"))
         self.load = self.enterContext(patch("personal_site.load_site", return_value=self.site))
         self.private = self.enterContext(patch("ledger_store._private"))
+        self.disk = self.enterContext(patch.object(entry, "_on_distro_disk", return_value=True))
         self.volume = self.enterContext(patch("managed_resources._volume", return_value=("dev:1", 500)))
         self.limits = self.enterContext(patch("managed_resources._limits", return_value=LIMITS))
         self.body = dict(storage=COST, data=wire.packet(self.files), limits=LIMITS, request=REQUEST)
 
     def transmit(self, action, body, *, error=None, modify=None):
-        msg = wire.request(TARGET, action, body, uuid4().hex)
+        msg = wire.request(TARGET, action, deepcopy(body), uuid4().hex)
         if modify:
             modify(msg)
         result = wire.decode(entry.respond(wire.encode(msg)))
@@ -95,6 +97,11 @@ class ReceiverTests(LocalCase):
 
     def test_private_roots_required(self):
         self.private.side_effect = ValueError("not private")
+        self.transmit("preview", self.body, error="unsafe_root")
+        self.probe.assert_not_called()
+
+    def test_second_unaccounted_virtual_disk_is_unsafe(self):
+        self.disk.return_value = False
         self.transmit("preview", self.body, error="unsafe_root")
         self.probe.assert_not_called()
 
