@@ -93,6 +93,7 @@ class StudioBrowserTests(StudioProjectCase):
         data = Path(sample).read_bytes() if sample else studio.api_export_zip(portable_payload())["bytes"]
         expected = tables(portable_archive.read_zip(data))
         self.assertEqual([len(expected[name]) for name in TABLES], [7, 14])
+        self.assertEqual([r["ppm"] for r in expected["experiment.csv"] if r["signal"] == "H2"], ["1.4"])
         self.assertEqual([(r["candidate"], r["atoms"]) for r in expected["assignments.csv"]
                           if r["signal"] == "H2"], [("A", "9;10"), ("B", "9;10")])
         self.upload(data)
@@ -145,3 +146,145 @@ class StudioBrowserTests(StudioProjectCase):
             if row["signal"] in ("edited", "Hb"):
                 row["ch2_lock"] = "true"
         self.assertEqual(self.csv_tables(), expected)
+
+    def test_shorter_table_clears_old_rows_and_locks(self):
+        self.upload(case_zip("split"))
+        self.page.locator('[data-site="H2a"] input[type="checkbox"]').check()
+        self.upload(case_zip("split"))
+        self.assertEqual(self.csv_tables(), tables(portable_archive.read_zip(case_zip("split"))))
+        self.upload(case_zip("merged"))
+        four = case_zip("four")
+        self.upload(four)
+        self.assertEqual(self.csv_tables(), tables(portable_archive.read_zip(four)))
+        self.upload(case_zip("pending"))
+        expect(self.page.locator("#assignmentMode")).to_have_value("unassigned")
+        self.assertEqual(tables(portable_archive.read_zip(self.download("#exportZipBtn"))),
+                         tables(portable_archive.read_zip(case_zip("pending"))))
+        self.upload(case_zip("zero"))
+        self.assertEqual(tables(portable_archive.read_zip(self.download("#exportZipBtn"))), {})
+        self.upload(case_zip("merged"))
+        self.page.locator("#subtabImport").click()
+        csv_data = portable_archive.read_zip(four)["experiment.csv"].encode()
+        self.page.locator("#nmrCsv").set_input_files(dict(name="four.csv", mimeType="text/csv", buffer=csv_data))
+        expect(self.page.locator("#csvFeedback")).to_contain_text("4")
+        self.page.locator('button[onclick="backfillNmr(false)"]').click()
+        self.assertEqual(self.csv_tables(), tables(portable_archive.read_zip(four)))
+
+    def expect_blocked(self, detail):
+        for button in ('button[onclick*="downloadCurrentCsv"]', "#prepareBtn", "#exportZipBtn"):
+            for control in self.page.locator(button).all():
+                self.assertTrue(control.is_disabled(), control.get_attribute("onclick"))
+        expect(self.page.locator("#assignmentStatus")).to_contain_text(detail)
+
+    def test_unmatched_group_requires_explicit_structure_only(self):
+        data = case_zip("unmatched")
+        self.upload(data)
+        self.expect_blocked("H2")
+        self.assertEqual(self.download("#originalBundle"), data)
+        self.page.locator("#assignmentMode").select_option("unassigned")
+        self.expect_blocked("H2")
+        self.page.locator("#assignmentMode").select_option("structure")
+        self.assertEqual(tables(portable_archive.read_zip(self.download("#exportZipBtn"))), {})
+        self.assertEqual(self.project_tables("prepare"), {})
+        self.page.locator("#assignmentMode").select_option("assigned")
+        self.expect_blocked("H2")
+        self.upload(case_zip("merged"))
+        self.assertEqual(len(self.csv_tables()["assignments.csv"]), 14)
+
+    def test_fix_alignment_conflict_and_missing_peak(self):
+        self.upload(case_zip("renumbered"))
+        mapping = self.page.locator('#alignRows input[data-site="H2"]')
+        for invalid in ("", "15;9", "14;14"):
+            mapping.fill(invalid)
+            self.expect_blocked("B")
+        mapping.fill("14;15")
+        field = self.page.locator('#assignmentTables [data-site="H2"] input[type="number"]')
+        field.fill("")
+        self.expect_blocked("H2")
+        field.fill("1.500")
+        tables_out = self.csv_tables()
+        self.assertEqual([r["atoms"] for r in tables_out["assignments.csv"] if r["signal"] == "H2"],
+                         ["9;10", "14;15"])
+        self.assertEqual(tables_out["experiment.csv"][5]["ppm"], "1.500")
+
+    def test_independent_assignment_order_and_candidate_only_lock(self):
+        payload = portable_payload()
+        payload["experiment_rows"] = [r for r in payload["experiment_rows"] if r["signal"] != "H2"]
+        rows = [r for r in payload["assignment_rows"] if r["signal"] != "H2"]
+        # H3 is a CH in A. The corresponding B observation is a locked CH2 hydrogen.
+        rows[-1].update(atoms="9", ch2_lock=True)
+        payload["assignment_rows"] = rows
+        for reverse in (False, True):
+            with self.subTest(reverse=reverse):
+                if reverse:
+                    rows.reverse()
+                data = studio.api_export_zip(payload)["bytes"]
+                self.upload(data)
+                expected = tables(portable_archive.read_zip(data))
+                self.assertEqual(self.csv_tables(), expected)
+                self.assertEqual(tables(portable_archive.read_zip(self.download("#exportZipBtn"))), expected)
+        self.page.locator('#alignRows input[data-site="H3"]').fill("11")
+        self.expect_blocked("B")
+
+    def test_clearing_pasted_text_keeps_observations_and_annotations(self):
+        payload = portable_payload()
+        payload["experiment_rows"][5].update(annotation="m, 2H", integration=2)
+        data = studio.api_export_zip(payload)["bytes"]
+        self.upload(data)
+        self.page.locator("#subtabImport").click()
+        self.page.locator("#nmr").fill("draft")
+        self.page.locator("#nmr").fill("")
+        self.page.locator("#subtabGrid").click()
+        self.page.locator("#assignmentMode").select_option("unassigned")
+        files = portable_archive.read_zip(self.download("#exportZipBtn"))
+        self.assertNotIn("assignments.csv", files)
+        self.assertEqual(tables(files).get("experiment.csv"), tables(portable_archive.read_zip(data))["experiment.csv"])
+        h2 = json.loads(files["studio_export.json"])["experiment"]["rows"][5]
+        self.assertEqual((h2["annotation"], h2["integration"]), ("m, 2H", 2))
+
+    def test_failed_import_and_config_only_preserve_edits(self):
+        data = case_zip("merged")
+        self.upload(data)
+        self.page.locator('#assignmentTables [data-site="H2"] input[type="number"]').fill("1.480")
+        expected = self.csv_tables()
+        field = self.page.locator("#importExportFile")
+        self.page.once("dialog", lambda dialog: dialog.accept())
+        config = portable_archive.read_zip(case_zip("four"))["studio_export.json"].encode()
+        field.set_input_files(dict(name="cfg.json", mimeType="application/json", buffer=config))
+        expect(field).to_have_value("")
+        self.assertEqual(self.csv_tables(), expected)
+        self.page.route("**/api/inspect", lambda route: route.fulfill(json={"ok": False, "error": "fixture"}))
+        field.set_input_files(dict(name="different.zip", mimeType="application/zip", buffer=case_zip("four")))
+        expect(self.page.locator("#toastRegion .error").last).to_contain_text("fixture")
+        self.assertEqual(self.csv_tables(), expected)
+        self.assertEqual(self.download("#originalBundle"), data)
+
+    def test_blocking_message_survives_language_switch(self):
+        self.upload(case_zip("unmatched"))
+        self.page.locator("#langToggle").click()
+        self.expect_blocked("H2")
+        expect(self.page.locator("#assignmentStatus")).to_contain_text("structure")
+        expect(self.page.locator("#originalBundle")).to_have_text("Download original ZIP")
+        self.page.locator("#langToggle").click()
+        self.expect_blocked("H2")
+
+    def test_repeated_csv_fill_uses_requested_order_and_exact_signal_ids(self):
+        self.upload(case_zip("four"))
+        field = self.page.locator("#nmrCsv")
+        self.page.locator("#subtabImport").click()
+
+        def load(rows):
+            field.set_input_files(dict(name="peaks.csv", mimeType="text/csv",
+                                       buffer=("signal,nucleus,ppm\n" + rows).encode()))
+            expect(field).to_have_value("")
+
+        load("X,C,12\nX,H,1.4\n")
+        with self.subTest(case="duplicate"):
+            self.assertIn("重复", self.page.locator("#csvFeedback").inner_text())
+        load("X,C,12\nx,C,40\n")
+        self.page.locator('button[onclick="backfillNmr(false)"]').click()
+        ppm = self.page.locator('#assignmentTables [data-site="C1"] input[type="number"]')
+        self.assertEqual(ppm.input_value(), "12")
+        self.page.locator("#subtabImport").click()
+        self.page.locator('button[onclick="backfillNmr(true)"]').click()
+        self.assertEqual(ppm.input_value(), "40")
