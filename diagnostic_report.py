@@ -499,6 +499,11 @@ def _heat_views(mol, c_map, h_map, kept_h_orig=None, h_labels=None, ch_info=None
 
 
 # --------------------------------------------------------------------------- data
+def _can_export_rankings(data):
+    return len(data["candidates"]) > 1 and any(
+        _rankings(entry) for entry in data["statistics"].values())
+
+
 def _rankings(entry):
     if not isinstance(entry, dict):
         return {}
@@ -1711,7 +1716,7 @@ def _step3(data, escape):
         escape(coupling_text), escape(ecd_text)))
     consensus = _consensus_svg(data, escape)
     export_btn = ('<div class="toolbar-inline"><button type="button" class="export-csv-btn" data-export-table="rankings">'
-                  '导出排序 CSV</button></div>') if rows else ''
+                  '导出排序 CSV</button></div>') if _can_export_rankings(data) else ''
     return ('<section id="step3"><h2>多候选排序</h2><div class="step3-grid"><div>'
             +_compact_table(['方法','首选候选','概率／得分'],leaders,escape)+summary+export_btn+'</div>'
             +consensus+'</div><details class="report-details" id="ranking-details"><summary>展开各分支和核种的完整排名</summary>'
@@ -3221,7 +3226,7 @@ setTimeout(reportFrameHeight,100);setTimeout(reportFrameHeight,700);
     body += '<div class="toolbar-inline">'
     if data.get('residuals'):
         body += '<button type="button" class="export-csv-btn" data-export-table="residuals">从本页导出当前残差 CSV</button>'
-    if data['statistics']:
+    if _can_export_rankings(data):
         body += '<button type="button" class="export-csv-btn" data-export-table="rankings">从本页导出排序 CSV</button>'
     body += '</div>'
     if conformers_only:

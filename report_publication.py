@@ -65,6 +65,19 @@ def _recorded(project, cfg):
         files = store.inventory(run)
         v5.require(v5.candidate_complete(run, {"config": cfg, "candidate": c}),
                    "Missing or stale candidate: " + cid)
+        # A manifest can carry absolute log paths. All logs read by V5 must
+        # belong to the candidate and frame covered by the digest above.
+        manifest = json.loads((run / "conformers.json").read_bytes())
+        for record in manifest["records"]:
+            frame = record["id"]
+            v5.require(re.fullmatch(r"c[0-9]+", frame), "Invalid conformer identifier")
+            for kind in ("nmr", "coupling", "ecd"):
+                for method, value in (record.get(kind) or {}).items():
+                    stage = method if kind == "coupling" else kind + method
+                    path = Path(value)
+                    expected = run / "conformers" / frame / stage
+                    v5.require(path.parent == expected and path.relative_to(run).as_posix() in files,
+                               "Property log outside candidate frame: " + cid)
         source = Path(c["input"])
         sdf = sdf_reference(source)
         inputs = dict(input_sha256=v5.digest(source))

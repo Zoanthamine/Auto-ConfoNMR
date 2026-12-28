@@ -5,6 +5,7 @@ from copy import deepcopy
 import io
 import json
 from pathlib import Path
+import shutil
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -76,6 +77,26 @@ class PublicationTests(unittest.TestCase):
         nmrflow.complete_candidate(self.out / "A", dict(config=cfg, candidate=cfg["candidates"][0]))
         publish_pbs(self.project, cfg, prediction=True)
         self.assertEqual(list(self.latest()[1]["inputs"]["candidates"]), ["A"])
+        mapping = self.project / "assignments.csv"
+        mapping.write_text("".join(r for r in mapping.read_text().splitlines(True) if not r.startswith("B,")))
+        publish_pbs(self.project, cfg)
+        self.assertNotIn('data-export-table="rankings"', self.latest()[2].read_text(encoding="utf8"))
+
+    def test_property_logs_must_be_part_of_the_candidate_inventory(self):
+        from report_publication import publish_pbs
+        folder = self.out / "A"
+        manifest = folder / "conformers.json"
+        state = json.loads(manifest.read_bytes())
+        row = state["records"][0]["nmr"]
+        log = Path(row["NMR_fast"])
+        external = self.project / "external"
+        shutil.copytree(log.parent, external)
+        row["NMR_fast"] = str(external / log.name)
+        nmrflow.save(manifest, state)
+        nmrflow.complete_candidate(folder, dict(config=self.cfg, candidate=self.cfg["candidates"][0]))
+        with self.assertRaisesRegex(ValueError, "outside candidate"):
+            publish_pbs(self.project, self.cfg)
+        self.assertFalse(self.pointer.exists())
 
     def test_same_inputs_are_serialized_and_every_attachment_is_checked(self):
         from report_publication import publish_pbs
