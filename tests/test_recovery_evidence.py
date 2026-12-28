@@ -8,6 +8,8 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
+from rdkit import Chem
+
 import nmrflow as v5
 import sampling
 from managed_host_case import fixed_tool
@@ -64,6 +66,16 @@ class SamplingTests(LocalCase):
         manifest = json.loads(path.read_bytes())
         manifest["records"][0]["electronic_energy_hartree"] += 1
         corrupt_manifest(self.folder, manifest)
+        with self.assertRaises(ValueError):
+            inspect(self.project)
+
+    def test_replacing_converted_geometry_breaks_sampling_lineage(self):
+        path = self.folder / "sampling/input.xyz"
+        comment, geom = v5.xyz_read(path)[0]
+        geom[0][1] += 0.01
+        # Also change CREST's input copy. It must still match the frozen SDF.
+        for target in (path, path.parent / "crest_gff/input.xyz"):
+            target.write_text(v5.xyz_text(geom, comment))
         with self.assertRaises(ValueError):
             inspect(self.project)
 
@@ -160,6 +172,92 @@ class RefinedTests(unittest.TestCase):
         self.calculate()
         self.assertLess(self.calls.index("freq"), self.calls.index("sp"))
         self.assertEqual(inspect(self.project)["records"], 1)
+
+    def test_rejections_and_coverage_have_different_denominators(self):
+        # Five optimizations. The second has a negative
+        # frequency, the third is too costly for frequency, the fourth is
+        # below the property gate. One of the five is a DFT duplicate.
+        self.source.write_text(XYZ * 5)
+        original = self.orca
+
+        def orca(cfg, inp, directory, log):
+            original(cfg, inp, directory, log)
+            i = int(directory.parent.name[1:])
+            text = log.read_text().replace("H 1 0 0", f"H 1.{i} 0 0")
+            if directory.name.startswith("opt"):
+                inp.with_suffix(".xyz").write_text(XYZ.replace("H 1 0 0", f"H 1.{i} 0 0"))
+            if i == 1 and directory.name == "opt1":
+                text = text.replace("THE OPTIMIZATION HAS CONVERGED", "")
+            if i == 2 and directory.name == "freq":
+                text = text.replace("6: 1 cm", "6: -1 cm")
+            if i == 3 and directory.name == "sp":
+                text = text.replace("-1.1", "-1.08")
+            log.write_text(text)
+
+        def command(argv, cwd, log):
+            if Path(argv[0]).name == "isostat":
+                frames = v5.xyz_read(argv[1])[:-1]
+                (cwd / "cluster.xyz").write_text("".join(v5.xyz_text(g, c) for c, g in frames))
+            else:
+                energy = -1.0 if log.stem == "c0001" else -.995
+                log.write_text(f"Sum of electronic energy and thermal correction to G: {energy}\n")
+
+        self.orca, self.command = orca, command
+        self.cfg.update(population_coverage=1., nmr_min_weight=.02)
+        self.calculate()
+        result = inspect(self.project)
+        self.assertEqual(result["dft_selected"], 5)
+        self.assertEqual(result["records"], 2)
+        self.assertEqual(result["nmr_ids"], ["c0001"])
+        self.assertLess(result["coverage_within_computed_ensemble"], 1.0)
+        for path in (self.work / "opt1/receipt.json", self.work.parent / "c0002/freq/receipt.json"):
+            raw = path.read_bytes()
+            path.unlink()
+            with self.assertRaises(ValueError):
+                inspect(self.project)
+            path.write_bytes(raw)
+
+    def test_zero_exit_and_rehashed_log_cannot_hide_orca_failures(self):
+        self.calculate()
+        for stage, marker in (("opt1", "ORCA TERMINATED NORMALLY"), ("freq", "SCF NOT CONVERGED"),
+                              ("sp", "aborting the run"), ("ecd01", "error termination"),
+                              ("sp", "Program running with 28 parallel MPI-processes")):
+            with self.subTest(stage=stage, marker=marker):
+                log = self.work / stage / "job.log"
+                path = log.parent / "receipt.json"
+                raw, receipt = log.read_bytes(), path.read_bytes()
+                log.write_bytes(raw + marker.encode() + b"\n")
+                v5.save(path, dict(json.loads(receipt), output_sha256=v5.digest(log)))
+                try:
+                    with self.assertRaises(ValueError):
+                        inspect(self.project)
+                finally:
+                    log.write_bytes(raw)
+                    path.write_bytes(receipt)
+
+    def test_replaced_authoritative_sdf_even_if_geometry_unchanged(self):
+        sdf = self.source.with_suffix(".sdf")
+        mol = Chem.AddHs(Chem.MolFromSmiles("O"))
+        mol.AddConformer(Chem.MolFromXYZBlock(XYZ).GetConformer())
+        sdf.write_text(Chem.MolToMolBlock(mol))
+        self.calculate()
+        self.assertEqual(inspect(self.project)["records"], 1)
+        sdf.write_bytes(sdf.read_bytes() + b"\n")
+        with self.assertRaises(ValueError):
+            inspect(self.project)
+
+    def test_unexpected_stage_or_traversal_never_accepted(self):
+        self.calculate()
+        extra = self.work / "orphan.log"
+        extra.write_text("ORCA TERMINATED NORMALLY")
+        with self.assertRaises(ValueError):
+            inspect(self.project)
+        extra.unlink()
+        path = self.folder / "dft_dedup/receipt.json"
+        data = json.loads(path.read_bytes())
+        v5.save(path, dict(data, directory="cluster_x/../" + data["directory"]))
+        with self.assertRaises(ValueError):
+            inspect(self.project)
 
     def test_missing_each_refinement_receipt_never_repaired_from_logs(self):
         self.calculate()
