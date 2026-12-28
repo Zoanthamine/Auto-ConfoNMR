@@ -13,10 +13,10 @@ python -B -m unittest discover -s tests -p "test_ledger*.py" -v
 
 A trusted local caller supplies a site, a project, the freeze ID approved for
 that project, a request key and a nonempty list of distinct candidate IDs.
-The only operation is compute. A hash from an imported folder supplies no
+Admission accepts only compute. A hash from an imported folder supplies no
 authority. The host repeats the [frozen project check](local-project.md),
 checks the exact bytes of the plan and job and rebuilds the [budget](effective-plan.md)
-from the V5 configuration. No run IDs or permissions are written into the project.
+from the V5 configuration. Run IDs and permissions stay out of the calculation configuration.
 
 | Operation | Durable effect |
 | --- | --- |
@@ -35,7 +35,9 @@ The user database binds one canonical project root to one snapshot. Within
 that scope, reordering a batch preserves its identity. The same key and
 content return the original ID. A changed intent or batch under the same key
 raises Conflict. A second request claiming even one existing candidate rolls
-back completely. Claims persist after exit until a separate retry policy exists.
+back completely. Claims persist after exit. Only [explicit recovery](candidate-recovery.md)
+can replace the current attempt for a failed candidate. Event history includes
+all attempts. Admission and retry keys share one namespace per project.
 
 ## Accounting
 

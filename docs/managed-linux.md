@@ -20,7 +20,7 @@ in force outside this scope.
 
 | Internal operation | Meaning |
 | --- | --- |
-| `managed_jobs.upgrade(ledger)` | Explicit, transactional v1 to v2 upgrade after checking the original store. Retains existing claims, epochs and event sequences. Use only with older writers stopped. Fresh stores start at v2. |
+| `managed_jobs.upgrade(ledger)` | Explicit transactional upgrade. Fresh stores start at v3. Follow the [drain and migration requirements](candidate-recovery.md) before changing an existing ledger. |
 | `managed_host.launch(ledger, run_id, site=…, output_bytes=…, scratch_bytes=…)` | Watch queued attempts from a previously admitted request. Both byte estimates are positive per-candidate inputs supplied by the trusted host. Returned guardian handles are local diagnostics only. |
 | `managed_jobs.status(ledger, run_id)` | Query each candidate and its control version. A stale heartbeat is a display condition. |
 | `managed_jobs.history(ledger, run_id, after=…)` | Read transitions, identities, accepted and late messages and receipts in cursor order. Private records may contain local paths. |
@@ -60,7 +60,7 @@ unit before releasing the charge. A receipt distinguishes spawning the Python
 child from authorizing the V5 entry. It records the main return code, reaped
 processes and signals. A natural exit that wins the race before intervention
 retains its result. A zero return after V5 authorization means **verifying**.
-Only a later artifact check can establish scientific success. A failed or
+Only [candidate evidence checks](candidate-recovery.md) can establish scientific success. A failed or
 cancelled candidate does not permit automatic reuse of the directory.
 
 The process model assumes ordinary local descendants and a dedicated guardian
