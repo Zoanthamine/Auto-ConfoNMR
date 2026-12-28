@@ -46,39 +46,26 @@ def _job(project):
     return v5.resolve_calculation_paths(cfg, project)
 
 
-def _dependencies(project, cfg, mode, verdict, handles):
-    output = Path(cfg["output"])
+def _dependencies(project, cfg, handles, verify):
     approved = _job(project)
     v5.require(v5.calculation_config(cfg) == v5.calculation_config(approved),
                "Calculation or project candidate set changed")
+    if verify is not None:
+        return verify(project, approved, handles)
+    return _recorded(project, approved)
+
+
+def _recorded(project, cfg):
+    from sampling import sdf_reference
+    output = Path(cfg["output"])
     candidates = {}
-    if mode == "managed":
-        import local_project
-        from project_staging import LOCAL_RECEIPT
-        receipt = local_project._read_record(project, LOCAL_RECEIPT, "freeze_id")
-        v5.require(receipt["freeze_id"] == verdict["freeze_id"]
-                   and receipt["files"] == local_project._inventory(project)
-                   and set(verdict["verified"]) == {c["id"] for c in approved["candidates"]},
-                   "Frozen project changed during publication")
-    for c in approved["candidates"]:
+    for c in cfg["candidates"]:
         cid = c["id"]
         run = output / cid
-        if mode == "managed":
-            import attempt_artifacts as artifacts
-            seal = artifacts.inventory(project, cid, guarded=True, lock_handle=handles[cid])
-            record = verdict["candidates"][cid]
-            v5.require(artifacts.digest(seal) == record["digest"], "Managed evidence changed")
-            candidates[cid] = dict(attempt=record["attempt_id"], seal=record["digest"],
-                                   manifest=seal["files"]["conformers.json"])
-            continue
         files = store.inventory(run)
         v5.require(v5.candidate_complete(run, {"config": cfg, "candidate": c}),
                    "Missing or stale candidate: " + cid)
-        if mode == "replay":
-            from candidate_evidence import inspect_candidate
-            inspect_candidate(project, cid)
         source = Path(c["input"])
-        from sampling import sdf_reference
         sdf = sdf_reference(source)
         inputs = dict(input_sha256=v5.digest(source))
         if sdf and sdf != source:
@@ -93,15 +80,22 @@ def _dependencies(project, cfg, mode, verdict, handles):
 
 
 def _render(project, cfg, stage, final, samples):
-    from report_evidence import render_sample
+    from report_evidence import render_sample, validate_snapshot
     from report_validation import validate_report
-    rows = []
     for sample in samples:
         name = sample["sample"]
         v5.require(re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]*", name), "Invalid sample")
         folder = stage / name
         inputs = "_inputs_" + name
         render_sample(project, cfg, sample, folder, stage / inputs, source=str(final / name))
+    # A later sample must never overwrite an earlier one after its validation.
+    before = store.inventory(stage)
+    rows = []
+    for sample in samples:
+        name = sample["sample"]
+        folder = stage / name
+        inputs = "_inputs_" + name
+        validate_snapshot(stage / inputs, sample, cfg)
         checks = validate_report(folder, cfg, Path(cfg["output"]), paired=sample["paired"])
         modules = {k: v["status"] for k, v in sample["module_evidence"].items()}
         rows.append(dict(sample=name, folder=name, paired=sample["paired"], validation=checks,
@@ -109,9 +103,10 @@ def _render(project, cfg, stage, final, samples):
                          status="complete", report=name + "/诊断报告.html",
                          result=(final / name).relative_to(project).as_posix(),
                          inputs=(final / inputs).relative_to(project).as_posix()))
+    v5.require(before == store.inventory(stage), "Report changed during validation")
     index = dict(run=final.name, status="complete", samples=rows)
     atomic_text(stage / "batch.json", store.encoded(index) + "\n")
-    return rows
+    return rows, before
 
 
 def _views(project, cfg, manifest, *, callback):
@@ -143,7 +138,7 @@ def _views(project, cfg, manifest, *, callback):
     return result
 
 
-def _publish(project, mode, *, requested=None, verdict=None, data_dir=None, prediction=False,
+def _publish(project, mode, *, requested=None, verify=None, freeze_id=None, data_dir=None, prediction=False,
              callback=False, analysis=None, batch_settings=None):
     import project_console
     import report_evidence
@@ -166,13 +161,13 @@ def _publish(project, mode, *, requested=None, verdict=None, data_dir=None, pred
         evidence_root = Path(data_dir).absolute() if data_dir is not None else project
 
         def snapshot():
-            deps = _dependencies(project, cfg, mode, verdict, handles)
+            deps = _dependencies(project, cfg, handles, verify)
             _, current, ini = project_console.sync(project, write=False)
             v5.require(current == base and ini == settings, "Project settings changed")
             samples = report_evidence.plan(evidence_root, cfg, batch_settings or ini, prediction=prediction)
             return dict(schema=1, candidates=deps, authority=mode, prediction=prediction,
                         config=cfg, resources=render_resources(), samples=samples,
-                        freeze_id=verdict["freeze_id"] if verdict else None)
+                        freeze_id=freeze_id)
 
         def render(stage, final, samples):
             return _render(project, cfg, stage, final, samples)
@@ -186,23 +181,3 @@ def publish_pbs(project, cfg, *, prediction=False, callback=False, settings=None
     require_pbs_project(project)
     return _publish(project, "pbs", requested=cfg, prediction=prediction, callback=callback,
                     batch_settings=deepcopy(settings))
-
-
-def replay(project, *, data_dir=None, prediction=False, analysis=None):
-    """Strict offline inspection of historical V5 results, never an admission or upgrade."""
-    require_pbs_project(project)
-    return _publish(project, "replay", data_dir=data_dir, prediction=prediction, analysis=analysis)
-
-
-def publish_local(ledger, run_id, *, site, data_dir=None, prediction=False, analysis=None):
-    """Bind one full freeze across all runs. Run assess before taking the native gates."""
-    import managed_recovery as recovery
-    with ledger._store.transaction() as db:
-        row = recovery._project(db, run_id)
-    with ledger._store.claims(row["project"]):
-        verdict = recovery.assess(ledger, run_id, site=site)
-        v5.require(verdict["state"] == "succeeded" and verdict["verified"]
-                   and set(verdict["verified"]) == set(verdict["candidates"]),
-                   "Every frozen candidate must be verified")
-        return _publish(Path(row["root"]), "managed", verdict=verdict, data_dir=data_dir,
-                        prediction=prediction, analysis=analysis)

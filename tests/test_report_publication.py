@@ -262,7 +262,7 @@ class PublicationTests(unittest.TestCase):
 
 class ManagedPublicationTests(FlowCase):
     def test_full_freeze_required_and_seal_rechecked(self):
-        from report_publication import publish_local
+        from managed_reports import publish_local
         self.execute("A")
         pointer = self.project / "results/latest.json"
         with self.assertRaises(ValueError):

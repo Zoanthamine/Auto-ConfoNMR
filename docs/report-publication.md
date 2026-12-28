@@ -6,7 +6,7 @@
 
 PBS 保留提交记录、队列守卫和最终回调。在新建的 PBS 工程目录中，用 `bash 03_compare.sh --check-only` 检查位移表和归属，执行 `bash 03_compare.sh` 重新发布。使用 `bash 03_compare.sh --prediction-only` 可以忽略全部实验资料。保留已有工程的原工作流快照，勿覆盖程序或改写回执。
 
-托管项目由 Linux 宿主调用 `report_publication.publish_local(ledger, run_id, site=site)`。该内部接口沿用 [P08 的全工程核验](candidate-recovery.md)。只有已退净且逐候选都核验成功的工程才能发布。可传入 `data_dir` 指向单独准备的实验资料目录，用 `analysis={"top_n": 3}` 等报告参数调整展示，或用 `prediction=True` 只看预测。保留已冻结的原始文件。历史 V5 的离线核验入口 `report_publication.replay(project)` 要求原生身份和阶段证据仍可验证。它不会登记托管作业。以上本地接口尚未接入 Studio。
+托管项目由 Linux 宿主调用 `managed_reports.publish_local(ledger, run_id, site=site)`。该内部接口沿用 [P08 的全工程核验](candidate-recovery.md)。只有已退净且逐候选都核验成功的工程才能发布。可传入 `data_dir` 指向单独准备的实验资料目录，用 `analysis={"top_n": 3}` 等报告参数调整展示，或用 `prediction=True` 只看预测。保留已冻结的原始文件。历史 V5 的离线核验入口 `managed_reports.replay(project)` 要求原生身份和阶段证据仍可验证。它不会登记托管作业。以上本地接口尚未接入 Studio。
 
 ## 怎样解读实验状态
 

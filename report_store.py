@@ -132,6 +132,8 @@ def _commit(results, snapshot, render):
     if prior and prior["input_sha256"] == key:
         if fingerprint(snapshot()) != key:
             raise ValueError("Report inputs changed before reuse")
+        if latest(results.parent) != prior:
+            raise ValueError("Published report changed before reuse")
         return prior
 
     version = "release_" + uuid4().hex
@@ -139,8 +141,10 @@ def _commit(results, snapshot, render):
     with TemporaryDirectory(dir=results, prefix=".publishing-") as tmp:
         stage = Path(tmp) / version
         stage.mkdir()
-        samples = render(stage, final, inputs["samples"])
+        samples, reviewed = render(stage, final, inputs["samples"])
         files = inventory(stage)
+        if files != {**reviewed, "batch.json": files["batch.json"]}:
+            raise ValueError("Report changed after validation")
         attachments = _attachments(stage, samples, files, inputs["candidates"])
         manifest = dict(schema=1, version=version, input_sha256=key, inputs=inputs,
                         samples=samples, files=files, attachments=attachments)
@@ -148,10 +152,10 @@ def _commit(results, snapshot, render):
         (stage / "manifest.json").write_bytes(raw)
         pointer = dict(version=version, input_sha256=key, manifest_sha256=hashlib.sha256(raw).hexdigest())
         # A moved directory without a pointer is deliberately invisible to readers.
-        verified(stage.parent, pointer)
         if fingerprint(snapshot()) != key:
             raise ValueError("Report inputs changed during publication")
         publish_directory(stage, final)
+        verified(results, pointer)
         atomic_text(results / "latest.json", encoded(pointer) + "\n")
     return manifest
 
