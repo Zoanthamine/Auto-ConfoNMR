@@ -11,6 +11,7 @@ import unittest
 from unittest.mock import patch
 from urllib.parse import urlencode
 
+import conformer_exports
 import report_store
 from test_studio_control import request, start
 
@@ -18,7 +19,7 @@ from test_studio_control import request, start
 FILE = "module_exports/conformers/A/populations.csv"
 
 
-def publish(project, digit):
+def publish(project, digit, *, extra=None):
     """A minimal existing schema-1 release. No new publication features required."""
     version = "release_" + digit * 32
     root = project / "results" / version
@@ -29,13 +30,23 @@ def publish(project, digit):
         (folder / FILE).write_bytes((sample + digit).encode())
         (folder / "weighted_shielding.csv").write_bytes(b"private")
         (folder / "model_experiment.csv").write_bytes(b"not declared")
-        (folder / "诊断报告.html").write_text(f'<a href="{FILE}">link</a>', encoding="utf8")
+        page = f'<a href="{FILE}">link</a>'
+        if sample == "one" and extra:
+            name, value = extra
+            (folder / name).write_bytes(json.dumps(value).encode())
+            page += f'<a href="{name}">extra</a>'
+            if name.endswith("/summary.json"):
+                page += "<td>" + value["A"]["exclusions"][0]["reason"] + "</td>"
+        (folder / "诊断报告.html").write_text(page, encoding="utf8")
         rows.append(dict(sample=sample, folder=sample, report=sample + "/诊断报告.html",
                          result=f"results/{version}/{sample}", inputs=f"results/{version}/_inputs_{sample}"))
     inputs = dict(candidates={"A": {}}, samples=[dict(sample=r["sample"]) for r in rows])
     manifest = dict(schema=1, version=version, inputs=inputs, input_sha256=report_store.fingerprint(inputs),
                     samples=rows, files=report_store.inventory(root),
                     attachments={"attachment-1": "one/" + FILE, "attachment-2": "two/" + FILE})
+    if extra:
+        manifest["attachments"] = {"attachment-1": "one/" + FILE, "attachment-2": "one/" + extra[0],
+                                   "attachment-3": "two/" + FILE}
     raw = (report_store.encoded(manifest) + "\n").encode()
     (root / "manifest.json").write_bytes(raw)
     pointer = dict(version=version, input_sha256=manifest["input_sha256"],
@@ -80,6 +91,7 @@ class AttachmentTests(unittest.TestCase):
         self.assertEqual(code, 200)
         data = json.loads(body)
         self.assertEqual(set(data), {"html", "files"})
+        self.assertEqual(len(data["files"]), 1)
         key, = data["files"]
         self.assertNotIn(b"weighted_shielding", body)
         self.assertNotIn(b"model_experiment", body)
@@ -210,6 +222,35 @@ class AttachmentTests(unittest.TestCase):
             self.denied(self.base, expected=403)
             self.assertEqual(opened, [])
 
+    def test_old_private_coupling_log_disables_only_that_link(self):
+        name = "reproducibility_manifest.json"
+        value = dict(coupling_provenance=[dict(path="/private/trace.log")])
+        root = publish(self.project, "c", extra=(name, value))
+        base, key = self.register("one")
+        data = json.loads(self.get(base)[1])
+        self.assertIn('aria-disabled="true"', data["html"])
+        self.assertNotIn(name, data["html"])
+        self.assertEqual(self.get(base + "/files/" + key), (200, b"onec"))
+        self.assertEqual(json.loads((root / "one" / name).read_bytes()), value)
+
+    def test_old_page_with_private_exclusion_requires_republishing(self):
+        value = dict(A=dict(exclusions=[dict(reason="/private/freq.log: imaginary/zero frequencies -5.2")]))
+        publish(self.project, "d", extra=("module_exports/conformers/summary.json", value))
+        report_store.latest(self.project)
+        with self.assertRaisesRegex(ValueError, "Republish"):
+            self.control.register_report("alice", self.project, "one")
+
+    def test_export_keeps_exclusion_evidence_without_local_paths(self):
+        reasons = ["imaginary/zero frequencies -5.2", "ORCA optimization not converged",
+                   "Excluded from NMR by ΔG window (6.32 > 5.00 kcal/mol)"]
+        private = ["/private/a b/freq.log: " + reasons[0], "R:\\private\\opt.log: " + reasons[1], reasons[2]]
+        source = dict(candidate="A", config=dict(shermo=dict(T=298.15)),
+                      exclusions=[dict(id="c0002", reason=r) for r in private],
+                      records=[dict(id="c0001", weight=1.0, gibbs_hartree=-1, geometry=[["H", 0, 0, 0]])])
+        summary = conformer_exports.export_candidate(source, self.tmp / "export", 1)
+        self.assertEqual([r["reason"] for r in summary["exclusions"]], reasons)
+        self.assertEqual([r["reason"] for r in source["exclusions"]], private)
+
     def test_legacy_roots_stay_limited_and_never_use_the_new_registry(self):
         old = start(self, report_root=self.folder)
         default = start(self)
@@ -238,3 +279,12 @@ class AttachmentTests(unittest.TestCase):
         with opened_paths() as opened:
             self.assertEqual(legacy(old, named, legacy_file.name)[0], 400)
             self.assertEqual(opened, [])
+        legacy_file.unlink()
+        legacy_file.mkdir()
+        named.unlink()
+        named.mkdir()
+        for path, name in [(page, legacy_file.name), (named, None)]:
+            with self.subTest(name=name):
+                status, body = legacy(old, path, name)
+                self.assertEqual(status, 400)
+                self.assertNotIn(self.tmp.name, json.loads(body)["error"])

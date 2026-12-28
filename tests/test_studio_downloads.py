@@ -89,6 +89,13 @@ class DownloadTests(unittest.TestCase):
         self.assertFalse(required - public, required - public)
         self.assertTrue(any(name.endswith(".svg") for name in public))
         self.assertFalse(any("weighted_shielding" in name for name in public))
+        sample_dir = release / folder
+        private = json.loads((sample_dir / "module_exports/coupling/comparison_status.json").read_bytes())
+        fingerprint = json.loads((sample_dir / "reproducibility_manifest.json").read_bytes())
+        self.assertTrue(private["provenance"] and all("path" in row for row in private["provenance"]))
+        public_fields = ("candidate", "conformer", "stage", "sha256")
+        expected = [{k: row[k] for k in public_fields} for row in private["provenance"]]
+        self.assertTrue(fingerprint["coupling_provenance"] == expected, "Private coupling log field")
 
         server = start(self, local_control=True)
         token = server.control.issue("owner")
@@ -98,7 +105,7 @@ class DownloadTests(unittest.TestCase):
             page.evaluate("([id, token]) => window.openReport(id, token)", [rid, token])
         self.assertEqual(response.value.status, 200)
         preview = response.value.json()
-        self.assertFalse(str(project) in preview["html"] or token in response.value.text())
+        self.assertFalse(root.name in preview["html"] or token in response.value.text())
         frame = page.frame_locator("#preview")
         anchors = frame.locator("a[data-file-key]")
         expect(anchors).to_have_count(len(links.names))
@@ -126,6 +133,7 @@ class DownloadTests(unittest.TestCase):
                 self.assertEqual(int(reply.headers["content-length"]), metadata["size"])
                 self.assertEqual(download.value.suggested_filename, Path(name).name)
                 body = download.value.path().read_bytes()
+                self.assertFalse(root.name.encode() in body, name)
                 self.assertEqual(len(body), metadata["size"])
                 self.assertEqual(hashlib.sha256(body).hexdigest(), metadata["sha256"])
                 self.records.append(dict(name=name, status=reply.status, type=media, **metadata))
