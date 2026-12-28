@@ -125,6 +125,52 @@ class ProjectGuard(Fixture):
             self.assertTrue(any(d["field"].startswith(field) for d in reply["differences"]), field)
         self.assertFalse(self.projects())
 
+    def test_unusable_preference_does_not_hide_sites_or_prevent_clearing(self):
+        from studio_projects import Projects, Site
+        self.call("sites/save", dict(site="desk", request=REQUEST))
+        reduced = Site(lambda: self.site, dict(LIMITS, affinity_cores=3), dict(REQUEST, cores=2))
+        other = start(self, local_control=True)
+        other.control.enable_projects("alice", Projects(self.state, {"desk": reduced}))
+        session = dict(server=other, token=other.control.issue("alice"))
+        catalog = self.call("sites", **session)
+        self.assertIsNone(catalog["preference"])
+        self.assertTrue(catalog["preference_invalid"])
+        self.assertEqual(catalog["sites"][0]["id"], "desk")
+        self.call("sites/clear", {}, **session)
+        self.assertIsNone(self.call("sites")["preference"])
+
+    def test_invalid_new_budget_still_lists_each_changed_field(self):
+        review = self.call("projects/plan", sample())
+        reply = self.call("projects/create", approve(review, sample(cores=20, memory_bytes=50 << 30)), status=409)
+        self.assertEqual({row["field"] for row in reply["differences"]},
+                         {"request.cores", "request.memory_bytes"})
+        self.assertFalse(self.projects())
+
+    def test_late_expiry_drops_the_private_stage_before_rename(self):
+        body = sample()
+        review = self.call("projects/plan", body)
+        validate = local_project._validate
+        def expire(*args, **kwargs):
+            self.now += 901
+            return validate(*args, **kwargs)
+        with patch.object(local_project, "_validate", side_effect=expire):
+            self.call("projects/create", approve(review, body), status=409)
+        self.assertFalse(self.projects() or list(self.root.glob(".freeze-*")))
+
+    def test_cross_owner_records_are_not_discoverable_in_shared_state(self):
+        self.configure_other()
+        body = sample()
+        review = self.call("projects/plan", body)
+        record = self.call("projects/create", approve(review, body), status=201)
+        self.call("sites/save", dict(site="desk", request=REQUEST))
+        token = self.control.issue("other")
+        self.assertIsNone(self.call("sites", token=token)["preference"])
+        self.call("projects/" + record["project_id"], token=token, status=404)
+
+    def configure_other(self):
+        from studio_projects import Projects, Site
+        self.control.enable_projects("other", Projects(self.state, {"desk": Site(lambda: self.site, LIMITS, REQUEST)}))
+
     def test_review_is_session_scoped_and_rechecks_after_probe(self):
         body = sample()
         confirm = approve(self.call("projects/plan", body), body)
@@ -272,3 +318,21 @@ class ProjectBrowser(Fixture):
         expect(self.page.locator("#differences")).to_contain_text("expired")
         self.capture("expired", result)
         self.assertFalse(self.projects())
+
+    def test_switch_site_and_confirm_science_parallelism_and_experiment_independently(self):
+        page = self.page
+        page.click("#langToggle")
+        page.select_option("#site", "lab")
+        page.fill("#concurrent", "2")
+        raw = studio.api_export_zip(dict(portable_payload(), solvent="pyridine", sampling_solvation="alpb"))
+        page.set_input_files("#bundle", dict(name="sample.zip", mimeType="application/zip", buffer=raw["bytes"]))
+        review = self.action("plan", "projects/plan")
+        expect(page.locator("#summary")).to_contain_text("sampling_solvation")
+        for selector in ("#confirm", "#acceptExperiment", "#acceptConcurrency", "#acceptChanges"):
+            expect(page.locator("#create")).to_be_disabled()
+            page.check(selector)
+        expect(page.locator("#create")).to_be_enabled()
+        self.capture("approvals", review["plan"])
+        record = self.action("create", "projects/create", 201)
+        self.assertEqual((record["site"], record["peaks"]), ("lab", 7))
+        self.assertEqual(len(self.projects()), 1)
