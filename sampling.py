@@ -379,6 +379,23 @@ def _alpb_args(cfg):
     return []
 
 
+def imtd_options_for(cfg, tier, *, gfn2=False):
+    """Resolve the actual search flags for one tier and one CREST stage."""
+    rigid = tier == 'rigid'
+    ewin = (5.0 if rigid else 6.0) if gfn2 else (6.0 if rigid else 8.0)
+    quick = gfn2 or not rigid
+    if cfg.get('sampling_ewin') is not None:
+        ewin = float(cfg['sampling_ewin'])
+    if cfg.get('sampling_crest_quick') is not None:
+        quick = bool(cfg['sampling_crest_quick'])
+    return {'ewin': ewin, 'quick': quick}
+
+
+def fallback_tier(cfg, heavy_atoms):
+    flexible = cfg.get('budget_profile') in ('flexible', 'very_flexible')
+    return 'flexible' if flexible or heavy_atoms > RIGID_MAX_HEAVY_ATOMS else 'rigid'
+
+
 def classify_molecule(ref_info, geom, cfg):
     """Determine rigid/flexible sampling tier and CREST iMTD-GC search defaults."""
     heavy_atoms = sum(1 for a in geom if str(a[0]).capitalize() != 'H')
@@ -395,15 +412,10 @@ def classify_molecule(ref_info, geom, cfg):
         tier = 'rigid' if (rotatable_bonds <= RIGID_MAX_ROTATABLE and heavy_atoms <= RIGID_MAX_HEAVY_ATOMS) else 'flexible'
         tier_source = 'rdkit'
     else:
-        tier = 'flexible' if (cfg.get('budget_profile') in ('flexible', 'very_flexible') or heavy_atoms > RIGID_MAX_HEAVY_ATOMS) else 'rigid'
+        tier = fallback_tier(cfg, heavy_atoms)
         tier_source = 'fallback'
 
-    ewin = 6.0 if tier == 'rigid' else 8.0
-    quick = False if tier == 'rigid' else True
-    if cfg.get('sampling_ewin') is not None:
-        ewin = float(cfg['sampling_ewin'])
-    if cfg.get('sampling_crest_quick') is not None:
-        quick = bool(cfg['sampling_crest_quick'])
+    search = imtd_options_for(cfg, tier)
 
     alpb_solvent = None
     if cfg.get('sampling_solvation', 'alpb') == 'alpb':
@@ -415,8 +427,7 @@ def classify_molecule(ref_info, geom, cfg):
         'tier_source': tier_source,
         'heavy_atoms': heavy_atoms,
         'rotatable_bonds': rotatable_bonds,
-        'ewin': ewin,
-        'quick': quick,
+        **search,
         'alpb_solvent': alpb_solvent,
     }
 
@@ -791,12 +802,7 @@ def sample(source, cfg, work):
         effective_engine = 'crest_gfn2_quick'
         if fallback_used:
             print('CREST-GFF fallback to GFN2 iMTD-GC: ' + str(fallback_reason), flush=True)
-        gfn2_ewin = (
-            float(cfg['sampling_ewin']) if cfg.get('sampling_ewin') is not None
-            else (5.0 if profile['tier'] == 'rigid' else 6.0)
-        )
-        gfn2_quick = True if cfg.get('sampling_crest_quick') is None else bool(cfg['sampling_crest_quick'])
-        imtd_options['crest_gfn2'] = {'ewin': gfn2_ewin, 'quick': gfn2_quick}
+        imtd_options['crest_gfn2'] = imtd_options_for(cfg, profile['tier'], gfn2=True)
         profile.update(imtd_options['crest_gfn2'])
         gfn2_raw = _run_crest_imtd(
             work / 'crest_gfn2', work / 'input.xyz', geom, cfg,

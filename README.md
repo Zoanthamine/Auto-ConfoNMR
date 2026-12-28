@@ -75,6 +75,8 @@ V4.7 已用 ORCA 7 做优化、频率、单点和 ECD。V5 把剩余的 **GIAO �
 
 先运行 `python site_doctor.py` 可检查建模环境，即使缺少 RDKit 也会给出诊断。参见[个人站点与按任务自检](docs/site-diagnostics.md)。默认检查不启动计算，不更改 PBS 配置。
 
+开发者可以通过[只读计划接口](docs/effective-plan.md)核对 Studio 导出包的生效参数、差异和每候选资源预算。该接口不创建项目，现有建项和 PBS 入口仍独立运行。
+
 ~~~bash
 git clone --branch main --single-branch https://github.com/Zoanthamine/Auto-ConfoNMR.git
 cd Auto-ConfoNMR

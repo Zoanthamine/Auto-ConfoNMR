@@ -51,6 +51,8 @@ Python 3.12 is recommended. Use an activated Python environment on Windows for t
 
 Run `python site_doctor.py` to check modeling prerequisites even when RDKit is missing. The [site and task checks](docs/site-diagnostics.md) leave PBS configuration untouched and start no calculations by default.
 
+The [read-only planning API](docs/effective-plan.md) previews effective Studio settings, changes and per-candidate budgets. Project creation and PBS submission remain separate.
+
 ~~~bash
 git clone --branch main --single-branch https://github.com/Zoanthamine/Auto-ConfoNMR.git
 cd Auto-ConfoNMR
