@@ -11,6 +11,7 @@ from unittest.mock import patch
 from rdkit import Chem
 
 import nmrflow as v5
+import sampling  # Bind the native command before refinement tests replace v5.command.
 from managed_host_case import fixed_tool
 from test_freeze_local import LocalCase, snapshot
 

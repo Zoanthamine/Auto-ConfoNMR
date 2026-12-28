@@ -285,6 +285,21 @@ class AdmissionRace(FlowCase):
 
 
 class OtherOutcomes(FlowCase):
+    def test_queued_peer_cancel_during_quarantine_does_not_strand_failure(self):
+        import attempt_artifacts
+        self.execute("B", fail=True)
+        peer = self.request("A")
+        isolate = attempt_artifacts.isolate
+
+        def cancel_then_move(*args, **kwargs):
+            jobs.cancel(self.ledger, **{k: peer[k] for k in ("run_id", "candidate", "attempt_id", "version")})
+            return isolate(*args, **kwargs)
+
+        with patch.object(attempt_artifacts, "isolate", cancel_then_move):
+            new = self.retry(**self.request("B"))
+        self.assertEqual(self.row("B")["attempt_id"], new)
+        self.assertEqual(self.assess()["candidates"]["A"]["state"], "cancelled")
+
     def test_two_failures_no_verified_result(self):
         self.execute("A", fail=True)
         self.execute("B", fail=True)
