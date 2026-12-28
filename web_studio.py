@@ -27,6 +27,7 @@ from pathlib import Path
 
 import diagnostic_report
 import stereo_enum
+from studio_control import LocalControl
 from studio_export import (STUDIO_EXPORT_FORMAT, STUDIO_EXPORT_OPTIONS, _atom_sites, assignment_csv,
                            build_options, peak_index, read_export, read_manifest, validate_candidates)
 from protocol_options import BUDGET_PROFILES, DEFAULT_NMR_METHODS, LAYOUT, TASK_PRESETS, method_map, task_selection
@@ -628,6 +629,11 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header('Content-Length', str(len(data)))
         self.send_header('Cache-Control', 'no-store')
         self.send_header('X-Content-Type-Options', 'nosniff')
+        if self.server.control is not None:
+            self.send_header('Content-Security-Policy',
+                             "default-src 'none'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'")
+            self.send_header('Referrer-Policy', 'no-referrer')
+            self.send_header('Cross-Origin-Resource-Policy', 'same-origin')
         if report:
             self.send_header('Content-Security-Policy', REPORT_CSP)
         if attachment:
@@ -655,7 +661,7 @@ class Handler(BaseHTTPRequestHandler):
             return origin is not None and (origin == host or origin in self.server.allowed_origins)
         return True
 
-    def _reject_untrusted(self):
+    def _drain_rejected(self):
         # Drain a small body without parsing it so Windows can deliver the 403 before closing.
         size = self.headers.get('Content-Length', '')
         if self.command == 'POST' and re.fullmatch(r'[0-9]{1,4}', size) and int(size) <= 8192:
@@ -666,10 +672,21 @@ class Handler(BaseHTTPRequestHandler):
                 pass
             finally:
                 self.connection.settimeout(self.timeout)
+
+    def _reject_untrusted(self):
+        self._drain_rejected()
         self._send(403, json.dumps({'ok': False, 'error': 'Host 或 Origin 未获允许'}, ensure_ascii=False),
                    'application/json')
 
+    def _control_request(self):
+        status, result = self.server.control.handle(self)
+        if status >= 400:
+            self._drain_rejected()
+        self._send(status, json.dumps(result), 'application/json')
+
     def do_GET(self):
+        if self.server.control is not None:
+            return self._control_request()
         if not self._trusted_request():
             self._reject_untrusted()
             return
@@ -726,6 +743,8 @@ class Handler(BaseHTTPRequestHandler):
             self._send(404, json.dumps({'ok': False, 'error': '未知路径'}, ensure_ascii=False), 'application/json')
 
     def do_POST(self):
+        if self.server.control is not None:
+            return self._control_request()
         if not self._trusted_request(check_origin=True):
             self._reject_untrusted()
             return
@@ -775,12 +794,24 @@ def _http_origin(value):
     return None
 
 
-class IPv6Server(ThreadingHTTPServer):
+class StudioServer(ThreadingHTTPServer):
+    control = None
+
+    def server_close(self):
+        if self.control is not None:
+            self.control.close()
+        super().server_close()
+
+
+class IPv6Server(StudioServer):
     address_family = socket.AF_INET6
 
 
-def create_server(host='127.0.0.1', port=0, *, allow_remote=False, allow_origins=(), report_root=None):
+def create_server(host='127.0.0.1', port=0, *, allow_remote=False, allow_origins=(), report_root=None,
+                  local_control=False):
     host = host.removeprefix('[').removesuffix(']').lower()
+    if local_control and (host not in LOOPBACK_HOSTS or allow_remote or allow_origins or report_root is not None):
+        raise ValueError('本机控制服务仅允许独立回环监听，不能配置远程、额外来源或报告目录')
     if host not in LOOPBACK_HOSTS and not allow_remote:
         raise ValueError('非回环地址需要显式设置 --allow-remote')
     origins = {_http_origin(value) for value in allow_origins}
@@ -789,7 +820,10 @@ def create_server(host='127.0.0.1', port=0, *, allow_remote=False, allow_origins
     root = Path(report_root).expanduser().resolve() if report_root else None
     if root is not None and not root.is_dir():
         raise ValueError('--report-root 必须是有效目录')
-    server_cls = IPv6Server if ':' in host else ThreadingHTTPServer
+    server_cls = IPv6Server if ':' in host else StudioServer
+    if local_control and host == 'localhost':
+        # Bind a literal loopback even if local name resolution is misconfigured.
+        host = '127.0.0.1'
     server = server_cls((host, int(port)), Handler)
     server.allowed_hosts = LOOPBACK_HOSTS | {host} | {origin[1] for origin in origins}
     server.allow_ip_hosts = allow_remote and host in ('0.0.0.0', '::', '')
@@ -797,6 +831,9 @@ def create_server(host='127.0.0.1', port=0, *, allow_remote=False, allow_origins
     server.report_root = root
     url_host = '127.0.0.1' if host in ('0.0.0.0', '') else '::1' if host == '::' else host
     server.url = 'http://{}:{}'.format('['+url_host+']' if ':' in url_host else url_host, server.server_port)
+    if local_control:
+        server.url = server.url.removesuffix(':80')
+        server.control = LocalControl(server.url)
     return server
 
 
