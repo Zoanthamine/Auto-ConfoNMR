@@ -87,7 +87,8 @@ def check_full(dest):
     (example/'诊断报告.html').write_text(html.replace('<body>','<body>'+banner),encoding='utf8')
 
 
-def main(root,full=False):
+def make_project(root,full=False):
+    """Build the simulated V5 project without exporting or damaging its logs."""
     site=json.loads((pc.ROOT/'config/cluster.example.json').read_bytes())
     site.update(resource_bundle=str(root),python=sys.executable,modules=[],path_prepend=[])
     site['software']={k:sys.executable for k in site['software']}
@@ -163,6 +164,11 @@ def main(root,full=False):
         assert (out/'module_exports/conformers/A/top_conformers.xyz').is_file()
         test=[dict(weight=w,geometry=[['H',0,0,0],['H',d,0,0]]) for w,d in [(.6,2.),(.4,4.)]]
         assert math.isclose(noe.pair_distance(test,[1],[2])['r_eff_angstrom'],(.6/64+.4/4096)**(-1/6))
+    return project,cfg,out,j,geom
+
+
+def main(root,full=False):
+    project,cfg,out,j,geom = make_project(root,full)
     pp.export(cfg,out,project)
     folder=out/'exports'
     stats=json.loads((folder/'comparison_results.json').read_bytes())['statistics']

@@ -1,0 +1,171 @@
+"""T27. Exercise the public boundaries, including the actual PBS final callback."""
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import redirect_stdout
+from copy import deepcopy
+import io
+import json
+from pathlib import Path
+import tempfile
+import unittest
+from unittest.mock import patch
+
+import nmrflow
+import project_console as console
+from test_gaussian_disabled import make_project
+from test_recovery_flow import FlowCase
+
+
+class PublicationTests(unittest.TestCase):
+    def setUp(self):
+        self.enterContext(redirect_stdout(io.StringIO()))
+        root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        self.project, self.cfg, self.out, self.log, _ = make_project(root)
+        self.pointer = self.project / "results/latest.json"
+        self.enterContext(patch("nmrflow.command", side_effect=AssertionError("new computation")))
+        self.enterContext(patch("project_console.queue_guard", side_effect=AssertionError("queue")))
+
+    def callback(self):
+        return console.automatic_post(self.project, self.cfg, self.out)
+
+    def latest(self):
+        data = json.loads(self.pointer.read_bytes())
+        folder = self.pointer.parent / data["version"]
+        path = folder / "manifest.json"
+        self.assertEqual(data["manifest_sha256"], nmrflow.digest(path))
+        manifest = json.loads(path.read_bytes())
+        self.assertEqual(data["input_sha256"], manifest["input_sha256"])
+        files = {p.relative_to(folder).as_posix(): dict(size=p.stat().st_size, sha256=nmrflow.digest(p))
+                 for p in folder.rglob("*") if p != path and p.is_file()}
+        self.assertEqual(manifest["files"], files)
+        report = folder / manifest["samples"][0]["report"]
+        self.assertTrue(report.is_file())
+        return data, manifest, report
+
+    def test_callback_repairs_deleted_report(self):
+        self.callback()
+        marker = self.out / "automatic_postprocess.json"
+        result = json.loads(marker.read_bytes())["result"]
+        report = self.project / result["samples"][0]["result"] / "诊断报告.html"
+        report.unlink()
+        self.callback()
+        new = json.loads(marker.read_bytes())["result"]
+        replacement = self.project / new["samples"][0]["result"] / "诊断报告.html"
+        self.assertTrue(replacement.is_file(), "cache hit on deleted report")
+        self.assertNotEqual(replacement, report)
+        self.latest()
+
+    def test_callback_waits_for_entire_job(self):
+        (self.out / "B/state.json").unlink()
+        self.callback()
+        self.assertFalse(self.pointer.exists())
+        from report_publication import publish_pbs
+        with self.assertRaises(ValueError):
+            publish_pbs(self.project, dict(self.cfg, candidates=self.cfg["candidates"][:1]))
+        self.assertFalse(self.pointer.exists())
+
+    def test_single_candidate_project_can_publish(self):
+        from report_publication import publish_pbs
+        # A separate synthetic one-candidate identity throughout, not a run selection.
+        job = self.project / "job.json"
+        cfg = json.loads(job.read_bytes())
+        cfg["candidates"] = cfg["candidates"][:1]
+        nmrflow.save(job, cfg)
+        cfg = nmrflow.resolve_calculation_paths(cfg, self.project)
+        manifest = self.out / "A/conformers.json"
+        nmrflow.save(manifest, dict(json.loads(manifest.read_bytes()), config=cfg))
+        nmrflow.complete_candidate(self.out / "A", dict(config=cfg, candidate=cfg["candidates"][0]))
+        publish_pbs(self.project, cfg, prediction=True)
+        self.assertEqual(list(self.latest()[1]["inputs"]["candidates"]), ["A"])
+
+    def test_same_inputs_are_serialized_and_every_attachment_is_checked(self):
+        from report_publication import publish_pbs
+        def caller(_):
+            return publish_pbs(self.project, self.cfg)
+        with ThreadPoolExecutor(2) as pool:
+            left, right = pool.map(caller, range(2))
+        self.assertEqual(left["version"], right["version"])
+        old, manifest, report = self.latest()
+        self.assertEqual(len(list(self.pointer.parent.glob("*/manifest.json"))), 1)
+        self.assertTrue(manifest["attachments"])
+        for name in manifest["attachments"].values():
+            self.assertIn(name, manifest["files"])
+            self.assertNotIn("weighted_shielding", name)
+        attachment = report.parent / "module_exports/conformers/A/top_conformers.xyz"
+        attachment.write_bytes(b"changed")
+        caller(0)
+        self.assertNotEqual(self.latest()[0]["version"], old["version"])
+        self.assertEqual(attachment.read_bytes(), b"changed")
+
+    def test_input_change_and_render_failure_preserve_last_version(self):
+        from report_publication import publish_pbs
+        import report_evidence
+        publish_pbs(self.project, self.cfg)
+        old, _, report = self.latest()
+        digest = nmrflow.digest(report)
+        table = self.project / "experiment.csv"
+        before = table.read_text()
+        table.write_text(before.replace("C1,C,12", "C1,C,13"))
+        render = report_evidence.render_sample
+
+        def interrupted(*a, **kw):
+            render(*a, **kw)
+            table.write_text(before)
+
+        with patch.object(report_evidence, "render_sample", side_effect=interrupted):
+            with self.assertRaisesRegex(ValueError, "changed"):
+                publish_pbs(self.project, self.cfg)
+        self.assertEqual(self.latest()[0], old)
+        with patch.object(report_evidence, "render_sample", side_effect=OSError("disk full")):
+            with self.assertRaisesRegex(OSError, "disk full"):
+                publish_pbs(self.project, self.cfg, prediction=True)
+        self.assertEqual(self.latest()[0], old)
+        self.assertEqual(nmrflow.digest(report), digest)
+        self.assertEqual(json.loads((self.pointer.parent / "publication_status.json").read_bytes())["state"],
+                         "retry_required")
+
+    def test_changed_peaks_plot_and_profile_only_invalidate_the_report(self):
+        import report_publication as pub
+        original = nmrflow.calculation_config(self.cfg)
+        previous = pub.publish_pbs(self.project, self.cfg)["input_sha256"]
+        table = self.project / "experiment.csv"
+        table.write_text(table.read_text().replace("C1,C,12", "C1,C,13"))
+        after = pub.publish_pbs(self.project, self.cfg)["input_sha256"]
+        self.assertNotEqual(after, previous)
+        previous = after
+        mapping = self.project / "assignments.csv"
+        mapping.write_bytes(mapping.read_bytes().replace(b"\r\n", b"\n").replace(b"\n", b"\r\n") + b"\r\n")
+        after = pub.publish_pbs(self.project, self.cfg)["input_sha256"]
+        self.assertNotEqual(after, previous)
+        cfg = deepcopy(self.cfg)
+        cfg["module_analysis"]["top_n"] = 1
+        plot = pub.publish_pbs(self.project, cfg)["input_sha256"]
+        self.assertNotEqual(plot, after)
+        original_files = pub.render_resources()
+        with patch.object(pub, "render_resources", return_value={**original_files, "spectrum_scaling.json": "0"*64}):
+            self.assertNotEqual(pub.publish_pbs(self.project, cfg)["input_sha256"], plot)
+        self.assertEqual(nmrflow.calculation_config(cfg), original)
+
+    def test_pbs_manual_still_calls_queue_guard(self):
+        with self.assertRaisesRegex(AssertionError, "queue"):
+            console.compare(self.project)
+
+
+class ManagedPublicationTests(FlowCase):
+    def test_full_freeze_required_and_seal_rechecked(self):
+        from report_publication import publish_local
+        self.execute("A")
+        pointer = self.project / "results/latest.json"
+        with self.assertRaises(ValueError):
+            publish_local(self.ledger, self.run_id, site=self.site)
+        self.assertFalse(pointer.exists())
+        self.execute("B")
+        before = list(self.calls)
+        with patch("project_console.queue_guard", side_effect=AssertionError("queue")):
+            publish_local(self.ledger, self.run_id, site=self.site)
+            self.assertEqual(self.assess()["verified"], ["A", "B"])
+            old = pointer.read_bytes()
+            (self.output / "B/sampling/receipt.json").unlink()
+            with self.assertRaises(ValueError):
+                publish_local(self.ledger, self.run_id, site=self.site)
+            self.assertEqual(pointer.read_bytes(), old)
+        self.assertEqual(self.calls, before)
