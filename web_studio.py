@@ -834,6 +834,19 @@ class IPv6Server(StudioServer):
     address_family = socket.AF_INET6
 
 
+def _browser_listener(server_cls, host, port):
+    # A host's dynamic range can include browser-blocked ports (e.g. 6669).
+    # Only retry OS choices. Explicit ports also serve non-browser clients.
+    blocked = {1719, 1720, 1723, 2049, 3659, 4045, 5060, 5061, 6000, 6566,
+               *range(6665, 6670), 6697, 10080}
+    for _ in range(16):
+        server = server_cls((host, port), Handler)
+        if port or (server.server_port >= 1024 and server.server_port not in blocked):
+            return server
+        server.server_close()
+    raise OSError("Cannot allocate a browser-compatible port")
+
+
 def create_server(host='127.0.0.1', port=0, *, allow_remote=False, allow_origins=(), report_root=None,
                   local_control=False):
     host = host.removeprefix('[').removesuffix(']').lower()
@@ -851,7 +864,7 @@ def create_server(host='127.0.0.1', port=0, *, allow_remote=False, allow_origins
     if local_control and host == 'localhost':
         # Bind a literal loopback even if local name resolution is misconfigured.
         host = '127.0.0.1'
-    server = server_cls((host, int(port)), Handler)
+    server = _browser_listener(server_cls, host, int(port))
     server.allowed_hosts = LOOPBACK_HOSTS | {host} | {origin[1] for origin in origins}
     server.allow_ip_hosts = allow_remote and host in ('0.0.0.0', '::', '')
     server.allowed_origins = origins

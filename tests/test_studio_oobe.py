@@ -5,13 +5,29 @@ import os
 from pathlib import Path
 import sys
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from playwright.sync_api import expect, sync_playwright
 
 from portable_archive import read_zip
 from studio_cases import case_zip
 import web_studio
+
+
+class AutomaticPort(unittest.TestCase):
+    def test_browser_blocked_ephemeral_port_is_released_and_retried(self):
+        for controlled in (False, True):
+            blocked, good = Mock(server_port=6669), Mock(server_port=17001)
+            with patch.object(web_studio, "StudioServer", side_effect=[blocked, good]) as bind:
+                server = web_studio.create_server(local_control=controlled)
+            self.assertIs(server, good)
+            self.assertEqual(server.url, "http://127.0.0.1:17001")
+            self.assertEqual(bind.call_count, 2)
+            blocked.server_close.assert_called_once_with()
+
+    def test_explicit_port_is_never_silently_changed(self):
+        with patch.object(web_studio, "StudioServer", return_value=Mock(server_port=6669)):
+            self.assertEqual(web_studio.create_server(port=6669).url, "http://127.0.0.1:6669")
 
 
 class Onboarding(unittest.TestCase):
