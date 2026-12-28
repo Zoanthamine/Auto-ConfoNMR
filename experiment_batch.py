@@ -437,10 +437,16 @@ def _export_sample_modules(cfg, output, project, folder, evidence, *, data_dir=N
         export_all(cfg, output, data_dir or project, destination=destination/'coupling',
                    evidence=evidence['j'], shift_data=shift_data)
     if modules['base'] == 'nmr' and (folder/'v5_signals.csv').is_file():
+        # Publications only seal the candidate input and its validated output.
+        # Exclude optional project-level SDF overrides from both stereo readers.
+        stereo_cfg = cfg
+        if data_dir is not None:
+            stereo_cfg = dict(cfg, candidates=[dict(id=c['id'], input=c['input']) for c in cfg['candidates']])
         if 'NMR_fast' in cfg.get('methods',[]):
             try:
                 from stereocheck import export_all as fast_features
-                fast_features(cfg, output, project, folder, destination=destination/'population'/'fast_reference')
+                fast_features(stereo_cfg, output, data_dir or project, folder,
+                              destination=destination/'population'/'fast_reference')
                 from population_sensitivity import export as export_population
                 export_population(folder, float(cfg.get('shermo',{}).get('T',298.15)))
             except Exception as exc:
@@ -448,7 +454,7 @@ def _export_sample_modules(cfg, output, project, folder, evidence, *, data_dir=N
                 (destination/'population').mkdir(exist_ok=True)
                 atomic_text(destination/'population/summary.json', json.dumps({'error':str(exc)},ensure_ascii=False))
         from stereocheck_v03 import export_all as export_stereocheck
-        export_stereocheck(cfg, output, project, folder)
+        export_stereocheck(stereo_cfg, output, data_dir or project, folder)
     if modules['ecd']:
         from ecd import export_all
         export_all(cfg, output, project, destination=destination/'ecd', evidence=evidence['ecd'])

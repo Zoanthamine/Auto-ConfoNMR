@@ -31,7 +31,8 @@ def peaks(x,y,threshold):
     return sorted(result)
 
 
-def compare(folder,cid,methods,exp,a):
+def evaluate(cid,methods,exp,a):
+    """Pure comparison used by both the writer and the staged report audit."""
     lo,hi=a['ecd_min_nm'],a['ecd_max_nm']
     points=sorted((x,y) for x,y in exp or [] if lo<=x<=hi)
     x,y=np.array(points,float).reshape(-1,2).T
@@ -89,11 +90,17 @@ def compare(folder,cid,methods,exp,a):
     elif not keys or any(len(p.keys() & {'01','02'})<2 for p in signs.values()): status='关键峰匹配不完整，需人工核对'
     elif any(p['01']*y[i]<0 for i,p in signs.items()): status='关键峰与实验异号，需复核'
     else: status='匹配峰同号，仍需核查谱形及覆盖'
-    for name,data in [('metrics',rows),('shift_scan',scan),('cotton_effects',bands)]:
+    return (dict(status=status,metrics=rows,key_peaks=len(keys)),
+            dict(metrics=rows,shift_scan=scan,cotton_effects=bands),grid,curves,points)
+
+
+def compare(folder,cid,methods,exp,a):
+    summary,tables,grid,curves,points = evaluate(cid,methods,exp,a)
+    for name,data in tables.items():
         if data: write_csv(folder/('ecd_'+name+'.csv'),list(data[0]),data)
     plot(folder/'ecd_methods',grid,curves,points or None,normalize=a['ecd_normalize'],
          title=cid+' / %s / FWHM %g eV'%(a['ecd_gauge'],a['ecd_fwhm_ev']))
-    return dict(status=status,metrics=rows,key_peaks=len(keys))
+    return summary
 
 
 def html(metadata,escape):

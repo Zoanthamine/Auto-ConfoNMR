@@ -188,12 +188,27 @@ def check_rendered_sample(folder, paired):
     require(page.startswith("<!DOCTYPE html>") and page.endswith("</body></html>")
             and '<section id="downloads">' in page and '<section id="conformers"' in page,
             "Incomplete diagnostic report")
+    inputs = folder.parent / ("_inputs_" + folder.name)
+    check = json.loads(_read_member(inputs, "data_check.json"))
+    modules = mo.options(json.loads(_read_member(inputs, "job_post.json")))
+    # Shift assignments and each module's experimental pairing are independent.
+    for module, kind, name, key in (
+        ("coupling", "j", "coupling/comparison_status.json", "experiment_status"),
+        ("spectra", "j", "spectra/spectrum_protocol.json", "j_experiment_status"),
+        ("noe", "noe", "noe/noe_summary.json", "experiment_status"),
+        ("ecd", "ecd", "ecd/metadata.json", "experiment_status"),
+    ):
+        if modules[module]:
+            expected = check["module_evidence"][kind]["status"]
+            actual = json.loads(_read_member(folder / "module_exports", name))
+            require(actual[key] == expected, "Inconsistent sample evidence: " + module)
+            if kind == "noe" and expected == "paired_experiment":
+                require(actual["status"] in ("comparison_complete", "rdkit_unavailable", "no_hh_pairs"),
+                        "Missing NOE comparison")
     if not paired:
         require('id="v5-scores"' not in page and 'data-export-table="rankings"' not in page,
                 "Ranking without a shift comparison")
         return
-    inputs = folder.parent / ("_inputs_" + folder.name)
-    check = json.loads(_read_member(inputs, "data_check.json"))
     require('id="v5-scores"' in page, "Missing comparison section")
     for key in ("experiment", "assignments", "ch2_experimental_peaks"):
         expected = check.get(key + "_sha256")

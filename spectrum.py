@@ -475,7 +475,12 @@ def _external_traces(cfg, config_dir, pending, peaks, simulated, field_mhz):
                           'delta_ppm': round(position, 4), 'source': 'anmr_peak',
                           'note': '{}|{:.3f}'.format(path.name, height)})
         from nmrflow import digest
-        detail.append({'file': str(path), 'sha256':digest(path), 'nucleus': nucleus, 'points': len(trace['ppm']),
+        source = str(path)
+        if Path(config_dir).name.startswith('_inputs_'):
+            # Preserve a usable reference when the whole release is renamed.
+            import os
+            source = Path(os.path.relpath(path, pending)).as_posix()
+        detail.append({'file': source, 'sha256':digest(path), 'nucleus': nucleus, 'points': len(trace['ppm']),
                        'peaks': len(found), 'overlaid_with': overlay, 'image': target.name})
     return detail
 
