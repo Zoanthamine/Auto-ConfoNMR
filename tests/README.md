@@ -55,5 +55,29 @@ link creation.
   API. It supplies settings only. The CLI takes the manifest path alongside
   its data files and installs both tables during project creation.
 
+## Studio browser round trips
+
+The browser tests use an additional test dependency. Install it in the same
+test environment. The first two commands need network access.
+
+~~~sh
+python -m pip install "playwright>=1.49,<2"
+python -m playwright install --only-shell chromium
+python -m unittest discover -s tests -p "test_studio_browser.py" -v
+~~~
+
+The suite uses headless Chromium with a fresh context per test and a Studio
+server on a random loopback port. Browser requests are restricted to that
+server. The tests compare downloaded CSVs, a directory export, a ZIP, a new
+project and a second import. Synthetic cases exercise merged and separate
+CH2 signals, different atom numbering and locks in each candidate, editing,
+shorter tables and conflicts. If Playwright is absent, unittest reports
+skips. Both CI jobs install it and run the suite.
+
+For a local replay of the same two-candidate, seven-peak fixture, set
+`STUDIO_TEST_BUNDLE` to its ZIP path. Set `STUDIO_TEST_EVIDENCE` to a
+new directory outside the checkout to record traces and the CSV comparison.
+Keep traces private because they include input data and local paths.
+
 Passing these checks does not validate real PBS service behavior, chemical
-accuracy, the browser UI or the installed quantum chemistry programs.
+accuracy or the installed quantum chemistry programs.
