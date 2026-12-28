@@ -57,7 +57,7 @@ class Process:
                     result = dict(target=msg["target"], work_root="/work")
                 if action in ("preview", "create"):
                     result.update(sha256=msg["body"]["data"]["sha256"])
-                    result["live"] = OPTIONS["limits"]
+                    result["live"] = dict(OPTIONS["limits"])
                     if action == "preview":
                         plan = dict(version=1, input_sha256=result["sha256"], budget=plan_budget(**OPTIONS),
                                     site_fingerprint="c"*64, changes=[], config={})

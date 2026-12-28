@@ -7,7 +7,7 @@ import subprocess
 from uuid import uuid4
 
 import portable_archive
-from wsl_protocol import (ChannelError, ERRORS, VERSION, Target, decode, encode, packet,
+from wsl_protocol import (ChannelError, ERRORS, VERSION, Target, check_result, decode, encode, packet,
                           request, require)
 
 
@@ -63,7 +63,7 @@ def _mount(prefix, folder):
     return "unavailable"
 
 
-def _reply(message, process):
+def _reply(message, process, work_root):
     require(not process.returncode, "entry_failed")
     try:
         reply = decode(process.stdout)
@@ -78,30 +78,16 @@ def _reply(message, process):
         raise ChannelError(reply["error"])
     result = reply.get("result")
     require(reply.keys() == common | {"result"} and isinstance(result, dict), "invalid_response")
-    if message["action"] == "hello":
-        require(result == {"target": message["target"]}, "wrong_target")
-    else:
-        require(isinstance(result.get("volumes"), dict), "invalid_response")
-    body = message["body"]
-    if "data" in body:
-        require(result.get("sha256") == body["data"]["sha256"], "invalid_response")
-        if message["action"] == "preview":
-            plan = result.get("plan")
-            require(isinstance(plan, dict) and plan.get("input_sha256") == result["sha256"]
-                    and plan.get("plan_id"), "invalid_response")
-        else:
-            receipt = result.get("receipt")
-            require(isinstance(receipt, dict) and receipt.get("plan_id") == body["plan_id"]
-                    and receipt.get("backend") == "local" and receipt.get("freeze_id"), "invalid_response")
+    check_result(message, result, work_root)
     return result
 
 
-def _exchange(prefix, target, message):
+def _exchange(prefix, target, message, work_root=None):
     data = encode(message)
     try:
         process = _run([*prefix, target.python, "-I", "-B", "-X", "utf8", target.entry],
                        data=data, timeout=180)
-        return _reply(message, process)
+        return _reply(message, process, work_root)
     except ChannelError as exc:
         # Even a truncated success may follow a committed P05 rename.
         if message["action"] == "create" and exc.code not in ERRORS - {"incompatible", "wrong_target"}:
@@ -145,9 +131,9 @@ class Channel:
             require(not result.returncode and result.stdout.strip() == expected.encode(), "wrong_user")
         for flag, path, code in (("-x", t.python, "python_missing"), ("-f", t.entry, "entry_missing")):
             require(not _run([*prefix, "/usr/bin/test", flag, path]).returncode, code)
-        _exchange(prefix, t, request(t, "hello", {}, uuid4().hex))
+        hello = _exchange(prefix, t, request(t, "hello", {}, uuid4().hex))
         mount = _mount(prefix, Path(manifest).parent) if manifest is not None else None
-        result = _exchange(prefix, t, message)
+        result = _exchange(prefix, t, message, hello["work_root"])
         result["windows"] = windows
         if manifest is not None:
             result.update(transfer="stdin", mount=mount)

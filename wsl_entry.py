@@ -85,7 +85,8 @@ def _dispatch(message):
         raise ChannelError("site_unavailable") from exc
     action, body = message["action"], message["body"]
     if action == "hello":
-        return dict(target=asdict(target))
+        require("work_root" in site, "site_unavailable")
+        return dict(target=asdict(target), work_root=site["work_root"])
     result = dict(volumes=_storage(site, body["storage"]))
     if action == "probe":
         return result

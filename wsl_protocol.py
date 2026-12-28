@@ -9,6 +9,7 @@ import re
 import portable_archive as archive
 from personal_site import _check_id, _unique_fields
 from resource_budget import plan_budget
+from site_probes import fingerprint
 
 
 VERSION = 1
@@ -153,3 +154,69 @@ def parse(message):
     target = Target(**message["target"])
     check_body(message["action"], message["body"])
     return target
+
+
+def _check_storage(record, costs):
+    fields(record, ("roles", "volumes"))
+    roles, volumes = record["roles"], record["volumes"]
+    fields(roles, ("work", "scratch"))
+    require(all(isinstance(dev, str) and dev for dev in roles.values()))
+    fields(volumes, roles.values())
+    for dev, row in volumes.items():
+        fields(row, ("required_bytes", "free_bytes"))
+        required = sum(costs[role] for role in roles if roles[role] == dev)
+        require(all(type(n) is int for n in row.values()))
+        require(row["required_bytes"] == required <= row["free_bytes"])
+
+
+def _sealed(record, key, version):
+    require(isinstance(record, dict) and type(record[version]) is int and record[version] == 1)
+    require(record[key] == fingerprint({k: v for k, v in record.items() if k != key}))
+    require(SHA.fullmatch(record["site_fingerprint"]))
+
+
+def _check_result(message, result, work_root):
+    action, body = message["action"], message["body"]
+    if action == "hello":
+        fields(result, ("target", "work_root"))
+        require(fingerprint(result["target"]) == fingerprint(message["target"]))
+        root = result["work_root"]
+        require(isinstance(root, str) and root.isprintable() and root.startswith("/")
+                and not root.startswith("//") and str(PurePosixPath(root)) == root
+                and ".." not in PurePosixPath(root).parts)
+        return
+    _check_storage(result["volumes"], body["storage"])
+    if action == "probe":
+        fields(result, ("volumes",))
+        return
+    fields(result, ("volumes", "live", "sha256", "plan" if action == "preview" else "receipt"))
+    hashes = body["data"]["sha256"]
+    require(result["sha256"] == hashes)
+    require(result["live"]["reserve_bytes"] == body["limits"]["reserve_bytes"])
+    plan_budget(result["live"], body["request"])
+    if action == "preview":
+        plan = result["plan"]
+        _sealed(plan, "plan_id", "version")
+        require(plan["input_sha256"] == hashes and isinstance(plan["changes"], list)
+                and isinstance(plan["config"], dict))
+        expected = plan_budget(body["limits"], body["request"])
+        require(fingerprint(plan["budget"]) == fingerprint(expected))
+        return
+    receipt = result["receipt"]
+    _sealed(receipt, "freeze_id", "schema_version")
+    require(receipt["backend"] == "local" and receipt["site"] == message["target"]["site"]
+            and receipt["plan_id"] == body["plan_id"] and receipt["status"] in ("ready", "unverified")
+            and receipt["root"] == str(PurePosixPath(work_root) / body["project"]))
+    files = receipt["files"]
+    require(isinstance(files, dict) and {"plan.json", "job.json"} <= files.keys())
+    require(all(SHA.fullmatch(digest) for digest in files.values()))
+    require(all(files.get(k) == v for k, v in hashes.items() if k != archive.MANIFEST))
+
+
+def check_result(message, result, work_root):
+    """Verify the P04/P05 records against the requested operation, not just the envelope."""
+    try:
+        _check_result(message, result, work_root)
+    except (ValueError, TypeError, KeyError, RecursionError) as exc:
+        code = "wrong_target" if message["action"] == "hello" else "invalid_response"
+        raise ChannelError(code) from exc
