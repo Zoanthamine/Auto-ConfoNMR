@@ -57,7 +57,7 @@ Use the [local project commands](docs/local-project.md) to preview, freeze and v
 
 Trusted Windows Python callers can use the [WSL2 channel](docs/wsl-channel.md) to transfer Studio data, preview a plan and freeze a project for a selected Linux user. With a private ledger they can also [register jobs, reconnect and mirror published reports](docs/wsl-jobs.md). Both guides are in Chinese. Dispatch requires separate Linux authorization.
 
-The [Studio access guide](docs/studio-control.md) (Chinese) describes the opt-in loopback service for trusted Python hosts. Normal Studio sessions keep the existing modelling API and sandboxed report previews. Neither listener can start jobs.
+The [Studio access guide](docs/studio-control.md) describes the opt-in loopback service for trusted Python hosts. A host can [register one published sample and download its public attachments](docs/studio-attachments.md). Both guides are in Chinese. Normal Studio sessions keep the existing modelling API and sandboxed previews. Neither listener can start jobs.
 
 The [local job ledger](docs/local-ledger.md) exercises durable admission, cross-project reservations and one-use permits with simulated workers only.
 
@@ -81,6 +81,8 @@ python test_gaussian_disabled.py --joint ../v5-demo-report
 ~~~
 
 These tests use simulated quantum chemistry outputs and never submit to PBS. Verify software, MPI and actual calculations on your cluster separately.
+
+The last command generates an A/B report with 45 distinct attachments. Each candidate's population table appears in both the overview and the details, so the [browser tests](tests/README.md#studio-browser-round-trips) click 47 links. Other reports vary with the data and enabled modules.
 
 ### Linux cluster
 
@@ -196,7 +198,11 @@ For NOE, `A,N1,9;10;11,8` maps a methyl group to H8. Use positive intensities an
 
 ## Diagnostic report
 
-Read `version` from `results/latest.json` and open `results/<version>/<sample>/诊断报告.html` locally. Run `bash 03_compare.sh --prediction-only` to exclude all experimental inputs. See the [publication and verification guide](docs/report-publication.md) (Chinese). The **fus_revised** input contains 13 carbon and seven proton signals before filtering. Only NMR shifts have matching experiments. JHH, NOE and ECD are predictions for this sample. The cluster acceptance run additionally checks the calibrated reserve method.
+Read `version` from `results/latest.json` and open `results/<version>/<sample>/诊断报告.html` locally. Run `bash 03_compare.sh --prediction-only` to exclude all experimental inputs. See the [publication and verification guide](docs/report-publication.md) (Chinese).
+
+Keep the sample directory intact for relative download links. Selecting or dropping a single HTML file into Studio keeps embedded exports available, but cannot load companion files. Legacy directory previews retain their existing attachment allowlist.
+
+The **fus_revised** input contains 13 carbon and seven proton signals before filtering. Only NMR shifts have matching experiments. JHH, NOE and ECD are predictions for this sample. The cluster acceptance run additionally checks the calibrated reserve method.
 
 ![Local diagnostic report showing DP4+ and STS for both candidates](docs/images/fus-report-en.png)
 

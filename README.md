@@ -81,7 +81,7 @@ V4.7 已用 ORCA 7 做优化、频率、单点和 ECD。V5 把剩余的 **GIAO �
 
 Windows 上的受信 Python 调用者可通过 [WSL2 固定动作通道](docs/wsl-channel.md)向指定 Linux 用户传入 Studio 数据、预览和建项。已有私有台账时，还可[登记作业、断线对账和回传报告](docs/wsl-jobs.md)。派发由 Linux 端另行授权。
 
-[普通建模和本机控制的权限说明](docs/studio-control.md)列出了各入口的访问范围。默认工作台不启动控制服务，旧版报告和拖入的 HTML 继续在沙箱中预览。
+[普通建模和本机控制的权限说明](docs/studio-control.md)列出了各入口的访问范围。默认工作台不启动控制服务。受信 Python 宿主可显式启动本机控制实例，[登记一个已发布样品并下载其公开附件](docs/studio-attachments.md)。
 
 [本地作业台账](docs/local-ledger.md)提供幂等受理、跨项目资源预留及一次性许可。开发者可在隔离环境验证 [Linux 托管进程](docs/managed-linux.md)和[候选结果核验与显式重试](docs/candidate-recovery.md)。这些内部接口尚未接入 Studio。
 
@@ -105,6 +105,8 @@ python test_gaussian_disabled.py --joint ../v5-demo-report
 ~~~
 
 测试使用模拟量化日志，不提交 PBS。它能检查软件流程和报告，不能验证集群上的量化软件、MPI 或计算精度。
+
+最后一条命令生成的 A/B 联合示例有 45 份不同的附件。两份布居表在概览和明细中各出现一次，因此[浏览器回归](tests/README.md#studio-browser-round-trips)会点击 47 次。其他报告的附件取决于启用的模块和实际数据。
 
 ### Linux 计算节点
 
@@ -229,6 +231,8 @@ B,H1,12;13;14,sp3,,None
 ## 如何复核结果
 
 从 `results/latest.json` 读取版本号，在 `results/<版本>/<样品>/诊断报告.html` 打开离线报告，可切换中文和英文。要隔离全部实验资料，执行 `bash 03_compare.sh --prediction-only`。不同任务只输出相应模块的文件。详见[发布、复核与补发](docs/report-publication.md)。
+
+要使用报告中的相对下载链接，请保留完整样品目录。工作台中单独选取或拖入 HTML 时，仍可使用页内导出，配套附件不可用。旧版目录预览继续沿用原有附件白名单。
 
 |想确认什么|查看哪里|
 |---|---|
