@@ -61,12 +61,15 @@ exit event, complete reaping and matching unfinished V5 identity are required
 for quarantine. A cancelled, uncertain, unsealed or altered result remains
 read-only. A failed verification after a zero return cannot be retried this way.
 
-Recovery takes a per-project lock, repeats verification of successful peers,
+Recovery takes a per-project lock shared with admission, repeats verification of successful peers,
 then takes a fresh V5 directory gate and the existing kernel lock for B. The
 failed directory and its lock move together into a private
 `过程文件/.failed-<previous-attempt>/` directory with `inventory.json`. The
-new attempt starts with empty output and scratch. It never reuses partial
-stages. The database transaction retires the old claim, adds the new one
+archive is checked against the original digest after the moves. Recovery
+rechecks successful peers' inventories before committing. Other queued or
+running peers can advance independently. The new attempt starts with empty
+output and scratch. It never reuses partial stages.
+The database transaction retires the old claim, adds the new one
 and records the key, event and inventory reference. A filesystem move and
 a SQLite commit cannot be atomic together. After interruption, check the
 request key first. Preserve partial archives and guards for inspection.

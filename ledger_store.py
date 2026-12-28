@@ -1,12 +1,14 @@
 """One explicitly provisioned, private SQLite database per Linux user."""
 from contextlib import closing, contextmanager
 from datetime import datetime, timezone
+import hashlib
 import json
 import os
 from pathlib import Path
 import sqlite3
 import stat
 import sys
+import threading
 from uuid import uuid4
 
 
@@ -140,6 +142,24 @@ def _checkpoint(point):
     """Fault-injection seam. Runtime calls cannot supply hooks."""
 
 
+@contextmanager
+def exclusive(path):
+    if sys.platform != "linux":
+        raise RuntimeError("Private project locking requires Linux")
+    import fcntl
+    fd = os.open(path, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+    try:
+        _private(path)
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        yield
+    finally:
+        os.close(fd)
+
+
+# Only isolated in-process fixtures can open a ledger on Windows.
+_fixture_lock = threading.Lock()
+
+
 def event(db, attempt_id):
     now = datetime.now(timezone.utc).isoformat(timespec="microseconds")
     cursor = db.execute("""INSERT INTO events(utc,run_id,candidate,attempt_id,state,uncertain)
@@ -151,6 +171,14 @@ def event(db, attempt_id):
 
 
 class Store:
+    def claims(self, project):
+        """Serialize admissions and retries before changing any candidate files."""
+        if sys.platform != "linux":
+            return _fixture_lock
+        self._check_root()
+        name = hashlib.sha256(project.encode("utf-8")).hexdigest()
+        return exclusive(self.root / f"claims-{name}.lock")
+
     def __init__(self, *, initialize=None):
         self.root = _directory()
         self.owner = str(os.getuid()) if hasattr(os, "getuid") else "isolated-test"

@@ -51,6 +51,10 @@ def inventory(root, cid, *, guarded=False):
     _checked(run.parent, directory=True)
     if not guarded and os.path.lexists(guard):
         raise Conflict("Candidate guard still present")
+    return _inventory(run, lock)
+
+
+def _inventory(run, lock):
     directory = _checked(run, directory=True)
     inode = _file(lock)
     files = {}
@@ -113,8 +117,9 @@ def isolate(root, cid, aid, expected):
         archive.mkdir(mode=0o700)
         manifest = dict(previous=aid, candidate=cid, directory=archive.name, digest=expected,
                         **record)
-        with (archive / "inventory.json").open("x", encoding="ascii") as stream:
-            stream.write(encode(manifest) + "\n")
+        content = (encode(manifest) + "\n").encode("ascii")
+        with (archive / "inventory.json").open("xb") as stream:
+            stream.write(content)
             stream.flush()
             os.fsync(stream.fileno())
         if (_identity(_file(lock)) != record["lock_id"]
@@ -122,5 +127,9 @@ def isolate(root, cid, aid, expected):
             raise Conflict("Failed candidate or lock replaced")
         run.rename(archive / cid)
         lock.rename(archive / lock.name)
-    return dict(directory=archive.name, digest=expected,
-                inventory_sha256=_hash(archive / "inventory.json"))
+        _checked(archive, directory=True)
+        inventory_sha = hashlib.sha256(content).hexdigest()
+        if (digest(_inventory(archive / cid, archive / lock.name)) != expected
+                or _hash(archive / "inventory.json") != inventory_sha):
+            raise Conflict("Archived evidence differs from the failed attempt")
+    return dict(directory=archive.name, digest=expected, inventory_sha256=inventory_sha)

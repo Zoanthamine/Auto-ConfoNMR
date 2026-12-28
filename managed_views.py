@@ -1,13 +1,11 @@
 """One private display snapshot per frozen project. Never grant control from it."""
-from contextlib import contextmanager
 from datetime import datetime, timezone
 import hashlib
 import json
-import os
 from pathlib import Path
-import sys
 
 import ledger_store as store
+from ledger_store import exclusive as _exclusive
 from local_ledger import Conflict
 import managed_jobs as jobs
 import progress_status
@@ -25,21 +23,6 @@ def _project(ledger, run_id):
         raise Conflict("Inconsistent project identity")
     name = hashlib.sha256(row["project"].encode("utf-8")).hexdigest()
     return snapshot, ledger._store.root / f"view-{name}.json"
-
-
-@contextmanager
-def _exclusive(path):
-    if sys.platform != "linux":
-        raise RuntimeError("Private project publication requires Linux")
-    import fcntl
-    # A separate persistent inode keeps the lock across JSON replacement.
-    fd = os.open(path, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
-    try:
-        store._private(path)
-        fcntl.flock(fd, fcntl.LOCK_EX)
-        yield
-    finally:
-        os.close(fd)
 
 
 def _stage(project, candidate, values):

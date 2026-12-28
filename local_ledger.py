@@ -171,7 +171,7 @@ class Ledger:
         if name != snapshot["project"] or not set(members).issubset(snapshot["candidates"]):
             raise ValueError("Unknown project or candidate")
         encoded = store.encode(snapshot)
-        with self._store.transaction("admit") as db:
+        with self._store.claims(name), self._store.transaction("admit") as db:
             # Another caller may have committed while the first probe was running.
             existing = _existing(db, name, key, freeze_id, intent, batch)
             if existing:

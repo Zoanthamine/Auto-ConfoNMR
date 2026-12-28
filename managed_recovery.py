@@ -1,15 +1,12 @@
-"""Host-only recovery of admitted, frozen projects. Never starts a process."""
+"""Host-only recovery of admitted, frozen projects. Never dispatches calculations."""
 import json
 from pathlib import Path
-import sys
-import threading
 
 import attempt_artifacts as artifacts
 import ledger_store as store
 import local_ledger as local
 from local_ledger import Conflict
 import managed_jobs as jobs
-import managed_views
 from runtime_files import _read_member
 
 
@@ -40,14 +37,21 @@ def _proof(db, row):
     outcome = row["outcome"]
     if outcome not in ("failed", "verifying") or not local._confirmed_exit(db, row, outcome):
         return None
-    records = db.execute("""SELECT d.data FROM events e JOIN details d USING(seq)
-                            WHERE e.attempt_id=? AND d.kind='artifacts' AND e.seq<?
-                            AND e.state='consumed' AND e.uncertain=0""",
-                         (row["attempt_id"], row["version"])).fetchall()
-    if len(records) == 1:
-        seal = json.loads(records[0][0])
-        if seal["finished"] is (outcome == "verifying"):
+    records = db.execute("""SELECT d.kind,d.data FROM events e JOIN details d USING(seq)
+                            WHERE e.attempt_id=? AND e.run_id=? AND e.candidate=? AND e.seq<?
+                            AND d.kind IN ('v5','artifacts') AND e.state='consumed'
+                            AND e.uncertain=0 ORDER BY e.seq""",
+                         (row["attempt_id"], row["run_id"], row["candidate"], row["version"])).fetchall()
+    if [r["kind"] for r in records] != ["v5", "artifacts"]:
+        return None
+    try:
+        entry, seal = (json.loads(r["data"]) for r in records)
+        if (store.encode(entry["identity"]) == row["child"]
+                and seal["finished"] is (outcome == "verifying")
+                and isinstance(seal["digest"], str)):
             return seal["digest"]
+    except (ValueError, KeyError, TypeError):
+        return None
     return None
 
 
@@ -124,11 +128,6 @@ def assess(ledger, run_id, *, site):
                 verified=verified, retryable=retryable, candidates=candidates)
 
 
-# Production ledgers require private Linux storage. Tests on Windows use only
-# in-process fixtures. Serialise the check, quarantine and commit per project.
-_fixture_lock = threading.Lock()
-
-
 def retry(ledger, *, site, key, freeze_id, run_id, candidate, attempt_id, version):
     """Explicitly queue one failed candidate in its original run. Return its new ID."""
     with ledger._store.transaction() as db:
@@ -139,9 +138,7 @@ def retry(ledger, *, site, key, freeze_id, run_id, candidate, attempt_id, versio
         if prior:
             return prior
 
-    _, view = managed_views._project(ledger, run_id)
-    lock = managed_views._exclusive(view.with_suffix(".retry.lock")) if sys.platform == "linux" else _fixture_lock
-    with lock:
+    with ledger._store.claims(project["project"]):
         with ledger._store.transaction() as db:
             prior = local._retry_existing(db, **request)
             if prior:
@@ -157,7 +154,19 @@ def retry(ledger, *, site, key, freeze_id, run_id, candidate, attempt_id, versio
         try:
             archive = artifacts.isolate(project["root"], candidate, attempt_id,
                                         review["candidates"][candidate]["digest"])
+            for peer in review["verified"]:
+                current = artifacts.inventory(project["root"], peer)
+                if artifacts.digest(current) != review["candidates"][peer]["digest"]:
+                    raise Conflict("Successful peer changed during quarantine")
         except OSError as exc:
             raise Conflict("Cannot isolate failed attempt") from exc
         with ledger._store.transaction("retry") as db:
+            for cid, record in _current(db, project["project"]).items():
+                prior = review["candidates"][cid]
+                # A queued or running peer may advance independently while we
+                # inspect files. Only terminal versions backed this decision.
+                terminal = prior["state"] in ("succeeded", "failed", "cancelled")
+                if (record["uncertain"] or record["attempt_id"] != prior["attempt_id"]
+                        or (terminal and record["version"] != prior["version"])):
+                    raise Conflict("Project changed during quarantine")
             return local._retry_commit(db, archive=archive, **request)
