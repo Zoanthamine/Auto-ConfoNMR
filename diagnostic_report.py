@@ -584,7 +584,8 @@ def collect(destination, residuals=None, report=None, warnings=None):
     modules = destination/'module_exports'
     ecd_metadata = _read_json(modules/'ecd/metadata.json')
     data['ecd'] = next((entry for entry in (ecd_metadata, result.get('ecd')) if isinstance(entry, dict) and entry), {})
-    data['spectra_plots'] = _nmr_plots(modules/'spectra')
+    # Both the inline figures and any published downloads use the same final views.
+    data['spectra_plots'] = _enhance_spectra_plots(_nmr_plots(modules/'spectra'), html.escape)
     data['ecd_plots'] = _ecd_plots(modules/'ecd', data['ecd'])
     data['has_spectrum_peaks'] = (destination/_SPECTRUM_PEAKS).is_file()
     status = result or _read_json(destination/'comparison_status.json')
@@ -769,8 +770,8 @@ _SVG_ATTRS = _SVG_STYLE | frozenset('width height viewBox preserveAspectRatio x 
 _SPECTRUM_PEAKS = 'module_exports/spectra/spectrum_peaks.csv'
 
 
-def _offline_plot_svg(source, prefix):
-    """Inline generated graphics without active content or external references."""
+def _offline_plot_svg(source, prefix, *, standalone=False):
+    """Keep static plot elements and local references only."""
     if re.search(r'<!ENTITY', source, re.IGNORECASE):
         return ''
     try:
@@ -831,6 +832,8 @@ def _offline_plot_svg(source, prefix):
     if not list(cleaned):
         return ''
     cleaned.set('role', 'img')
+    if standalone:
+        cleaned.set('xmlns', _SVG_NS)
     return ET.tostring(cleaned, encoding='unicode')
 
 
@@ -2191,11 +2194,32 @@ def _enhance_spectra_plots(plots, escape):
                                               plot['nucleus'] != '13C', plot['candidate'], plot['name']))
 
 
+def _plot_caption(plot):
+    return ' · '.join(filter(None, (plot['label'], plot['method'], plot['nucleus'], plot['candidate'])))
+
+
+def _publish_plots(destination, data):
+    """Export only displayed figures, never arbitrary files from the raw module directories."""
+    folder = destination/'report_plots'
+    links = []
+    for kind, plots in (('nmr', data['spectra_plots']), ('ecd', data['ecd_plots'])):
+        for i, plot in enumerate(plots, 1):
+            stem = f'{kind}-{i}'
+            svg = _offline_plot_svg(plot['svg'], stem, standalone=True)
+            if not svg:
+                raise ValueError('Cannot export static report plot: ' + stem)
+            if not links:
+                folder.mkdir()
+            path = folder/(stem+'.svg')
+            with path.open('xb') as stream:
+                stream.write(svg.encode('utf-8'))
+            links.append((path.relative_to(destination).as_posix(), f'{kind.upper()} {i} · {_plot_caption(plot)}'))
+    return links
+
+
 def _plot_section(anchor, title, plots, escape, detail=''):
     if not plots:
         return ''
-    if anchor == 'spectra':
-        plots = _enhance_spectra_plots(plots, escape)
     filters = [('kind', '视图'), ('method', '方法'), ('nucleus', '核种'), ('candidate', '候选')]
     controls = []
     for key, label in filters:
@@ -2211,7 +2235,7 @@ def _plot_section(anchor, title, plots, escape, detail=''):
     figures = []
     for i, plot in enumerate(plots):
         attributes = ' '.join(f'data-{key}="{escape(plot[key])}"' for key in ('kind', 'method', 'nucleus', 'candidate', 'name', 'label'))
-        caption = ' · '.join(filter(None, (plot['label'], plot['method'], plot['nucleus'], plot['candidate'])))
+        caption = _plot_caption(plot)
         # Large inactive SVGs stay inert until selected; only the current SVG belongs to the live DOM.
         graph = plot['svg'] if i == 0 else '<template>'+plot['svg']+'</template>'
         figures.append(f'<figure class="spectrum-figure" {attributes}{" hidden" if i else ""}>'
@@ -2875,7 +2899,7 @@ var REPORT_ZH_EN={
   '未启用':'Disabled','未评估':'Not Evaluated','无得分 · 见原因':'No score · see reason','历史报告未记录':'Not recorded in legacy report',
   '下载按计算模型编号的位移结果':'Download shifts by model numbering','计算模型编号实验表':'Model-numbered experiment CSV',
   '实际采用的归属表':'Used assignments CSV','纯构象任务':'Conformers-only task','已复制摘要 ✓':'Summary copied ✓',
-  '构象汇总 JSON':'Conformer Summary JSON','双范式共识对照（DP4+ vs STS）':'Dual-Paradigm Consensus (DP4+ vs STS)',
+  '构象汇总 JSON':'Conformer Summary JSON','静态谱图 SVG':'Static spectra (SVG)','双范式共识对照（DP4+ vs STS）':'Dual-Paradigm Consensus (DP4+ vs STS)',
   '综合':'Combined','仅 ¹³C 误差':'¹³C only','仅 ¹H 误差':'¹H only','结构标号':'Numbering',
   '实测 J 未评估。':'Measured J not evaluated.','暂无公共短距 1H–1H 内标。表中保留有效距离。':'No common short-range 1H–1H reference; effective distances retained.',
   '本样品未配对 NOE 实验，以下为理论距离。':'No NOE experiment paired for this sample; showing calculated distances.',
@@ -3229,8 +3253,13 @@ setTimeout(reportFrameHeight,100);setTimeout(reportFrameHeight,700);
     if _can_export_rankings(data):
         body += '<button type="button" class="export-csv-btn" data-export-table="rankings">从本页导出排序 CSV</button>'
     body += '</div>'
-    if conformers_only:
+    if conformers_only or data.get('publish_summary'):
         body += '<p><a href="module_exports/conformers/summary.json">构象汇总 JSON</a></p>'
+    if data.get('plot_downloads'):
+        body += '<h3>静态谱图 SVG</h3><ul>'
+        for name, label in data['plot_downloads']:
+            body += f'<li><a href="{escape(name)}">{escape(label)}</a></li>'
+        body += '</ul>'
     if data.get('model_shift_rows'):
         body += '<p><a href="model_shift_results.csv">下载按计算模型编号的位移结果</a></p>'
     if data.get('has_model_inputs'):
@@ -3275,10 +3304,33 @@ setTimeout(reportFrameHeight,100);setTimeout(reportFrameHeight,700);
             +body+extra+'</main><script>'+script+structure_script+'</script></body></html>')
 
 
+def registered_links(page: str, keys: dict[str, str]) -> str:
+    """Project a verified sample into Studio without editing the offline file."""
+    from report_store import download_links
+
+    links = download_links(page)
+    if ({name for _, _, name in links} != keys.keys()
+            or any(not isinstance(key, str) or not re.fullmatch(r'[A-Za-z0-9_-]+', key)
+                   for key in keys.values())
+            or len(set(keys.values())) != len(keys)):
+        raise ValueError('Report links do not match registered files')
+    parts, offset = [], 0
+    for start, end, name in links:
+        key = keys[name]
+        parts.extend((page[offset:start], f'<a href="#download-{key}" data-file-key="{key}">'))
+        offset = end
+    parts.append(page[offset:])
+    # Both new and existing P09 headers include the absolute private release directory.
+    return re.sub(r'<p>结果目录：[^<]*</p>', '', ''.join(parts), count=1)
+
+
 def build(destination, report=None, residuals=None, warnings=None):
     """Write 诊断报告.html next to the comparison outputs and return its path."""
     destination = Path(destination)
     data = collect(destination, residuals=residuals, report=report, warnings=warnings)
+    if (report or {}).get('publish_attachments'):
+        data['publish_summary'] = (destination/'module_exports/conformers/summary.json').is_file()
+        data['plot_downloads'] = _publish_plots(destination, data)
     if data['model_shift_rows']:
         csv_path = destination/'model_shift_results.csv'
         csv_tmp = csv_path.with_suffix('.csv.tmp')
