@@ -224,7 +224,7 @@ B,H1,12;13;14,sp3,,None
 
 ## 如何复核结果
 
-从 `results/comparison_<时间>/<样品>/诊断报告.html` 打开离线报告，可切换中文和英文。实验数据未齐时先看预测预览。不同任务只输出相应模块的文件。
+从 `results/latest.json` 读取版本号，在 `results/<版本>/<样品>/诊断报告.html` 打开离线报告，可切换中文和英文。要隔离全部实验资料，执行 `bash 03_compare.sh --prediction-only`。不同任务只输出相应模块的文件。详见[发布、复核与补发](docs/report-publication.md)。
 
 |想确认什么|查看哪里|
 |---|---|
