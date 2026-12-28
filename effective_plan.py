@@ -17,7 +17,7 @@ PLAN_VERSION = 1
 ROOT = Path(__file__).resolve().parent
 
 
-def _structure(name, text):
+def _structure(name, text, cfg):
     """Compare ordered atoms, stereochemistry, bonds and coordinates, not headers."""
     from rdkit import Chem
 
@@ -27,6 +27,7 @@ def _structure(name, text):
         mol = Chem.MolFromPDBBlock(text, removeHs=False, sanitize=False, proximityBonding=False)
     if mol is None or not mol.GetNumConformers():
         raise ValueError(f"No structure coordinates: {name}")
+    nmrflow.validate_electrons([atom.GetSymbol() for atom in mol.GetAtoms()], cfg)
     geometry = mol.GetConformer()
     atoms = [(a.GetAtomicNum(), a.GetIsotope(), a.GetFormalCharge(), a.GetNumRadicalElectrons(),
               str(a.GetChiralTag()), list(geometry.GetAtomPosition(a.GetIdx()))) for a in mol.GetAtoms()]
@@ -65,15 +66,18 @@ def preview_plan(files, *, site_fingerprint, limits, request, edits=None, recomm
                              recommend_polyol=recommend_polyol, append_methods=append_methods)
     cfg = protocol["config"]
     source = dict(kind="new_sampling", candidates=[
-        dict(id=c["id"], input=c["input"], structure_sha256=_structure(c["input"], files[c["input"]]))
+        dict(id=c["id"], input=c["input"],
+             structure_sha256=_structure(c["input"], files[c["input"]], cfg))
         for c in candidates])
     templates = _templates(cfg)
     registry = fingerprint(orca7.REG)
+    calibration = fingerprint(orca7.parameters(cfg))
     science = dict(source=source, settings=scientific_settings(cfg), templates=templates,
-                   registry=registry)
+                   registry=registry, calibration=calibration)
     plan = dict(version=PLAN_VERSION, source=source, site_fingerprint=site_fingerprint,
                 input_sha256={k: hashlib.sha256(v.encode("utf-8")).hexdigest() for k, v in files.items()},
-                template_sha256=templates, registry_id=registry, budget=budget, **protocol,
+                template_sha256=templates, registry_id=registry, calibration_id=calibration,
+                budget=budget, **protocol,
                 science_id=fingerprint(science), v5_config_id=fingerprint(nmrflow.calculation_config(cfg)),
                 report_preferences=deepcopy(report_preferences or {}))
     plan["plan_id"] = fingerprint(plan)

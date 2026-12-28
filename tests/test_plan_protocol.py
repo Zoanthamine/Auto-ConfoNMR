@@ -90,6 +90,8 @@ class ProtocolTests(unittest.TestCase):
         self.assertTrue(nmrflow.is_additive_config_extension(protocol(FULL)["config"], cfg))
         with self.assertRaises(ValueError):
             protocol(append_methods=["04"])
+        with self.assertRaises(ValueError):
+            protocol(append_methods=iter(["NMR_ctrl"]))
         electronic = dict(task_preset="conformers_only", modules=dict(conformer_weight="gfn2_energy"))
         with self.assertRaises(ValueError):
             protocol(electronic, append_methods=["NMR_fast"])

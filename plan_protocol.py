@@ -78,6 +78,9 @@ def _resolve(template, options, append_methods=()):
     settings = project_settings(**normalized)
     settings.update({key: options[key] for key in SAMPLING if key in options})
     cfg = project_config(base, settings)
+    cfg["sp_freq_window_kcal"] = float(cfg["sp_freq_window_kcal"])
+    if cfg.get("sampling_ewin") is not None:
+        cfg["sampling_ewin"] = float(cfg["sampling_ewin"])
     if append_methods:
         extend_methods(cfg, append_methods)
         nmrflow.validate_config(cfg)
@@ -131,6 +134,8 @@ def _comparison(cfg):
 def plan_protocol(options, candidates, resources, *, edits=None, recommend_polyol=False,
                   append_methods=()):
     """Use the imported selection as the baseline. Edits are explicit overlays."""
+    if not isinstance(append_methods, (list, tuple)) or not all(isinstance(m, str) for m in append_methods):
+        raise ValueError("Expected a sequence of method names")
     template = json.loads(Path(__file__).with_name("job.example.json").read_bytes())
     template.pop("software")
     template.update(candidates=candidates, **resources)
