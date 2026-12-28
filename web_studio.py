@@ -703,8 +703,10 @@ class Handler(BaseHTTPRequestHandler):
 
     def _control_request(self):
         status, result = self.server.control.handle(self)
-        if status >= 400:
+        if status >= 400 and not getattr(self, 'body_consumed', False):
             self._drain_rejected()
+        if isinstance(result, str):
+            return self._send(status, result, 'text/html')
         if result is None:
             return self._send(status, VIEWER, 'text/html')
         if isinstance(result, Download):
@@ -832,6 +834,19 @@ class IPv6Server(StudioServer):
     address_family = socket.AF_INET6
 
 
+def _browser_listener(server_cls, host, port):
+    # A host's dynamic range can include browser-blocked ports (e.g. 6669).
+    # Only retry OS choices. Explicit ports also serve non-browser clients.
+    blocked = {1719, 1720, 1723, 2049, 3659, 4045, 5060, 5061, 6000, 6566,
+               *range(6665, 6670), 6697, 10080}
+    for _ in range(16):
+        server = server_cls((host, port), Handler)
+        if port or (server.server_port >= 1024 and server.server_port not in blocked):
+            return server
+        server.server_close()
+    raise OSError("Cannot allocate a browser-compatible port")
+
+
 def create_server(host='127.0.0.1', port=0, *, allow_remote=False, allow_origins=(), report_root=None,
                   local_control=False):
     host = host.removeprefix('[').removesuffix(']').lower()
@@ -849,7 +864,7 @@ def create_server(host='127.0.0.1', port=0, *, allow_remote=False, allow_origins
     if local_control and host == 'localhost':
         # Bind a literal loopback even if local name resolution is misconfigured.
         host = '127.0.0.1'
-    server = server_cls((host, int(port)), Handler)
+    server = _browser_listener(server_cls, host, int(port))
     server.allowed_hosts = LOOPBACK_HOSTS | {host} | {origin[1] for origin in origins}
     server.allow_ip_hosts = allow_remote and host in ('0.0.0.0', '::', '')
     server.allowed_origins = origins
@@ -961,7 +976,7 @@ iframe.report-frame:fullscreen{width:100vw;height:100vh;min-height:0;border:0;bo
 }
 .toast{
   padding:var(--space-3);border-radius:var(--radius-sm);background:var(--ink);color:white;
-  box-shadow:var(--shadow-card);font-size:13px;pointer-events:auto
+  box-shadow:var(--shadow-card);font-size:13px;pointer-events:none
 }
 .toast.error{background:var(--danger)}
 .toast.success{background:var(--ok)}
@@ -1054,6 +1069,29 @@ header{position:relative}header .lang-toggle{position:absolute;right:24px;top:12
 <div id="toastRegion" class="toast-region" aria-live="polite" aria-atomic="true"></div>
 <div class="tabs"><button id="tab1" class="on">① 建项工作台</button><button id="tab2">② 报告查看器</button></div>
 <section id="pane1">
+  <div class="studio-r3" id="setup">
+    <div class="toolbar">
+      <b>首次使用</b>
+      <span class="hint">直接添加结构即可导出。这里不会探测环境或启动计算。</span>
+      <button type="button" id="openSetup" aria-controls="setupChoices" aria-expanded="false">选择运行环境</button>
+      <button type="button" class="ghost" id="skipSetup">跳过，继续建模</button>
+    </div>
+    <div id="setupChoices" hidden>
+      <div class="toolbar">
+        <label for="studioTarget">交付目标</label>
+        <select id="studioTarget" style="width:auto">
+          <option value="model">仅建模与导出</option>
+          <option value="local">本机建项</option>
+          <option value="pbs">PBS 集群</option>
+        </select>
+        <button type="button" class="ghost" id="rememberTarget">记住本页目标</button>
+        <button type="button" class="ghost" id="clearTarget">清除目标偏好</button>
+      </div>
+      <p class="hint" id="setupHint"></p>
+      <label class="chk">练习包只载入结构与配置<input type="file" id="practiceZip" accept=".zip" onchange="importStudioBundle(this,true)"></label>
+    </div>
+    <div id="practiceNotice" role="status"></div>
+  </div>
   <nav id="studioProgress" class="workflow-progress" aria-label="建项进度"><ol>
     <li data-step="1" aria-current="step"><a href="#studioStep1"><span>01</span><b>结构输入</b></a></li>
     <li data-step="2"><a href="#studioStep2"><span>02</span><b>候选审阅</b></a></li>
@@ -1061,7 +1099,8 @@ header{position:relative}header .lang-toggle{position:absolute;right:24px;top:12
     <li data-step="4"><a href="#studioStep4"><span>04</span><b>计算与建项</b></a></li>
   </ol></nav>
   <div class="portable-bar" aria-label="跨电脑便携恢复">
-    <div><b>跨机便携工作流</b> · 用便携 <code>.zip</code> 恢复结构与实验数据，单独的 <code>studio_export.json</code> 仅载入建项配置</div>
+    <div><b>跨机便携工作流</b> · 用便携 <code>.zip</code> 恢复结构与实验数据，单独的 <code>studio_export.json</code> 仅载入建项配置
+      <div class="hint">练习 ZIP 请从上方「选择运行环境」载入，以排除示例峰。</div></div>
     <label class="chk">导入配置/便携包：<input id="importExportFile" type="file" accept=".json,.zip,application/json,application/zip" onchange="importStudioBundle(this)"></label>
   </div>
   <h2 id="studioStep1">1 · 输入结构与识别手性中心和 E/Z 双键</h2>
@@ -1175,9 +1214,10 @@ header{position:relative}header .lang-toggle{position:absolute;right:24px;top:12
       <button type="button" onclick="parseNmr()">解析文献 SI 峰表</button>
       <button class="ghost" type="button" onclick="backfillNmr(false)">按输入顺序回填</button>
       <button class="ghost" type="button" onclick="backfillNmr(true)">按 δ 降序回填</button>
-      <button class="ghost" type="button" onclick="fillNmrExample()">填入示例峰表</button>
+      <button class="ghost" type="button" onclick="fillNmrExample()">查看示例峰表</button>
       <label class="chk">或上传峰表 CSV：<input id="nmrCsv" type="file" accept=".csv,text/csv" onchange="loadNmrCsv(this)"></label>
     </div>
+    <div class="hint" id="demoPeaks" hidden>示例仅供阅读，不写入项目。<code>13C NMR (150 MHz, CDCl3) δ 142.1, 125.6, 84.3, 72.1, 25.9</code></div>
     <p id="nmrSummary" class="hint" aria-live="polite">尚未解析核磁数据</p>
     <p id="csvFeedback" class="inline-feedback" role="status"></p>
     <div id="csvPreview" class="csv-preview" aria-live="polite"></div>
@@ -1285,7 +1325,7 @@ header{position:relative}header .lang-toggle{position:absolute;right:24px;top:12
       </div>
     </div></details>
     <div class="field"><label for="mode">执行模式</label>
-      <select id="mode"><option value="export">导出候选与建项配置</option><option value="prepare">直接建项</option></select>
+      <select id="mode"><option value="export">导出候选与建项配置</option><option value="prepare">直接建项（旧版 PBS）</option></select>
     </div>
   </div>
   <div id="solvationRisk" class="risk-callout" role="status" hidden>
@@ -1300,6 +1340,7 @@ header{position:relative}header .lang-toggle{position:absolute;right:24px;top:12
       <span id="prepareEcdStatus" class="badge">TDDFT ECD：未启用</span>
     </div>
     <p>选择候选与计算条件后，这里显示最终提交摘要。</p>
+    <div id="targetSummary" role="status"></div>
   </div>
   <div class="toolbar">
     <section class="studio-r3" style="width:100%" aria-labelledby="methodsHeading">
@@ -1355,7 +1396,35 @@ var clusterSteps={{cluster_steps}}, nmrMethodDetails={{nmr_method_details}};
 state.assignmentRows=[];state.ch2Locks=new Map();state.alignmentVersion=0;state.assignmentInput='';
 state.observations=[];state.gridSource=null;state.originalBundle=null;
 state.sourceVersion=0;state.importVersion=0;state.importing=false;state.readingCsv=false;
+state.pendingCandidates=new Set();
 function el(id){return document.getElementById(id)}
+var targetHints={
+  model:'仅建模与导出。无需 WSL、计算程序或实验峰。',
+  pbs:'PBS · 导出后待在集群建项。请在登录节点核对下方命令。',
+  local:'下载 ZIP 后，在受信宿主打开的建项确认页选择站点、检查预算与计划。'
+};
+function selectTarget(target){
+  el('studioTarget').value=Object.hasOwn(targetHints,target)?target:'model';
+  el('mode').value='export';
+  el('setupHint').textContent=targetHints[el('studioTarget').value];
+}
+function showSetup(open){
+  el('setupChoices').hidden=!open;
+  el('openSetup').setAttribute('aria-expanded',String(open));
+}
+el('openSetup').onclick=function(){showSetup(el('setupChoices').hidden)};
+el('skipSetup').onclick=function(){showSetup(false);selectTarget('model');updatePrepareSummary();el('smiles').focus()};
+el('studioTarget').onchange=function(){selectTarget(this.value);updatePrepareSummary()};
+var targetKey='autoconfonmr_delivery';
+el('rememberTarget').onclick=function(){
+  try{localStorage.setItem(targetKey,el('studioTarget').value);showToast('已记住此浏览器的交付目标。','success')}
+  catch(e){showToast('浏览器未允许保存偏好。','warning')}
+};
+el('clearTarget').onclick=function(){
+  try{localStorage.removeItem(targetKey)}catch(e){showToast('浏览器未允许保存偏好。','warning')}
+  selectTarget('model');updatePrepareSummary();
+};
+try{selectTarget(localStorage.getItem(targetKey))}catch(e){selectTarget('model')}
 function post(url,body){return fetch(url,{method:'POST',headers:{'Content-Type':'application/json'},
   body:JSON.stringify(body)}).then(function(r){return r.json()})}
 function friendlyError(e){
@@ -1479,7 +1548,7 @@ function updateOptimizationFeedback(){
   return !invalid;
 }
 function experimentPayload(chosen){
-  if(state.importing||state.readingCsv)throw new Error('正在读取数据，请稍候');
+  if(state.importing||state.readingCsv||state.pendingCandidates.size)throw new Error('正在读取数据，请稍候');
   var mode=el('assignmentMode').value;
   var empty={experiment_rows:[],assignment_rows:[]};
   if(mode==='structure')return empty;
@@ -1503,6 +1572,8 @@ function experimentPreview(chosen){
   catch(error){return {error:error.message,experiment_rows:[],assignment_rows:[]}}
 }
 function updatePrepareSummary(){
+  el('targetSummary').textContent=el('mode').value==='prepare'?
+    '目录操作将按旧版 PBS 设置建项，不提交作业。':targetHints[el('studioTarget').value];
   var chosen=selectedVariants(),data=experimentPreview(chosen),rows=data.experiment_rows;
   var busy=state.preparing||Boolean(data.error);
   el('prepareBtn').disabled=el('exportZipBtn').disabled=busy;
@@ -1556,12 +1627,14 @@ function fillExample(){
   inspect();
 }
 function fillNmrExample(){
-  document.getElementById('nmr').value='13C NMR (150 MHz, CDCl3) δ 142.1, 125.6, 84.3, 72.1, 25.9';
-  el('nmr').dispatchEvent(new Event('input'));parseNmr();
+  el('demoPeaks').hidden=!el('demoPeaks').hidden;
 }
 function loadMolFile(el){
   var f=el.files&&el.files[0];if(!f)return;
-  var r=new FileReader();r.onload=function(){document.getElementById('smiles').value=r.result;inspect();};r.readAsText(f);
+  readCandidates(async current=>{
+    var text=await f.text();
+    if(current()){document.getElementById('smiles').value=text;await inspect()}
+  });
 }
 function syncCenterCards(){
   var grouped={};
@@ -2204,34 +2277,46 @@ async function addReferenceCandidate(){
     result.variant.is_reference=true;state.customVariants.unshift(result.variant);renderVariants();
   }catch(error){showToast(friendlyError(error.message),'error')}
 }
+// A full ZIP replacement starts a new set. Old reads cannot append candidates
+// to that set, clear its fields, or re-enable export during another upload.
+async function readCandidates(read){
+  var pending=state.pendingCandidates, key={};
+  pending.add(key);updatePrepareSummary();
+  var current=()=>state.pendingCandidates===pending;
+  try{await read(current)}
+  catch(error){if(current())showToast(friendlyError(error.message),'error')}
+  finally{pending.delete(key);if(current())updatePrepareSummary()}
+}
 function addCustomCandidate(){
   var name=document.getElementById('customName').value.trim()||('custom_'+(state.customVariants.length+1));
   var text=document.getElementById('customStruct').value;
   if(!text.trim()){showToast('请填写自定义结构的 SMILES 或 PDB/MOL 文本');return}
-  post('/api/custom-candidate',{name:name,structure:text}).then(function(d){
+  readCandidates(async current=>{
+    var d=await post('/api/custom-candidate',{name:name,structure:text});
+    if(!current())return;
     if(d.ok===false){showToast(friendlyError(d.error));return}
     state.customVariants.push(d.variant);
     renderVariants();
     document.getElementById('customName').value='';
     document.getElementById('customStruct').value='';
-  }).catch(function(error){showToast(friendlyError(error.message),'error')});
+  });
 }
 function uploadCustomFiles(el){
   var files=Array.prototype.slice.call(el.files||[]);
   if(!files.length)return;
-  files.forEach(function(file){
-    var stem=file.name.replace(/\\.[^.]+$/,'');
-    var reader=new FileReader();
-    reader.onload=function(){
-      post('/api/custom-candidate',{name:stem,structure:reader.result}).then(function(d){
-        if(d.ok===false){showToast(file.name+'：'+friendlyError(d.error));return}
-        state.customVariants.push(d.variant);
-        renderVariants();
-      }).catch(function(error){showToast(file.name+'：'+friendlyError(error.message),'error')});
-    };
-    reader.readAsText(file);
-  });
   el.value='';
+  readCandidates(async current=>{
+    var batch=[];
+    for(var file of files){
+      var stem=file.name.replace(/\\.[^.]+$/,''), text=await file.text();
+      if(!current())return;
+      var d=await post('/api/custom-candidate',{name:stem,structure:text});
+      if(!current())return;
+      if(d.ok===false)throw new Error(file.name+'：'+d.error);
+      batch.push(d.variant);
+    }
+    state.customVariants.push(...batch);renderVariants();
+  });
 }
 function toggleAllVariants(flag){
   allVariants().forEach(function(v){v.selected=flag});
@@ -2449,6 +2534,7 @@ function downloadCurrentCsv(kind){
   }catch(error){showToast(error.message,'error')}
 }
 async function buildPrepareBody(requireDir){
+  if(state.pendingCandidates.size)throw new Error('正在读取数据，请稍候');
   var chosen=selectedVariants();
   if(!chosen.length)throw new Error('请先加入主结构、枚举异构体或添加自定义候选');
   if(chosen.some(function(v){return !v.is_custom||v.is_reference})&&structure()!==state.structure){
@@ -2524,7 +2610,7 @@ async function exportPortableZip(){
     var disp=resp.headers.get('Content-Disposition')||'', m=disp.match(/filename="([^"]+)"/);
     var fname=(m&&m[1])||'confonmr_portable.zip';
     downloadBlob(fname,await resp.blob());
-    out.textContent='已生成跨机便携迁移包：'+fname+'\\n解压后在任意有 Auto-ConfoNMR 程序的电脑或集群运行：\\n  bash cluster_bootstrap.sh /path/to/Auto-ConfoNMR [新项目名]';
+    out.textContent='已生成跨机便携迁移包：'+fname+'\\n'+targetHints[el('studioTarget').value];
     showToast('已开始下载便携迁移包 '+fname,'success');
   }catch(error){
     out.textContent='打包失败：'+error.message;showToast(friendlyError(error.message),'error');
@@ -2532,8 +2618,9 @@ async function exportPortableZip(){
     state.preparing=false;el('prepareBtn').disabled=false;el('exportZipBtn').disabled=false;updatePrepareSummary();
   }
 }
-async function importStudioBundle(input){
+async function importStudioBundle(input,practice=false){
   var file=input.files&&input.files[0];if(!file)return;
+  if(practice&&!/\\.zip$/i.test(file.name)){input.value='';showToast('请选择练习 ZIP。','warning');return}
   var request=++state.importVersion;
   state.importing=true;updatePrepareSummary();
   try{
@@ -2593,8 +2680,11 @@ async function importStudioBundle(input){
       return;
     }
     state.sourceVersion++;state.structureVersion++;state.inspectRequest++;
+    state.pendingCandidates=new Set();
+    el('customName').value=el('customStruct').value=el('molfile').value='';
     state.readingCsv=false;state.gridSource=null;state.observations=[];
-    state.originalBundle=new File([buf],file.name,{type:'application/zip'});
+    state.originalBundle=practice?null:new File([buf],file.name,{type:'application/zip'});
+    el('demoPeaks').hidden=true;
     state.enumVariants=[];state.customVariants=[];
     el('smiles').value=source;state.assignmentInput='';
     applyInspection(structure(),inspection,false);
@@ -2606,6 +2696,8 @@ async function importStudioBundle(input){
     state.csvRows=null;state.experimentRows=null;el('nmr').value='';renderCsvPreview([]);
     el('nmrSummary').textContent='未提供实验峰';
     var expRows=(m.experiment&&m.experiment.rows)||[];
+    el('practiceNotice').textContent=practice?'练习包已排除实验峰数 · '+expRows.length:'';
+    if(practice)expRows=[];
     if(expRows.length){
       state.csvRows=expRows;state.experimentRows=expRows;renderCsvPreview(expRows);
       el('nmrSummary').textContent='已恢复 '+expRows.length+' 条实验峰'+(d.assignment_status==='pending'?'，待配对':'');
@@ -2709,6 +2801,22 @@ el('smiles').addEventListener('input',function(){renderAlignment();updatePrepare
 applyTaskPreset(taskPresets.custom);
 updateTaskControls();updatePrepareSummary();
 var STUDIO_ZH_EN={
+  '首次使用':'Getting started',
+  '直接添加结构即可导出。这里不会探测环境或启动计算。':'Add structures to export. No environment checks or calculations run here.',
+  '选择运行环境':'Choose environment','跳过，继续建模':'Skip to modeling',
+  '交付目标':'Destination','仅建模与导出':'Model and export','本机建项':'Local project','PBS 集群':'PBS cluster',
+  '记住本页目标':'Remember destination','清除目标偏好':'Clear preference',
+  '已记住此浏览器的交付目标。':'Destination saved in this browser.',
+  '浏览器未允许保存偏好。':'Browser storage unavailable.',
+  '仅建模与导出。无需 WSL、计算程序或实验峰。':'Model and export without WSL, calculation tools or experimental peaks.',
+  'PBS · 导出后待在集群建项。请在登录节点核对下方命令。':'PBS · After export, review the commands below on the login node to create the project.',
+  '下载 ZIP 后，在受信宿主打开的建项确认页选择站点、检查预算与计划。':'Download the ZIP. Choose a site and check the budget and plan in the project wizard opened by your trusted host.',
+  '练习包只载入结构与配置':'Practice ZIP · structures and settings only',
+  '练习 ZIP 请从上方「选择运行环境」载入，以排除示例峰。':'For practice ZIPs, use Choose environment above to exclude example peaks.',
+  '目录操作将按旧版 PBS 设置建项，不提交作业。':'Directory creation uses legacy PBS settings. No jobs are submitted.',
+  '正在读取数据，请稍候':'Reading inputs. Please wait.',
+  '请选择练习 ZIP。':'Choose a practice ZIP.',
+  '查看示例峰表':'View example peaks','示例仅供阅读，不写入项目。':'Read-only example, excluded from your project.',
   '将诊断报告拖放到此处，或选择文件 / 填写路径预览':'Drop the HTML report here, choose a file or enter its path.',
   '单个 HTML 的配套附件不可用。请打开完整离线目录或已登记报告。本页内嵌的导出功能仍可使用。':'Attachments are unavailable for a single HTML file. Open the full offline folder or a registered report. Embedded exports still work.',
   '备用档 NMR_ctrl · revTPSS/pcSseg-1':'Optional NMR_ctrl · revTPSS/pcSseg-1',
@@ -2769,7 +2877,7 @@ var STUDIO_ZH_EN={
   'GFN2 能量窗 kcal/mol（留空按档位）':'GFN2 Energy Window kcal/mol (blank=preset)',
   '构象采样引擎':'Conformer Sampling Engine','CREST 隐式溶剂':'CREST Implicit Solvent',
   'OpenConf 补充构象':'OpenConf Extra Conformers','执行模式':'Execution Mode',
-  '导出候选与建项配置':'Export Candidates & Config','直接建项':'Create Project Directly',
+  '导出候选与建项配置':'Export Candidates & Config','直接建项（旧版 PBS）':'Create project (legacy PBS)',
   '极性溶剂 / 多供氢基团风险':'Polar Solvent / Multi-H-Bond Donor Risk','应用多氢键方案':'Apply H-Bond Profile',
   '建项前摘要':'Pre-build Summary','待选择候选':'No Candidates Selected','可执行预检':'Ready for Preflight',
   '有构象风险':'Conformer Risk','需修正设置':'Fix Settings','需重新枚举':'Re-enumerate Needed','正在建项':'Building Project',
@@ -2996,6 +3104,7 @@ function setStudioAttr(node,attr,zh){
 }
 function translateStudioText(raw){
   if(!raw)return raw;
+  if(raw.startsWith('练习包已排除实验峰数 · '))return raw.replace('练习包已排除实验峰数','Practice peaks excluded');
   var lead=raw.match(/^\\s*/)[0],trail=raw.match(/\\s*$/)[0],core=raw.slice(lead.length,raw.length-trail.length);
   if(!core)return raw;
   if(Object.prototype.hasOwnProperty.call(STUDIO_ZH_EN,core))return lead+STUDIO_ZH_EN[core]+trail;

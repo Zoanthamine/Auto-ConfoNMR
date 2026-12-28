@@ -103,6 +103,7 @@ python test_gaussian_disabled.py --joint ../v5-demo-report
 |任务|入口与限制|
 |---|---|
 |检查依赖与计算参数|用 `python site_doctor.py` 做[环境诊断](docs/site-diagnostics.md)，缺 RDKit 也可运行。默认不启动计算或修改 PBS 配置。[只读计划](docs/effective-plan.md)可查看生效参数和每个候选的资源预算。|
+|从工作台确认建项|首次默认仅建模和导出。练习包用专门入口排除示例峰。另用 [studio_setup.py](docs/studio-projects.md) 选择已配置的站点、核对预算和计划、确认创建快照。建项不会提交作业。|
 |本地建项或部署 PBS|[本地工程命令](docs/local-project.md)可预览、冻结和复查项目，无需 PBS，也不会启动计算。集群管理员可先按 [PBS 站点验收](docs/pbs-site-check.md)核对配置。|
 |Windows 连接 WSL2|受信 Python 客户端可借助 [WSL2 通道](docs/wsl-channel.md)预览并建项。已有私有台账时可[登记作业、断线核对和续传报告](docs/wsl-jobs.md)。Linux 端需另行授权派发。|
 |验证 Linux 托管运行|[作业台账](docs/local-ledger.md)管理跨项目资源预留和一次性许可。[进程监管](docs/managed-linux.md)与[失败候选重试](docs/candidate-recovery.md)属于供开发者隔离验证的内部接口，尚未接入工作台。|

@@ -66,3 +66,7 @@ jobs:
         run: python -m unittest discover -s tests -p "test_studio_downloads.py" -v
       - name: Check report attachment boundaries
         run: python -m unittest discover -s tests -p "test_studio_attachments.py" -v
+      - name: Exercise offline Studio onboarding and practice imports
+        run: python -m unittest discover -s tests -p "test_studio_oobe.py" -v
+      - name: Check local Studio project confirmation and reopening
+        run: python -m unittest discover -s tests -p "test_studio_projects.py" -v

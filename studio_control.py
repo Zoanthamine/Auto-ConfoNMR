@@ -1,7 +1,7 @@
 """Process-local authority for a dedicated Studio loopback listener.
 
 Only the trusted host can issue sessions or register resources. The HTTP
-surface exposes metadata, verified reports and self-revocation.
+surface exposes metadata, verified reports, opt-in project setup and self-revocation.
 """
 from ipaddress import ip_address
 import re
@@ -17,6 +17,9 @@ _REPORT = re.compile(r"/api/reports/([0-9a-f]{32})(?:/files/([0-9a-f]{32}))?")
 _BEARER = re.compile(r"Bearer ([0-9a-f]{64})")
 _FORBIDDEN = (403, {"ok": False})
 _UNKNOWN = (404, {"ok": False})
+_WRITES = {"/api/sites/" + key for key in ("probe", "save", "clear")} | {
+    "/api/projects/plan", "/api/projects/create"}
+_PROJECT = re.compile(r"/api/projects/([0-9a-f]{32})")
 
 
 def _check_owner(owner):
@@ -38,8 +41,13 @@ def _admitted(handler, origin):
     origins = fields.get_all("Origin", [])
     if (origins or handler.command == "POST") and origins != [origin]:
         return False
-    # There are no body-bearing control operations yet.
     lengths = fields.get_all("Content-Length", [])
+    if handler.command == "POST" and handler.path in _WRITES:
+        limit = 12 << 20 if handler.path.startswith("/api/projects/") else 4096
+        return ("Transfer-Encoding" not in fields and "Content-Encoding" not in fields
+                and fields.get_all("Content-Type") == ["application/json"]
+                and len(lengths) == 1 and re.fullmatch("[1-9][0-9]{0,7}", lengths[0])
+                and int(lengths[0]) <= limit)
     return ("Transfer-Encoding" not in fields
             and (lengths == ["0"] or (handler.command == "GET" and not lengths)))
 
@@ -50,6 +58,7 @@ class LocalControl:
         self._sessions = {}
         self._resources = {}
         self._reports = {}
+        self._projects = {}
         self._lock = Lock()
         self._closed = False
 
@@ -65,6 +74,15 @@ class LocalControl:
             token = secrets.token_hex(32)
             self._sessions[token] = (owner, now + ttl)
             return token
+
+    def enable_projects(self, owner, projects):
+        """Opt in only for a host-selected principal and set of trusted sites."""
+        from studio_projects import Projects
+        _check_owner(owner)
+        with self._lock:
+            if self._closed or owner in self._projects or not isinstance(projects, Projects):
+                raise ValueError("Cannot enable project setup")
+            self._projects[owner] = projects
 
     def register(self, owner, kind):
         _check_owner(owner)
@@ -93,6 +111,30 @@ class LocalControl:
             self._sessions.clear()
             self._resources.clear()
             self._reports.clear()
+            self._projects.clear()
+
+    def _project_request(self, handler, projects, session, token):
+        # Recheck after waiting for the body, site probes and any other requester.
+        def guard():
+            with self._lock:
+                if self._sessions.get(token) != session or monotonic() >= session[1]:
+                    raise PermissionError
+        try:
+            raw = None
+            if handler.command == "POST":
+                size = int(handler.headers["Content-Length"])
+                handler.body_consumed = True
+                raw = handler.rfile.read(size)
+                if len(raw) != size:
+                    return _FORBIDDEN
+            guard()
+            result = projects.handle(handler.path, raw, session[0], token, guard)
+            guard()
+            return result
+        except PermissionError:
+            return _FORBIDDEN
+        except OSError:
+            return 400, {"error": "unavailable"}
 
     def handle(self, handler):
         if not _admitted(handler, self._origin):
@@ -102,6 +144,9 @@ class LocalControl:
             return 200, {"service": "Studio local control"}
         if method == "GET" and path == "/viewer":
             return 200, None  # Static shell. No credentials or data.
+        if method == "GET" and path == "/wizard":
+            from studio_wizard import WIZARD
+            return 200, WIZARD
         auth = handler.headers.get_all("Authorization", [])
         match = _BEARER.fullmatch(auth[0]) if len(auth) == 1 else None
         if not match:
@@ -122,13 +167,22 @@ class LocalControl:
                 entry = self._resources.get(rid)
                 if entry and entry[0] == session[0]:
                     return 200, {"id": rid, "kind": entry[1]}
-            route = _REPORT.fullmatch(path)
-            if method != "GET" or not route:
-                return _UNKNOWN
-            rid, key = route.groups()
-            report = self._reports.get(rid)
-            if report is None or self._resources[rid][0] != session[0]:
-                return _UNKNOWN
+            setup = ((method == "POST" and path in _WRITES)
+                     or (method == "GET" and (path == "/api/sites" or _PROJECT.fullmatch(path))))
+            if setup:
+                projects = self._projects.get(session[0])
+                if projects is None:
+                    return _UNKNOWN
+            else:
+                route = _REPORT.fullmatch(path)
+                if method != "GET" or not route:
+                    return _UNKNOWN
+                rid, key = route.groups()
+                report = self._reports.get(rid)
+                if report is None or self._resources[rid][0] != session[0]:
+                    return _UNKNOWN
+        if setup:
+            return self._project_request(handler, projects, session, token)
         try:
             result = report.preview() if key is None else report.download(key)
         except (KeyError, ValueError, OSError):

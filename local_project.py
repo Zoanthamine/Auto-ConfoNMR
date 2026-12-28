@@ -172,7 +172,8 @@ def _inside(project, site):
         raise ValueError("Project must be inside the selected work_root")
 
 
-def create(project, files, *, plan_id, site, accept_changes=False, accept_concurrency=False, **options):
+def create(project, files, *, plan_id, site, accept_changes=False, accept_concurrency=False,
+           before_publish=None, **options):
     """Recompute before consuming consent. Only a complete project gets its final name."""
     site = _site(site)
     final = destination(project, pc.ROOT)
@@ -193,6 +194,8 @@ def create(project, files, *, plan_id, site, accept_changes=False, accept_concur
                        status=report["status"], tools=tools, files=hashes)
         receipt["freeze_id"] = fingerprint(receipt)
         _save(stage / LOCAL_RECEIPT, receipt)
+        if before_publish is not None:
+            before_publish()  # A local host may withdraw consent before the exclusive rename.
     return receipt
 
 
