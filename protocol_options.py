@@ -230,3 +230,65 @@ def overview(cfg, warnings=()):
         lines.append('- JHH_fast '+J['route']+' gas FC × 0.91559')
     lines+=['- '+b['method']+' '+b['kind']+' '+', '.join(b['differences']) for b in cfg['postprocessing']]
     return '\n'.join(lines+list(map(str,warnings)))+'\n'
+
+
+def local_overview(cfg, plan, warnings=()):
+    """Summarize the effective plan without suggesting inactive stages will run."""
+    from nmrflow import ORCA_OPT_ENGINES
+    from orca7 import REG, deck
+    from sampling import DEFAULT_GFN2_MAX_FRAMES
+    from solvent_options import canonical_solvent
+    from task_requirements import quick_conformers
+
+    m = cfg['modules']
+    quick = quick_conformers(m)
+    budget = plan['budget']
+    lines = [
+        '# AutoConfoNMR V5.0 · 本地计算方案', '',
+        f"任务 {cfg['task_preset']} · 权重 {m['conformer_weight']} · 电荷 {cfg['charge']} · 多重度 {cfg['multiplicity']}",
+        f"每候选 {cfg['cores']} 核、{cfg['memory_gb']} GiB · 已确认并发 {budget['concurrent']} · 资源上限 {budget['max_concurrent']}",
+        f"温度 {cfg['shermo']['T']} K · NOE {m['noe']} · 导出前 {cfg['module_analysis']['top_n']} 个构象",
+        '', '## 构象采样', '',
+        f"{cfg['sampling_engine']} · 分档 {cfg['sampling_tier']} · 溶剂 {cfg['solvent']} · 采样溶剂模型 {cfg['sampling_solvation']}",
+        f"OpenConf {cfg['openconf']['enabled']} · 聚类 {cfg['clustering_profile']}",
+    ]
+    if 'crest_gff' in plan['sampling']:
+        frames = cfg['sampling_gfn2_max_frames']
+        if frames is None:
+            frames = DEFAULT_GFN2_MAX_FRAMES
+        lines.append(f"GFN-FF 预聚类帧上限 {frames or '不限'} · 自动回退 {cfg['sampling_auto_fallback']}")
+    for stage, tiers in plan['sampling'].items():
+        for tier, flags in tiers.items():
+            lines.append(f"- {stage} · {tier} · quick={flags['quick']} · 能窗 {flags['ewin']} kcal/mol")
+    if quick:
+        lines.extend(['', '按 GFN2 电子能加权，跳过 DFT 精修、热化学与性质计算。'])
+        return '\n'.join(lines)+'\n'
+
+    solvent = REG['cpcm_solvent_map'][cfg['solvent']]
+    engine = ORCA_OPT_ENGINES[cfg['opt_engine']]
+    lines.extend([
+        '', '## DFT 精修', '',
+        f"ORCA 7.0.0 · MaxCore 上限 {cfg['orca_maxcore_mb']} MB/进程 · Shermo {cfg['shermo']['P']} atm",
+        f"优化及频率 {engine} · {cfg['opt_solvation']} · 单点 CPCM({solvent})",
+        f"构象上限 {cfg['max_conformers'] or '不限'} · GFN2 能窗 {cfg['gfn2_energy_window_kcal']} kcal/mol",
+        f"单点至频率能窗 {cfg['sp_freq_window_kcal']} kcal/mol · 布居覆盖 {cfg['population_coverage']:.1%}",
+    ])
+    if cfg.get('hbond_profile') == 'polyol':
+        slots = cfg.get('hbond_reserve_slots', cfg['max_conformers'] // 3)
+        lines.append(f"polyol 分层选帧 · 补充名额 {slots} · CPCM 几何使用外推标定")
+    if cfg['methods'] or m['coupling'] or m['ecd']:
+        lines.extend(['', '## 性质计算', '',
+                      f"最低权重 {cfg['nmr_min_weight']} · 能窗 {cfg['nmr_energy_window_kcal']} kcal/mol"])
+    if cfg['methods']:
+        lines.append(f"标定 {cfg['calibration']} · 模拟谱 {m['spectra']}")
+    for method in cfg['methods'] + (['JHH_fast'] if m['coupling'] else []):
+        # The property decks impose separate caps for shielding and coupling.
+        text = deck(cfg, method)
+        maxcore = re.search(r'%maxcore (\d+)', text)[1]
+        lines.append(f"- {method} · {text.splitlines()[0]} · MaxCore {maxcore} MB/进程")
+        if method in plan['calibration_sources']:
+            source = plan['calibration_sources'][method]
+            lines.append(f"  - TMS {source['TMS_source']} · STX150 {source['STX150_source']} · STS {source['STS_source']}")
+    if m['ecd']:
+        lines.append(f"- ECD {', '.join(m['ecd_methods'])} · SMD {canonical_solvent(m['ecd_solvent'])} · {m['ecd_states']} 态")
+    return '\n'.join(lines + list(warnings))+'\n'

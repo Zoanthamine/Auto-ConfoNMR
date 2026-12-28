@@ -240,7 +240,8 @@ class SubmissionTest(unittest.TestCase):
         source = self.root / "source"
         (source / "config").mkdir(parents=True)
         for pattern in ("*.py", "VERSION", "job.example.json", "submit.sh", "run_nmr.pbs",
-                        "resources/*.inp", "profiles/v5_orca7/*.json"):
+                        "LICENSE", "LICENSE_NOTICE.md", "spectrum_scaling.json", "stereocheck_v03_model.json",
+                        "resources/*.inp", "resources/shermo_settings.ini", "profiles/v5_orca7/*.json"):
             for path in ROOT.glob(pattern):
                 target = source / path.relative_to(ROOT)
                 target.parent.mkdir(parents=True, exist_ok=True)
@@ -269,6 +270,18 @@ class SubmissionTest(unittest.TestCase):
 
     def test_single_batch_omits_subset(self):
         self.check_submission(3, [["A_1", "B-2", "C"]], cores=6)
+
+    def test_foreign_job_never_reaches_site_python_or_queue(self):
+        local = self.root / "local"
+        local.mkdir()
+        (local / "local-freeze.json").write_text("{}")
+        job = local / "job.json"
+        shutil.copyfile(self.job, job)
+        self.invoke("bash", self.workflow / "submit.sh", job, expected_exit=2)
+        self.invoke("bash", self.workflow / "run_nmr.pbs", JOB_CONFIG=str(job),
+                    PBS_JOBID="fixture", expected_exit=2)
+        self.assertFalse((local / "运行日志").exists())
+        self.assertEqual(list(self.root.glob("*.jsonl")), [])
 
     def test_recover_from_second_qsub_rejection_using_workflow_ledger(self):
         command = ["bash", self.project / "01_submit.sh", "--batch-size", "2"]

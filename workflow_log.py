@@ -72,8 +72,11 @@ def ensemble_table(path,limit):
     return '\n'.join(lines)
 
 
-def build(project,cfg=None,out=None,live=None):
+def build(project,cfg=None,out=None,live=None,*,display_root=None):
     project=Path(project).resolve()
+    def display(path):
+        return path if display_root is None else Path(display_root) / path.relative_to(project)
+
     if cfg is None:
         config=next((project/name for name in ('job.json','job_compute.json') if (project/name).is_file()),None)
         if config is None:raise ValueError('找不到项目配置')
@@ -129,7 +132,7 @@ def build(project,cfg=None,out=None,live=None):
     events=project/'运行日志/software_events.jsonl'
     lines=['Auto ConfoNMR 总流程日志',
            '更新时间：'+datetime.now().isoformat(timespec='seconds'),
-           '项目：'+str(project),
+           '项目：'+str(display(project)),
            '范围：CREST iMTD-GC 采样、OpenConf 补采、聚类、能量表、Shermo 与布居等辅助过程的原始文本。',
            'Gaussian/ORCA正文保留在独立文件；本日志仅列出其位置。轨迹与结构数据保留原文件。',
            '这是当前可用输出的汇总快照，正在写入的阶段可能尚未完成。',
@@ -145,27 +148,27 @@ def build(project,cfg=None,out=None,live=None):
         except OSError as exc:warnings.append(str(exc))
     else:lines.append('尚无软件调用事件。')
     lines+=['\n[原始输出正文索引]']
-    for number,(path,group) in enumerate(files.values(),1):lines.append('{}\t{}\t{}'.format(number,group,path))
+    for number,(path,group) in enumerate(files.values(),1):lines.append('{}\t{}\t{}'.format(number,group,display(path)))
     for number,(path,group) in enumerate(files.values(),1):
         try:
             # Read a byte snapshot; preserve all content without arbitrary tail limits.
             raw=path.read_bytes()
             body=raw.decode('utf-8-sig',errors='replace')
-            lines+=['\n'+'='*88,'[原始输出 {}] {}'.format(number,group),'文件：'+str(path),
+            lines+=['\n'+'='*88,'[原始输出 {}] {}'.format(number,group),'文件：'+str(display(path)),
                     '快照字节数={}；SHA256={}'.format(len(raw),hashlib.sha256(raw).hexdigest()),'-'*88,body,
                     '[原始输出 {} 结束]'.format(number)]
         except OSError as exc:warnings.append(str(path)+'：'+str(exc))
-    for label,path,text in tables:lines+=['\n'+'='*88,'[能量/分布表] '+label,'来源：'+str(path),text]
+    for label,path,text in tables:lines+=['\n'+'='*88,'[能量/分布表] '+label,'来源：'+str(display(path)),text]
     lines+=['\n[Gaussian/ORCA独立原始输出索引：不合并正文]']
-    lines += [str(p) for p in sorted(set(quantum))]
+    lines += [str(display(p)) for p in sorted(set(quantum))]
     lines+=['\n[轨迹、结构及计算记录：保留原文件]']
     for path,group in inventory:
-        try:lines.append('{}\t{}\t{} bytes'.format(group,path,path.stat().st_size))
+        try:lines.append('{}\t{}\t{} bytes'.format(group,display(path),path.stat().st_size))
         except OSError:pass
     if warnings:lines+=['\n[暂不可读取/未完成]',*warnings]
     text='\n'.join(lines)+'\n'
     _atomic(target,text)
-    return {'path':str(target),'auxiliary_text_files':len(files),'quantum_log_links':len(set(quantum)),
+    return {'path':str(display(target)),'auxiliary_text_files':len(files),'quantum_log_links':len(set(quantum)),
             'energy_tables':len(tables),'bytes':len(text.encode('utf-8')),'warnings':warnings}
 
 

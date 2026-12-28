@@ -91,8 +91,11 @@ def event(project,kind,**values):
         print('软件事件索引写入失败，独立原始日志仍保留：'+str(exc),flush=True)
 
 
-def collect(project,copy_logs=False):
+def collect(project,copy_logs=False,*,display_root=None):
     project=Path(project).resolve();_,cfg,out=load_config(project)
+    # Read and write in staging, but publish references to the final project.
+    display_project = project if display_root is None else Path(display_root)
+    display_output = out if display_root is None else display_project / out.relative_to(project)
     live=snapshot(project,cfg,out)
     live_by_id={r['id']:r for r in live['candidates']}
     root=project/'过程文件';root.mkdir(exist_ok=True)
@@ -216,15 +219,18 @@ def collect(project,copy_logs=False):
             for row in json.loads(mapping.read_text(encoding='utf-8')):
                 atom_rows.append([candidate['id'],row['calculation_atom'],row['element'],row['input_serial']])
     atomic_text(project/'原子编号对照.csv',csv_text(['candidate','calculation_atom','element','input_serial'],atom_rows))
+    if display_root is not None:
+        for row in index:
+            row[0] = str(display_project / Path(row[0]).relative_to(project))
     atomic_text(project/'文件索引.csv',csv_text(['原始文件','集中查看位置','阶段','形式','字节数'],index))
     atomic_text(project/'构象分布与混合比例.csv',csv_text(['结构','构象','相对E或G_kcal_mol','原始分布_percent','性质计算混合_percent','选入性质集合'],weights))
     storage_note = '本目录直接保存实际计算文件，无需依赖外部scratch链接。\n' if direct else '历史布局：查看目录不改变原始文件；大文件保持链接，普通输入/日志在整理时复制快照。\n'
-    atomic_text(root/'原始计算位置.txt','原始计算目录：'+str(out)+'\n'+storage_note+'整理时间：'+time.strftime('%Y-%m-%d %H:%M:%S')+'\n')
+    atomic_text(root/'原始计算位置.txt','原始计算目录：'+str(display_output)+'\n'+storage_note+'整理时间：'+time.strftime('%Y-%m-%d %H:%M:%S')+'\n')
     def ht(headers,rows):
         return '<table><thead><tr>'+''.join('<th>'+html.escape(str(x))+'</th>' for x in headers)+'</tr></thead><tbody>'+''.join('<tr>'+''.join('<td>'+html.escape(str(x))+'</td>' for x in r)+'</tr>' for r in rows)+'</tbody></table>'
     links=''.join('<li><a href="'+quote(row[1])+'">'+html.escape(row[1])+'</a></li>' for row in index)
     page='''<!doctype html><html lang="zh-CN"><meta charset="utf-8"><title>NMR计算总览</title><style>body{font:16px "Microsoft YaHei",sans-serif;max-width:1200px;margin:32px auto;color:#243746;padding:0 24px}table{border-collapse:collapse;width:100%;margin:18px 0}th,td{border:1px solid #cbd6de;padding:9px;text-align:left}th{background:#174a67;color:white}a{color:#176a97}li{margin:6px 0}p{line-height:1.7}details{margin:24px 0}</style><h1>NMR 计算总览</h1>'''
-    page+='<p>项目：'+html.escape(str(project))+'<br>更新：'+time.strftime('%Y-%m-%d %H:%M:%S')+'。状态来自已有记录；是否仍在运行请同时查询队列。</p>'
+    page+='<p>项目：'+html.escape(str(display_project))+'<br>更新：'+time.strftime('%Y-%m-%d %H:%M:%S')+'。状态来自已有记录；是否仍在运行请同时查询队列。</p>'
     page+=ht(['结构','状态','GFN2构象','DFT输入','合格构象','性质构象','覆盖/%'],summary)
     page+='<h2>阶段实时记录</h2><p>读取时间：'+html.escape(live['checked_at'])+'。只统计已完成回执；完整覆盖率等待最终汇总，运行状态同时以队列为准。</p>'
     page+=ht(['结构','当前阶段/构象','优化完成','ORCA完成','所选性质已完成任务','最近日志更新'],
@@ -237,8 +243,8 @@ def collect(project,copy_logs=False):
     page+='<p>核对采样阶段与来源请查看 sampling/sampling.json，核对输入编号请查看 atom_map.json，运行异常请查看运行日志。</p></html>'
     atomic_text(project/'计算总览.html',page)
     from workflow_log import build as build_workflow_log
-    build_workflow_log(project,cfg,out,live)
-    return {'files':len(index),'candidates':summary,'project':str(project)}
+    build_workflow_log(project,cfg,out,live,display_root=display_root)
+    return {'files':len(index),'candidates':summary,'project':str(display_project)}
 
 
 def refresh_from_env():

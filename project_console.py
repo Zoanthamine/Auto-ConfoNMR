@@ -18,6 +18,8 @@ import tempfile
 import time
 from cluster_config import EXTERNAL_WORKBOOKS, load_site, install_resources, runtime_text, missing_resources
 from init_project import candidate_id, initialize
+from project_staging import destination, local_project_at, require_pbs_project, staged_project
+from runtime_files import _read_member, copy_runtime
 
 from project_views import atomic_text, collect, link_file, load_config
 from protocol_options import (apply_choices, overview, coupling_mode, LAYOUT, NMR_PROFILES,
@@ -34,10 +36,15 @@ HOME=Path.home()
 ENTRIES={'01_submit.sh':'submit','02_status.sh':'status','03_compare.sh':'compare','04_collect.sh':'collect'}
 
 
-def settings_text(cfg):
+def settings_text(cfg, *, plan=None):
+    if plan is not None:
+        for section in ("modules", "module_analysis"):
+            for key, value in cfg[section].items():
+                if isinstance(value, str) and any(c in value for c in "\r\n\0"):
+                    raise ValueError(f"Invalid INI value for {section}.{key}")
     flags = {branch.get('allow_exploratory', False) for branch in cfg.get('postprocessing', [])}
     exploratory = 'mixed' if len(flags) > 1 else 'true' if True in flags else 'false'
-    return '''# NMR中文配置；用文本编辑器修改并保存为UTF-8。
+    text = '''# NMR中文配置；用文本编辑器修改并保存为UTF-8。
 # 候选列表固定在job.json；新增/删除候选请建立新项目。
 # 开始计算后，电荷、预算、输出目录等计算条件不能直接修改后续跑。
 [方案]
@@ -165,11 +172,24 @@ experiment = {experiment_path}
             experiment_path=cfg.get('experiment', 'experiment.csv'),
             assignments_path=cfg.get('assignments', 'assignments.csv'),
             exploratory=exploratory)+mo.settings_text(cfg)
+    if plan is None:
+        return text
+    # Do not give a frozen local project the PBS editor's instructions.
+    return ("# 本地项目冻结配置。变更需重新预览并建立新项目。\n"
+            "# cores 和 memory_gb (GiB) 为每候选预算，orca_maxcore_mb (MB) 为每进程上限。\n"
+            + "".join(line for line in text.splitlines(keepends=True) if not line.startswith("#")))
 
 
-def publish_overview(project, cfg):
-    warnings = conformer_risk_warnings(cfg, project)
-    atomic_text(project/'计算方案.md', overview(cfg, warnings))
+def publish_overview(project, cfg, *, plan=None):
+    from task_requirements import quick_conformers
+    warnings = ([] if plan is not None and quick_conformers(cfg['modules'])
+                else conformer_risk_warnings(cfg, project))
+    if plan is None:
+        text = overview(cfg, warnings)
+    else:
+        from protocol_options import local_overview
+        text = local_overview(cfg, plan, warnings)
+    atomic_text(project/'计算方案.md', text)
     for warning in warnings:
         print(warning, flush=True)
 
@@ -193,13 +213,26 @@ def manifest(project,workflow):
     atomic_text(project/'程序版本SHA256.json',json.dumps({str(p.relative_to(workflow)):hashlib.sha256(p.read_bytes()).hexdigest() for p in sorted(files)},ensure_ascii=False,indent=2)+'\n')
 
 
+def render_pbs(template: str, project: Path) -> str:
+    """The scheduler may spool this script far from the published workflow."""
+    if not project.is_absolute() or any(c in str(project) for c in "\r\n\0"):
+        raise ValueError("Invalid PBS project path")
+    job_name = re.sub(r'[^A-Za-z0-9_-]', '_', project.name)[:15]
+    if not re.match(r'[A-Za-z]', job_name):
+        job_name = ('V5_' + job_name)[:15]
+    script, names = re.subn(r'(?m)^#PBS -N [^\n]+$', '#PBS -N ' + job_name, template)
+    home = "readonly WORKFLOW_HOME=" + shlex.quote(str(project / "workflow"))
+    script, homes = re.subn(r"(?m)^readonly WORKFLOW_HOME='__PROJECT_WORKFLOW__'$",
+                            lambda _: home, script)
+    if names != 1 or homes != 1:
+        raise ValueError('PBS程序路径或作业名格式已改变，请检查 run_nmr.pbs')
+    return script
+
+
 def prepare(project,structures,charge=0,multiplicity=1,cap=None,nmr_profile='orca7',clustering_profile='coarse',modules=None,module_analysis=None,solvent='chloroform',budget_profile='rigid',opt_engine='orca_b97_3c',opt_solvation='none',sampling_engine='crest_gff_gfn2',sampling_solvation='alpb',openconf_enabled=True,gfn2_energy_window_kcal=None,experiment=None,task_preset=None,nmr_methods=None,*,pdb_companions=(),assignments=None,studio_commands=None,
             hbond_profile='off',hbond_reserve_slots=None,sp_freq_window_kcal=None,calibration=calibration_profiles.DEFAULT):
     if nmr_profile not in NMR_PROFILES or clustering_profile not in CLUSTERS:raise ValueError('无效方案，尚未建立项目')
-    project=Path(project).resolve()
-    if project==ROOT.resolve() or ROOT.resolve() in project.parents:
-        raise ValueError('项目必须建在程序目录外，防止递归复制；建议建在个人主目录下')
-    if project.exists():raise ValueError('项目目录已经存在，请换一个新名字：'+str(project))
+    final = destination(project, ROOT)
     structures=[Path(p).resolve() for p in structures]
     if not structures or not all(p.is_file() for p in structures):raise ValueError('未找到明确指定的输入结构')
     task = project_settings(
@@ -220,27 +253,18 @@ def prepare(project,structures,charge=0,multiplicity=1,cap=None,nmr_profile='orc
     site=load_site()
     missing=missing_resources(site,needs_workbooks)
     if missing:raise ValueError('外部资源缺少：'+', '.join(missing))
-    project.mkdir(parents=True)
-    try:
+    with staged_project(final) as project:
+        wf = project / 'workflow'
+        copy_runtime(ROOT, wf, pbs=True)
         initialize(project, structures, charge, multiplicity)
         for pdb in pdb_companions:
             shutil.copy2(pdb, project/'inputs'/(candidate_id(pdb.stem)+'.pdb'))
-        wf=project/'workflow'
-        shutil.copytree(ROOT,wf,ignore=shutil.ignore_patterns(
-            '__pycache__', '*.pyc', 'legacy_original', 'submissions.tsv', '.git', '.site-resources',
-            '.history', '.venv', '.validation-wheels', 'confonmr-resources', '.pytest_cache',
-            'pytest-cache-files-*', 'owner_only', '_preview_*', 'VALIDATION_*.json', 'VALIDATION_*.log'))
         install_resources(site,wf,needs_workbooks)
         atomic_text(wf/'config/cluster.json',json.dumps(site,ensure_ascii=False,indent=2)+'\n')
         atomic_text(wf/'cluster_runtime.sh',runtime_text(site))
-        p=wf/'run_nmr.pbs';s=p.read_text(encoding='utf-8')
-        pattern=r"(?m)^readonly WORKFLOW_HOME='[^'\n]*'$"
-        if len(re.findall(pattern,s))!=1:raise ValueError('PBS程序路径格式已改变，请检查 run_nmr.pbs')
-        job_name = re.sub(r'[^A-Za-z0-9_-]', '_', project.name)[:15]
-        if not re.match(r'[A-Za-z]', job_name):
-            job_name = ('V5_' + job_name)[:15]
-        s = re.sub(r'(?m)^#PBS -N [^\n]+$', '#PBS -N '+job_name, s)
-        atomic_text(p,re.sub(pattern,lambda _:"readonly WORKFLOW_HOME='"+str(wf)+"'",s))
+        script = wf / 'run_nmr.pbs'
+        atomic_text(script, render_pbs(script.read_text(encoding='utf-8'), final))
+        script.chmod(0o755)
         cfg=json.loads((project/'job.json').read_text(encoding='utf-8'))
         cfg['software'] = dict(site['software'])
         cfg = project_config(cfg, task)
@@ -253,6 +277,8 @@ def prepare(project,structures,charge=0,multiplicity=1,cap=None,nmr_profile='orc
                 hydrogen_audit = audit_input_hydrogens(project, cfg['candidates'], cfg['charge'])
             except (ImportError, ValueError, RuntimeError) as exc:
                 hydrogen_audit = {'status': 'unavailable', 'reason': str(exc)}
+            if 'reason' in hydrogen_audit:
+                hydrogen_audit['reason'] = hydrogen_audit['reason'].replace(str(project), str(final))
             atomic_text(project/'input_hydrogen_alignment.json',
                         json.dumps(hydrogen_audit, ensure_ascii=False, indent=2)+'\n')
             changed = sum(row['different_atom_ids'] and row['kind'] == 'H'
@@ -261,9 +287,14 @@ def prepare(project,structures,charge=0,multiplicity=1,cap=None,nmr_profile='orc
                 print('候选氢编号需复核，详见 input_hydrogen_alignment.json。')
         preview_inputs(project,cfg,wf)
         install_entries(project,wf,site['python']);manifest(project,wf)
-        guide=ROOT/'docs/V5_ORCA7.md'
-        if guide.exists():shutil.copy2(guide,project/'使用说明.md')
-        collect(project,False)
+        try:
+            guide = _read_member(ROOT, 'docs/V5_ORCA7.md')
+        except ValueError as exc:
+            if not isinstance(exc.__cause__, FileNotFoundError):
+                raise
+        else:
+            (project / '使用说明.md').write_bytes(guide)
+        collect(project, False, display_root=final)
         write_module_selection(project,cfg)
         templates={'experiment_j.template.csv':'signal,j_hz,mode,bond_count,du4_class\n',
                    'assignments_j.template.csv':'candidate,signal,atoms_a,atoms_b,du4_class\n',
@@ -277,11 +308,8 @@ def prepare(project,structures,charge=0,multiplicity=1,cap=None,nmr_profile='orc
             shutil.copyfile(assignments, project/'assignments.csv')
         if studio_commands is not None:
             atomic_text(project/'studio_cluster_steps.txt', studio_commands)
-    except BaseException:
-        shutil.rmtree(project)
-        raise
-    version=(project/'workflow/VERSION').read_text(encoding='utf-8-sig').strip()
-    print(f'\nConfoNMR {version} 项目已建好：'+str(project)
+        version = (wf / 'VERSION').read_text(encoding='utf-8-sig').strip()
+    print(f'\nConfoNMR {version} 项目已建好：'+str(final)
           +'\n先核对 project.ini 和 计算方案.md，再运行 01_submit.sh 提交。'
           +'\n实验 CSV 可稍后补齐。操作步骤见 使用说明.md。')
 
@@ -366,6 +394,8 @@ def install_missing_workbooks(workflow):
 
 
 def sync(project,write=True,*,submission_locked=False,append_methods=(),dp5=None):
+    if local_project_at(project):
+        return _sync(project,write,append_methods,dp5,frozen=True)
     from nmrflow import output_lock
     if write and not submission_locked:
         with output_lock(Path(project)/'运行日志/提交互斥'):
@@ -373,15 +403,29 @@ def sync(project,write=True,*,submission_locked=False,append_methods=(),dp5=None
     return _sync(project,write,append_methods,dp5)
 
 
-def _sync(project,write,append_methods=(),dp5=None):
-    project = Path(project).resolve()
-    path,cfg,out=load_config(project)
+def _sync(project,write,append_methods=(),dp5=None,*,frozen=False):
+    if frozen:
+        if write or append_methods or dp5 is not None:
+            raise ValueError("Frozen local settings are read-only")
+        project = Path(project)
+        path = project / 'job.json'
+        cfg = json.loads(path.read_text(encoding='utf-8'))
+    else:
+        project = Path(project).resolve()
+        path,cfg,out=load_config(project)
     prior = json.loads(json.dumps(cfg))
     if path.name!='job.json':raise ValueError('这是已有完成项目的计算配置；仅支持查看/整理，不能用新入口覆盖后重新提交')
     ini=Path(project)/'project.ini'
-    if not ini.is_file():ini=Path(project)/'项目配置.ini'  # Read-only naming compatibility for tests and earlier snapshots.
+    if not frozen and not ini.is_file():ini=Path(project)/'项目配置.ini'  # Read-only naming compatibility for tests and earlier snapshots.
     if not ini.is_file():raise ValueError('缺少项目配置；请先通过00_new_project.sh建立项目')
     p=configparser.ConfigParser(interpolation=None);p.read(ini,encoding='utf-8-sig')
+    if frozen:
+        # Include even report options and fields that the editor would infer,
+        # silently ignore or fill from defaults if omitted.
+        expected = configparser.ConfigParser(interpolation=None)
+        expected.read_string(settings_text(cfg))
+        if p != expected:
+            raise ValueError("Frozen project.ini differs from job.json")
     known_calc={'charge','multiplicity','max_conformers','population_coverage','output','cores','memory_gb','orca_maxcore_mb','temperature','pressure'}
     optional_calc={'budget_profile','gfn2_energy_window_kcal','sampling_tier','sampling_gfn2_max_frames','openconf_enabled','sampling_auto_fallback','sampling_ewin','sampling_crest_quick','sp_freq_window_kcal','nmr_min_weight','nmr_energy_window_kcal','hbond_reserve_slots'}
     known_post={'allow_exploratory','assignments','experiment','experiment_pattern','upper_experiment','lower_experiment','upper_assignments','lower_assignments'}
@@ -459,7 +503,9 @@ def _sync(project,write,append_methods=(),dp5=None):
                 cfg[float_opt]=float(raw_v)
     cfg['population_coverage']=p.getfloat('计算','population_coverage');cfg['output']=p.get('计算','output').strip()
     if not cfg['output']:raise ValueError('output不能为空')
-    if cfg.get('output_layout')=='direct_v1' and (Path(project)/cfg['output']).resolve() != (Path(project)/'过程文件').resolve():
+    if frozen and cfg['output'] != '过程文件':
+        raise ValueError("Invalid frozen output path")
+    if not frozen and cfg.get('output_layout')=='direct_v1' and (Path(project)/cfg['output']).resolve() != (Path(project)/'过程文件').resolve():
         raise ValueError('本版原始输出固定为本项目的过程文件目录；更换存储位置请调整新项目根目录')
     cfg['shermo']['T']=p.getfloat('计算','temperature');cfg['shermo']['P']=p.getfloat('计算','pressure')
     cfg['experiment']=p.get('对比','experiment').strip();cfg['assignments']=p.get('对比','assignments').strip()
@@ -483,7 +529,14 @@ def _sync(project,write,append_methods=(),dp5=None):
     if 'auto_assign_unassigned' in p['对比']:
         cfg['auto_assign_unassigned']=p.getboolean('对比','auto_assign_unassigned')
     mo.read_settings(p,cfg)
-    direct_edit = '模块' in p and direct_job_task_edit(project,cfg,job_task)
+    if frozen:
+        # ConfigParser trims whitespace and the editor compacts ANMR lists.
+        # Keep the original spelling after checking the complete INI above.
+        for section, key in (('模块', 'modules'), ('模块后处理', 'module_analysis')):
+            for name, value in prior[key].items():
+                if isinstance(value, str) and p[section].get(name) == value.strip():
+                    cfg[key][name] = value
+    direct_edit = not frozen and '模块' in p and direct_job_task_edit(project,cfg,job_task)
     if direct_edit:
         cfg.update(job_task)
         apply_choices(cfg,cfg['nmr_profile'],cfg['clustering_profile'])
@@ -499,6 +552,15 @@ def _sync(project,write,append_methods=(),dp5=None):
     from nmrflow import (validate_config, calculation_config, is_additive_config_extension,
                          resolve_calculation_paths, candidate_locks, output_lock)
     validate_config(cfg)
+    if frozen:
+        # The PBS editor removes defaulted keys. V5 distinguishes an explicit
+        # null from an absent key even if the search uses the same default.
+        for key in ('sampling_gfn2_max_frames', 'sampling_ewin', 'sampling_crest_quick'):
+            if key in prior and prior[key] is None:
+                cfg.setdefault(key, None)
+        if cfg != prior or prior != json.loads(path.read_text(encoding='utf-8')):
+            raise ValueError("Frozen configuration changed during INI round trip")
+        return path,prior,p
     target = calculation_config(resolve_calculation_paths(cfg, project))
     changed = calculation_config(prior) != calculation_config(cfg)
     candidate_ids = [c['id'] for c in prior['candidates']]
@@ -540,11 +602,12 @@ def _sync(project,write,append_methods=(),dp5=None):
             p.read(ini,encoding='utf-8-sig')
         publish_overview(project, cfg)
         write_module_selection(project,cfg)
-        preview_inputs(project,cfg,ROOT)
+        workflow = project / 'workflow'
+        preview_inputs(project, cfg, workflow if workflow.is_dir() else ROOT)
     return path,cfg,p
 
 
-def preview_inputs(project,cfg,workflow):
+def preview_inputs(project,cfg,workflow,*,plan=None):
     """Publish exact NMR route choices, without inventing molecular coordinates."""
     import orca7
     folder = Path(project)/'参数预览'
@@ -555,6 +618,8 @@ def preview_inputs(project,cfg,workflow):
     coupling_names = ['08_coupling_fc.gjf','08_coupling_du4.gjf','08_coupling_shielding.gjf']
     ecd_names = ['07_orca_tem'+mid+'_ecd.inp' for mid in ('01','02','03')] + ['07_tem'+mid+'_ecd.gjf' for mid in ('01','02','03')]
     managed = set(nmr_names.values()) | orca_names | set(coupling_names+ecd_names+['J_模板说明.txt'])
+    if plan is not None:
+        managed.update(('ORCA_优化重试_模板_含坐标占位符.inp', 'shermo_settings.ini'))
     written = set()
 
     def publish(name,text):
@@ -570,6 +635,12 @@ def preview_inputs(project,cfg,workflow):
                         orca_opt_freq_input(Path(workflow)/'resources/03_orca_opt_tem1.inp',cfg))
             publish('ORCA_频率_模板_含坐标占位符.inp',
                         orca_opt_freq_input(Path(workflow)/'resources/04_orca_freq_tem.inp',cfg))
+            if plan is not None:
+                from nmrflow import shermo_settings
+                resources = Path(workflow) / 'resources'
+                publish('ORCA_优化重试_模板_含坐标占位符.inp',
+                        orca_opt_freq_input(resources/'03_orca_opt_tem2.inp', cfg))
+                publish('shermo_settings.ini', shermo_settings(cfg, resources/'shermo_settings.ini'))
     tiers=list(methods)+(['JHH_fast'] if m['coupling'] else [])
     managed.update(mid+'.inp' for mid in [*orca7.SHIELD,'JHH_fast'])
     for mid in tiers:
@@ -589,6 +660,7 @@ def preview_inputs(project,cfg,workflow):
 
 def queue_guard(project):
     """Fail closed on scheduler outages and reject an active recorded submission."""
+    require_pbs_project(project)
     result=subprocess.run(['qstat','-u',getpass.getuser()],capture_output=True,text=True)
     if result.returncode:raise ValueError('调度服务无法核实，暂不提交，防止重复作业：'+result.stderr.strip())
     project=Path(project)
@@ -616,6 +688,7 @@ def queue_guard(project):
 
 
 def submit(project, batch_size=4, *, append_methods=(), dp5=None):
+    require_pbs_project(project)
     from nmrflow import output_lock
     with output_lock(Path(project)/'运行日志/提交互斥'):
         return submit_once(project, batch_size, submission_locked=True, append_methods=append_methods, dp5=dp5)
@@ -641,6 +714,7 @@ def _pending_candidates(project, cfg, out):
 def submit_once(project, batch_size=4, *, submission_locked=False, append_methods=(), dp5=None):
     # A queued job reads job.json later: check the queue BEFORE rewriting it.
     project=Path(project)
+    require_pbs_project(project)
     queue_guard(project)
     options = {'append_methods': append_methods, 'dp5': dp5} if append_methods or dp5 is not None else {}
     path,cfg,_=sync(project,submission_locked=submission_locked,**options)
@@ -673,6 +747,7 @@ def submit_once(project, batch_size=4, *, submission_locked=False, append_method
 
 
 def status(project):
+    require_pbs_project(project)
     collect(project,False)
     from progress_status import main as live_status
     live_status([str(project),'--html'])
