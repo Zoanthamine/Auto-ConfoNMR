@@ -263,6 +263,9 @@ def render_sample(project, cfg, sample, folder, inputs, *, source):
             batch.validate_ch2_peaks(report, inputs / "ch2_experimental_peaks.csv")
     report.update(module_evidence=sample["module_evidence"], shift_status=sample["shift_status"])
     save(inputs / "data_check.json", report)
+    # Only the publisher builds a new, staged attachment set. Legacy offline
+    # reports and ad-hoc HTML regeneration keep their original relative links.
+    report["publish_attachments"] = True
     if sample["paired"]:
         batch.render_comparison(project, point, output, folder, inputs, report, evidence,
                                 batch.hydrogen_alignment(project, point), require_report=True, data_dir=inputs)

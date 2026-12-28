@@ -49,15 +49,29 @@ def inventory(root):
 
 
 class _Downloads(HTMLParser):
-    def __init__(self):
+    def __init__(self, page):
         super().__init__()
-        self.names = set()
+        self.starts = [0, *(m.end() for m in re.finditer("\n", page))]
+        self.links = []
 
     def handle_starttag(self, tag, attrs):
-        if tag == "a":
-            href = dict(attrs).get("href")
-            if href and not href.startswith("#"):
-                self.names.add(unquote(href))
+        if tag != "a":
+            return
+        hrefs = [value for name, value in attrs if name == "href"]
+        if len(hrefs) > 1 or "data-file-key" in dict(attrs):
+            raise ValueError("Ambiguous report link")
+        if hrefs and hrefs[0] and not hrefs[0].startswith("#"):
+            line, column = self.getpos()
+            start = self.starts[line - 1] + column
+            self.links.append((start, start + len(self.get_starttag_text()), unquote(hrefs[0])))
+
+
+def download_links(page):
+    """Use the same anchor spans and decoded relative names for publication and preview."""
+    parser = _Downloads(page)
+    parser.feed(page)
+    parser.close()
+    return parser.links
 
 
 def _attachments(root, samples, files, candidates):
@@ -71,12 +85,11 @@ def _attachments(root, samples, files, candidates):
             public.add(f"module_exports/conformers/{cid}/{filename}")
     result = {}
     for sample in samples:
-        page = _Downloads()
-        page.feed(_read_member(root, sample["report"]).decode("utf-8"))
-        page.close()
-        for name in sorted(page.names):
+        page = _read_member(root, sample["report"]).decode("utf-8")
+        for name in sorted({link[2] for link in download_links(page)}):
             key = sample["folder"] + "/" + name
-            if name not in public or not files.get(key, {}).get("size"):
+            plot = re.fullmatch(r"report_plots/(?:nmr|ecd)-[1-9][0-9]*\.svg", name)
+            if (name not in public and not plot) or not files.get(key, {}).get("size"):
                 raise ValueError("Missing or non-public report attachment: " + name)
             result[f"attachment-{len(result)+1}"] = key
     return result

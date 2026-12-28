@@ -1,7 +1,7 @@
 """Process-local authority for a dedicated Studio loopback listener.
 
 Only the trusted host can issue sessions or register resources. The HTTP
-surface exposes metadata and self-revocation, never a command dispatcher.
+surface exposes metadata, verified reports and self-revocation.
 """
 from ipaddress import ip_address
 import re
@@ -9,8 +9,11 @@ import secrets
 from threading import Lock
 from time import monotonic
 
+from studio_reports import RegisteredReport
+
 
 _RESOURCE = re.compile(r"/api/resources/([0-9a-f]{32})")
+_REPORT = re.compile(r"/api/reports/([0-9a-f]{32})(?:/files/([0-9a-f]{32}))?")
 _BEARER = re.compile(r"Bearer ([0-9a-f]{64})")
 _FORBIDDEN = (403, {"ok": False})
 _UNKNOWN = (404, {"ok": False})
@@ -46,6 +49,7 @@ class LocalControl:
         self._origin = origin
         self._sessions = {}
         self._resources = {}
+        self._reports = {}
         self._lock = Lock()
         self._closed = False
 
@@ -66,11 +70,21 @@ class LocalControl:
         _check_owner(owner)
         if kind not in ("site", "project", "run", "report"):
             raise ValueError("Unknown resource kind")
+        return self._register(owner, kind)
+
+    def register_report(self, owner, project, sample):
+        """Trusted host only. Verify and pin one published sample outside the session lock."""
+        _check_owner(owner)
+        return self._register(owner, "report", RegisteredReport(project, sample))
+
+    def _register(self, owner, kind, report=None):
         with self._lock:
             if self._closed:
                 raise RuntimeError("Control service closed")
             rid = secrets.token_hex(16)
             self._resources[rid] = (owner, kind)
+            if report is not None:
+                self._reports[rid] = report
             return rid
 
     def close(self):
@@ -78,6 +92,7 @@ class LocalControl:
             self._closed = True
             self._sessions.clear()
             self._resources.clear()
+            self._reports.clear()
 
     def handle(self, handler):
         if not _admitted(handler, self._origin):
@@ -85,6 +100,8 @@ class LocalControl:
         method, path = handler.command, handler.path
         if method == "GET" and path == "/":
             return 200, {"service": "Studio local control"}
+        if method == "GET" and path == "/viewer":
+            return 200, None  # Static shell. No credentials or data.
         auth = handler.headers.get_all("Authorization", [])
         match = _BEARER.fullmatch(auth[0]) if len(auth) == 1 else None
         if not match:
@@ -105,4 +122,18 @@ class LocalControl:
                 entry = self._resources.get(rid)
                 if entry and entry[0] == session[0]:
                     return 200, {"id": rid, "kind": entry[1]}
+            route = _REPORT.fullmatch(path)
+            if method != "GET" or not route:
+                return _UNKNOWN
+            rid, key = route.groups()
+            report = self._reports.get(rid)
+            if report is None or self._resources[rid][0] != session[0]:
+                return _UNKNOWN
+        try:
+            result = report.preview() if key is None else report.download(key)
+        except (KeyError, ValueError, OSError):
             return _UNKNOWN
+        with self._lock:
+            if self._sessions.get(token) != session or monotonic() >= session[1]:
+                return _FORBIDDEN
+            return 200, result

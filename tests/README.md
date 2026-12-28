@@ -13,6 +13,10 @@ python -m unittest discover -s tests -p "test_freeze*.py" -v
 python -m unittest discover -s tests -p "test_ledger*.py" -v
 python -m unittest discover -s tests -p "test_managed*.py" -v
 python -m unittest discover -s tests -p "test_recovery*.py" -v
+python -m unittest discover -s tests -p "test_report*.py" -v
+python -m unittest discover -s tests -p "test_wsl*.py" -v
+python -m unittest discover -s tests -p "test_studio_control.py" -v
+python -m unittest discover -s tests -p "test_studio_attachments.py" -v
 ~~~
 
 The installation step needs a package source. All test commands run offline.
@@ -93,14 +97,28 @@ test environment. The first two commands need network access.
 python -m pip install "playwright>=1.49,<2"
 python -m playwright install --only-shell chromium
 python -m unittest discover -s tests -p "test_studio_browser.py" -v
-python -m unittest discover -s tests -p "test_studio_control.py" -v
 python -m unittest discover -s tests -p "test_studio_sandbox.py" -v
+python -m unittest discover -s tests -p "test_studio_downloads.py" -v
 ~~~
 
 The control tests use only local HTTP and check access before side effects.
 The sandbox tests open separate modelling and control listeners, exercise
 active report previews in Chromium and verify session isolation. Keep browser
 tracing off for authenticated requests. Both listeners use disposable data.
+
+The [registered report tests](../docs/studio-attachments.md) use a simulated
+A/B publication. The offline example contains 45 distinct files linked from
+the report. The original 10 are joined by the conformer summary and 34 static
+SVG plots. Chromium clicks all 47 links, including both occurrences of each
+population table. It checks the filename, media type, length and SHA-256
+against the published sample and records the downloads on the
+`T36_DOWNLOADS` line. The same suite checks the single-file preview notice
+and confirms that embedded controls still work.
+
+The attachment suite runs without a browser. It exercises owner and sample
+boundaries, changes to files and directories, session revocation during a
+read and the original directory preview allowlist. A later publication
+must leave an existing report ID bound to its original version.
 
 The import suite uses headless Chromium with a fresh context per test and a Studio
 server on a random loopback port. Browser requests are restricted to that

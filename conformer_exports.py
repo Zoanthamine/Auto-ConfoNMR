@@ -2,6 +2,7 @@
 import csv
 import json
 import math
+import re
 from pathlib import Path
 import tempfile
 import time
@@ -16,6 +17,17 @@ def electronic_records(blocks,temperature):
     factors=[math.exp(-(r['electronic_energy_hartree']-low)*627.509474/(.00198720425864083*temperature)) for r in rows]
     for r,v in zip(rows,factors):r['weight']=v/sum(factors)
     return sorted(rows,key=lambda r:(-r['weight'],r['id']))
+
+
+def public_reason(reason):
+    """Remove private log locations from exported exclusions, keeping numerical evidence."""
+    # nmrflow prefixes failures with the local log, including on other operating systems.
+    detail = reason.rsplit(': ', 1)[-1]
+    if re.fullmatch(r'(?:(?:ORCA )?optimization not converged|imaginary/zero frequencies [-+.\deE]+)', detail):
+        return detail
+    if '\\' in reason or re.search(r'(?:^|[^\w])/', reason):
+        return 'See the private calculation log for details'
+    return reason
 
 
 def export_candidate(manifest,destination,top_n):
@@ -46,7 +58,8 @@ def export_candidate(manifest,destination,top_n):
              'scope':'GFN2 sampled cluster only' if key=='electronic_energy_hartree' else 'frequency-qualified computed DFT subset only',
              'warning':'Electronic-energy estimates omit thermal/entropy corrections' if key=='electronic_energy_hartree' else 'Finite sampling and DFT budget; not total conformational-space coverage'}
     summary['property_coverage']=manifest.get('coverage_within_computed_ensemble') if manifest.get('nmr_ids') else None
-    summary['exclusions']=manifest.get('exclusions',[])
+    summary['exclusions'] = [dict(row, reason=public_reason(row.get('reason', '')))
+                             for row in manifest.get('exclusions', [])]
     save(destination/'summary.json',summary)
     return summary
 
