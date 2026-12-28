@@ -53,6 +53,8 @@ Run `python site_doctor.py` to check modeling prerequisites even when RDKit is m
 
 The [read-only planning API](docs/effective-plan.md) previews effective Studio settings, changes and per-candidate budgets. Project creation and PBS submission remain separate.
 
+Use the [local project commands](docs/local-project.md) to preview, freeze and verify without a cluster. Local execution remains disabled. The [PBS maintainer procedure](docs/pbs-site-check.md) separates static checks from an optional live submission.
+
 ~~~bash
 git clone --branch main --single-branch https://github.com/Zoanthamine/Auto-ConfoNMR.git
 cd Auto-ConfoNMR

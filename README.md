@@ -77,6 +77,8 @@ V4.7 已用 ORCA 7 做优化、频率、单点和 ECD。V5 把剩余的 **GIAO �
 
 开发者可以通过[只读计划接口](docs/effective-plan.md)核对 Studio 导出包的生效参数、差异和每候选资源预算。该接口不创建项目，现有建项和 PBS 入口仍独立运行。
 
+用[本地工程冻结命令](docs/local-project.md)预览、建项和只读复查，无需集群配置。本地执行尚未开放。PBS 站点维护者可按[站点验收步骤](docs/pbs-site-check.md)先离线核对，再自行决定是否实测一次提交。
+
 ~~~bash
 git clone --branch main --single-branch https://github.com/Zoanthamine/Auto-ConfoNMR.git
 cd Auto-ConfoNMR

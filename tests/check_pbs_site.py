@@ -1,0 +1,111 @@
+"""Offline consistency check for a freshly prepared PBS project. See docs/pbs-site-check.md."""
+import hashlib
+import json
+from pathlib import Path
+import shlex
+import sys
+
+if __name__ == "__main__":
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+import cluster_config
+import nmrflow
+import project_console as pc
+from project_staging import require_pbs_project
+from runtime_files import _read_member, runtime_paths
+
+
+def require(condition):
+    if not condition:
+        raise ValueError
+
+
+def unique(pairs):
+    result = dict(pairs)
+    require(len(result) == len(pairs))
+    return result
+
+
+def files(folder):
+    require(not folder.is_symlink() and not folder.is_junction())
+    for path in folder.iterdir():
+        require(not path.is_symlink() and not path.is_junction())
+        if path.is_dir():
+            yield from files(path)
+        else:
+            yield path
+
+
+def text(root, name):
+    return _read_member(root, name).decode("utf-8").replace("\r\n", "\n")
+
+
+def check_manifest(project, workflow):
+    # Only open names from the trusted inventory, never paths supplied by JSON.
+    recorded = json.loads(text(project, "程序版本SHA256.json"), object_pairs_hook=unique)
+    runtime = runtime_paths(pbs=True)
+    expected = runtime | {"config/cluster.json", "cluster_runtime.sh",
+                          *("resources/" + name for name in cluster_config.EXTERNAL_RESOURCES)}
+    require({p.relative_to(workflow).as_posix() for p in files(workflow)} == expected)
+    actual = {str(Path(name)): hashlib.sha256(_read_member(workflow, name)).hexdigest()
+              for name in expected}
+    require(actual == recorded)
+    for name in runtime - {"run_nmr.pbs"}:
+        require(actual[str(Path(name))] == hashlib.sha256(_read_member(pc.ROOT, name)).hexdigest())
+
+
+def main(argv):
+    if len(argv) != 1:
+        print("Usage: python -I -B tests/check_pbs_site.py PROJECT")
+        return 2
+    stage = "project"
+    try:
+        project = Path(argv[0]).resolve(strict=True)
+        workflow = project / "workflow"
+        require(not any(c in str(project) for c in ", \n\r"))
+        stage = "manifest"
+        check_manifest(project, workflow)
+        stage = "PBS script"
+        template = (pc.ROOT / "run_nmr.pbs").read_text(encoding="utf-8")
+        script = text(workflow, "run_nmr.pbs")
+        require(script == pc.render_pbs(template, project))
+        homes = [shlex.split(line) for line in script.splitlines() if line.startswith("readonly WORKFLOW_HOME=")]
+        require(homes == [["readonly", "WORKFLOW_HOME=" + str(workflow)]])
+        stage = "site"
+        site = cluster_config.load_site(pc.ROOT / "config/cluster.json")
+        for name in cluster_config.EXTERNAL_RESOURCES:
+            require(_read_member(workflow, "resources/" + name)
+                    == _read_member(Path(site["resource_bundle"]), name))
+        require(json.loads(text(workflow, "config/cluster.json"), object_pairs_hook=unique) == site)
+        require(text(workflow, "cluster_runtime.sh") == cluster_config.runtime_text(site))
+        for name, action in pc.ENTRIES.items():
+            entry = text(project, name).splitlines()
+            python = shlex.quote(site["python"])
+            require(entry[-1] == f'exec {python} "$PROJECT_DIR/workflow/project_console.py" {action} "$PROJECT_DIR" "$@"')
+        stage = "job"
+        job = json.loads(text(project, "job.json"), object_pairs_hook=unique)
+        require_pbs_project(project)
+        nmrflow.validate_config(job)
+        require(not job.get("allow_local_compute") and job["software"] == site["software"])
+        require(text(project, "project.ini") == pc.settings_text(job))
+        for candidate in job["candidates"]:
+            path = Path(candidate["input"])
+            require(path.parent == Path("inputs") and path.stem == candidate["id"])
+            require(_read_member(project, path))
+        stage = "scheduler arguments"
+        args = cluster_config.scheduler_arguments(site, job)
+        require(args[:3] == ["-q", "pub_cpu", "-l"] and args.count("-q") == 1)
+        require(str(job["cores"]) in args[3] and "{" not in args[3] and "}" not in args[3])
+        require(args[4:6] == ["-l", "walltime=" + site["scheduler"]["walltime"]])
+        require(args[6:] == site["scheduler"]["extra_qsub_args"])
+        require(all(arg and "mem=" not in arg.lower() for arg in args))
+    except (OSError, ValueError, TypeError, KeyError, IndexError, AttributeError, OverflowError, RuntimeError):
+        # Site exceptions can include hostnames, private paths and account identifiers.
+        print("FAIL " + stage)
+        return 1
+    print("PASS PBS snapshot")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
