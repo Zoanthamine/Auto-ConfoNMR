@@ -108,9 +108,20 @@ class ManagedV5Tests(LocalCase):
             self.entry()
         self.assertEqual(snapshot(run), {"old": b""})
 
+    def test_never_open_an_existing_lock_file_for_a_new_attempt(self):
+        self.output.mkdir(exist_ok=True)
+        lock = self.output / (self.guard.name + ".lock")
+        lock.write_bytes(b"retained")
+        with self.assertRaises((ValueError, FileExistsError)):
+            self.entry()
+        self.assertEqual(lock.read_bytes(), b"retained")
+        self.assertFalse((self.output / "A").exists())
+
     def test_reject_unknown_candidate_pbs_and_unfrozen_job(self):
         with self.assertRaises(ValueError):
             self.entry("A,B")
+        with self.assertRaises(ValueError):
+            self.entry("unknown")
         with patch.dict(os.environ, {"PBS_JOBID": "fake"}), self.assertRaises(ValueError):
             self.entry()
         (self.project / "local-freeze.json").unlink()

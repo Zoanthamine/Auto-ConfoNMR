@@ -10,7 +10,8 @@ import subprocess
 import sys
 
 from nmrflow import (
-    ROOT,
+    _local_sampling,
+    _resources,
     command,
     digest,
     ensemble_energy,
@@ -617,7 +618,7 @@ def _precluster_isostat(stage, blocks, cfg, max_frames):
     pre = PRE_GFN2_CLUSTER
     command(
         [
-            ROOT / 'resources' / 'isostat', 'stereo_checked.xyz',
+            _resources() / 'isostat', 'stereo_checked.xyz',
             '-Edis', pre['Edis'], '-Gdis', pre['Gdis'], '-T', pre['T'],
             '-Nout', max_frames, '-Eout', pre['Eout'], '-nt', cfg['cores'],
         ],
@@ -639,7 +640,7 @@ def _run_isostat_gfn2(stage, blocks, cfg, work):
         ''.join(xyz_text(g, c) for c, g in blocks), encoding='utf-8',
     )
     command(
-        [ROOT / 'resources' / 'isostat', 'stereo_checked.xyz', *cluster_options(cfg, 'GFN2'), '-nt', cfg['cores']],
+        [_resources() / 'isostat', 'stereo_checked.xyz', *cluster_options(cfg, 'GFN2'), '-nt', cfg['cores']],
         stage, stage / 'isostat.log',
     )
     final_blocks = xyz_read(stage / 'cluster.xyz')
@@ -673,7 +674,7 @@ def sample(source, cfg, work):
         return final
 
     require(
-        bool(os.environ.get('PBS_JOBID')),
+        bool(os.environ.get('PBS_JOBID')) or _local_sampling(source, cfg, work),
         'CREST sampling requires a compute allocation',
     )
     require(
