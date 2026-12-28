@@ -173,6 +173,31 @@ class TransportTests(unittest.TestCase):
         self.process.fail = lambda a, r: subprocess.CompletedProcess([], 0, b"{}", b"")
         self.error("invalid_response", self.channel.probe)
 
+    def test_stdin_only_even_with_long_special_source_name(self):
+        root = self.root
+        for _ in range(12):
+            root = root / "中文 & $(touch bad) %PATH%"
+        root.mkdir(parents=True)
+        manifest = root / "studio_export.json"
+        manifest.write_bytes(FILES[manifest.name].encode())
+        self.assertGreater(len(str(manifest)), 260)
+        with patch.object(client, "_mount", return_value="unavailable"):
+            result = self.channel.preview(manifest, **OPTIONS)
+        self.assertEqual(result["mount"], "unavailable")
+        self.assertTrue(all("touch bad" not in str(args) for args, _ in self.process.calls))
+
+    def test_host_choices_cannot_change_while_launching(self):
+        request = dict(OPTIONS["request"])
+        def change(*args):
+            request["cores"] = 2
+            self.channel.storage["work"] += 50
+            return {}
+        with patch.object(client, "windows_volumes", side_effect=change):
+            self.channel.preview(self.manifest, request=request, limits=OPTIONS["limits"])
+        body = self.process.requests[-1]["body"]
+        self.assertEqual(body["storage"], COST)
+        self.assertEqual(body["request"], OPTIONS["request"])
+
     def tamper(self, kind, change):
         def fake(action, reply):
             if action == kind:
