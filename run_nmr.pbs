@@ -11,6 +11,10 @@ readonly WORKFLOW_HOME='__PROJECT_WORKFLOW__'
 : "${PBS_JOBID:?A PBS allocation is required}"
 PROJECT_DIR="$(dirname -- "$(readlink -f -- "$JOB_CONFIG")")"
 readonly PROJECT_DIR
+if [[ "$PROJECT_DIR/workflow" != "$WORKFLOW_HOME" || -e "$PROJECT_DIR/local-freeze.json" ]]; then
+  printf 'Job configuration does not belong to this PBS workflow.\n' >&2
+  exit 2
+fi
 mkdir -p "$PROJECT_DIR/运行日志"
 RUN_LOG="$PROJECT_DIR/运行日志/run_$(date +%Y%m%d_%H%M%S)_${PBS_JOBID}.log"
 readonly RUN_LOG

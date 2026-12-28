@@ -56,8 +56,9 @@ class StudioProjectCase(unittest.TestCase):
         self.source = root / "source"
         # prepare() freezes its source. Keep local site configuration and tools out.
         (self.source / "config").mkdir(parents=True)
-        for pattern in ("*.py", "VERSION", "job.example.json", "00_new_project.sh", "run_nmr.pbs",
-                        "submit.sh", "resources/*.inp", "profiles/v5_orca7/*.json"):
+        for pattern in ("*.py", "VERSION", "job.example.json", "00_new_project.sh", "run_nmr.pbs", "submit.sh",
+                        "LICENSE", "LICENSE_NOTICE.md", "spectrum_scaling.json", "stereocheck_v03_model.json",
+                        "resources/*.inp", "resources/shermo_settings.ini", "profiles/v5_orca7/*.json"):
             for path in ROOT.glob(pattern):
                 target = self.source / path.relative_to(ROOT)
                 target.parent.mkdir(parents=True, exist_ok=True)
@@ -138,9 +139,15 @@ class PortableProjectTests(StudioProjectCase):
         copy = shutil.copyfile
         assignments = self.export / "assignments.csv"
         original = assignments.read_bytes()
+        stages = []
 
         def fail_assignment_write(src, dst, *args, **kwargs):
-            if Path(dst) == self.project / "assignments.csv":
+            if Path(dst).name == "assignments.csv":
+                stage = Path(dst).parent
+                self.assertEqual(stage.parent, self.project.parent)
+                self.assertNotEqual(stage, self.project)
+                self.assertFalse(self.project.exists())
+                stages.append(stage)
                 raise OSError("fixture: cannot install assignments")
             return copy(src, dst, *args, **kwargs)
 
@@ -148,6 +155,8 @@ class PortableProjectTests(StudioProjectCase):
             with self.assertRaisesRegex(OSError, "fixture: cannot install assignments"):
                 prepare()
         self.assertFalse(self.project.exists())
+        self.assertEqual(len(stages), 1)
+        self.assertFalse(stages[0].exists())
         self.assertEqual(assignments.read_bytes(), original)
 
     def test_assignment_write_failure_rolls_back_the_new_project(self):

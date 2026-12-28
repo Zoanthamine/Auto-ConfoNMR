@@ -9,6 +9,7 @@ python -m unittest discover -s tests -p "test_pbs*.py" -v
 python -m unittest discover -s tests -p "test_portable*.py" -v
 python -m unittest discover -s tests -p "test_site*.py" -v
 python -m unittest discover -s tests -p "test_plan*.py" -v
+python -m unittest discover -s tests -p "test_freeze*.py" -v
 ~~~
 
 The installation step needs a package source. All test commands run offline.
@@ -17,6 +18,11 @@ exported, explicitly simulated report. To keep that report, pass
 `--report ../my-new-demo` to the first test command. Use a new path outside
 the checkout. Do not use `-O` or `PYTHONOPTIMIZE`.
 Review logs and saved reports for local paths and hostnames before sharing.
+
+The freeze tests cover local consent, INI round trips, rendered inputs, drift,
+concurrent creation, installation files and a read-only PBS snapshot check.
+Linux submission tests use fake scheduler commands. Maintainers can follow the
+[PBS site procedure](../docs/pbs-site-check.md) separately.
 
 The site suite uses temporary preferences, an empty Python environment, fake
 tools, synthetic dependency listings and simulated ORCA output. It verifies

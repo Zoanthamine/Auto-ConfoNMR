@@ -17,6 +17,11 @@ if [[ ! -f "$SCRIPT_DIR/cluster_runtime.sh" ]]; then
   printf 'Use 00_new_project.sh to create a fixed project first.\n' >&2
   exit 2
 fi
+project="$(dirname -- "$config")"
+if [[ "$project/workflow" != "$SCRIPT_DIR" || -e "$project/local-freeze.json" ]]; then
+  printf 'This helper only accepts its own PBS project.\n' >&2
+  exit 2
+fi
 # shellcheck disable=SC1091
 source "$SCRIPT_DIR/cluster_runtime.sh"
 readonly PYTHON="${CONFONMR_PYTHON:?Missing Python in project environment}"

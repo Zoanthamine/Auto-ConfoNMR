@@ -5,8 +5,8 @@ import os
 from pathlib import Path
 import re
 import shlex
-import shutil
 import sys
+from runtime_files import _read_member
 
 ROOT = Path(__file__).resolve().parent
 EXTERNAL_RESOURCES = ('isostat',)
@@ -69,14 +69,18 @@ def install_resources(site, workflow,workbooks=True):
     missing = missing_resources(site,workbooks)
     if missing:
         raise ValueError('外部资源包缺少：'+', '.join(missing)+'；参见 docs/MIGRATION.md')
-    target = Path(workflow)/'resources'
-    target.mkdir(parents=True, exist_ok=True)
+    def install(name, target):
+        content = _read_member(source, name)
+        mode = (source / name).lstat().st_mode & 0o777
+        target.parent.mkdir(parents=True, exist_ok=True)
+        with target.open("xb") as stream:
+            stream.write(content)
+        target.chmod(mode)
+
     for name in EXTERNAL_RESOURCES:
-        shutil.copy2(source/name, target/name)
-    upstream = Path(workflow)/'upstream'
-    upstream.mkdir(exist_ok=True)
+        install(name, Path(workflow) / 'resources' / name)
     for name in (EXTERNAL_WORKBOOKS if workbooks else []):
-        shutil.copy2(source/'upstream'/name, upstream/name)
+        install('upstream/' + name, Path(workflow) / 'upstream' / name)
 
 
 def runtime_text(site):

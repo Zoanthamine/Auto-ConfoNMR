@@ -171,6 +171,8 @@ def format_snapshot(data):
 
 
 def queue_text(project):
+    from project_staging import require_pbs_project
+    require_pbs_project(project)
     warnings=[];history=read_json(Path(project)/'提交记录.json',warnings)
     submission=read_json(Path(project)/'SUBMISSION.json',warnings)
     job=history[-1].get('job_id') if isinstance(history,list) and history else (submission or {}).get('job_id')
