@@ -1,0 +1,109 @@
+"""Durable local admission. This host-side API never runs a calculation."""
+import json
+import os
+from pathlib import Path
+from uuid import uuid4
+
+import ledger_store as store
+from ledger_project import verified_project
+
+
+class Conflict(ValueError):
+    """Request key, candidate ownership or transition conflict (future HTTP 409)."""
+
+
+def _request(key, candidates):
+    if not isinstance(key, str) or not key.isprintable() or not key.strip() or len(key) > 256:
+        raise ValueError("Expected a nonempty request key of at most 256 characters")
+    if (not isinstance(candidates, (list, tuple)) or not candidates
+            or not all(isinstance(c, str) for c in candidates)
+            or len(set(candidates)) != len(candidates)):
+        raise ValueError("Expected distinct candidate names")
+    return sorted(candidates)
+
+
+def _active(db):
+    rows = db.execute("""SELECT a.attempt_id, a.project, a.state, a.uncertain, a.volumes, p.snapshot
+                         FROM attempts a JOIN projects p USING(project)
+                         WHERE a.state NOT IN ('queued','exited') ORDER BY a.rowid""")
+    return [dict(attempt_id=a["attempt_id"], project=a["project"], state=a["state"],
+                 uncertain=bool(a["uncertain"]), volumes=json.loads(a["volumes"]),
+                 budget=json.loads(a["snapshot"])["budget"]) for a in rows]
+
+
+class Ledger:
+    """Open an existing user ledger. Opening for queries never takes over supervision."""
+
+    @classmethod
+    def initialize(cls, limits):
+        if not isinstance(limits, dict):
+            raise ValueError("Expected an explicit user resource pool")
+        store.Store(initialize=limits)
+        return cls()
+
+    def __init__(self):
+        self._store = store.Store()
+        self.owner = self._store.owner
+
+    def admit(self, project, *, site, freeze_id, key, candidates, intent="compute"):
+        """Return the run ID only after committing all claims and initial events."""
+        members = _request(key, candidates)
+        root = str(Path(project).resolve())
+        # Full installation checks and probes stay outside the write transaction.
+        snapshot = verified_project(project, site=site, freeze_id=freeze_id)
+        name = snapshot["project"]
+        if name != os.path.normcase(root) or not set(members).issubset(snapshot["candidates"]):
+            raise ValueError("Unknown project or candidate")
+        encoded = store.encode(snapshot)
+        batch = store.encode(members)
+        with self._store.transaction("admit") as db:
+            prior = db.execute("SELECT snapshot FROM projects WHERE project=?", (name,)).fetchone()
+            if prior and prior[0] != encoded:
+                raise Conflict("Project already bound to another snapshot")
+            run = db.execute("SELECT * FROM runs WHERE project=? AND request_key=?", (name, key)).fetchone()
+            if run:
+                if run["intent"] != intent or run["members"] != batch:
+                    raise Conflict("Request key reused with different content")
+                return run["run_id"]
+            if intent != "compute":
+                raise ValueError("Unsupported operation")
+            if not prior:
+                db.execute("INSERT INTO projects VALUES(?,?,?)", (name, root, encoded))
+            run_id = uuid4().hex
+            db.execute("INSERT INTO runs VALUES(?,?,?,?,?)", (run_id, name, key, intent, batch))
+            for cid in members:
+                aid = uuid4().hex
+                # Claims survive exit. A fresh request key cannot act as a retry.
+                cursor = db.execute("""INSERT INTO attempts(attempt_id,run_id,project,candidate,state)
+                                       VALUES(?,?,?,?,'queued')
+                                       ON CONFLICT(project,candidate) DO NOTHING""",
+                                    (aid, run_id, name, cid))
+                if cursor.rowcount != 1:
+                    raise Conflict("Candidate already claimed: " + cid)
+                store.event(db, aid)
+                store._checkpoint("admit.row")
+        return run_id
+
+    def lookup(self, project, key):
+        """Recover a lost response even if the project or its tools are now offline."""
+        name = os.path.normcase(os.path.abspath(project))
+        with self._store.transaction() as db:
+            row = db.execute("SELECT run_id FROM runs WHERE project=? AND request_key=?",
+                             (name, key)).fetchone()
+            return row[0] if row else None
+
+    def attempts(self, run_id):
+        with self._store.transaction() as db:
+            return [dict(row) for row in db.execute(
+                """SELECT run_id,attempt_id,project,candidate,state,uncertain
+                   FROM attempts WHERE run_id=? ORDER BY candidate""", (run_id,))]
+
+    def events(self, *, after=0, run_id=None):
+        with self._store.transaction() as db:
+            return [dict(row) for row in db.execute(
+                "SELECT * FROM events WHERE seq>? AND (? IS NULL OR run_id=?) ORDER BY seq",
+                (after, run_id, run_id))]
+
+    def reservations(self):
+        with self._store.transaction() as db:
+            return _active(db)
