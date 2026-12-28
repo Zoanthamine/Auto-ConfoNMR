@@ -21,8 +21,9 @@ from init_project import candidate_id, initialize
 
 from project_views import atomic_text, collect, link_file, load_config
 from protocol_options import (apply_choices, overview, coupling_mode, LAYOUT, NMR_PROFILES,
-                              CLUSTERS, BUDGET_PROFILES, TASK_PRESETS, infer_task_preset, task_selection,
+                              CLUSTERS, BUDGET_PROFILES, TASK_PRESETS, infer_task_preset,
                               conformer_risk_warnings)
+from project_options import extend_methods, project_config, project_settings
 from solvent_options import canonical_solvent, SOLVENTS
 from nmrflow import CH2_PAIRING_MODES, format_locked_ch2_sites, parse_locked_ch2_carbons, resolve_ch2_pairing
 import module_options as mo
@@ -201,20 +202,17 @@ def prepare(project,structures,charge=0,multiplicity=1,cap=None,nmr_profile='orc
     if project.exists():raise ValueError('项目目录已经存在，请换一个新名字：'+str(project))
     structures=[Path(p).resolve() for p in structures]
     if not structures or not all(p.is_file() for p in structures):raise ValueError('未找到明确指定的输入结构')
-    if hbond_profile == 'polyol':
-        from polyol import DEFAULT_CAP, DEFAULT_WINDOW
-        cap = DEFAULT_CAP if cap is None else cap
-        gfn2_energy_window_kcal = DEFAULT_WINDOW if gfn2_energy_window_kcal is None else gfn2_energy_window_kcal
-        if task_preset is None and nmr_methods is None and (modules or {}).get('base') != 'conformers':
-            nmr_methods = ['NMR_fast', 'NMR_acc']
-        if '02' in task_selection(task_preset, nmr_methods, modules, module_analysis)['methods']:
-            modules = {'dp5': True, **(modules or {})}
-    elif hbond_profile != 'off':
-        raise ValueError('hbond_profile must be off or polyol')
-    if canonical_solvent(solvent)=='pyridine' and sampling_solvation=='alpb':
+    task = project_settings(
+        cap=cap, nmr_profile=nmr_profile, clustering_profile=clustering_profile,
+        modules=modules, module_analysis=module_analysis, solvent=solvent,
+        budget_profile=budget_profile, opt_engine=opt_engine, opt_solvation=opt_solvation,
+        sampling_engine=sampling_engine, sampling_solvation=sampling_solvation,
+        openconf_enabled=openconf_enabled, gfn2_energy_window_kcal=gfn2_energy_window_kcal,
+        task_preset=task_preset, nmr_methods=nmr_methods, hbond_profile=hbond_profile,
+        hbond_reserve_slots=hbond_reserve_slots, sp_freq_window_kcal=sp_freq_window_kcal,
+        calibration=calibration)
+    if task['sampling_solvation'] != sampling_solvation:
         print('Pyridine: CREST ALPB unavailable, using gas sampling only. CPCM pyridine retained for NMR.')
-        sampling_solvation='none'
-    task = task_selection(task_preset, nmr_methods, modules, module_analysis)
     needs_workbooks = task['modules']['base'] == 'nmr'
     if len(structures)==1 and needs_workbooks:
         checks = [name for key, name in (('dp5', 'DP5'), ('ann_pra', 'ANN-PRA')) if task['modules'][key]]
@@ -244,51 +242,8 @@ def prepare(project,structures,charge=0,multiplicity=1,cap=None,nmr_profile='orc
         s = re.sub(r'(?m)^#PBS -N [^\n]+$', '#PBS -N '+job_name, s)
         atomic_text(p,re.sub(pattern,lambda _:"readonly WORKFLOW_HOME='"+str(wf)+"'",s))
         cfg=json.loads((project/'job.json').read_text(encoding='utf-8'))
-        if budget_profile not in BUDGET_PROFILES and budget_profile != 'custom':
-            raise ValueError('无效构象预算档位：'+str(budget_profile))
-        preset = BUDGET_PROFILES.get(budget_profile, {'max_conformers': 10, 'gfn2_energy_window_kcal': 5.0})
-        custom_override = (cap is not None) or (gfn2_energy_window_kcal is not None) or (budget_profile == 'custom')
-        cfg['output']='过程文件';cfg['output_layout']='direct_v1'
-        cfg['budget_profile']='custom' if custom_override else budget_profile
-        cfg['max_conformers']=preset['max_conformers'] if cap is None else int(cap)
-        cfg['gfn2_energy_window_kcal']=preset['gfn2_energy_window_kcal'] if gfn2_energy_window_kcal is None else float(gfn2_energy_window_kcal)
-        cfg['opt_engine']=opt_engine
-        cfg['opt_solvation']=opt_solvation
-        cfg['coupling_mode']='JHH_fast'
-        cfg['software']=dict(site['software'])
-        cfg['sampling_engine']=sampling_engine
-        cfg['sampling_solvation']=sampling_solvation
-        cfg['sampling_tier']='auto'
-        cfg['sampling_gfn2_max_frames']=200
-        cfg['sampling_auto_fallback']=True
-        cfg['sp_before_freq']=True
-        from polyol import DEFAULT_SP_WINDOW
-        cfg['sp_freq_window_kcal'] = (sp_freq_window_kcal if sp_freq_window_kcal is not None else
-                                     DEFAULT_SP_WINDOW if hbond_profile == 'polyol' else 3.5)
-        cfg['nmr_min_weight']=0.02
-        cfg['nmr_energy_window_kcal']=3.0
-        cfg['openconf']={'enabled':bool(openconf_enabled),'max_out':50,'random_seed':64281,'preset':'ensemble'}
-        cfg['allow_cross_class_candidates']=True
-        cfg['ch2_pairing']='shift_rank'
-        cfg['locked_ch2_sites']=[]
-        cfg['auto_swap_diastereotopic']=False
-        cfg['exclude_exchangeable_h']=True
-        cfg['calibration']=calibration
-        cfg['auto_assign_unassigned']=False
-        cfg.update(task)
-        cfg['solvent']=canonical_solvent(solvent)
-        if hbond_profile == 'polyol':
-            from polyol import configure
-            configure(cfg)
-            if hbond_reserve_slots is not None:
-                cfg['hbond_reserve_slots'] = hbond_reserve_slots
-            nmr_profile = cfg['nmr_profile']
-        apply_choices(cfg,nmr_profile,clustering_profile)
-        for b in cfg['postprocessing']:b['allow_exploratory']=True
-        from nmrflow import validate_config
-        validate_config(cfg)
-        cfg['task_preset'] = (task_preset if task_preset == 'custom' and nmr_methods is None
-                              else infer_task_preset(cfg))
+        cfg['software'] = dict(site['software'])
+        cfg = project_config(cfg, task)
         atomic_text(project/'job.json',json.dumps(cfg,ensure_ascii=False,indent=2)+'\n')
         atomic_text(project/'project.ini',settings_text(cfg))
         publish_overview(project, cfg)
@@ -534,21 +489,7 @@ def _sync(project,write,append_methods=(),dp5=None):
         apply_choices(cfg,cfg['nmr_profile'],cfg['clustering_profile'])
         cfg['task_preset'] = infer_task_preset(cfg)
     if append_methods or dp5 is not None:
-        modules = mo.options(cfg)
-        if append_methods:
-            if modules['conformer_weight'] != 'free_energy':
-                raise ValueError('补算 NMR 需要已启用 DFT 自由能精修；快速 GFN2 电子能构象项目需另建 DFT 项目。')
-            if set(append_methods) - {'NMR_fast','NMR_acc','NMR_ctrl'}:
-                raise ValueError('补算仅接受 NMR_fast、NMR_acc、NMR_ctrl。')
-            cfg['methods'] = sorted(set(cfg['methods']) | set(append_methods))
-            modules['base'] = 'nmr'
-            if '04' in append_methods:
-                modules['ann_pra'] = True
-        if dp5 is not None:
-            modules['dp5'] = dp5
-        cfg['modules'] = modules
-        apply_choices(cfg,cfg['nmr_profile'],cfg['clustering_profile'])
-        cfg['task_preset'] = infer_task_preset(cfg)
+        extend_methods(cfg, append_methods, dp5)
     exploratory = p.get('对比', 'allow_exploratory').strip().lower()
     for branch in cfg['postprocessing']:
         if exploratory == 'mixed':
