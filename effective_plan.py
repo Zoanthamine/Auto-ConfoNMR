@@ -48,8 +48,15 @@ def preview_plan(files, *, site_fingerprint, limits, request, edits=None, recomm
     Report preferences and all planning metadata stay outside the V5 job.
     No station probing, directory creation, slot allocation or subprocesses.
     """
-    if not isinstance(site_fingerprint, str) or not re.fullmatch("[0-9a-f]{64}", site_fingerprint):
-        raise ValueError("Expected a current site fingerprint")
+    draft = resolve_plan(files, limits=limits, request=request, edits=edits,
+                         recommend_polyol=recommend_polyol, append_methods=append_methods,
+                         report_preferences=report_preferences)
+    return bind_site(draft, site_fingerprint)
+
+
+def resolve_plan(files, *, limits, request, edits=None, recommend_polyol=False,
+                 append_methods=(), report_preferences=None):
+    """Resolve effective modules first, so the host can probe exactly their dependencies."""
     if report_preferences is not None and not isinstance(report_preferences, dict):
         raise ValueError("Expected report preferences as a mapping")
     budget = plan_budget(limits, request)
@@ -74,12 +81,18 @@ def preview_plan(files, *, site_fingerprint, limits, request, edits=None, recomm
     calibration = fingerprint(orca7.parameters(cfg))
     science = dict(source=source, settings=scientific_settings(cfg), templates=templates,
                    registry=registry, calibration=calibration)
-    plan = dict(version=PLAN_VERSION, source=source, site_fingerprint=site_fingerprint,
+    return dict(version=PLAN_VERSION, source=source,
                 input_sha256={k: hashlib.sha256(v.encode("utf-8")).hexdigest() for k, v in files.items()},
                 template_sha256=templates, registry_id=registry, calibration_id=calibration,
                 budget=budget, **protocol,
                 science_id=fingerprint(science), v5_config_id=fingerprint(nmrflow.calculation_config(cfg)),
                 report_preferences=deepcopy(report_preferences or {}))
+
+
+def bind_site(draft, site_fingerprint):
+    if not isinstance(site_fingerprint, str) or not re.fullmatch("[0-9a-f]{64}", site_fingerprint):
+        raise ValueError("Expected a current site fingerprint")
+    plan = dict(draft, site_fingerprint=site_fingerprint)
     plan["plan_id"] = fingerprint(plan)
     return plan
 
@@ -87,10 +100,15 @@ def preview_plan(files, *, site_fingerprint, limits, request, edits=None, recomm
 def confirm_plan(plan_id, files, *, accept_changes=False, accept_concurrency=False, **current):
     """Rebuild from current facts. Never take a caller's edited preview as a job."""
     plan = preview_plan(files, **current)
+    check_confirmation(plan_id, plan, accept_changes, accept_concurrency)
+    return plan
+
+
+def check_confirmation(plan_id, plan, accept_changes, accept_concurrency):
+    """Compare consent with a freshly rebuilt plan. This never authorizes execution."""
     if plan_id != plan["plan_id"]:
         raise ValueError("Plan is stale. Review the new preview.")
     if any(row["kind"] == "science" for row in plan["changes"]) and accept_changes is not True:
         raise ValueError("Confirm the scientific changes for this plan")
     if plan["budget"]["concurrent"] > 1 and accept_concurrency is not True:
         raise ValueError("Confirm concurrent candidates for this plan")
-    return plan

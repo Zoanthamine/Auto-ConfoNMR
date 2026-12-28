@@ -891,10 +891,10 @@ def shermo_gibbs(log):
     return energy
 
 
-def populations(records, cfg, directory, previous=None):
-    directory.mkdir(parents=True, exist_ok=True)
+def shermo_settings(cfg, template):
+    """Render the same Shermo input for a preview and a live weight calculation."""
     sher = cfg['shermo']
-    settings = (ROOT/'resources/shermo_settings.ini').read_text()
+    settings = Path(template).read_text()
     allowed = {'T','P','ilowfreq','intpvib','ravib','sclZPE','sclheat','sclS','sclCV','conc','imode','defmass'}
     for key, val in sher.items():
         require(key in allowed, 'Unsupported Shermo setting: '+key)
@@ -905,6 +905,13 @@ def populations(records, cfg, directory, previous=None):
             settings = re.sub(pattern, lambda _: line, settings)
         else:
             settings = line+'\n'+settings
+    return settings
+
+
+def populations(records, cfg, directory, previous=None):
+    directory.mkdir(parents=True, exist_ok=True)
+    sher = cfg['shermo']
+    settings = shermo_settings(cfg, ROOT/'resources/shermo_settings.ini')
     settings_path = directory/'settings.ini'
     old_settings_match = settings_path.is_file() and settings_path.read_text() == settings
     if not old_settings_match:
@@ -1496,6 +1503,9 @@ def main():
     parser.add_argument('--calibration', choices=calibration_profiles.PROFILES)
     args = parser.parse_args()
     config_path = Path(args.config).resolve()
+    if args.action != 'check':
+        from project_staging import require_pbs_project
+        require_pbs_project(config_path.parent)
     cfg = json.loads(config_path.read_text(encoding='utf-8'))
     if args.calibration:
         cfg['calibration'] = args.calibration
@@ -1585,18 +1595,19 @@ def main():
 
 def execute(action,cfg,output,config_dir,candidate_id=None,candidate_ids=None,*,project_post=False):
     if action == 'run':
-        require(bool(os.environ.get('PBS_JOBID')) or cfg.get('allow_local_compute') is True,
-                'Computations require a PBS allocation')
-        if os.environ.get('PBS_JOBID'):
-            nodefile = Path(os.environ.get('PBS_NODEFILE','/nonexistent-pbs-nodefile'))
-            require(nodefile.is_file(), 'PBS_NODEFILE is required to verify the actual single-node allocation')
-            slots = [line.strip() for line in nodefile.read_text().splitlines() if line.strip()]
-            require(slots and len(set(slots)) == 1 and cfg['cores'] <= len(slots),
-                    'This workflow requires enough allocated CPU slots on one node')
-            if Path('/proc/meminfo').exists():
-                available = re.search(r'^MemAvailable:\s+(\d+)',Path('/proc/meminfo').read_text(),re.M)
-                require(available and int(available[1]) > (cfg['memory_gb']+4)*1024*1024,
-                        'Node available memory is below application memory plus safety margin')
+        from project_staging import require_pbs_project
+        require_pbs_project(config_dir)
+        # Job data never conveys a local worker's permission.
+        require(bool(os.environ.get('PBS_JOBID')), 'Computations require a PBS allocation')
+        nodefile = Path(os.environ.get('PBS_NODEFILE','/nonexistent-pbs-nodefile'))
+        require(nodefile.is_file(), 'PBS_NODEFILE is required to verify the actual single-node allocation')
+        slots = [line.strip() for line in nodefile.read_text().splitlines() if line.strip()]
+        require(slots and len(set(slots)) == 1 and cfg['cores'] <= len(slots),
+                'This workflow requires enough allocated CPU slots on one node')
+        if Path('/proc/meminfo').exists():
+            available = re.search(r'^MemAvailable:\s+(\d+)',Path('/proc/meminfo').read_text(),re.M)
+            require(available and int(available[1]) > (cfg['memory_gb']+4)*1024*1024,
+                    'Node available memory is below application memory plus safety margin')
         selected = [candidate_id] if candidate_id else list(candidate_ids or [])
         targets = [c for c in cfg['candidates'] if c['id'] in selected] if selected else cfg['candidates']
         with candidate_locks(output, [candidate['id'] for candidate in targets]):

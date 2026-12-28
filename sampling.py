@@ -673,7 +673,7 @@ def sample(source, cfg, work):
         return final
 
     require(
-        bool(os.environ.get('PBS_JOBID')) or cfg.get('allow_local_compute') is True,
+        bool(os.environ.get('PBS_JOBID')),
         'CREST sampling requires a compute allocation',
     )
     require(

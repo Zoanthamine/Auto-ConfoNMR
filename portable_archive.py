@@ -18,7 +18,7 @@ MAX_ZIP_BYTES = 8 * 1024 * 1024
 MAX_TOTAL_BYTES = 32 * 1024 * 1024
 
 
-def _is_data(name):
+def is_studio_data(name):
     return name in (MANIFEST, *TABLES) or re.fullmatch(r"inputs/[A-Za-z0-9_-]+\.(pdb|sdf)", name)
 
 
@@ -97,11 +97,11 @@ def read_zip(raw):
             files = {}
             for info in zf.infolist():
                 if not info.filename.startswith(prefix):
-                    if _is_data(info.filename):
+                    if is_studio_data(info.filename):
                         raise ValueError("ZIP 数据文件位于清单目录之外：" + info.filename)
                     continue
                 name = info.filename[len(prefix):]
-                if _is_data(name):
+                if is_studio_data(name):
                     with zf.open(info) as stream:
                         files[name] = _read_text(stream, name, info.file_size)
             return files
@@ -138,7 +138,7 @@ def read_directory(manifest_path):
                 for member in item.iterdir():
                     name = "inputs/" + member.name
                     _check_name(name, False, seen)
-                    if _is_data(name):
+                    if is_studio_data(name):
                         paths.append((name, member))
         for name, path in paths:
             meta = _regular(path)

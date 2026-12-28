@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 import re
 import shutil
+from project_staging import destination, staged_project
 
 ROOT = Path(__file__).resolve().parent
 
@@ -17,15 +18,12 @@ def main():
     p.add_argument('--charge',type=int,default=0)
     p.add_argument('--multiplicity',type=int,default=1)
     args = p.parse_args()
-    target = Path(args.directory).resolve()
-    if target.exists():
-        p.error('Project directory already exists; choose a new directory')
     structures = [Path(x).resolve() for x in args.structures]
-    target.mkdir(parents=True)
     try:
-        initialize(target, structures, args.charge, args.multiplicity)
-    except ValueError as exc:
-        target.rmdir()
+        target = destination(args.directory, ROOT)
+        with staged_project(target) as stage:
+            initialize(stage, structures, args.charge, args.multiplicity)
+    except (OSError, ValueError) as exc:
         p.error(str(exc))
     print('Project prepared: '+str(target/'job.json'))
     print('Use submit.sh with that configuration. Fill/rename experimental templates when assignments are available.')
@@ -50,6 +48,10 @@ def initialize(target, structures, charge, multiplicity):
         shutil.copy2(source,target/'inputs'/name)
         cfg['candidates'].append({'id':cid,'input':'inputs/'+name})
     (target/'job.json').write_text(json.dumps(cfg,ensure_ascii=False,indent=2)+'\n',encoding='utf-8')
+    write_table_templates(target)
+
+
+def write_table_templates(target):
     for name,columns in [('experiment',['signal','nucleus','ppm']),
                          ('assignments',['candidate','signal','atoms','hybridization','carbon_type','heavy_atom'])]:
         # Templates remain separate until real assignments are supplied. Empty tables
