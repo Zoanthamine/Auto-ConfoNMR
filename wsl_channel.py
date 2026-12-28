@@ -1,4 +1,5 @@
 """Local Windows API. No HTTP surface, shell, queue or default distribution."""
+from copy import deepcopy
 import ctypes
 import os
 from pathlib import Path
@@ -9,6 +10,7 @@ from uuid import uuid4
 import portable_archive
 from wsl_protocol import (ChannelError, ERRORS, VERSION, Target, check_result, decode, encode, packet,
                           request, require)
+from wsl_storage import windows_volumes
 
 
 def _launcher():
@@ -17,11 +19,6 @@ def _launcher():
     n = ctypes.windll.kernel32.GetSystemDirectoryW(buf, len(buf))
     require(0 < n < len(buf), "wsl_unavailable")
     return str(Path(buf.value) / "wsl.exe")
-
-
-def windows_volumes(distro, output, storage):
-    from wsl_storage import windows_volumes as inspect
-    return inspect(distro, output, storage)
 
 
 def _run(args, *, data=b"", timeout=15):
@@ -117,19 +114,20 @@ class Channel:
 
     def _call(self, action, manifest=None, **options):
         t = self.target
-        body = dict(storage=self.storage, **options)
+        body = deepcopy(dict(storage=self.storage, **options))
         if manifest is not None:
             body["data"] = _snapshot(manifest)
         message = request(t, action, body, uuid4().hex)
         require(t.distro in _names(), "distribution_missing")
         if not self.start:
             require(t.distro in _names("--running"), "distribution_stopped")
-        windows = windows_volumes(t.distro, self.output, self.storage)
+        windows = windows_volumes(t.distro, self.output, body["storage"])
         prefix = ["--distribution", t.distro, "--user", t.user, "--cd", "/", "--exec"]
         for flag, expected in (("-u", str(t.uid)), ("-un", t.user)):
             result = _run([*prefix, "/usr/bin/id", flag])
             require(not result.returncode and result.stdout.strip() == expected.encode(), "wrong_user")
-        for flag, path, code in (("-x", t.python, "python_missing"), ("-f", t.entry, "entry_missing")):
+        for flag, path, code in (("-f", t.python, "python_missing"), ("-x", t.python, "python_missing"),
+                                 ("-f", t.entry, "entry_missing")):
             require(not _run([*prefix, "/usr/bin/test", flag, path]).returncode, code)
         hello = _exchange(prefix, t, request(t, "hello", {}, uuid4().hex))
         mount = _mount(prefix, Path(manifest).parent) if manifest is not None else None
