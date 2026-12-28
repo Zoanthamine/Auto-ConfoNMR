@@ -1,6 +1,7 @@
 """T33. Only an entire, verified release may become visible on the destination."""
 import errno
 import hashlib
+import os
 from pathlib import Path
 from unittest.mock import patch
 
@@ -57,9 +58,9 @@ class MirrorTests(Boundary):
         write = mirror._write
         count = 0
 
-        def fail(path, data):
+        def fail(path, data, **options):
             nonlocal count
-            write(path, data)
+            write(path, data, **options)
             if path.parent == self.stage / "S":
                 count += 1
                 if count == n:
@@ -118,8 +119,8 @@ class MirrorTests(Boundary):
     def test_late_version_rejected_even_during_copy(self):
         write = mirror._write
 
-        def switch(path, data):
-            write(path, data)
+        def switch(path, data, **options):
+            write(path, data, **options)
             if path.name == "00.bin":
                 self.next = self.publish("0", count=2)
 
@@ -172,3 +173,66 @@ class MirrorTests(Boundary):
         self.error("invalid_request", self.client._call, "read", path="job.json")
         self.error("invalid_request", self.client._call, "manifest", version=self.new)
         self.assertEqual(self.latest(), self.old)
+
+    def test_staging_directory_full(self):
+        mkdir = Path.mkdir
+
+        def full(path, *args, **kwargs):
+            if path == self.stage:
+                raise OSError(errno.ENOSPC, "full")
+            return mkdir(path, *args, **kwargs)
+
+        with patch.object(Path, "mkdir", full):
+            self.error("windows_space", self.client.transfer, self.new)
+        self.assertEqual(self.latest(), self.old)
+
+    def test_source_metadata_must_be_unlinked_before_open(self):
+        for path in (self.project / LOCAL_RECEIPT, self.source / "latest.json",
+                     self.source / self.new / "manifest.json"):
+            with self.subTest(path=path):
+                alias = self.root / ("alias-" + path.name)
+                alias.hardlink_to(path)
+                opened = []
+                original = Path.open
+
+                def track(p, *args, **kwargs):
+                    opened.append(p)
+                    return original(p, *args, **kwargs)
+
+                with patch.object(Path, "open", track):
+                    self.error("invalid_report", self.client.transfer, self.new)
+                self.assertNotIn(path, opened)
+                alias.unlink()
+        self.assertEqual(self.latest(), self.old)
+
+    def test_changed_parent_during_fetch_never_receives_bytes(self):
+        outside = self.root / "elsewhere"
+        outside.mkdir()
+        marker = outside / "00.bin"
+        marker.write_bytes(b"untouched")
+        fetch = mirror._fetch
+
+        def change(*args):
+            data = fetch(*args)
+            folder = self.stage / "S"
+            folder.rename(self.root / "saved")
+            if os.name == "nt":
+                import _winapi
+                _winapi.CreateJunction(str(outside), str(folder))
+            else:
+                folder.symlink_to(outside, target_is_directory=True)
+            return data
+
+        with patch.object(mirror, "_fetch", side_effect=change):
+            self.error("mirror_conflict", self.client.transfer, self.new)
+        self.assertEqual(marker.read_bytes(), b"untouched")
+        self.assertEqual(list(outside.iterdir()), [marker])
+        self.assertEqual(self.latest(), self.old)
+
+    def test_pointer_failure_reuses_renamed_directory(self):
+        with patch.object(mirror, "atomic_text", side_effect=OSError(errno.ENOSPC, "full")):
+            self.error("windows_space", self.client.transfer, self.new)
+        self.assertEqual(self.latest(), self.old)
+        self.process.requests.clear()
+        self.resume(96)
+        self.assertNotIn("read", {r["action"] for r in self.process.requests})
