@@ -703,8 +703,10 @@ class Handler(BaseHTTPRequestHandler):
 
     def _control_request(self):
         status, result = self.server.control.handle(self)
-        if status >= 400:
+        if status >= 400 and not getattr(self, 'body_consumed', False):
             self._drain_rejected()
+        if isinstance(result, str):
+            return self._send(status, result, 'text/html')
         if result is None:
             return self._send(status, VIEWER, 'text/html')
         if isinstance(result, Download):
