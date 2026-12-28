@@ -3304,20 +3304,24 @@ setTimeout(reportFrameHeight,100);setTimeout(reportFrameHeight,700);
             +body+extra+'</main><script>'+script+structure_script+'</script></body></html>')
 
 
-def registered_links(page: str, keys: dict[str, str]) -> str:
+def registered_links(page: str, keys: dict[str, str], unavailable=frozenset()) -> str:
     """Project a verified sample into Studio without editing the offline file."""
     from report_store import download_links
 
     links = download_links(page)
-    if ({name for _, _, name in links} != keys.keys()
+    if (unavailable.intersection(keys) or {name for _, _, name in links} != keys.keys() | unavailable
             or any(not isinstance(key, str) or not re.fullmatch(r'[A-Za-z0-9_-]+', key)
                    for key in keys.values())
             or len(set(keys.values())) != len(keys)):
         raise ValueError('Report links do not match registered files')
     parts, offset = [], 0
     for start, end, name in links:
-        key = keys[name]
-        parts.extend((page[offset:start], f'<a href="#download-{key}" data-file-key="{key}">'))
+        if name in unavailable:
+            link = '<a aria-disabled="true" title="旧版附件含本机信息，请重新发布">（需重新发布）'
+        else:
+            key = keys[name]
+            link = f'<a href="#download-{key}" data-file-key="{key}">'
+        parts.extend((page[offset:start], link))
         offset = end
     parts.append(page[offset:])
     # Both new and existing P09 headers include the absolute private release directory.

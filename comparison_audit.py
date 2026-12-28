@@ -12,6 +12,7 @@ from project_views import atomic_text
 
 ROOT = Path(__file__).resolve().parent
 PREVIEW = 'V5.0-ORCA7'
+COUPLING_FIELDS = ('candidate', 'conformer', 'stage', 'sha256')
 
 
 def _read_json(path):
@@ -25,6 +26,11 @@ def _metrics(errors, field):
             'rmse': sqrt(fsum(float(row[field])**2 for row in errors)/n),
             'max_abs': abs(float(biggest[field])),
             'max_signal': biggest.get('signal') or biggest.get('pair') or '未标注'}
+
+
+def public_coupling_provenance(rows):
+    """Keep evidence for each log, leaving its private location in comparison_status.json."""
+    return [{key: row[key] for key in COUPLING_FIELDS} for row in rows]
 
 
 def write_comparison_audit(destination, result, residuals, *, inputs=None, source='comparison'):
@@ -88,5 +94,6 @@ def write_comparison_audit(destination, result, residuals, *, inputs=None, sourc
                              ('protocol', 'methods', 'solvent', 'nmr_settings', 'clustering',
                               'calibration_sha256', 'experiment_sha256', 'assignments_sha256')},
                 'upstream_provenance': result.get('provenance', []),
-                'coupling_provenance': _read_json(coupling/'comparison_status.json').get('provenance', [])}
+                'coupling_provenance': public_coupling_provenance(
+                    _read_json(coupling/'comparison_status.json').get('provenance', []))}
     atomic_text(destination/'reproducibility_manifest.json', json.dumps(manifest, ensure_ascii=False, indent=2)+'\n')

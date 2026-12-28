@@ -755,8 +755,9 @@ class Handler(BaseHTTPRequestHandler):
             except FileNotFoundError:
                 self._send(404, json.dumps({'ok': False, 'error': '未找到报告文件'}, ensure_ascii=False), 'application/json')
                 return
-            except (ValueError, OSError, RuntimeError) as exc:
-                self._send(400, json.dumps({'ok': False, 'error': str(exc)}, ensure_ascii=False), 'application/json')
+            except (ValueError, OSError, RuntimeError):
+                self._send(400, json.dumps({'ok': False, 'error': '无法读取此报告或附件，请检查目录和文件类型。'},
+                                           ensure_ascii=False), 'application/json')
                 return
             if artifact_request:
                 kind = 'text/csv' if artifact.suffix == '.csv' else 'application/json'
