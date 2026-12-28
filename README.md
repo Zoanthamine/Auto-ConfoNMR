@@ -79,6 +79,8 @@ V4.7 已用 ORCA 7 做优化、频率、单点和 ECD。V5 把剩余的 **GIAO �
 
 用[本地工程冻结命令](docs/local-project.md)预览、建项和只读复查，无需集群配置。本地执行尚未开放。PBS 站点维护者可按[站点验收步骤](docs/pbs-site-check.md)先离线核对，再自行决定是否实测一次提交。
 
+Windows 上的 Python 调用者可通过 [WSL2 固定动作通道](docs/wsl-channel.md)向指定 Linux 用户传入 Studio 数据、预览和建项。该入口不提交计算。
+
 [本地作业台账](docs/local-ledger.md)提供幂等受理、跨项目资源预留及一次性许可。开发者可在隔离环境验证 [Linux 托管进程](docs/managed-linux.md)和[候选结果核验与显式重试](docs/candidate-recovery.md)。这些内部接口尚未接入 Studio。
 
 ~~~bash
