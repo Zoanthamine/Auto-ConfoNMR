@@ -49,6 +49,8 @@ Earlier project trials did not show consistent discrimination from ANN-PRA or DP
 
 Python 3.12 is recommended. Use an activated Python environment on Windows for the pip and Studio commands. Structure preparation alone requires no cluster installation.
 
+Run `python site_doctor.py` to check modeling prerequisites even when RDKit is missing. The [site and task checks](docs/site-diagnostics.md) leave PBS configuration untouched and start no calculations by default.
+
 ~~~bash
 git clone --branch main --single-branch https://github.com/Zoanthamine/Auto-ConfoNMR.git
 cd Auto-ConfoNMR
