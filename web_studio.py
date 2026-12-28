@@ -1290,7 +1290,7 @@ var budgetProfiles={{budget_profiles}};
 var moduleIds=['ann_pra','coupling','ecd','spectra','noe','dp5'];
 var clusterSteps={{cluster_steps}}, nmrMethodDetails={{nmr_method_details}};
 state.assignmentRows=[];state.ch2Locks=new Map();state.alignmentVersion=0;state.assignmentInput='';
-state.observations=[];state.newSource=false;state.originalBundle=null;
+state.observations=[];state.gridSource=null;state.originalBundle=null;
 state.sourceVersion=0;state.importVersion=0;state.importing=false;state.readingCsv=false;
 function el(id){return document.getElementById(id)}
 function post(url,body){return fetch(url,{method:'POST',headers:{'Content-Type':'application/json'},
@@ -1421,14 +1421,16 @@ function experimentPayload(chosen){
   var empty={experiment_rows:[],assignment_rows:[]};
   if(mode==='structure')return empty;
   // Validate imported bindings even when switching to independent peaks.
-  var source=state.experimentRows||state.csvRows;
+  var text=el('nmr').value.trim(), source=state.experimentRows;
+  var newSource=Boolean(text&&!source)||(source&&source!==state.gridSource);
   var typed=(mode==='assigned'||state.observations.length||!source)?assignedPayload(chosen):empty;
   if(mode==='unassigned'){
-    var reuseGrid=typed.experiment_rows.length&&(!state.newSource||!source);
+    if(text&&!source)return empty; // buildPrepareBody parses the draft before submission.
+    var reuseGrid=typed.experiment_rows.length&&!newSource;
     var peaks=reuseGrid?typed.experiment_rows:source||[];
     return {experiment_rows:peaks,assignment_rows:[]};
   }
-  if((!typed.experiment_rows.length||state.newSource)&&((state.csvRows||[]).length||el('nmr').value.trim())){
+  if((!typed.experiment_rows.length||newSource)&&(source||text)){
     throw new Error('请先回填归属表，或选择独立峰表模式提交解析结果。');
   }
   return typed;
@@ -1871,7 +1873,7 @@ async function backfillNmr(sorted){
     var peaks=input.trim()?await readNmr(input):(state.csvRows||[]);
     if(input!==el('nmr').value||version!==state.alignmentVersion||structure()!==state.assignmentInput)return;
     if(!peaks.length)throw new Error('请先粘贴 SI 文本或上传 experiment.csv');
-    if(!state.newSource&&state.observations.some(function(obs){return obs.bindings})&&
+    if(peaks===state.gridSource&&state.observations.some(function(obs){return obs.bindings})&&
        state.observations.every(function(obs){return !obs.row||state.assignmentRows.includes(obs.row)})){
       switchStep3Tab('grid');return;
     }
@@ -1893,7 +1895,7 @@ async function backfillNmr(sorted){
       row.signal=peak.signal;row.ppm=String(peak.ppm_text??peak.ppm);
       row.j_hz=(row.nucleus==='H'&&peak.j_hz)?String(peak.j_hz):'';row.badInput=false;
     })});
-    state.assignmentRows=fresh;state.ch2Locks.clear();state.newSource=false;
+    state.assignmentRows=fresh;state.ch2Locks.clear();state.gridSource=peaks;
     state.observations=peaks.map(function(peak){return {peak:peak,row:bound.get(peak)}});
     state.alignmentVersion++;
     mapCandidates().forEach(function(v){
@@ -2224,7 +2226,7 @@ async function loadNmrCsv(input){
   try{
     var rows=parseCsvRows(await file.text());
     if(request!==state.sourceVersion)return;
-    state.newSource=true;state.csvRows=rows;state.experimentRows=rows;el('nmr').value='';
+    state.csvRows=rows;state.experimentRows=rows;el('nmr').value='';
     renderCsvPreview(rows);showInline('csvFeedback','校验通过：'+rows.length+' 条峰表记录。','success');
     el('nmrSummary').textContent='CSV 峰表 '+rows.filter(function(row){return row.nucleus==='C'}).length+' 个 ¹³C · '+rows.filter(function(row){return row.nucleus==='H'}).length+' 个 ¹H';
     el('nmrout').textContent=experimentCsv(rows);
@@ -2528,7 +2530,7 @@ async function importStudioBundle(input){
       return;
     }
     state.sourceVersion++;state.structureVersion++;state.inspectRequest++;
-    state.readingCsv=false;state.newSource=false;state.observations=[];
+    state.readingCsv=false;state.gridSource=null;state.observations=[];
     state.originalBundle=new File([buf],file.name,{type:'application/zip'});
     state.enumVariants=[];state.customVariants=[];
     el('smiles').value=source;state.assignmentInput='';
@@ -2546,6 +2548,7 @@ async function importStudioBundle(input){
       el('nmrSummary').textContent='已恢复 '+expRows.length+' 条实验峰'+(d.assignment_status==='pending'?'，待配对':'');
       if(d.assignment_rows.length){
         el('assignmentMode').value='assigned';
+        state.gridSource=expRows;
         restoreAssignments(expRows,d.assignment_rows,variants);
       }else{
         el('assignmentMode').value='unassigned';
@@ -2628,8 +2631,10 @@ window.addEventListener('message',function(event){
 ['input','change'].forEach(function(eventName){document.querySelectorAll('#pane1 input,#pane1 select,#pane1 textarea').forEach(function(field){
   field.addEventListener(eventName,function(){
     if(field.id==='nmr'&&eventName==='input'){
-      state.sourceVersion++;state.readingCsv=false;state.newSource=true;
-      state.experimentRows=null;state.csvRows=null;renderCsvPreview([]);showInline('csvFeedback','');
+      state.sourceVersion++;state.readingCsv=false;
+      // A draft temporarily hides the last accepted CSV. Clearing it restores that source.
+      state.experimentRows=field.value.trim()?null:state.csvRows;
+      renderCsvPreview(state.experimentRows||[]);showInline('csvFeedback','');
     }
     updatePrepareSummary();
   });

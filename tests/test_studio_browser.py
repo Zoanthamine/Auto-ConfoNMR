@@ -242,6 +242,17 @@ class StudioBrowserTests(StudioProjectCase):
         h2 = json.loads(files["studio_export.json"])["experiment"]["rows"][5]
         self.assertEqual((h2["annotation"], h2["integration"]), ("m, 2H", 2))
 
+    def test_cleared_draft_restores_pending_peaks(self):
+        data = case_zip("pending")
+        self.upload(data)
+        self.page.locator("#subtabImport").click()
+        self.page.locator("#nmr").fill("draft")
+        self.page.locator("#nmr").fill("")
+        expected = tables(portable_archive.read_zip(data))
+        self.assertEqual(tables(portable_archive.read_zip(self.download("#exportZipBtn"))), expected)
+        self.assertEqual(self.project_tables("prepare"), expected)
+        expect(self.page.locator("#csvPreview tbody tr")).to_have_count(7)
+
     def test_failed_import_and_config_only_preserve_edits(self):
         data = case_zip("merged")
         self.upload(data)
