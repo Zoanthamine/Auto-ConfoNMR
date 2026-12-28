@@ -47,7 +47,7 @@ EXTENSION = (
         attempt_id TEXT PRIMARY KEY NOT NULL REFERENCES attempts,
         cancelled INTEGER NOT NULL DEFAULT 0 CHECK(cancelled IN (0,1)),
         heartbeat TEXT, entry INTEGER NOT NULL DEFAULT 0 CHECK(entry IN (0,1)),
-        outcome TEXT, receipt TEXT, last_message INTEGER NOT NULL DEFAULT 0
+        outcome TEXT, receipt TEXT, last_message INTEGER NOT NULL DEFAULT 0, child TEXT
     )""",
     """CREATE TABLE details (
         seq INTEGER PRIMARY KEY REFERENCES events, kind TEXT NOT NULL, data TEXT NOT NULL

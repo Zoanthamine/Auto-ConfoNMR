@@ -23,10 +23,14 @@ def _detail(db, aid, kind, **data):
 def history(ledger, run_id, *, after=0):
     """Cursor includes rejected messages for audit. They never update the view."""
     with ledger._store.transaction() as db:
-        rows = db.execute("""SELECT e.*,coalesce(d.kind,'transition') AS kind,d.data
-                           FROM events e LEFT JOIN details d USING(seq)
-                           WHERE e.run_id=? AND e.seq>? ORDER BY e.seq""", (run_id, after))
-        return [dict(row, data=json.loads(row["data"] or "{}")) for row in rows]
+        return _history(db, run_id, after=after)
+
+
+def _history(db, run_id, *, after=0):
+    rows = db.execute("""SELECT e.*,coalesce(d.kind,'transition') AS kind,d.data
+                       FROM events e LEFT JOIN details d USING(seq)
+                       WHERE e.run_id=? AND e.seq>? ORDER BY e.seq""", (run_id, after))
+    return [dict(row, data=json.loads(row["data"] or "{}")) for row in rows]
 
 
 def _connection(row):
@@ -127,6 +131,20 @@ def _spawn(row, site):
     return spawn(row, site)
 
 
+def _report(db, aid, number, kind, values, *, active):
+    if type(number) is not int or number < 1 or kind not in ("started", "finished"):
+        raise ValueError("Invalid software message")
+    accepted = False
+    if active:
+        changed = db.execute("""UPDATE units SET last_message=?
+                                WHERE attempt_id=? AND entry=1 AND last_message<?""",
+                             (number, aid, number))
+        accepted = changed.rowcount == 1
+    _detail(db, aid, "software" if accepted else "late",
+            number=number, event=kind, values=values)
+    return accepted
+
+
 class Session:
     """One dedicated supervisor process for one attempt. Never reuse the process."""
 
@@ -170,22 +188,14 @@ class Session:
 
     def report(self, number, kind, values):
         """Order by the attempt's producer counter, independently of the audit cursor."""
-        if type(number) is not int or number < 1 or kind not in ("started", "finished"):
-            raise ValueError("Invalid software message")
         with self.store.transaction("report") as db:
-            accepted = False
             try:
                 self._check(db)
             except Conflict:
-                pass
+                active = False
             else:
-                changed = db.execute("""UPDATE units SET last_message=?
-                                        WHERE attempt_id=? AND entry=1 AND last_message<?""",
-                                     (number, self.aid, number))
-                accepted = changed.rowcount == 1
-            _detail(db, self.aid, "software" if accepted else "late",
-                    number=number, event=kind, values=values)
-            return accepted
+                active = True
+            return _report(db, self.aid, number, kind, values, active=active)
 
     def _claim_entry(self):
         with self.store.transaction("entry") as db:
@@ -224,8 +234,10 @@ class Session:
             raise Conflict("Missing complete unit exit evidence")
         with self.store.transaction("exit") as db:
             self._check(db)
-            if receipt["signals"] and self._cancelled(db):
+            withheld = db.execute("""SELECT 1 FROM events JOIN details USING(seq)
+                                     WHERE attempt_id=? AND kind='withheld'""", (self.aid,)).fetchone()
+            if (receipt["signals"] or withheld) and self._cancelled(db):
                 outcome = "cancelled"
             else:
                 outcome = "failed" if code else "verifying"
-            _exit(db, self.aid, outcome, dict(started=True, **receipt))
+            _exit(db, self.aid, outcome, dict(started=not withheld, **receipt))

@@ -40,10 +40,15 @@ def _capacity(db, observation):
 
 
 class Supervisor:
-    def __init__(self, database):
+    def __init__(self, database, *, join=False):
         self._store = database
         self._epoch = uuid4().hex
-        with self._store.transaction("takeover") as db:
+        with self._store.transaction("join" if join else "takeover") as db:
+            if join:
+                # Sibling guardians share a generation. Only supervise() takes over.
+                db.execute("UPDATE pool SET epoch=? WHERE epoch IS NULL", (self._epoch,))
+                self._epoch = db.execute("SELECT epoch FROM pool").fetchone()[0]
+                return
             db.execute("UPDATE pool SET epoch=?", (self._epoch,))
             # A disconnected worker could still be running. Preserve the last
             # durable phase and all charges. Queries alone never do this.
@@ -78,11 +83,15 @@ class Supervisor:
         if store.encode(current) != row["snapshot"]:
             raise Conflict("Frozen project changed")
 
+    def _observe(self, observation):
+        # The host samples after any slow probe, before taking the write lock.
+        return deepcopy(observation() if callable(observation) else observation)
+
     def reserve(self, aid, *, site, observation, costs=None):
         """Move one queued candidate into the pool, or roll back the entire decision."""
         self._verify(aid, "queued", site)
         charges = volume_costs({} if costs is None else costs)
-        observation = deepcopy(observation)
+        observation = self._observe(observation)
         with self._store.transaction("reserve") as db:
             self._expect(db, aid, "queued")
             db.execute("UPDATE attempts SET state='reserved',volumes=? WHERE attempt_id=?",
@@ -107,7 +116,7 @@ class Supervisor:
     def grant(self, aid, worker, *, site, observation):
         """Bind one fresh permit to a registered attempt. Only return it after commit."""
         self._verify(aid, "registered", site)
-        observation = deepcopy(observation)
+        observation = self._observe(observation)
         token = uuid4().hex
         with self._store.transaction("grant") as db:
             self._bound(db, aid, "registered", worker)
@@ -118,7 +127,7 @@ class Supervisor:
 
     def _consume(self, aid, worker, permit, *, site, observation, managed=False):
         self._verify(aid, "permitted", site)
-        observation = deepcopy(observation)
+        observation = self._observe(observation)
         with self._store.transaction("consume") as db:
             self._bound(db, aid, "permitted", worker, permit)
             _capacity(db, observation)
