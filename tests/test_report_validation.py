@@ -47,6 +47,8 @@ class ReportValidation(unittest.TestCase):
             batch = experiment_batch.run_batch(project, cfg, settings)
         cls.folder = root / "review"
         shutil.copytree(project / batch["samples"][0]["result"], cls.folder)
+        cls.inputs = root / "_inputs_review"
+        shutil.copytree(project / batch["samples"][0]["inputs"], cls.inputs)
         cls.modules = cls.folder / "module_exports"
 
     def validate(self):
@@ -141,6 +143,38 @@ class ReportValidation(unittest.TestCase):
     def test_noe_header_alone_loses_pairs(self):
         with original(self.modules / "noe/noe_distances_B.csv") as path:
             path.write_bytes(path.read_bytes().splitlines(keepends=True)[0])
+            with self.assertRaises(ValueError):
+                self.validate()
+
+    def test_experimental_copies_and_noe_comparison(self):
+        for path, field in ((self.folder / "model_experiment.csv", "ppm"),
+                            (self.folder / "model_assignments.csv", "atoms"),
+                            (self.modules / "noe/noe_comparison.csv", "r_calc_angstrom")):
+            with self.subTest(name=path.name), original(path):
+                change(path, field, "999")
+                with self.assertRaises(ValueError):
+                    self.validate()
+                path.unlink()
+                with self.assertRaises(ValueError):
+                    self.validate()
+
+    def test_calibration_source_must_match_profile_bytes(self):
+        with original(self.folder / "NMR_acc_comparison.xlsx") as path:
+            with closing(load_workbook(path)) as book:
+                book["标定来源"]["D2"] = "0"*64
+                book.save(path)
+            with self.assertRaises(ValueError):
+                self.validate()
+
+    def test_j_comparison_must_match_assigned_raw_pairs(self):
+        with original(self.modules / "coupling/J_comparison_bally.csv") as path, \
+                original(self.modules / "coupling/coupling_JHH_fast.xlsx") as excel:
+            with closing(load_workbook(excel)) as book:
+                book["Main"]["D2"] = 999
+                book.save(excel)
+            with self.assertRaises(ValueError):
+                self.validate()
+            change(path, "bally_j_hz", "999")
             with self.assertRaises(ValueError):
                 self.validate()
 
