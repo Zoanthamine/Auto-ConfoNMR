@@ -1,0 +1,128 @@
+source,target,owner,reason,remove,expires
+ann_pra,nmrflow,science,legacy workflow utilities shared by scientific readers,A11,A11
+ann_pra,project_views,reports,legacy presentation and atomic output helpers are shared,A11,A11
+annpra_nmr,nmrflow,science,legacy workflow utilities shared by scientific readers,A11,A11
+candidate_evidence,sampling,science,scientific evidence and platform helpers still coupled,A11,A11
+candidate_identity,nmrflow,science,legacy workflow utilities shared by scientific readers,A11,A11
+candidate_identity,runtime_files,science,scientific evidence and platform helpers still coupled,A11,A11
+candidate_identity,sampling,science,scientific evidence and platform helpers still coupled,A11,A11
+candidate_identity,site_probes,science,scientific evidence and platform helpers still coupled,A11,A11
+candidate_refinement,nmrflow,science,legacy workflow utilities shared by scientific readers,A11,A11
+candidate_refinement,sampling,science,scientific evidence and platform helpers still coupled,A11,A11
+comparison_audit,nmrflow,science,legacy workflow utilities shared by scientific readers,A11,A11
+comparison_audit,project_views,reports,legacy presentation and atomic output helpers are shared,A11,A11
+conformer_exports,nmrflow,science,legacy workflow utilities shared by scientific readers,A11,A11
+coupling,nmrflow,science,legacy workflow utilities shared by scientific readers,A11,A11
+diagnostic_report,dp5_single,science,scientific evidence and platform helpers still coupled,A11,A11
+diagnostic_report,nmrflow,science,legacy workflow utilities shared by scientific readers,A11,A11
+diagnostic_report,report_store,science,scientific evidence and platform helpers still coupled,A11,A11
+ecd,nmrflow,science,legacy workflow utilities shared by scientific readers,A11,A11
+effective_plan,site_probes,projects,legacy project staging and identity checks,A11,A11
+experiment_batch,project_views,reports,legacy presentation and atomic output helpers are shared,A11,A11
+experiment_batch,report_store,science,scientific evidence and platform helpers still coupled,A11,A11
+init_project,project_staging,projects,legacy project staging and identity checks,A11,A11
+isomer_align,nmrflow,science,legacy workflow utilities shared by scientific readers,A11,A11
+local_project,init_project,projects,legacy project staging and identity checks,A11,A11
+local_project,personal_site,projects,legacy project staging and identity checks,A11,A11
+local_project,portable_archive,projects,legacy project staging and identity checks,A11,A11
+local_project,project_console,projects,legacy project staging and identity checks,A11,A11
+local_project,project_staging,projects,legacy project staging and identity checks,A11,A11
+local_project,runtime_files,projects,legacy project staging and identity checks,A11,A11
+local_project,site_doctor,projects,legacy project staging and identity checks,A11,A11
+local_project,site_probes,projects,legacy project staging and identity checks,A11,A11
+managed_recovery,attempt_artifacts,jobs,existing worker identity and recovery protocol,A11,A11
+managed_recovery,ledger_store,jobs,existing worker identity and recovery protocol,A11,A11
+managed_recovery,local_ledger,jobs,existing worker identity and recovery protocol,A11,A11
+managed_recovery,managed_jobs,jobs,existing worker identity and recovery protocol,A11,A11
+managed_recovery,runtime_files,jobs,existing worker identity and recovery protocol,A11,A11
+managed_reports,attempt_artifacts,reports,legacy version storage and source checks,A11,A11
+managed_reports,local_ledger,reports,legacy version storage and source checks,A11,A11
+managed_reports,project_staging,reports,legacy version storage and source checks,A11,A11
+managed_reports,report_store,reports,legacy version storage and source checks,A11,A11
+managed_v5,managed_host,jobs,existing worker identity and recovery protocol,A11,A11
+managed_views,project_views,reports,legacy presentation and atomic output helpers are shared,A11,A11
+model_numbering,nmrflow,science,legacy workflow utilities shared by scientific readers,A11,A11
+module_options,nmrflow,science,legacy workflow utilities shared by scientific readers,A11,A11
+nmrflow,project_console,execution,workflow combines execution permits with process control,A08,A08
+nmrflow,project_staging,science,scientific evidence and platform helpers still coupled,A11,A11
+nmrflow,project_views,reports,legacy presentation and atomic output helpers are shared,A11,A11
+nmrflow,qstat,scheduler,legacy PBS query and submission share CLI helpers,A06,A06
+nmrflow,runtime_files,science,scientific evidence and platform helpers still coupled,A11,A11
+nmrflow,sampling,execution,workflow combines execution permits with process control,A08,A08
+nmrflow,site_probes,execution,workflow combines execution permits with process control,A08,A08
+nmrflow,socket,science,scientific evidence and platform helpers still coupled,A11,A11
+nmrflow,subprocess,execution,workflow combines execution permits with process control,A08,A08
+noe,experiment_batch,science,scientific evidence and platform helpers still coupled,A11,A11
+noe,nmrflow,science,legacy workflow utilities shared by scientific readers,A11,A11
+noe,project_views,reports,legacy presentation and atomic output helpers are shared,A11,A11
+orca7,nmrflow,science,ORCA file and process helpers owned by the workflow,A07,A07
+plan_protocol,sampling,science,scientific evidence and platform helpers still coupled,A11,A11
+postprocess,dp5_single,science,scientific evidence and platform helpers still coupled,A11,A11
+postprocess,nmrflow,science,legacy workflow utilities shared by scientific readers,A11,A11
+postprocess,project_views,reports,legacy presentation and atomic output helpers are shared,A11,A11
+project_console,cluster_config,projects,legacy project staging and identity checks,A11,A11
+project_console,portable_archive,projects,legacy project staging and identity checks,A11,A11
+project_console,progress_status,scheduler,legacy PBS query and submission share CLI helpers,A06,A06
+project_console,project_staging,projects,legacy project staging and identity checks,A11,A11
+project_console,qstat,scheduler,legacy PBS query and submission share CLI helpers,A06,A06
+project_console,runtime_files,projects,legacy project staging and identity checks,A11,A11
+project_console,subprocess,scheduler,legacy PBS query and submission share CLI helpers,A06,A06
+project_options,nmrflow,science,legacy workflow utilities shared by scientific readers,A11,A11
+project_staging,project_views,reports,legacy presentation and atomic output helpers are shared,A11,A11
+project_views,progress_status,projects,legacy project staging and identity checks,A11,A11
+project_views,workflow_log,projects,legacy project staging and identity checks,A11,A11
+protocol_options,nmrflow,science,legacy workflow utilities shared by scientific readers,A11,A11
+protocol_options,sampling,science,scientific evidence and platform helpers still coupled,A11,A11
+report_curves,experiment_batch,reports,legacy version storage and source checks,A11,A11
+report_curves,nmrflow,science,legacy workflow utilities shared by scientific readers,A11,A11
+report_evidence,experiment_batch,reports,legacy version storage and source checks,A11,A11
+report_evidence,nmrflow,science,legacy workflow utilities shared by scientific readers,A11,A11
+report_evidence,runtime_files,reports,legacy version storage and source checks,A11,A11
+report_publication,project_console,projects,PBS settings reader still in CLI,A03,A03
+report_publication,project_staging,reports,legacy version storage and source checks,A11,A11
+report_publication,project_views,reports,legacy presentation and atomic output helpers are shared,A11,A11
+report_publication,report_store,reports,legacy version storage and source checks,A11,A11
+report_publication,runtime_files,reports,legacy version storage and source checks,A11,A11
+report_publication,sampling,reports,legacy version storage and source checks,A11,A11
+report_store,project_views,reports,legacy presentation and atomic output helpers are shared,A11,A11
+report_validation,nmrflow,science,legacy workflow utilities shared by scientific readers,A11,A11
+spectrum,nmrflow,science,legacy workflow utilities shared by scientific readers,A11,A11
+spectrum,project_views,reports,legacy presentation and atomic output helpers are shared,A11,A11
+studio_delivery,report_store,reports,legacy version storage and source checks,A11,A11
+studio_delivery,studio_reports,reports,legacy version storage and source checks,A11,A11
+studio_delivery,wsl_control,reports,delivery still bound to WSL and native publication,A09,A09
+studio_delivery,wsl_jobs,reports,delivery still bound to WSL and native publication,A09,A09
+studio_delivery,wsl_protocol,reports,delivery still bound to WSL and native publication,A09,A09
+studio_engine,managed_host,jobs,managed execution shares desktop and WSL job handlers,A05,A05
+studio_engine,managed_jobs,jobs,managed execution shares desktop and WSL job handlers,A05,A05
+studio_engine,managed_views,jobs,managed execution shares desktop and WSL job handlers,A05,A05
+studio_engine,sqlite3,jobs,managed execution shares desktop and WSL job handlers,A05,A05
+studio_engine,wsl_control,jobs,managed execution shares desktop and WSL job handlers,A05,A05
+studio_engine,wsl_protocol,jobs,managed execution shares desktop and WSL job handlers,A05,A05
+studio_export,portable_archive,studio,desktop control still depends on installation services,A11,A11
+studio_projects,personal_site,projects,site resolution and transport bound at project creation,A04,A04
+studio_projects,portable_archive,studio,desktop control still depends on installation services,A11,A11
+studio_projects,runtime_files,studio,desktop control still depends on installation services,A11,A11
+studio_projects,site_doctor,projects,site resolution and transport bound at project creation,A04,A04
+studio_projects,site_probes,projects,site resolution and transport bound at project creation,A04,A04
+studio_reports,report_store,reports,legacy version storage and source checks,A11,A11
+studio_reports,runtime_files,reports,legacy version storage and source checks,A11,A11
+studio_runs,personal_site,studio,desktop control still depends on installation services,A11,A11
+studio_runs,runtime_files,studio,desktop control still depends on installation services,A11,A11
+studio_runs,site_probes,studio,desktop control still depends on installation services,A11,A11
+studio_runs,sqlite3,studio,desktop control still depends on installation services,A11,A11
+studio_runs,wsl_control,studio,desktop control still depends on installation services,A11,A11
+studio_runs,wsl_jobs,studio,desktop control still depends on installation services,A11,A11
+studio_runs,wsl_protocol,studio,desktop control still depends on installation services,A11,A11
+v5_workbook,nmrflow,science,legacy workflow utilities shared by scientific readers,A11,A11
+verified_ensemble,personal_site,projects,legacy project staging and identity checks,A11,A11
+verified_ensemble,portable_archive,projects,legacy project staging and identity checks,A11,A11
+verified_ensemble,runtime_files,projects,legacy project staging and identity checks,A11,A11
+verified_ensemble,sampling,projects,legacy project staging and identity checks,A11,A11
+verified_ensemble,site_probes,projects,legacy project staging and identity checks,A11,A11
+web_studio,portable_archive,studio,legacy modelling and desktop composition share the UI,A10,A10
+web_studio,project_console,studio,legacy modelling and desktop composition share the UI,A10,A10
+web_studio,socket,studio,legacy modelling and desktop composition share the UI,A10,A10
+wsl_control,studio_engine,jobs,managed execution shares desktop and WSL job handlers,A05,A05
+wsl_jobs,project_views,reports,legacy presentation and atomic output helpers are shared,A11,A11
+wsl_mirror,project_views,reports,legacy presentation and atomic output helpers are shared,A11,A11

@@ -16,6 +16,7 @@ from unittest.mock import patch
 
 import experiment_batch
 import project_console as pc
+from runtime_files import runtime_paths
 import web_studio as studio
 
 
@@ -56,13 +57,10 @@ class StudioProjectCase(unittest.TestCase):
         self.source = root / "source"
         # prepare() freezes its source. Keep local site configuration and tools out.
         (self.source / "config").mkdir(parents=True)
-        for pattern in ("*.py", "VERSION", "job.example.json", "00_new_project.sh", "run_nmr.pbs", "submit.sh",
-                        "LICENSE", "LICENSE_NOTICE.md", "spectrum_scaling.json", "stereocheck_v03_model.json",
-                        "resources/*.inp", "resources/shermo_settings.ini", "profiles/v5_orca7/*.json"):
-            for path in ROOT.glob(pattern):
-                target = self.source / path.relative_to(ROOT)
-                target.parent.mkdir(parents=True, exist_ok=True)
-                shutil.copyfile(path, target)
+        for name in runtime_paths(pbs=True) | {"00_new_project.sh"}:
+            target = self.source / name
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(ROOT / name, target)
         site = json.loads((ROOT / "config/cluster.example.json").read_bytes())
         site.update(python=sys.executable, resource_bundle=str(root), projects_root=str(root),
                     scratch_root=str(root / "scratch"), modules=[], path_prepend=[],

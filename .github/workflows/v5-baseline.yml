@@ -30,6 +30,10 @@ jobs:
           python-version: "3.12"
       - name: Install Python test dependencies
         run: python -m pip install -r requirements.txt scipy
+      - name: Check import direction, time-limited exceptions and isolated snapshots
+        run: python -m unittest discover -s tests -p "test_architecture*.py" -v
+      - name: Check the read-only task page against both data sources
+        run: python -m unittest discover -s tests -p "test_task_query.py" -v
       - name: Run README examples and validate the simulated report
         run: python tests/run_offline.py
       - name: Exercise PBS guards and Linux submission scripts without a queue

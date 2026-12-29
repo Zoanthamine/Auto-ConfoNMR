@@ -250,15 +250,27 @@ class Store:
                 raise ValueError("Inconsistent attempt history")
             db.execute("PRAGMA user_version=3")
 
-    def _connect(self):
+    def _connect(self, *, read_only=False):
         self._check_root()
         _private(self.path)
         _private(self.marker)
         if self.marker.read_text(encoding="ascii") != self.instance:
             raise ValueError("Ledger instance changed")
-        db = sqlite3.connect(self.path.as_uri() + "?mode=rw", uri=True, timeout=15, isolation_level=None)
+        if read_only:
+            # Even mode=ro can create WAL shared memory. Only inspect clean,
+            # rollback-journal ledgers. Never skip locking with immutable=1.
+            with self.path.open("rb") as stream:
+                if stream.read(20)[18:20] != b"\x01\x01":
+                    raise ValueError("Unsupported ledger journal format")
+            if any(os.path.lexists(str(self.path) + suffix) for suffix in ("-wal", "-shm", "-journal")):
+                raise ValueError("Unconfirmed ledger journal")
+        mode = "ro" if read_only else "rw"
+        db = sqlite3.connect(self.path.as_uri() + "?mode=" + mode, uri=True, timeout=15, isolation_level=None)
         try:
             db.row_factory = sqlite3.Row
+            if read_only:
+                db.execute("PRAGMA query_only=ON")
+                db.execute("PRAGMA temp_store=MEMORY")
             db.execute("PRAGMA foreign_keys=ON")
             db.execute("PRAGMA synchronous=FULL")
             return db
@@ -267,9 +279,11 @@ class Store:
             raise
 
     @contextmanager
-    def transaction(self, operation=None):
+    def transaction(self, operation=None, *, read_only=False):
         """Fresh connections for threads/processes. Never retry an uncertain commit."""
-        with closing(self._connect()) as db:
+        if operation and read_only:
+            raise ValueError("Read-only transaction cannot perform an operation")
+        with closing(self._connect(read_only=read_only)) as db:
             db.execute("BEGIN IMMEDIATE" if operation else "BEGIN")
             try:
                 # A version tag alone does not prove that the claim constraints
