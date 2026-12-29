@@ -106,13 +106,14 @@ def _not_started(db, aid):
                                      signals=[], reaped=[], empty=True))
 
 
-def cancel(ledger, *, run_id, candidate, attempt_id, version):
+def cancel(ledger, *, run_id, candidate, attempt_id, version, require_fresh=False):
     """Commit only an intent for a consumed attempt. Only its owner can signal."""
     with ledger._store.transaction("cancel") as db:
         row = next((r for r in _rows(db, run_id) if r["attempt_id"] == attempt_id
                     and r["candidate"] == candidate), None)
         if (not row or type(version) is not int or version != row["version"]
-                or row["uncertain"] or row["cancelled"] or row["state"] == "exited"):
+                or row["uncertain"] or row["cancelled"] or row["state"] == "exited"
+                or (require_fresh and _connection(row) == "stale")):
             raise Conflict("Stale, terminal or uncertain attempt")
         if row["state"] == "consumed":
             if row["cancelled"] is None:

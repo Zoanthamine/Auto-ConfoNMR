@@ -1,0 +1,274 @@
+"""Studio job control. The private index is a record of intent, never an execution permit."""
+import json
+import os
+import sqlite3
+
+from personal_site import _unique_fields
+from runtime_files import _checked, _read_member
+from site_probes import fingerprint
+from studio_projects import _invalid, _write
+from wsl_control import HEX_ID, RELEASE, check_progress, matches, number
+from wsl_jobs import locked
+from wsl_protocol import ChannelError, require
+
+_NOT_FOUND = 404, {"error": "not_found"}
+_CONFLICT = 409, {"error": "conflict"}
+_UNAVAILABLE = 503, {"error": "unavailable"}
+_ADMIT = {"confirm", "key", "project_id", "freeze_id", "candidates"}
+_SUBJECT = {"confirm", "attempt_id", "candidate", "version"}
+_DELIVERY = {"publish": {"confirm", "expected_version", "prediction"},
+             "transfer": {"confirm", "expected_version"},
+             "open": {"confirm", "expected_version", "sample"}}
+_OBSERVATION = ("run_id", "cursor", "events", "more", "confirmed_utc", "assessment")
+_ATTEMPT = ("candidate", "attempt_id", "version", "state", "connection", "heartbeat",
+            "cancelling", "uncertain", "outcome", "started", "finished", "stage",
+            "reason", "verified", "retryable", "coverage")
+_EVENT = ("candidate", "attempt_id", "state", "uncertain", "kind", "seq", "utc", "run_id")
+
+
+def _body(raw, action):
+    if raw is None:
+        return {}
+    value = json.loads(raw.decode("utf8"), object_pairs_hook=_unique_fields,
+                       parse_float=_invalid, parse_constant=_invalid)
+    if not isinstance(value, dict) or value.keys() != (_ADMIT if action == "admit" else _DELIVERY.get(action, _SUBJECT)):
+        raise ValueError("Unexpected job fields")
+    if value["confirm"] is not True:
+        raise ChannelError("conflict")
+    if action == "admit":
+        if not matches(HEX_ID, value["project_id"]):
+            raise ValueError("Invalid project ID")
+    elif action in _DELIVERY:
+        version = value["expected_version"]
+        if action == "publish":
+            require(type(value["prediction"]) is bool and (version is None or matches(RELEASE, version)), "conflict")
+        elif action == "transfer":
+            require(matches(RELEASE, version), "conflict")
+        else:
+            require(matches(RELEASE, version) and isinstance(value["sample"], str), "conflict")
+    elif (not number(value["version"]) or not matches(HEX_ID, value["attempt_id"])
+          or not isinstance(value["candidate"], str)):
+        raise ValueError("Invalid subject")
+    return value
+
+
+def _public(entry, submit):
+    view = entry["view"]
+    result = {k: view[k] for k in _OBSERVATION}
+    result.update({k: entry[k] for k in ("project_id", "key", "site", "peaks", "online")})
+    result["submit"] = submit
+    result["delivery"] = entry.get("delivery")
+    result["attempts"] = [{k: a[k] for k in _ATTEMPT} for a in view["attempts"]]
+    result["events"] = [{k: e[k] for k in _EVENT} for e in view["events"]]
+    return result
+
+
+def _subject(action, entry, data, submit):
+    require(entry["online"] and entry["view"], "conflict")
+    row = next((a for a in entry["view"]["attempts"] if a["candidate"] == data["candidate"]), None)
+    require(row and not row["uncertain"] and row["connection"] not in ("unknown", "stale")
+            and not row["cancelling"], "conflict")
+    subject = {k: data[k] for k in _SUBJECT - {"confirm"}}
+    require(all(row[k] == v for k, v in subject.items()), "conflict")
+    if action == "retry":
+        require(submit and row["retryable"], "conflict")
+        subject["retry_key"] = fingerprint(["retry", entry["key"], subject])
+    else:
+        require(action == "cancel" and row["state"] != "exited", "conflict")
+    return subject
+
+
+class Runs:
+    def __init__(self, projects, engines, submit, publish, register):
+        self.projects = projects
+        self.root = projects.root
+        self.engines = dict(engines)
+        if (type(submit) is not bool or type(publish) is not bool or not self.engines.keys() <= projects.sites.keys()
+                or not all(callable(factory) for factory in self.engines.values())):
+            raise ValueError("Expected factories for trusted sites")
+        self.submit = submit
+        self.publish = publish
+        self.register = register
+
+    def _deliver(self, engine, record, action, item, data, guard):
+        from studio_delivery import Delivery
+        require(item["online"] and item["view"], "conflict")
+        delivery = Delivery(engine, record)
+        if action == "open":
+            report = delivery.report(data)
+            guard()
+            return 200, dict(report_id=self.register(report))
+        current = item.get("delivery") or {}
+        require(self.publish and item["view"]["assessment"] == "succeeded"
+                and current.get("state") not in (None, "unavailable")
+                and data["expected_version"] == current["source"], "conflict")
+        if action == "transfer":
+            require(delivery.remote and current.get("transfer_id"), "conflict")
+            guard()
+            delivery.remote.transfer(data["expected_version"])
+            return
+        require(record["peaks"] or data["prediction"], "conflict")
+        guard()
+        delivery.publish(item["key"], item["view"], data)
+
+    def _delivery_status(self, engine, record, view):
+        if view["assessment"] != "succeeded":
+            return None
+        from studio_delivery import Delivery
+        try:
+            status = Delivery(engine, record).status(self.publish)
+            if status["remote"] and status["source"]:
+                status["transfer_id"] = fingerprint(["transfer", view["run_id"], record["freeze_id"],
+                                                     status["source"]])[:32]
+            return status
+        except (ValueError, OSError, TypeError, KeyError, RuntimeError):
+            return dict(enabled=False, remote=False, source=None, local=None,
+                        samples=[], state="unavailable")
+
+    def _intent(self, prefix, project):
+        status, record = self.projects._read("/api/projects/" + project, prefix, None)
+        if status != 200:
+            raise ChannelError("not_found" if status == 404 else "conflict")
+        candidates = sorted(c["id"] for c in record["plan"]["source"]["candidates"])
+        scope = {k: record[k] for k in ("project_id", "site", "freeze_id", "peaks")}
+        key = fingerprint(["studio.submit.v1", prefix, scope, candidates])
+        return record, dict(scope, key=key, candidates=candidates)
+
+    def _load(self, path):
+        if not os.path.lexists(path):
+            return None
+        saved = json.loads(_read_member(self.root, path.name))
+        item = saved["entry"]
+        require(saved["digest"] == fingerprint([path.name, item])
+                and path.name.endswith("-run-" + item["key"] + ".json"), "conflict")
+        return item
+
+    @staticmethod
+    def _save(path, item):
+        _write(path, dict(entry=item, digest=fingerprint([path.name, item])))
+
+    def _history(self, prefix):
+        rows = []
+        damaged = 0
+        for path in self.root.glob(prefix + "run-*.json"):
+            try:
+                item = self._load(path)
+                view = item["view"] or {}
+                rows.append(dict(key=item["key"], project_id=item["project_id"], site=item["site"],
+                                 transfer_id=(item.get("delivery") or {}).get("transfer_id"),
+                                 run_id=view.get("run_id"), confirmed_utc=view.get("confirmed_utc")))
+            except (ValueError, KeyError, TypeError, RecursionError, OSError):
+                # A bad observation is not a reason to strand other running jobs.
+                damaged += 1
+        return sorted(rows, key=lambda r: r["confirmed_utc"] or "", reverse=True), damaged
+
+    def handle(self, path, raw, owner, token, guard):
+        guard()
+        prefix = fingerprint(owner) + "-"
+        try:
+            _checked(self.root, directory=True)
+            if path == "/api/runs" and raw is None:
+                history, damaged = self._history(prefix)
+                return 200, dict(runs=history, damaged=damaged, sites=sorted(self.engines), submit=self.submit)
+            if path.startswith("/api/runs/project/"):
+                _, intent = self._intent(prefix, path.split("/")[-1])
+                enabled = intent["site"] in self.engines
+                return 200, dict(intent, enabled=enabled, submit=enabled and self.submit)
+            route, _, cursor = path.partition("?after=")
+            after = int(cursor or 0)
+            action = "query" if raw is None else "admit" if route == "/api/runs" else route.split("/")[-1]
+            data = _body(raw, action)
+            run = None
+            if action == "admit":
+                _, intent = self._intent(prefix, data["project_id"])
+                require(all(intent[k] == data[k] for k in _ADMIT - {"confirm"}), "conflict")
+                key = intent["key"]
+            elif route.startswith("/api/runs/key/"):
+                key = route.split("/")[-1]
+            else:
+                run = route.split("/")[3]
+                history, damaged = self._history(prefix)
+                identifier = "transfer_id" if action == "transfer" else "run_id"
+                key = next((r["key"] for r in history if r[identifier] == run), None)
+                if key is None:
+                    return _CONFLICT if damaged else _NOT_FOUND
+            # Concurrent browsers and separate desktop hosts share the lock for
+            # one intent. Never hold a listener lock while waiting on a channel.
+            path = self.root / (prefix + "run-" + key + ".json")
+            if action != "admit" and not os.path.lexists(path):
+                return _NOT_FOUND
+            with locked(path.with_suffix(".lock")):
+                guard()
+                try:
+                    item = self._load(path)
+                except (ValueError, OSError, TypeError, KeyError, RecursionError):
+                    return _CONFLICT
+                if item is None and action != "admit":
+                    return _NOT_FOUND
+                project = item["project_id"] if item else data["project_id"]
+                record, intent = self._intent(prefix, project)
+                require(key == intent["key"], "conflict")
+                if run:
+                    scope = item.get("delivery") if action == "transfer" else item["view"]
+                    if not scope or scope.get(identifier) != run:
+                        return _NOT_FOUND
+                if item and not all(item[k] == value for k, value in intent.items()):
+                    return _CONFLICT
+                factory = self.engines.get(record["site"])
+                submitting = action == "admit"
+                if submitting:
+                    require(factory and self.submit, "conflict")
+                    if item:
+                        action = "query"
+                    else:
+                        item = dict(intent, view=None, online=False)
+                        guard()
+                        self._save(path, item)
+                options = {}
+                if action == "admit":
+                    options["candidates"] = intent["candidates"]
+                elif action != "query" and action not in _DELIVERY:
+                    options = _subject(action, item, data, self.submit)
+                old = item["view"]
+                try:
+                    if not factory:
+                        raise ChannelError("unavailable")
+                    engine = factory(record)
+                    guard()
+                    if action in _DELIVERY:
+                        reply = self._deliver(engine, record, action, item, data, guard)
+                        if reply:
+                            return reply
+                        action = "query"
+                    view = engine.call(action, key=key, run_id=old and old["run_id"],
+                                       instance=old and old["instance"], after=after, **options)
+                    require(matches(HEX_ID, view["run_id"]) and matches(HEX_ID, view["instance"])
+                            and [a["candidate"] for a in view["attempts"]] == intent["candidates"],
+                            "invalid_response")
+                    if old:
+                        require(old["instance"] == view["instance"] and old["run_id"] == view["run_id"],
+                                "invalid_response")
+                        check_progress(old, view, action)
+                        for prior, row in zip(old["attempts"], view["attempts"]):
+                            if prior["attempt_id"] == row["attempt_id"]:
+                                require(row["started"] >= prior["started"] and row["finished"] >= prior["finished"],
+                                        "invalid_response")
+                except (ChannelError, OSError, ValueError, RuntimeError, sqlite3.Error) as exc:
+                    if isinstance(exc, PermissionError):
+                        raise
+                    if getattr(exc, "code", None) in ("conflict", "publication_rejected", "stale_release"):
+                        return _CONFLICT
+                    item["online"] = False
+                    self._save(path, item)
+                    if old and action == "query" and not submitting:
+                        return 200, _public(item, False)
+                    return _UNAVAILABLE
+                item.update(view=view, online=True, delivery=self._delivery_status(engine, record, view))
+                self._save(path, item)
+                return (202 if submitting else 200), _public(item, self.submit)
+        except PermissionError:
+            raise
+        except ChannelError as exc:
+            return _NOT_FOUND if exc.code == "not_found" else _CONFLICT
+        except (ValueError, TypeError, KeyError, RecursionError, OverflowError):
+            return 400, {"error": "invalid_input"}

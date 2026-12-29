@@ -5,7 +5,7 @@ import re
 import sqlite3
 
 from site_probes import fingerprint
-from wsl_protocol import ChannelError, PROJECT, SHA, fields, require
+from wsl_protocol import ChannelError, PROJECT, SHA, STUDIO, fields, require
 
 HEX_ID = re.compile("[0-9a-f]{32}")
 RELEASE = re.compile("release_[0-9a-f]{32}")
@@ -31,6 +31,9 @@ def members(names):
 
 
 def check_request(action, body):
+    if action in STUDIO:
+        from studio_engine import check_request as studio_request
+        return studio_request(action, body)
     require(isinstance(body, dict) and matches(PROJECT, body.get("project"))
             and matches(SHA, body.get("freeze_id")) and matches(SHA, body.get("root_id")))
     scope = {"project", "freeze_id", "root_id"}
@@ -145,7 +148,10 @@ def check_reply(message, result, work_root):
     fields(result, ("payload", "digest"))
     data = result["payload"]
     require(result["digest"] == fingerprint([message, data]))
-    if message["action"] in ("manifest", "read"):
+    if message["action"] in STUDIO:
+        from studio_engine import check_view
+        check_view(body, data)
+    elif message["action"] in ("manifest", "read"):
         from wsl_delivery import check_delivery
         check_delivery(message["action"], body, data)
     elif message["action"] == "publish":
@@ -156,7 +162,7 @@ def check_reply(message, result, work_root):
         _check_view(body, data)
 
 
-def _snapshot(ledger, run, after):
+def _snapshot(ledger, run, after, *, studio=False):
     """One SQLite snapshot. An audit event need not advance a control version."""
     import managed_jobs as jobs
     with ledger._store.transaction() as db:
@@ -167,6 +173,9 @@ def _snapshot(ledger, run, after):
             item.update(uncertain=bool(row["uncertain"]), connection=jobs._connection(row),
                         cancelling=bool(row["cancelled"]) and row["state"] != "exited")
             attempts.append(item)
+        if studio:
+            from studio_engine import add_progress
+            add_progress(db, run, attempts)
         rows = db.execute("""SELECT e.*,coalesce(d.kind,'transition') AS kind
                              FROM events e LEFT JOIN details d USING(seq)
                              WHERE e.run_id=? AND e.seq>? ORDER BY e.seq LIMIT ?""",
@@ -177,15 +186,17 @@ def _snapshot(ledger, run, after):
                     confirmed_utc=datetime.now(timezone.utc).isoformat())
 
 
-def _bound(ledger, project, body):
+def _bound(ledger, project, body, *, whole_project=False):
     import os
     with ledger._store.transaction() as db:
-        row = db.execute("""SELECT r.run_id,p.snapshot FROM runs r JOIN projects p USING(project)
+        row = db.execute("""SELECT r.run_id,r.members,p.snapshot FROM runs r JOIN projects p USING(project)
                             WHERE r.project=? AND r.request_key=?""",
                          (os.path.normcase(str(project)), body["key"])).fetchone()
         require(row, "not_found")
         run = row["run_id"]
-        require(json.loads(row["snapshot"])["freeze_id"] == body["freeze_id"]
+        frozen = json.loads(row["snapshot"])
+        require(frozen["freeze_id"] == body["freeze_id"]
+                and (not whole_project or json.loads(row["members"]) == sorted(frozen["candidates"]))
                 and (body["instance"] is None or
                      (ledger._store.instance == body["instance"] and body["run_id"] == run)), "conflict")
         if body["after"]:
@@ -205,6 +216,9 @@ def _job(action, body, site, project):
     except (ValueError, OSError, sqlite3.Error) as exc:
         raise ChannelError("ledger_unavailable") from exc
     try:
+        if action in STUDIO:
+            from studio_engine import operate
+            return operate(ledger, action, body, site, project)
         if action == "admit":
             ledger.admit(project, site=site, freeze_id=body["freeze_id"], key=body["key"],
                          candidates=body["candidates"])

@@ -128,21 +128,22 @@ def assess(ledger, run_id, *, site):
                 verified=verified, retryable=retryable, candidates=candidates)
 
 
-def retry(ledger, *, site, key, freeze_id, run_id, candidate, attempt_id, version):
-    """Explicitly queue one failed candidate in its original run. Return its new ID."""
+def retry(ledger, *, site, key, freeze_id, run_id, candidate, attempt_id, version,
+          with_attempts=False):
+    """Return the retry ID, optionally paired with new dispatch IDs as in Ledger.admit."""
     with ledger._store.transaction() as db:
         project = _project(db, run_id)
         request = dict(project=project["project"], key=key, freeze_id=freeze_id, run_id=run_id,
                        candidate=candidate, attempt_id=attempt_id, version=version)
         prior = local._retry_existing(db, **request)
         if prior:
-            return prior
+            return (prior, ()) if with_attempts else prior
 
     with ledger._store.claims(project["project"]):
         with ledger._store.transaction() as db:
             prior = local._retry_existing(db, **request)
             if prior:
-                return prior
+                return (prior, ()) if with_attempts else prior
             row = _current(db, project["project"]).get(candidate)
             if (not row or row["attempt_id"] != attempt_id or row["run_id"] != run_id
                     or row["version"] != version or not local._confirmed_exit(db, row, "failed")):
@@ -169,4 +170,5 @@ def retry(ledger, *, site, key, freeze_id, run_id, candidate, attempt_id, versio
                 if (record["uncertain"] or record["attempt_id"] != prior["attempt_id"]
                         or (terminal and record["version"] != prior["version"])):
                     raise Conflict("Project changed during quarantine")
-            return local._retry_commit(db, archive=archive, **request)
+            new = local._retry_commit(db, archive=archive, **request)
+            return (new, (new,)) if with_attempts else new

@@ -1,5 +1,8 @@
 """Static, control-only project wizard. The trusted host passes a session in memory."""
 
+from studio_tasks import TASK_HTML, TASK_SCRIPT, TASK_STYLE
+
+
 WIZARD = r"""<!doctype html>
 <html lang="zh-CN"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
@@ -40,7 +43,7 @@ pre{max-height:340px;overflow:auto;margin-top:8px;padding:12px;background:#f3f6f
 #consents{border-top:1px solid #dbe5e7;padding-top:14px}#consents label{display:flex;align-items:flex-start;gap:9px}
 @media(max-width:790px){.layout{grid-template-columns:100%}main,header>div{padding:14px}section{padding:16px}
  .open label{flex-basis:100%}dl{grid-template-columns:1fr;gap:4px}dt:not(:first-child){margin-top:8px}}
-</style></head><body>
+""" + TASK_STYLE + r"""</style></head><body>
 <header><div class="row"><strong class="brand"><svg width="32" height="28" viewBox="0 0 32 28" aria-hidden="true">
 <path d="M0 20H6L9 8 12 20H16L19 2 22 20H26L28 13 30 20H32" fill="none" stroke="#8de0cc" stroke-width="2"/>
 </svg>Auto-ConfoNMR</strong><button id="langToggle">English</button></div></header>
@@ -96,7 +99,7 @@ pre{max-height:340px;overflow:auto;margin-top:8px;padding:12px;background:#f3f6f
 <section class="open row"><h2 data-en="Open saved summary">核对已有快照</h2>
 <label><span data-en="Project ID">工程 ID</span><input id="projectId" autocomplete="off" spellcheck="false" maxlength="32"></label>
 <button id="reopen" data-en="Open summary">重新打开摘要</button></section>
-</fieldset></main>
+</fieldset>""" + TASK_HTML + r"""</main>
 <script>
 (() => {
   'use strict';
@@ -118,6 +121,7 @@ pre{max-height:340px;overflow:auto;margin-top:8px;padding:12px;background:#f3f6f
     node.textContent = t(zh,en);
     node.className = error ? 'error' : 'notice';
   }
+""" + TASK_SCRIPT + r"""
   $('langToggle').onclick = () => {
     english = !english;
     document.documentElement.lang = t('zh-CN','en');
@@ -128,6 +132,7 @@ pre{max-height:340px;overflow:auto;margin-top:8px;padding:12px;background:#f3f6f
       node.textContent = t(node.dataset.zh,node.dataset.en);
     });
     if (current?.record) summary(current.record);
+    renderTasks();
   };
   function changes(parent, rows) {
     for (const row of rows) {
@@ -176,6 +181,7 @@ pre{max-height:340px;overflow:auto;margin-top:8px;padding:12px;background:#f3f6f
     updateConsent();
   }
   function display(record) {
+    resetTasks();
     current.record = record;
     $('changed').hidden = true;
     $('summary').replaceChildren();
@@ -364,6 +370,7 @@ pre{max-height:340px;overflow:auto;margin-top:8px;padding:12px;background:#f3f6f
   };
   window.addEventListener('pagehide',() => {
     current = null;
+    resetTasks();
     $('controls').disabled = true;
   });
 })();
