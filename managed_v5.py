@@ -29,7 +29,7 @@ def spawn(row, site):
     env = _environment()
     env.update(TMPDIR=temp, TMP=temp, TEMP=temp, OPENBLAS_NUM_THREADS="1", MKL_NUM_THREADS="1",
                OMP_NUM_THREADS=str(frozen["budget"]["v5"]["cores"]))
-    if "xtb" in site["software"]:
+    if frozen.get("sampling", True) and "xtb" in site["software"]:
         env["PATH"] = str(Path(site["software"]["xtb"]).parent) + os.pathsep + env.get("PATH", "")
         env["XTBPATH"] = site["xtb_data"]
     argv = [site["python"], "-IB", str(Path(__file__).resolve()), *_argv(row["root"], row["candidate"])]

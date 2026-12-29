@@ -1,6 +1,5 @@
 """A host-pinned, complete GFN2 source. No filenames, settings or permissions from the source."""
 import hashlib
-import io
 import json
 from pathlib import Path
 import re
@@ -72,8 +71,6 @@ def extra_files(ensemble):
 
 
 def _frames(row, sdf, charge):
-    from rdkit import Chem
-
     cid = row["id"]
     name = f"inputs/{cid}.sdf"
     require(isinstance(sdf, str) and _sha(sdf) == row["sdf_sha256"], f"{cid}: missing or changed SDF")
@@ -94,11 +91,7 @@ def _frames(row, sdf, charge):
                 and record["electronic_energy_hartree"] == energy, f"{cid} frame {i}: energy mismatch")
         require(fingerprint(geom) == record["geometry_sha256"], f"{cid} frame {i}: geometry mismatch")
 
-    mols = list(Chem.ForwardSDMolSupplier(io.BytesIO(sdf.encode()), removeHs=False))
-    require(len(mols) == 1 and mols[0] is not None
-            and [a.GetSymbol() for a in mols[0].GetAtoms()] == [m["element"] for m in mapping],
-            f"{cid}: SDF atom identity mismatch")
-    ref = sampling._reference_info(mols[0], Path(name), blocks[0][1], charge, Path(name))
+    ref = sampling.xyz_reference(sdf.encode(), Path(name), blocks[0][1], charge)
     _, bad = sampling._rdkit_chemistry_split(blocks, ref)
     require(not bad, f"{cid}: SDF connectivity/stereochemistry mismatch: {bad[:1]}")
     return dict(id=cid, input=f"inputs/{cid}.xyz", frames=count, records=records,

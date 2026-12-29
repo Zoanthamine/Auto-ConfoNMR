@@ -100,8 +100,11 @@ def verified_project(project, *, site, freeze_id):
         scratch = Path(site.get("scratch_root", root)).resolve(strict=True)
         if not scratch.is_dir():
             raise ValueError("Expected a scratch directory")
-        return dict(project=os.path.normcase(str(root)), freeze_id=freeze_id,
-                    candidates=candidates, budget=budget, scratch=str(scratch))
+        record = dict(project=os.path.normcase(str(root)), freeze_id=freeze_id,
+                      candidates=candidates, budget=budget, scratch=str(scratch))
+        if plan["source"]["kind"] == "verified_ensemble":
+            record["sampling"] = False
+        return record
     except (OSError, TypeError, LookupError, AttributeError, OverflowError, RuntimeError,
             configparser.Error) as exc:
         raise ValueError("Cannot verify frozen ledger project") from exc
