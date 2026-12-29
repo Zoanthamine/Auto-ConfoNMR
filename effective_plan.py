@@ -78,12 +78,17 @@ def resolve_plan(files, *, limits, request, edits=None, recommend_polyol=False,
         dict(id=c["id"], input=c["input"],
              structure_sha256=_structure(c["input"], files[c["input"]], cfg))
         for c in candidates])
+    comparison = source
     settings = scientific_settings(cfg)
     if ensemble is not None:
         cfg["candidates"] = [dict(id=c["id"], input=f'inputs/{c["id"]}.xyz') for c in candidates]
         cfg["input_energy_model"] = "gfn2"
         source = verified_ensemble.verify(ensemble, files, cfg)
         files.update(verified_ensemble.extra_files(ensemble))
+        comparison = dict(kind=source["kind"], energy_model=source["energy_model"],
+                          energy_unit=source["energy_unit"], candidates=[
+                              dict(structure, records=row["records"], atom_map_sha256=row["atom_map_sha256"])
+                              for structure, row in zip(comparison["candidates"], source["candidates"], strict=True)])
         protocol["sampling"] = {}
         # Keep native config fields for V5 identity, but inactive sampling knobs
         # must not change the scientific comparison or the effective stages.
@@ -96,7 +101,7 @@ def resolve_plan(files, *, limits, request, edits=None, recommend_polyol=False,
     templates = _templates(cfg)
     registry = fingerprint(orca7.REG)
     calibration = fingerprint(orca7.parameters(cfg))
-    science = dict(source=source, settings=settings, templates=templates,
+    science = dict(source=comparison, settings=settings, templates=templates,
                    registry=registry, calibration=calibration)
     return dict(version=PLAN_VERSION, source=source,
                 input_sha256={k: hashlib.sha256(v.encode("utf-8")).hexdigest() for k, v in files.items()},

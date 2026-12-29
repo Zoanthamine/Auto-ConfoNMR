@@ -267,9 +267,10 @@ def main(argv=None):
         else:
             if args.export.suffix.lower() == ".zip":
                 with args.export.open("rb") as stream:
-                    files = archive.read_zip(stream.read(archive.MAX_ZIP_BYTES + 1))
+                    files = archive.read_zip(stream.read(archive.MAX_ZIP_BYTES + 1),
+                                             strict_transfer=args.ensemble is not None)
             else:
-                files = archive.read_directory(args.export)
+                files = archive.read_directory(args.export, strict_transfer=args.ensemble is not None)
             options = json.loads(args.options.read_text(encoding="utf-8-sig"))
             allowed = {"limits", "request", "edits", "append_methods", "recommend_polyol", "report_preferences"}
             if not isinstance(options, dict) or not {"limits", "request"} <= options.keys() <= allowed:

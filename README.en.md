@@ -18,6 +18,8 @@ Predict solution spectra for one structure or compare candidate structures again
 
 The separate desktop wizard offers [jobs and history](docs/studio-runs.md). Submission and delivery writes are off by default. Real end-to-end runs on native Linux and Windows through WSL2 still need separate validation.
 
+[Refinement from a complete GFN2 ensemble](docs/verified-ensemble.md) creates a separate project using a pinned source and matching SDF files. This option is off by default pending real refinement trials.
+
 ## Web Studio
 
 1. Enter SMILES or load MOL, SDF or PDB input. Verify connectivity, charge, stereocenters and double bonds. Select individual centers, linked bridgeheads or E/Z alternatives for enumeration. Import constitutional isomers separately.

@@ -1,5 +1,7 @@
 """T43. Verify an entire sampled ensemble before a site can be probed."""
 import json
+import io
+from contextlib import redirect_stdout
 from unittest.mock import patch
 
 import ledger_project
@@ -118,6 +120,30 @@ class EnsembleTests(LocalCase):
                          plan_id=plan["plan_id"], accept_changes=True)
         self.assertFalse(self.project.exists())
 
+    def test_cli_requires_independent_pin_and_preserves_sdf_bytes(self):
+        folder = self.root / "export"
+        (folder / "inputs").mkdir(parents=True)
+        for name, text in self.files.items():
+            (folder / name).write_bytes(text.encode())
+        source = self.root / "ensemble.json"
+        source.write_bytes(self.ensemble["text"].encode())
+        options = self.root / "options.json"
+        options.write_text(json.dumps({k: self.facts[k] for k in ("limits", "request")}))
+        args = ["--site", "offline", "--export", str(folder / "studio_export.json"),
+                "--options", str(options), "--ensemble", str(source)]
+        with patch("personal_site.load_site", return_value=self.site), redirect_stdout(io.StringIO()) as out:
+            with self.assertRaisesRegex(ValueError, "ensemble-sha256"):
+                local.main(["preview", *args])
+            args.extend(["--ensemble-sha256", self.ensemble["sha256"]])
+            local.main(["preview", *args])
+            plan = json.loads(out.getvalue())
+            self.assertEqual(plan["source"]["kind"], "verified_ensemble")
+            sdf = folder / "inputs/B.sdf"
+            sdf.write_bytes(b"\xef\xbb\xbf" + sdf.read_bytes())
+            with self.assertRaises(ValueError):
+                local.main(["create", *args, "--accept-changes", "--plan-id", plan["plan_id"], str(self.project)])
+        self.assertFalse(self.project.exists())
+
     def test_refinement_only_and_no_sampling_in_science_identity(self):
         with self.assertRaisesRegex(ValueError, "refinement"):
             self.plan(edits=dict(task_preset="conformers_only", modules=dict(conformer_weight="gfn2_energy")))
@@ -125,6 +151,10 @@ class EnsembleTests(LocalCase):
         edited = self.plan(edits=dict(sampling_crest_quick=False, sampling_ewin=11))
         self.assertEqual(baseline["science_id"], edited["science_id"])
         self.assertNotEqual(baseline["plan_id"], edited["plan_id"])
+        reformatted = self.ensemble["text"] + "\n"
+        self.ensemble = dict(text=reformatted, sha256=digest(reformatted))
+        self.assertEqual(self.plan()["science_id"], baseline["science_id"])
+        self.assertNotEqual(self.plan()["plan_id"], baseline["plan_id"])
 
     def test_freeze_and_ledger_recheck_all_inputs_without_sampling_tools(self):
         for name in ("crest", "obabel"):

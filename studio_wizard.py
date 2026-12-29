@@ -166,7 +166,9 @@ pre{max-height:340px;overflow:auto;margin-top:8px;padding:12px;background:#f3f6f
         c.id + ' · ' + c.frames + t(' 帧',' frames') + ' · ' + c.input).join(' / '));
       field(t('能量模型 / 单位','Energy model / unit'),source.energy_model.toUpperCase() + ' / ' + source.energy_unit);
       field(t('来源 SHA-256','Source SHA-256'),source.sha256);
-      field(t('精修选择','Refinement selection'),config.gfn2_energy_window_kcal + ' kcal/mol · ' +
+      const windowLabel = config.gfn2_energy_window_kcal == null ? t('不限能窗','no energy cutoff')
+        : config.gfn2_energy_window_kcal + ' kcal/mol';
+      field(t('精修选择','Refinement selection'),windowLabel + ' · ' +
         (config.max_conformers ? t('上限 ','cap ') + config.max_conformers : t('无数量上限','no cap')));
       field(t('派生工程','Derived project'),t('跳过 CREST 与重采样。新工程独立精修，不沿用旧任务状态。',
         'Skip CREST and resampling. Refine in a new project without carrying over old run state.'));
