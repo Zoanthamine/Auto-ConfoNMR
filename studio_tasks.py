@@ -51,7 +51,8 @@ TASK_HTML = r"""
 <div class="row">
 <label class="row"><input id="prediction" type="checkbox" disabled autocomplete="off">
 <span data-en="Prediction only, without experimental comparison">仅预测，不作实验对照</span></label>
-<button id="publish" class="primary" disabled data-en="Publish report">发布报告</button>
+<button id="publish" class="primary" disabled>发布报告</button>
+<button id="transfer" disabled hidden>传输镜像</button>
 </div>
 <div class="row">
 <label><span data-en="Local report sample">本地报告样品</span><select id="reportSample" disabled></select></label>
@@ -98,7 +99,18 @@ TASK_SCRIPT = r"""
       failed:t('失败','Failed'), cancelled:t('已取消','Cancelled')
     })[row.outcome || row.state] || row.state;
   }
-  function attempt(row) {
+  function stageLabel(value) {
+    if (!english || !value) return value;
+    const labels = {
+      '频率':'Frequency', 'ORCA单点':'ORCA single point', 'CREST GFN-FF搜索':'CREST GFN-FF search',
+      'CREST GFN2搜索':'CREST GFN2 search', 'CREST 池 GFN2 精修':'GFN2 refinement of CREST pool',
+      'OpenConf 池 GFN2 精修':'GFN2 refinement of OpenConf pool', 'GFN2聚类':'GFN2 clustering',
+      'J耦合':'J coupling', 'CH2 DU4耦合':'CH2 DU4 coupling', 'J分支屏蔽':'J branch shielding',
+      '阶段切换':'Stage transition'
+    };
+    return value.split(' / ').map(s => labels[s] || s.replace('DFT优化','DFT optimization ').trim()).join(' / ');
+  }
+  function attempt(row,expanded) {
     const view = tasks.view;
     const box = add($('attempts'),'div','');
     box.className = 'attempt';
@@ -110,19 +122,29 @@ TASK_SCRIPT = r"""
       closed:t('已结束','Closed'), stale:t('心跳过期','Stale heartbeat'), unknown:t('未知','Unknown')};
     add(title,'span',t('连接','Connection') + ' · ' + connection[row.connection]).className = 'muted';
     add(box,'code',t('尝试','Attempt') + ' ' + row.attempt_id + ' · v' + row.version);
-    add(box,'p',[row.stage, t('软件启动 / 结束','Tool starts / finishes') + ' · ' +
+    add(box,'p',[stageLabel(row.stage), t('软件启动 / 结束','Tool starts / finishes') + ' · ' +
       row.started + ' / ' + row.finished].filter(Boolean).join(' · '));
     if (row.reason === 'nonzero_exit') add(box,'p',t('程序异常退出','Nonzero exit') + ' · ' + row.reason).className = 'warning';
     if (row.uncertain) add(box,'p',t('退出证据不足，继续保留额度。','Unconfirmed exit. Capacity remains reserved.')).className = 'warning';
     if (row.coverage) {
       const c = row.coverage;
       const details = add(box,'details','');
+      details.dataset.attempt = row.attempt_id;
+      details.open = expanded.has(row.attempt_id);
       add(details,'summary',t('采样构象','Sampled frames') + ' · ' + c.ensemble_total +
         (c.dft_selected ? t('，入选 DFT ',' · DFT selected ') + c.dft_selected : t(' · GFN2 快筛',' · GFN2 screen')));
-      for (const [stage,count] of Object.entries(c.stages)) {
-        add(details,'p',stage + ' · ' + count.entering + ' → ' + count.retained);
+      const stages = {
+        energy_window:t('能量窗','Energy window'), selection:t('DFT 选帧','DFT selection'),
+        optimization:t('优化','Optimization'), dft_dedup:t('DFT 去重','DFT deduplication'),
+        sp_gate:t('单点能筛选','Single-point energy filter'), positive_frequency:t('频率合格','Passed frequency check'),
+        property_selection:t('性质计算选帧','Property selection')
+      };
+      for (const [key,label] of Object.entries(stages)) {
+        const count = c.stages[key];
+        if (count) add(details,'p',label + ' · ' + count.entering + ' → ' + count.retained);
       }
-      if (c.dft_selected) add(details,'p',t('性质覆盖仅限频率合格集合','Property coverage within frequency-qualified frames') +
+      if (c.dft_selected) add(details,'p',t('性质选帧覆盖率（按频率合格构象的玻尔兹曼权重计算）',
+        'Selected share of Boltzmann weight within frequency-qualified frames') +
         ' · ' + (c.coverage_within_computed_ensemble * 100).toFixed(2) + '%');
     }
     const safe = !tasks.offline && !row.uncertain && !row.cancelling &&
@@ -147,6 +169,8 @@ TASK_SCRIPT = r"""
     root.replaceChildren();
     choice.replaceChildren();
     $('delivery').hidden = !view;
+    $('publish').textContent = t('发布报告','Publish report');
+    $('transfer').hidden = $('transfer').disabled = true;
     $('publish').disabled = $('prediction').disabled = $('openReport').disabled = choice.disabled = true;
     if (!view) {
       $('prediction').checked = false;
@@ -169,23 +193,39 @@ TASK_SCRIPT = r"""
     add(root,'strong',state[d.state]);
     if (d.source) add(root,'code',t('发布版本','Published version') + ' · ' + d.source);
     if (d.remote && d.local) add(root,'code',t('本机版本','Local version') + ' · ' + d.local);
-    if (!d.enabled) add(root,'p',t('此宿主未开放发布。','Publication disabled on this host.')).className = 'muted';
+    if (!d.enabled) add(root,'p',t('此宿主未开放发布与镜像传输。','Publication disabled on this host. Transfers disabled.')).className = 'muted';
     if (!view.peaks) add(root,'p',t('未提供实验峰，只能发布预测结果。','No experimental peaks. Prediction only.')).className = 'muted';
-    $('publish').disabled = tasks.offline || !d.enabled || d.state !== 'pending' || !!d.source;
+    const existing = /^release_[0-9a-f]{32}$/.test(d.source);
+    if (existing) $('publish').textContent = t('重新发布','Republish');
+    const writable = !tasks.offline && d.enabled;
+    $('publish').disabled = !writable || !(existing || (d.state === 'pending' && d.source === null));
     $('prediction').disabled = $('publish').disabled || !view.peaks;
+    if (d.remote) {
+      $('transfer').hidden = false;
+      $('transfer').textContent = d.state === 'verified' ? t('重新传输','Transfer again') : t('传输镜像','Transfer mirror');
+      $('transfer').disabled = !writable || !existing || !/^[0-9a-f]{32}$/.test(d.transfer_id);
+    }
+    if (existing) add(root,'p',t('重新发布或传输镜像均不重跑计算。','Republishing or transferring a mirror does not repeat calculations.')).className = 'muted';
     for (const name of d.samples) add(choice,'option',name).value = name;
     if (d.samples.includes(sample)) choice.value = sample;
     $('openReport').disabled = choice.disabled = tasks.offline || !d.local || !d.samples.length;
   }
   $('publish').onclick = () => {
     if ($('publish').disabled) return;
-    const {run_id,peaks} = tasks.view;
+    const {run_id,peaks,delivery} = tasks.view;
     const prediction = !peaks || $('prediction').checked;
-    const question = prediction ? t('确认发布仅预测报告？','Publish a prediction-only report?') :
-      t('确认发布含实验对照的报告？','Publish a report with experimental comparison?');
-    if (!confirm(question + '\n' + run_id)) return;
-    const body = {confirm:true,prediction,expected_version:null};
+    const mode = prediction ? t('仅预测','Prediction only') : t('含实验对照','With experimental comparison');
+    const previous = delivery.source || t('尚无已发布版本','No published version yet');
+    if (!confirm($('publish').textContent + ' · ' + mode + '?\n' + run_id + '\n' + previous)) return;
+    const body = {confirm:true,prediction,expected_version:delivery.source};
     runRequest(async get => applyView(await get('/' + run_id + '/publish',body)));
+  };
+  $('transfer').onclick = () => {
+    if ($('transfer').disabled) return;
+    const {run_id,delivery} = tasks.view;
+    if (!confirm($('transfer').textContent + '?\n' + run_id + '\n' + delivery.source)) return;
+    const body = {confirm:true,expected_version:delivery.source};
+    runRequest(async get => applyView(await get('/' + delivery.transfer_id + '/transfer',body,'reports')));
   };
   $('openReport').onclick = () => {
     if ($('openReport').disabled) return;
@@ -256,8 +296,9 @@ TASK_SCRIPT = r"""
       succeeded:t('全部核验通过','All verified'),cancelled:t('已取消','Cancelled')};
     $('runSummary').textContent = view ? [view.site,view.project_id,state[view.assessment],
       view.peaks ? t('实验峰','Peaks') + ' · ' + view.peaks : t('仅预测','Prediction only')].join(' · ') : '';
+    const expanded = new Set([...$('attempts').querySelectorAll('details[open]')].map(el => el.dataset.attempt));
     $('attempts').replaceChildren();
-    if (view) view.attempts.forEach(attempt);
+    if (view) view.attempts.forEach(row => attempt(row,expanded));
     renderDelivery(view);
     $('eventLog').hidden = !events.size;
     $('runEvents').replaceChildren();
@@ -303,7 +344,7 @@ TASK_SCRIPT = r"""
     panel.busy = $('tasks').disabled = true;
     runMessage('正在核对…','Checking…');
     let writing = false;
-    async function get(path,data) {
+    async function get(path,data,resource='runs') {
       const headers = {Authorization:'Bearer ' + current.token};
       const options = {headers,credentials:'omit',cache:'no-store',redirect:'error'};
       if (data) {
@@ -312,7 +353,7 @@ TASK_SCRIPT = r"""
         options.method = 'POST';
         options.body = JSON.stringify(data);
       }
-      const response = await fetch('/api/runs' + path,options);
+      const response = await fetch('/api/' + resource + path,options);
       const result = await response.json();
       if (tasks !== panel || !response.ok) throw response.status;
       return result;

@@ -1,4 +1,4 @@
-"""T40. Real Studio sessions, HTTP handlers and Chromium, with an inert execution engine."""
+"""T40–T42. Real Studio sessions, HTTP handlers and Chromium, with an inert execution engine."""
 from copy import deepcopy
 from datetime import datetime, timezone
 import json
@@ -296,6 +296,32 @@ class TaskBrowser(projects.Fixture):
         self.assertEqual(self.engine.calls.count("retry"), 1)
         self.assertEqual(self.engine.admissions, 1)
 
+    def test_screen_counts_and_population_coverage_have_distinct_denominators(self):
+        self.admit()
+        stages = ("energy_window", "selection", "optimization", "dft_dedup", "sp_gate",
+                  "positive_frequency", "property_selection")
+        counts = [20, 16, 10, 9, 8, 6, 5, 3]
+        # Object keys need not arrive in processing order.
+        audit = {stages[i]: dict(entering=counts[i], retained=counts[i+1]) for i in reversed(range(len(stages)))}
+        self.engine.observe("A", "exit", state="exited", connection="closed", outcome="verifying",
+                            verified=True, started=41, finished=41, stage="c0003 / 频率",
+                            coverage=dict(ensemble_total=20, dft_selected=10,
+                                          coverage_within_computed_ensemble=.975, stages=audit))
+        self.page.click("#refreshRun")
+        card = self.candidate("A")
+        expect(card).to_contain_text("入选 DFT 10")
+        card.locator("summary").click()
+        rows = card.locator("details p")
+        expect(rows.first).to_have_text("能量窗 · 20 → 16")
+        expect(rows.nth(5)).to_have_text("频率合格 · 6 → 5")
+        expect(rows.nth(6)).to_have_text("性质计算选帧 · 5 → 3")
+        expect(rows.last).to_contain_text("按频率合格构象的玻尔兹曼权重计算） · 97.50%")
+        self.page.click("#langToggle")
+        expect(card).to_contain_text("c0003 / Frequency")
+        expect(rows.last).to_be_visible()
+        expect(rows.nth(5)).to_have_text("Passed frequency check · 6 → 5")
+        expect(rows.last).to_contain_text("Boltzmann weight within frequency-qualified frames · 97.50%")
+
     def test_other_window_cannot_advance_a_disconnected_history_cursor(self):
         self.admit()
         peer = self.open_window()
@@ -327,3 +353,95 @@ class TaskBrowser(projects.Fixture):
         expect(self.page.locator("#tasks")).to_be_hidden()
         expect(self.page.locator("#openTasks")).to_be_disabled()
         self.assertNotIn(self.engine.run, self.page.content())
+
+    def completed(self, delivery):
+        page = self.page
+        self.admit()
+        expect(page.locator("#publish")).to_be_disabled()
+        expect(page.locator("#openReport")).to_be_disabled()
+        for name in "AB":
+            self.engine.observe(name, "exit", state="exited", connection="closed", outcome="verifying",
+                                verified=True, started=8, finished=8,
+                                coverage=dict(ensemble_total=8, dft_selected=0,
+                                              coverage_within_computed_ensemble=1., stages={}))
+        self.engine.assessment = "succeeded"
+        with (patch("studio_runs.Runs._delivery_status", return_value=delivery),
+              page.expect_response("**/api/runs/*?after=*") as reply):
+            page.click("#refreshRun")
+        expect(page.locator("#delivery")).to_contain_text(delivery["source"])
+        return reply.value.json()
+
+    def test_viewer_redirect_cannot_receive_the_session_even_on_the_same_origin(self):
+        page = self.page
+        version = "release_" + "1" * 32
+        delivery = dict(enabled=False, source=version, local=version, remote=False,
+                        samples=["first", "second"], state="published")
+        self.completed(delivery)
+        expect(page.locator("#openReport")).to_be_enabled()
+        page.select_option("#reportSample", "second")
+        page.click("#langToggle")
+        expect(page.locator("#publish")).to_be_disabled()
+        expect(page.locator("#delivery")).to_contain_text("Publication disabled")
+        page.route("**/api/runs/*/open", lambda route: route.fulfill(json={"report_id": "3" * 32}))
+        page.context.route("**/viewer", lambda route: route.fulfill(
+            status=302, headers={"Location": "/viewer?unexpected"}))
+        page.context.add_init_script("if (location.search==='?unexpected') window.openReport=()=>window.called=true")
+        with page.expect_popup() as popup, page.expect_request("**/api/runs/*/open") as opened:
+            page.click("#openReport")
+        self.assertEqual(opened.value.post_data_json, dict(confirm=True, expected_version=version, sample="second"))
+        expect(page.locator("#runStatus")).to_contain_text("Viewer unavailable")
+        report = popup.value
+        expect(report).to_have_url(self.server.url + "/viewer?unexpected")
+        self.assertTrue(report.evaluate("opener===null && typeof openReport==='function' && !window.called"))
+
+    def test_remote_republish_and_transfer_require_separate_versioned_consent(self):
+        page = self.page
+        version, identifier = "release_" + "1" * 32, "2" * 32
+        delivery = dict(enabled=True, source=version, local=None, remote=True, transfer_id=identifier,
+                        samples=[], state="transfer_required")
+        view = self.completed(delivery)
+        before = list(self.engine.calls)
+        expect(page.locator("#openReport")).to_be_disabled()
+        expect(page.locator("#publish")).to_have_text("重新发布")
+        expect(page.locator("#transfer")).to_be_enabled()
+        prompts, writes = [], []
+
+        def deliver(route):
+            request = route.request
+            writes.append((request.url.removeprefix(self.server.url), request.post_data_json))
+            if request.url.endswith("/transfer"):
+                view["delivery"].update(state="verified", local=version, samples=["one"])
+            route.fulfill(json=view)
+
+        page.route("**/api/runs/*/publish", deliver)
+        page.route("**/api/reports/*/transfer", deliver)
+        page.once("dialog", lambda d: d.dismiss())
+        page.click("#transfer")
+        self.assertEqual(writes, [])
+
+        def confirm(dialog):
+            prompts.append(dialog.message)
+            dialog.accept()
+
+        page.on("dialog", confirm)
+        page.click("#publish")
+        expect(page.locator("#tasks")).to_be_enabled()
+        self.assertEqual(writes, [("/api/runs/" + self.engine.run + "/publish",
+                                   dict(confirm=True, prediction=True, expected_version=version))])
+        page.click("#langToggle")
+        page.click("#transfer")
+        expect(page.locator("#delivery")).to_contain_text("Local mirror verified")
+        expect(page.locator("#openReport")).to_be_enabled()
+        expect(page.locator("#transfer")).to_be_enabled()
+        self.assertEqual(writes[1:], [("/api/reports/" + identifier + "/transfer",
+                                       dict(confirm=True, expected_version=version))])
+        self.assertEqual(len(prompts), 2)
+        for name, text in zip(("重新发布", "Transfer"), prompts):
+            for value in (name, version, self.engine.run):
+                self.assertIn(value, text)
+        page.route("**/api/runs/*?after=*", lambda route: route.abort())
+        page.click("#refreshRun")
+        expect(page.locator("#runStatus")).to_contain_text("Disconnected")
+        for button in ("publish", "transfer", "openReport"):
+            expect(page.locator("#" + button)).to_be_disabled()
+        self.assertEqual(self.engine.calls, before)
