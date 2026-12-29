@@ -86,7 +86,7 @@ def _exchange(prefix, target, message, work_root=None):
                        data=data, timeout=180)
         return _reply(message, process, work_root)
     except ChannelError as exc:
-        if (message["action"] in ("admit", "cancel", "publish")
+        if (message["action"] in ("admit", "cancel", "publish", "studio_admit", "studio_cancel", "studio_retry")
                 and exc.code not in ERRORS - {"wrong_target", "incompatible"}):
             raise ChannelError("operation_unknown") from exc
         # Even a truncated success may follow a committed P05 rename.
@@ -135,6 +135,14 @@ class Channel:
         from site_probes import fingerprint
         t = self.target
         message = request(t, action, dict(deepcopy(body), root_id="0"*64), uuid4().hex)
+        if action in ("studio_admit", "studio_retry"):
+            # Include the Windows output and actual VM backing volumes in the
+            # preflight. Reads and cancellations must still work on a full disk.
+            costs = dict(self.storage)
+            count = len(body["candidates"]) if action == "studio_admit" else 1
+            for role, estimate in (("work", "output_bytes"), ("scratch", "scratch_bytes")):
+                costs[role] = max(costs[role], count * body[estimate])
+            windows_volumes(t.distro, self.output, costs)
         prefix, root, _ = self._connect()
         message["body"]["root_id"] = fingerprint(root)
         return _exchange(prefix, t, message, root)["payload"]

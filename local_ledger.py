@@ -28,7 +28,7 @@ def _request(key, candidates):
     return sorted(candidates)
 
 
-def _existing(db, name, key, freeze_id, intent, batch):
+def _existing(db, name, key, freeze_id, intent, batch, whole_project=False):
     if _retry_row(db, name, key):
         raise Conflict("Request key already belongs to a retry")
     row = db.execute("""SELECT r.run_id, r.intent, r.members, p.snapshot
@@ -38,8 +38,9 @@ def _existing(db, name, key, freeze_id, intent, batch):
         return None
     if not row["snapshot"]:
         raise ValueError("Missing accepted project")
-    if (row["intent"] != intent or row["members"] != batch
-            or json.loads(row["snapshot"])["freeze_id"] != freeze_id):
+    snapshot = json.loads(row["snapshot"])
+    if (row["intent"] != intent or row["members"] != batch or snapshot["freeze_id"] != freeze_id
+            or (whole_project and sorted(snapshot["candidates"]) != json.loads(batch))):
         raise Conflict("Request key reused with different content")
     return row["run_id"]
 
@@ -152,17 +153,22 @@ class Ledger:
         self._store = store.Store()
         self.owner = self._store.owner
 
-    def admit(self, project, *, site, freeze_id, key, candidates, intent="compute"):
-        """Return the run ID only after committing all claims and initial events."""
+    def admit(self, project, *, site, freeze_id, key, candidates, intent="compute",
+              whole_project=False, with_attempts=False):
+        """Return the committed run ID, optionally paired with newly inserted attempt IDs.
+
+        Only the transaction winner receives IDs for dispatch. A replay gets an
+        empty tuple even if its original attempts are still queued.
+        """
         members = _request(key, candidates)
         batch = store.encode(members)
         name = os.path.normcase(os.path.abspath(project))
         # Replaying an accepted request is a lookup. It must also work when the
         # original site has since gone offline. Dispatch revalidates separately.
         with self._store.transaction() as db:
-            existing = _existing(db, name, key, freeze_id, intent, batch)
+            existing = _existing(db, name, key, freeze_id, intent, batch, whole_project)
             if existing:
-                return existing
+                return (existing, ()) if with_attempts else existing
         root = str(Path(project).resolve())
         if name != os.path.normcase(root):
             raise ValueError("Use the canonical project root for admission and recovery")
@@ -170,12 +176,15 @@ class Ledger:
         snapshot = verified_project(project, site=site, freeze_id=freeze_id)
         if name != snapshot["project"] or not set(members).issubset(snapshot["candidates"]):
             raise ValueError("Unknown project or candidate")
+        if whole_project and members != sorted(snapshot["candidates"]):
+            raise Conflict("Submit the complete frozen candidate set")
         encoded = store.encode(snapshot)
+        inserted = []
         with self._store.claims(name), self._store.transaction("admit") as db:
             # Another caller may have committed while the first probe was running.
-            existing = _existing(db, name, key, freeze_id, intent, batch)
+            existing = _existing(db, name, key, freeze_id, intent, batch, whole_project)
             if existing:
-                return existing
+                return (existing, ()) if with_attempts else existing
             prior = db.execute("SELECT snapshot FROM projects WHERE project=?", (name,)).fetchone()
             if prior and prior[0] != encoded:
                 raise Conflict("Project already bound to another snapshot")
@@ -195,8 +204,9 @@ class Ledger:
                 if cursor.rowcount != 1:
                     raise Conflict("Candidate already claimed: " + cid)
                 store.event(db, aid)
+                inserted.append(aid)
                 store._checkpoint("admit.row")
-        return run_id
+        return (run_id, tuple(inserted)) if with_attempts else run_id
 
     def lookup(self, project, key):
         """Recover a lost response even if the project or its tools are now offline."""

@@ -23,7 +23,7 @@ def _environment():
             if not key.startswith(("PBS_", "NMR_", "PYTHON"))}
 
 
-def launch(ledger, run_id, *, site, output_bytes, scratch_bytes):
+def launch(ledger, run_id, *, site, output_bytes, scratch_bytes, attempt_ids=None):
     """Start watchers only. The Linux ledger is the durable readback interface."""
     if sys.platform != "linux":
         raise ValueError("Native Linux supervision required")
@@ -33,7 +33,8 @@ def launch(ledger, run_id, *, site, output_bytes, scratch_bytes):
     estimates = dict(output_bytes=output_bytes, scratch_bytes=scratch_bytes)
     if any(type(n) is not int or n <= 0 for n in estimates.values()):
         raise ValueError("Expected positive per-candidate storage estimates")
-    queued = [row for row in jobs.status(ledger, run_id) if row["state"] == "queued"]
+    queued = [row for row in jobs.status(ledger, run_id) if row["state"] == "queued"
+              and (attempt_ids is None or row["attempt_id"] in attempt_ids)]
     if not queued:
         raise Conflict("No queued candidate for this run")
     manager = Supervisor(ledger._store, join=True)

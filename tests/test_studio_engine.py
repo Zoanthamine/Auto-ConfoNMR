@@ -1,11 +1,12 @@
 """T40. Exercise the real ledger and P11 transport with no guardian or real tools."""
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import redirect_stdout, redirect_stderr
+from dataclasses import replace
 import io
 import subprocess
 from unittest.mock import patch
 
-from ledger_fixtures import LIMITS, REQUEST, FREEZE
+from ledger_fixtures import LIMITS, REQUEST, FREEZE, NOW
 from site_probes import fingerprint
 from studio_projects import Site
 from test_recovery_flow import FlowCase
@@ -90,6 +91,38 @@ class EngineTests(Boundary):
         call(self.engine, "admit", candidates=["A", "B"])
         self.launch.assert_called_once()
 
+    def test_partial_legacy_run_cannot_be_adopted_or_cancelled(self):
+        run = self.admit("first", ["A"])
+        self.error("conflict", call, self.engine, "admit", candidates=["A"])
+        self.error("conflict", call, self.engine, "admit", key="second", candidates=["B"])
+        old = self.client.query("first")
+        self.error("conflict", call, self.remote, "cancel", old, **subject(old["attempts"][0]))
+        self.assertEqual(self.db.attempts(run)[0]["state"], "queued")
+        self.assertEqual(len(self.db.events()), 1)
+        self.launch.assert_not_called()
+
+    def test_stale_or_unknown_consumed_attempt_keeps_its_charge(self):
+        run = self.admit("first")
+        aid, _ = self.ids(run)
+        manager = self.db.supervise()
+        identity = replace(self.worker(), instance=self.db._store.instance, unit=aid)
+        manager.reserve(aid, **NOW)
+        manager.register(aid, identity)
+        permit = manager.grant(aid, identity, **NOW)
+        manager._consume(aid, identity, permit, **NOW, managed=True)
+        with self.db._store.transaction("fixture") as db:
+            db.execute("UPDATE units SET heartbeat='2000-01-01T00:00:00+00:00'")
+        with patch("managed_unit.matches", return_value=True) as live, patch("os.kill") as kill:
+            for available, state in ((True, "stale"), (False, "unknown")):
+                live.return_value = available
+                view = call(self.remote, "query")
+                self.assertEqual(view["attempts"][0]["connection"], state)
+                self.error("conflict", call, self.engine, "cancel", view, **subject(view["attempts"][0]))
+                self.assertEqual(len(self.db.reservations()), 1)
+                self.assertNotIn(permit, str(view))
+            kill.assert_not_called()
+        self.launch.assert_not_called()
+
 
 class RecoveryTests(FlowCase):
     def create(self, **options):
@@ -97,7 +130,6 @@ class RecoveryTests(FlowCase):
         return super().create(**options)
 
     def test_real_partial_evidence_retry_only_failed_attempt(self):
-        from dataclasses import replace
         import wsl_channel
         import wsl_entry
         from test_wsl_channel import COST, TARGET
@@ -108,6 +140,7 @@ class RecoveryTests(FlowCase):
         self.enterContext(patch("wsl_entry._on_distro_disk", return_value=True))
         self.enterContext(patch("personal_site.load_site", return_value=self.site))
         self.enterContext(patch.object(channel, "_connect", return_value=([], str(self.root), None)))
+        preflight = self.enterContext(patch("wsl_channel.windows_volumes", return_value={}))
         self.enterContext(patch("wsl_channel._run", side_effect=receiver))
         engine = Engine(Site(None, LIMITS, REQUEST, channel=channel), "p1", self.freeze,
                         output_bytes=400, scratch_bytes=300)
@@ -115,6 +148,7 @@ class RecoveryTests(FlowCase):
             self.execute("A")
             self.execute("B", fail=True)
         state = call(engine, "query")
+        preflight.assert_not_called()
         self.assertEqual(state["assessment"], "partial_failure")
         a, b = state["attempts"]
         self.assertTrue(a["verified"] and b["retryable"])
@@ -126,6 +160,7 @@ class RecoveryTests(FlowCase):
         with patch("managed_host.launch") as launch:
             args = dict(retry_key="retry-B", **subject(b))
             new = call(engine, "retry", state, **args)
+            preflight.assert_called_once_with(TARGET.distro, self.root, dict(COST, work=400))
             self.assertEqual(new, {**call(engine, "retry", state, **args), "confirmed_utc": new["confirmed_utc"]})
             launch.assert_called_once()
             self.assertEqual(new["attempts"][0], a)
