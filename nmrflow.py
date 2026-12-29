@@ -110,6 +110,7 @@ class _LocalCandidate(NamedTuple):
     config: dict
     event: Callable
     verify_tool: Callable
+    ensemble: tuple | None = None
 
 
 class _ManagedFailure(RuntimeError):
@@ -128,7 +129,7 @@ def _resources():
 
 def _local_sampling(source, cfg, work):
     local = _local.get()
-    if not local or cfg is not local.config:
+    if not local or cfg is not local.config or local.ensemble is not None:
         return False
     target = next(c for c in cfg['candidates'] if c['id'] == local.candidate)
     return (source == Path(target['input']) and
@@ -472,7 +473,12 @@ def complete_candidate(run, identity):
 
 
 def xyz_read(path):
-    lines = Path(path).read_text(encoding='utf-8').splitlines()
+    return xyz_blocks(Path(path).read_text(encoding='utf-8'))
+
+
+def xyz_blocks(text):
+    """Parse the same ordered XYZ records during planning and execution."""
+    lines = text.splitlines()
     result = []
     i = 0
     while i < len(lines):
@@ -1066,6 +1072,10 @@ def run_candidate(candidate, cfg, run, config_dir=None):
     modules=options(cfg)
     source = Path(candidate['input']).resolve()
     require(source.exists(), 'Missing input '+str(source))
+    local = _local.get()
+    pinned = local.ensemble if local else None
+    if pinned:
+        require(source == local.project/'inputs'/(local.candidate+'.xyz'), 'Different XYZ location')
     validate_input_structure(source, cfg)
     try:
         run.mkdir(parents=True, exist_ok=_local.get() is None)
@@ -1077,6 +1087,10 @@ def run_candidate(candidate, cfg, run, config_dir=None):
     sdf = sdf_reference(source)
     if sdf is not None and sdf != source:
         identity['sdf_sha256'] = digest(sdf)
+    if pinned:
+        require(identity['input_sha256'] == hashlib.sha256(pinned[0]).hexdigest()
+                and identity.get('sdf_sha256') == hashlib.sha256(pinned[1]).hexdigest(),
+                'Changed frozen XYZ or SDF')
     previous = None
     if state.exists():
         saved = json.loads(state.read_text(encoding='utf-8'))
@@ -1101,11 +1115,15 @@ def run_candidate(candidate, cfg, run, config_dir=None):
     direct_xyz = source.suffix.lower() == '.xyz'
     sampling_dir = run/'sampling'
     ensemble = source if direct_xyz else sample(source, cfg, sampling_dir)
-    blocks = xyz_read(ensemble)
+    blocks = xyz_blocks(pinned[0].decode()) if pinned else xyz_read(ensemble)
     validate_electrons([a[0] for a in blocks[0][1]], cfg)
     ref_info = None
     if direct_xyz:
-        ref_info = _load_rdkit_ref_mol(source, sampling_dir/'molecule.mol2', blocks[0][1], cfg['charge'])
+        if pinned:
+            from sampling import xyz_reference
+            ref_info = xyz_reference(pinned[1], sdf, blocks[0][1], cfg['charge'])
+        else:
+            ref_info = _load_rdkit_ref_mol(source, sampling_dir/'molecule.mol2', blocks[0][1], cfg['charge'])
         if ref_info is not None and ref_info['authoritative']:
             _, rejected = _rdkit_chemistry_split(blocks, ref_info)
             require(not rejected, 'Direct XYZ ensemble differs from authoritative SDF: '+str(rejected))
@@ -1598,9 +1616,17 @@ def _managed_main(config_path, candidate_id, event, *, freeze_id):
     require(len(targets) == 1 and cfg['output_layout'] == 'direct_v1' and cfg['output'] == '过程文件',
             'Expected one frozen local candidate')
     source = targets[0]['input']
-    require(source in (f'inputs/{candidate_id}.sdf', f'inputs/{candidate_id}.pdb'),
-            'Unexpected local candidate input')
-    checked(source)
+    pinned = None
+    if source == f'inputs/{candidate_id}.xyz':
+        origin = json.loads(checked('plan.json'))['source']
+        require(origin['kind'] == 'verified_ensemble' and cfg.get('input_energy_model') == 'gfn2'
+                and origin['sha256'] == hashlib.sha256(checked('inputs/ensemble.json')).hexdigest(),
+                'Unexpected local ensemble')
+        pinned = (checked(source), checked(f'inputs/{candidate_id}.sdf'))
+    else:
+        require(source in (f'inputs/{candidate_id}.sdf', f'inputs/{candidate_id}.pdb'),
+                'Unexpected local candidate input')
+        checked(source)
     if source.endswith('.pdb'):
         # sampling.sdf_reference would otherwise prefer an unapproved new sibling.
         require(not os.path.lexists((project/source).with_suffix('.sdf')), 'Unexpected SDF reference')
@@ -1625,7 +1651,7 @@ def _managed_main(config_path, candidate_id, event, *, freeze_id):
             expected = tools[key]
             require(probes.file_info(expected['path']) == expected, 'Changed local tool: '+key)
 
-    token = _local.set(_LocalCandidate(project, candidate_id, cfg, event, verify_tool))
+    token = _local.set(_LocalCandidate(project, candidate_id, cfg, event, verify_tool, pinned))
     try:
         return main()
     except _ManagedFailure as exc:

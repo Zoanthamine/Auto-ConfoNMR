@@ -60,7 +60,13 @@ pre{max-height:340px;overflow:auto;margin-top:8px;padding:12px;background:#f3f6f
 <label><span data-en="Check for">探测用途</span><select id="task">
 <option value="quick" data-en="Quick sampling">新快筛</option>
 <option value="refine" data-en="Refinement">采样与精修</option>
+<option id="xyzTask" value="refine-xyz" hidden data-en="Refine existing XYZ">已有 XYZ 精修</option>
 <option value="model" data-en="Modeling">建模与导出</option></select></label></div>
+<div id="ensembleOptions" hidden>
+<label><span data-en="Conformer source">构象来源</span>
+<select id="ensemble"><option value="" data-en="New sampling from the ZIP">从便携包新采样</option></select></label>
+<p class="muted" data-en="Choose a registered set to skip sampling. Supply the ZIP with matching SDF files and refinement settings.">选择已登记的完整构象集可跳过采样。请同时提供含同名 SDF 和精修设置的便携包。</p>
+</div>
 <button id="probe" data-en="Check again">轻量探测 / 复查</button>
 <p class="muted" data-en="WSL checks the channel only. Water smoke tests require separate consent in the CLI.">WSL 仅核对通道。水分子自检须在命令行独立确认。</p>
 <div id="checks" role="status"></div>
@@ -154,10 +160,24 @@ pre{max-height:340px;overflow:auto;margin-top:8px;padding:12px;background:#f3f6f
     }
     if (project_id) field(t('工程 ID','Project ID'),project_id);
     field(t('站点','Site'),site);
-    field(t('新采样','New sampling'),source.candidates.map(c => c.id + ' · ' + c.input).join(' / '));
+    const reuse = source.kind === 'verified_ensemble';
+    if (reuse) {
+      field(t('复用完整构象集','Reuse full ensemble'),source.candidates.map(c =>
+        c.id + ' · ' + c.frames + t(' 帧',' frames') + ' · ' + c.input).join(' / '));
+      field(t('能量模型 / 单位','Energy model / unit'),source.energy_model.toUpperCase() + ' / ' + source.energy_unit);
+      field(t('来源 SHA-256','Source SHA-256'),source.sha256);
+      const windowLabel = config.gfn2_energy_window_kcal == null ? t('不限能窗','no energy cutoff')
+        : config.gfn2_energy_window_kcal + ' kcal/mol';
+      field(t('精修选择','Refinement selection'),windowLabel + ' · ' +
+        (config.max_conformers ? t('上限 ','cap ') + config.max_conformers : t('无数量上限','no cap')));
+      field(t('派生工程','Derived project'),t('跳过 CREST 与重采样。新工程独立精修，不沿用旧任务状态。',
+        'Skip CREST and resampling. Refine in a new project without carrying over old run state.'));
+    } else {
+      field(t('新采样','New sampling'),source.candidates.map(c => c.id + ' · ' + c.input).join(' / '));
+      field(t('采样','Sampling'),config.sampling_engine + ' · ' + config.sampling_solvation);
+    }
     field(t('实验峰','Peaks'),peaks || t('0 · 仅预测','0 · Prediction only'));
     field(t('方法 / 溶剂','Methods / solvent'),(config.methods.join(', ') || config.task_preset) + ' / ' + config.solvent);
-    field(t('采样','Sampling'),config.sampling_engine + ' · ' + config.sampling_solvation);
     const {cores,memory_gb,orca_maxcore_mb} = budget.v5;
     field(t('每组预算','Per group'),cores + t(' 核',' cores') + ' · ' + memory_gb + ' GiB · MaxCore ' + orca_maxcore_mb + ' MB');
     field(t('并发 / 总预算','Groups / total'),budget.concurrent + ' / ' + budget.total_cores + t(' 核',' cores') +
@@ -200,6 +220,16 @@ pre{max-height:340px;overflow:auto;margin-top:8px;padding:12px;background:#f3f6f
     $('changed').hidden = false;
     resetConsent();
   }
+  function selectSource(site) {
+    const reuse = !!$('ensemble').value;
+    const previous = $('task').value === 'refine-xyz';
+    $('xyzTask').hidden = !reuse;
+    if (reuse) $('task').value = 'refine-xyz';
+    else if (previous) $('task').value = 'quick';
+    $('task').disabled = reuse || site?.backend === 'wsl';
+    $('checks').replaceChildren();
+    if (current.record?.review_id && (reuse || previous)) display(null);
+  }
   function siteDefaults(request) {
     const site = current.sites.find(s => s.id === $('site').value);
     const defaults = request ?? site?.request;
@@ -208,8 +238,12 @@ pre{max-height:340px;overflow:auto;margin-top:8px;padding:12px;background:#f3f6f
     $('maxcore').value = defaults?.orca_maxcore_mb ?? '';
     $('concurrent').value = defaults?.concurrent ?? 1;
     $('limits').textContent = site ? json(site.limits) : '';
-    $('checks').replaceChildren();
-    $('task').disabled = site?.backend === 'wsl';
+    const aliases = site?.ensembles || [];
+    $('ensembleOptions').hidden = !aliases.length;
+    $('ensemble').length = 1;
+    $('ensemble').value = '';
+    for (const alias of aliases) $('ensemble').append(new Option(alias,alias));
+    selectSource(site);
     changed();
   }
   function preference() {
@@ -240,6 +274,8 @@ pre{max-height:340px;overflow:auto;margin-top:8px;padding:12px;background:#f3f6f
       status('建项结果未明，请在原站点核对，勿重发。','Creation uncertain. Check the original site before any retry.',true);
     } else if (code === 409) {
       status('计划冲突，请重新预览。','Conflict. Review a new preview.',true);
+    } else if (reason === 'invalid_ensemble') {
+      status('构象来源核验失败，请复查已登记的原件和摘要。','Check the registered ensemble file and its digest.',true);
     } else {
       status('请求失败，请核对输入与站点。','Check the selected site and inputs.',true);
     }
@@ -292,6 +328,7 @@ pre{max-height:340px;overflow:auto;margin-top:8px;padding:12px;background:#f3f6f
     return selected() && ['cores','memory','maxcore','concurrent'].every(id => $(id).reportValidity());
   }
   $('site').onchange = () => siteDefaults();
+  $('ensemble').onchange = () => selectSource(current.sites.find(s => s.id === $('site').value));
   $('task').onchange = () => $('checks').replaceChildren();
   for (const id of ['cores','memory','maxcore','concurrent','bundle']) $(id).oninput = changed;
   for (const id of approvals) $(id).onchange = updateConsent;
@@ -315,6 +352,7 @@ pre{max-height:340px;overflow:auto;margin-top:8px;padding:12px;background:#f3f6f
       return;
     }
     const body = {...preference(),file};
+    if ($('ensemble').value) body.ensemble = $('ensemble').value;
     if (create) {
       if ($('create').disabled) return;
       const {review_id,plan} = current.record;
@@ -349,6 +387,8 @@ pre{max-height:340px;overflow:auto;margin-top:8px;padding:12px;background:#f3f6f
     current = {token};
     $('controls').disabled = true;
     $('site').replaceChildren();
+    $('ensembleOptions').hidden = true;
+    $('ensemble').length = 1;
     $('checks').replaceChildren();
     $('limits').textContent = '';
     $('task').value = 'quick';

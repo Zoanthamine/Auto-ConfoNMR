@@ -125,6 +125,23 @@ def _load_rdkit_ref_mol(source, mol2, geom, charge=None):
     else:
         require(authoritative is None, 'Authoritative SDF must contain one valid structure matching the XYZ atom count and element order: '+str(authoritative))
         return None
+    return _reference_info(mol, path, geom, charge, authoritative)
+
+
+def xyz_reference(sdf, path, geom, charge):
+    """Use the exact SDF bytes checked with the XYZ, never a fallback reference."""
+    import io
+    from rdkit import Chem
+    mols = list(Chem.ForwardSDMolSupplier(io.BytesIO(sdf), removeHs=False))
+    require(len(mols) == 1 and mols[0] is not None
+            and [a.GetSymbol() for a in mols[0].GetAtoms()] == [atom[0] for atom in geom],
+            f"{path.name}: SDF atom identity mismatch")
+    return _reference_info(mols[0], path, geom, charge, path)
+
+
+def _reference_info(mol, path, geom, charge, authoritative):
+    """Validate an already parsed molecule, including an in-memory SDF from planning."""
+    from rdkit import Chem
     formal_charge = int(Chem.GetFormalCharge(mol))
     if authoritative is not None:
         require(charge is None or formal_charge == charge,

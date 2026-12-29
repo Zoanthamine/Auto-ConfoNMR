@@ -134,6 +134,10 @@ class Runs:
         key = fingerprint(["studio.submit.v1", prefix, scope, candidates])
         return record, dict(scope, key=key, candidates=candidates)
 
+    def _can_submit(self, record):
+        site = self.projects.sites.get(record["site"])
+        return self.submit and site is not None and site.allows_source(record["plan"]["source"])
+
     def _load(self, path):
         if not os.path.lexists(path):
             return None
@@ -171,9 +175,9 @@ class Runs:
                 history, damaged = self._history(prefix)
                 return 200, dict(runs=history, damaged=damaged, sites=sorted(self.engines), submit=self.submit)
             if path.startswith("/api/runs/project/"):
-                _, intent = self._intent(prefix, path.split("/")[-1])
+                record, intent = self._intent(prefix, path.split("/")[-1])
                 enabled = intent["site"] in self.engines
-                return 200, dict(intent, enabled=enabled, submit=enabled and self.submit)
+                return 200, dict(intent, enabled=enabled, submit=enabled and self._can_submit(record))
             route, _, cursor = path.partition("?after=")
             after = int(cursor or 0)
             action = "query" if raw is None else "admit" if route == "/api/runs" else route.split("/")[-1]
@@ -215,9 +219,10 @@ class Runs:
                 if item and not all(item[k] == value for k, value in intent.items()):
                     return _CONFLICT
                 factory = self.engines.get(record["site"])
+                submit = self._can_submit(record)
                 submitting = action == "admit"
                 if submitting:
-                    require(factory and self.submit, "conflict")
+                    require(factory and submit, "conflict")
                     if item:
                         action = "query"
                     else:
@@ -228,7 +233,7 @@ class Runs:
                 if action == "admit":
                     options["candidates"] = intent["candidates"]
                 elif action != "query" and action not in _DELIVERY:
-                    options = _subject(action, item, data, self.submit)
+                    options = _subject(action, item, data, submit)
                 old = item["view"]
                 try:
                     if not factory:
@@ -265,7 +270,7 @@ class Runs:
                     return _UNAVAILABLE
                 item.update(view=view, online=True, delivery=self._delivery_status(engine, record, view))
                 self._save(path, item)
-                return (202 if submitting else 200), _public(item, self.submit)
+                return (202 if submitting else 200), _public(item, submit)
         except PermissionError:
             raise
         except ChannelError as exc:

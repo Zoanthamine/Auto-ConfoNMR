@@ -18,17 +18,20 @@ def profiles(state, config):
     sites = {}
     for key, item in data.items():
         personal_site._check_id(key)
-        if not isinstance(item, dict) or item.keys() not in ({"limits", "request"}, {"limits", "request", "wsl"}):
-            raise ValueError("Use limits, request and optionally wsl")
+        if not isinstance(item, dict) or not {"limits", "request"} <= item.keys() <= {
+                "limits", "request", "wsl", "ensembles"}:
+            raise ValueError("Use limits, request and optionally wsl and ensembles")
+        ensembles = item.get("ensembles", {})
         if "wsl" in item:
             from wsl_channel import Channel, Target
             wsl = item["wsl"]
             if not isinstance(wsl, dict) or wsl.keys() != {"target", "output", "storage"}:
                 raise ValueError("Expected a confirmed WSL target, output and storage budget")
             channel = Channel(Target(**wsl["target"]), Path(wsl["output"]), wsl["storage"], start=False)
-            sites[key] = Site(None, item["limits"], item["request"], channel=channel)
+            sites[key] = Site(None, item["limits"], item["request"], channel=channel, ensembles=ensembles)
         else:
-            sites[key] = Site(partial(personal_site.load_site, key), item["limits"], item["request"])
+            sites[key] = Site(partial(personal_site.load_site, key), item["limits"], item["request"],
+                              ensembles=ensembles)
     return Projects(state, sites)
 
 
