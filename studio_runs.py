@@ -17,6 +17,7 @@ _UNAVAILABLE = 503, {"error": "unavailable"}
 _ADMIT = {"confirm", "key", "project_id", "freeze_id", "candidates"}
 _SUBJECT = {"confirm", "attempt_id", "candidate", "version"}
 _DELIVERY = {"publish": {"confirm", "expected_version", "prediction"},
+             "transfer": {"confirm", "expected_version"},
              "open": {"confirm", "expected_version", "sample"}}
 _OBSERVATION = ("run_id", "cursor", "events", "more", "confirmed_utc", "assessment")
 _ATTEMPT = ("candidate", "attempt_id", "version", "state", "connection", "heartbeat",
@@ -40,7 +41,9 @@ def _body(raw, action):
     elif action in _DELIVERY:
         version = value["expected_version"]
         if action == "publish":
-            require(type(value["prediction"]) is bool and version is None, "conflict")
+            require(type(value["prediction"]) is bool and (version is None or matches(RELEASE, version)), "conflict")
+        elif action == "transfer":
+            require(matches(RELEASE, version), "conflict")
         else:
             require(matches(RELEASE, version) and isinstance(value["sample"], str), "conflict")
     elif (not number(value["version"]) or not matches(HEX_ID, value["attempt_id"])
@@ -95,8 +98,16 @@ class Runs:
             report = delivery.report(data)
             guard()
             return 200, dict(report_id=self.register(report))
+        current = item.get("delivery") or {}
         require(self.publish and item["view"]["assessment"] == "succeeded"
-                and (record["peaks"] or data["prediction"]), "conflict")
+                and current.get("state") not in (None, "unavailable")
+                and data["expected_version"] == current["source"], "conflict")
+        if action == "transfer":
+            require(delivery.remote and current.get("transfer_id"), "conflict")
+            guard()
+            delivery.remote.transfer(data["expected_version"])
+            return
+        require(record["peaks"] or data["prediction"], "conflict")
         guard()
         delivery.publish(item["key"], item["view"], data)
 
@@ -105,7 +116,11 @@ class Runs:
             return None
         from studio_delivery import Delivery
         try:
-            return Delivery(engine, record).status(self.publish)
+            status = Delivery(engine, record).status(self.publish)
+            if status["remote"] and status["source"]:
+                status["transfer_id"] = fingerprint(["transfer", view["run_id"], record["freeze_id"],
+                                                     status["source"]])[:32]
+            return status
         except (ValueError, OSError, TypeError, KeyError, RuntimeError):
             return dict(enabled=False, remote=False, source=None, local=None,
                         samples=[], state="unavailable")
@@ -140,6 +155,7 @@ class Runs:
                 item = self._load(path)
                 view = item["view"] or {}
                 rows.append(dict(key=item["key"], project_id=item["project_id"], site=item["site"],
+                                 transfer_id=(item.get("delivery") or {}).get("transfer_id"),
                                  run_id=view.get("run_id"), confirmed_utc=view.get("confirmed_utc")))
             except (ValueError, KeyError, TypeError, RecursionError, OSError):
                 # A bad observation is not a reason to strand other running jobs.
@@ -172,7 +188,8 @@ class Runs:
             else:
                 run = route.split("/")[3]
                 history, damaged = self._history(prefix)
-                key = next((r["key"] for r in history if r["run_id"] == run), None)
+                identifier = "transfer_id" if action == "transfer" else "run_id"
+                key = next((r["key"] for r in history if r[identifier] == run), None)
                 if key is None:
                     return _CONFLICT if damaged else _NOT_FOUND
             # Concurrent browsers and separate desktop hosts share the lock for
@@ -191,8 +208,10 @@ class Runs:
                 project = item["project_id"] if item else data["project_id"]
                 record, intent = self._intent(prefix, project)
                 require(key == intent["key"], "conflict")
-                if run and (not item["view"] or item["view"]["run_id"] != run):
-                    return _NOT_FOUND
+                if run:
+                    scope = item.get("delivery") if action == "transfer" else item["view"]
+                    if not scope or scope.get(identifier) != run:
+                        return _NOT_FOUND
                 if item and not all(item[k] == value for k, value in intent.items()):
                     return _CONFLICT
                 factory = self.engines.get(record["site"])

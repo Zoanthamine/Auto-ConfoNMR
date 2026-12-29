@@ -20,7 +20,8 @@ _UNKNOWN = (404, {"ok": False})
 _WRITES = {"/api/sites/" + key for key in ("probe", "save", "clear")} | {
     "/api/projects/plan", "/api/projects/create"}
 _PROJECT = re.compile(r"/api/projects/([0-9a-f]{32})")
-_RUN_WRITE = re.compile(r"/api/runs(?:/[0-9a-f]{32}/(?:cancel|retry|open|publish))?")
+_RUN_WRITE = re.compile(r"/api/(?:runs(?:/[0-9a-f]{32}/(?:cancel|retry|open|publish))?"
+                        r"|reports/[0-9a-f]{32}/transfer)")
 _RUN_READ = re.compile(r"/api/runs(?:/project/[0-9a-f]{32}|/key/[0-9a-f]{64}"
                        r"|/[0-9a-f]{32}(?:\?after=(?:0|[1-9][0-9]{0,17}))?)?")
 

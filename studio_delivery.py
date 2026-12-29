@@ -41,7 +41,7 @@ class Delivery:
                 # The channel also uses invalid_report for an absent pointer.
                 # Only the Linux publisher may decide a first publication is safe.
                 source = None
-        return dict(enabled=enabled, remote=bool(self.remote),
+        return dict(enabled=enabled, remote=bool(self.remote), transfer_id=None,
                     source=source and source["version"], local=local and local["version"],
                     samples=[s["sample"] for s in local["samples"]] if local else [],
                     state="pending" if not source else "published" if not self.remote
