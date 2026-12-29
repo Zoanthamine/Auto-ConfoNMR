@@ -87,6 +87,9 @@ def _frames(row, sdf, charge):
         require(match, f"{cid} frame {i}: explicit Hartree energy and cluster required")
         require(match["index"] == str(i) and record["id"] == f"c{i:04d}", f"{cid}: frame order at {i}")
         energy = nmrflow.ensemble_energy(comment)
+        # CREST uses this exact sentinel for a failed optimization. Check the
+        # full set here, before any window or cap can hide a failed frame.
+        require(energy != 1.0, f"{cid} frame {i}: CREST failed-optimization placeholder (1.0 Eh)")
         require(type(record["electronic_energy_hartree"]) in (float, int)
                 and record["electronic_energy_hartree"] == energy, f"{cid} frame {i}: energy mismatch")
         require(fingerprint(geom) == record["geometry_sha256"], f"{cid} frame {i}: geometry mismatch")

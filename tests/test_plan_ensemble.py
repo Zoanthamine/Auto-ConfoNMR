@@ -72,6 +72,11 @@ class EnsembleTests(LocalCase):
         self.b["xyz"] = "\n".join(self.b["xyz"].splitlines()[:34])
         self.reject("count|complete")
 
+    def test_failed_crest_placeholder_is_rejected_even_outside_the_window(self):
+        self.b["xyz"] = self.b["xyz"].replace("-16.99920000 a.u.", "1.00000000 a.u.")
+        self.b["records"][-1]["electronic_energy_hartree"] = 1.0
+        self.reject("failed-optimization")
+
     def test_candidate_and_frame_identity(self):
         with patch.dict(self.data, candidates=[self.b, self.a]):
             self.reject("candidate")
