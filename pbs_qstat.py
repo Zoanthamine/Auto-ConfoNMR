@@ -179,3 +179,12 @@ def _classify_record(job_id, out):
     if state is None or _needs_variable(attribute, previous):
         return JobState.UNKNOWN
     return JobState.TERMINAL if state in ("C", "F") else JobState.ACTIVE
+
+
+def query_job(job, *, run, executable="qstat", env=None):
+    """The lock and the scheduler use one exact single-job request and parser."""
+    if not valid_job_id(job):
+        raise ValueError("Invalid PBS job ID")
+    options = {} if env is None else {"env": env}
+    result = run([executable, "-f", job], capture_output=True, text=True, timeout=15, **options)
+    return classify_job(job, result.returncode, result.stdout, result.stderr), result

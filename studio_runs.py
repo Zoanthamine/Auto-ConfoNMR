@@ -3,13 +3,11 @@ import json
 import os
 import sqlite3
 
-from personal_site import _unique_fields
+from personal_site import _invalid, _unique_fields, write_record as _write
 from runtime_files import _checked, _read_member
 from site_probes import fingerprint
-from studio_projects import _invalid, _write
-from wsl_control import HEX_ID, RELEASE, check_progress, matches, number
-from wsl_jobs import locked
-from wsl_protocol import ChannelError, require
+from managed_contract import ChannelError, HEX_ID, RELEASE, check_progress, matches, number, require
+from personal_site import locked
 
 _NOT_FOUND = 404, {"error": "not_found"}
 _CONFLICT = 409, {"error": "conflict"}
@@ -126,7 +124,7 @@ class Runs:
                         samples=[], state="unavailable")
 
     def _intent(self, prefix, project):
-        status, record = self.projects._read("/api/projects/" + project, prefix, None)
+        status, record = self.projects.receipt(prefix, project)
         if status != 200:
             raise ChannelError("not_found" if status == 404 else "conflict")
         candidates = sorted(c["id"] for c in record["plan"]["source"]["candidates"])

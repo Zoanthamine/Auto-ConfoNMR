@@ -32,11 +32,14 @@
     "ledger_store.py",
     "local_ledger.py",
     "local_project.py",
+    "managed_contract.py",
     "managed_host.py",
     "managed_jobs.py",
+    "managed_linux.py",
     "managed_recovery.py",
     "managed_reports.py",
     "managed_resources.py",
+    "managed_service.py",
     "managed_unit.py",
     "managed_v5.py",
     "managed_views.py",
@@ -48,6 +51,8 @@
     "orca7.py",
     "orca_smoke.py",
     "pbs_qstat.py",
+    "pbs_receipts.py",
+    "pbs_scheduler.py",
     "personal_site.py",
     "plan_protocol.py",
     "polyol.py",
@@ -64,6 +69,7 @@
     "profiles/v5_orca7/tms_6solv.json",
     "profiles/v5_orca7/v5_registry.json",
     "progress_status.py",
+    "project_config_reader.py",
     "project_console.py",
     "project_options.py",
     "project_staging.py",
@@ -97,7 +103,6 @@
     "stereocheck.py",
     "stereocheck_v03.py",
     "stereocheck_v03_model.json",
-    "studio_engine.py",
     "studio_export.py",
     "submit.sh",
     "task_requirements.py",
@@ -112,7 +117,7 @@
   "role": "remote",
   "schema": 1,
   "tree": {
-    "bytes": 2109722,
-    "sha256": "8b6ce8afddf19e7d8d0edf8cbcf92abe1159a725a67543ba3e279e6b6ccfe8ca"
+    "bytes": 2152014,
+    "sha256": "e40478080f5a2e8dd6bcf8c2b848a263e1e4162a29a77be6ca01cf3bd69dfca8"
   }
 }

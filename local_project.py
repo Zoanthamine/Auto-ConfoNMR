@@ -17,6 +17,8 @@ import nmrflow
 import personal_site
 import portable_archive as archive
 import project_console as pc
+import project_config_reader as reader
+from nmrflow import project_rules
 from project_staging import LOCAL_RECEIPT, destination, staged_project
 from runtime_files import _checked, _read_member, copy_runtime, runtime_paths
 import site_doctor
@@ -112,7 +114,7 @@ def _validate(project, plan, cfg, tools, *, expected_files=None):
     if expected_files is not None and hashes != expected_files:
         raise ValueError("Frozen files have changed")
     nmrflow.validate_config(cfg)
-    _, synced, _ = pc._sync(project, False, frozen=True)
+    _, synced, _ = reader.read_project(project, rules=project_rules(), frozen=True)
     if synced != cfg:
         raise ValueError("Frozen job differs from the approved plan and site")
     for name, expected in plan["input_sha256"].items():
@@ -212,11 +214,7 @@ def _read_record(project, name, key):
     return record
 
 
-def check(project, *, site):
-    """Read-only comparison against the trusted installation and current local site.
-
-    A matching digest is evidence of consistency, never an execution permit.
-    """
+def _snapshot_files(project, site):
     site = _site(site)
     project = Path(project).absolute()
     _checked(project, directory=True)
@@ -236,8 +234,22 @@ def check(project, *, site):
             raise ValueError("Changed local tool: " + key)
     cfg = dict(plan["config"], software=software)
     _validate(project, plan, cfg, tools, expected_files=receipt["files"])
+    return receipt, site, cfg
+
+
+def read_snapshot(project, *, site):
+    """Observe frozen files and tool identities. Does not exercise live capabilities."""
+    return _snapshot_files(project, site)[0]
+
+
+def check(project, *, site):
+    """Compare the trusted installation and re-probe the current local site.
+
+    A matching digest is evidence of consistency, never an execution permit.
+    """
+    receipt, site, cfg = _snapshot_files(project, site)
     report = _probe(site, cfg)
-    if report["fingerprint"] != plan["site_fingerprint"] or report["status"] != receipt["status"]:
+    if report["fingerprint"] != receipt["site_fingerprint"] or report["status"] != receipt["status"]:
         raise ValueError("Changed site fingerprint or status")
     return receipt
 

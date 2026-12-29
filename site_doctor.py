@@ -2,6 +2,7 @@
 import argparse
 from datetime import datetime, timezone
 import json
+import os
 from pathlib import Path
 import platform
 import subprocess
@@ -158,6 +159,56 @@ def diagnose(site, task='model', *, modules=None, timeout=10, with_sdf=False, pr
                      RESOURCES/name, timeout=timeout)
     return report.finish(task, site, {'modules': modules or {}, 'with_sdf': with_sdf,
                                       'project_report': project_report})
+
+
+LIGHT_TASKS = ("model", "quick", "refine", "refine-xyz")
+_SOURCES = {
+    "profile": {*TOOLS, "python", "xtb_data", "work_root", "scratch_root"},
+    "runtime": {"rdkit", "numpy", "openpyxl", "matplotlib", "orca_libraries", "mpi_libraries",
+                "orca_leanscf_mpi", "mpi_version", "environment"},
+    "system": {"platform", "cpu", "loopback"},
+    "installation": {"registry", "version_file", "03_orca_opt_tem1.inp", "03_orca_opt_tem2.inp",
+                     "04_orca_freq_tem.inp", "05_tem.inp", "shermo_settings.ini"},
+}
+ITEM_SOURCES = {key: source for source, keys in _SOURCES.items() for key in keys}
+ITEM_STATUSES = {"ok", "failed", "timeout", "missing", "unsupported", "invalid", "not_executable",
+                 "version_mismatch", "import_error", "not_writable", "unsupported_cpu",
+                 "missing_library", "library_mismatch"}
+
+
+def _probe_scope(site):
+    """Distinguish a replaced directory from a stable pathname without exposing either."""
+    identity = {"uid": os.geteuid() if os.name == "posix" else None}
+    for key in ("work_root", "scratch_root"):
+        if key not in site:
+            continue
+        try:
+            info = Path(site[key]).stat()
+            identity[key] = [info.st_dev, info.st_ino, info.st_uid, info.st_mode]
+        except OSError:
+            identity[key] = None  # Keep missing roots visible in the doctor report.
+    return identity
+
+
+def inspect_task(site, task):
+    """Project a local diagnostic into closed status codes. No paths, stderr or water runs."""
+    if task not in LIGHT_TASKS:
+        raise ValueError("Unknown discovery purpose")
+    scope = _probe_scope(site)
+    report = diagnose(site, task, with_sdf=task == "refine-xyz", project_report=task != "model")
+    if _probe_scope(site) != scope:
+        raise ValueError("Changed principal or root during discovery")
+    items = {k: v["status"] for k, v in report["items"].items()}
+    if not items.keys() <= ITEM_SOURCES.keys() or not set(items.values()) <= ITEM_STATUSES:
+        raise ValueError("Unknown diagnostic item")
+    status = report["status"]
+    if any(v != "ok" for v in items.values()):
+        status = "blocked"
+    if status == "ready" and (task != "model" or not {
+            "python", "registry", "version_file", "loopback", "rdkit", "work_root"} <= items.keys()):
+        status = "unverified"
+    return dict(task=task, items=items, status=status, sources={k: ITEM_SOURCES[k] for k in items},
+                fingerprint=probes.fingerprint([1, task, site, scope, report["fingerprint"]]))
 
 
 def select_site(args, settings):

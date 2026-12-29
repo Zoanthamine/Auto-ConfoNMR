@@ -21,10 +21,10 @@ attempt_artifacts candidate_accounting candidate_evidence candidate_identity can
 effective_plan ledger_capacity ledger_dispatch ledger_project ledger_store local_ledger local_project
 managed_host managed_jobs managed_recovery managed_reports managed_resources managed_unit managed_v5
 managed_views orca_smoke personal_site plan_protocol resource_budget site_doctor site_probes
-studio_engine verified_ensemble wsl_control wsl_delivery wsl_protocol
+managed_contract managed_service managed_linux verified_ensemble wsl_control wsl_delivery wsl_protocol
 """
 DESKTOP = """
-native_task_reader release_summary site_card studio_control studio_delivery studio_projects
+studio_engine site_service site_adapters native_task_reader release_summary site_card studio_control studio_delivery studio_projects
 studio_reports studio_runs studio_setup studio_tasks studio_viewer studio_wizard task_host
 task_page task_query web_studio wsl_channel wsl_jobs wsl_mirror wsl_storage
 """
@@ -306,6 +306,18 @@ def build(*, check):
         else:
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(data)
+    # The bootstrapper is distributed separately from the activated app. A
+    # modified index by itself cannot authorize additional installation files.
+    installer = ROOT / "installer.py"
+    payload = {name: index[name] for name in documents["desktop"]["files"]}
+    pin = sha((json.dumps(payload, sort_keys=True, separators=(",", ":")) + "\n").encode())
+    source = installer.read_text(encoding="utf-8")
+    updated, matches = re.subn(r'^DESKTOP_PIN = "[0-9a-f]{64}"$', f'DESKTOP_PIN = "{pin}"',
+                               source, flags=re.M)
+    if matches != 1 or (check and updated != source):
+        raise ValueError("missing or stale installer pin")
+    if not check:
+        installer.write_text(updated, encoding="utf-8", newline="\n")
     return dict(application_files=len(index), helper_files=len(assets), lock_components={
         t: len(doc["components"]) for t, doc in locks.items()}, download_enabled=False)
 

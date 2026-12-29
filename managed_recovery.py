@@ -7,6 +7,7 @@ import ledger_store as store
 import local_ledger as local
 from local_ledger import Conflict
 import managed_jobs as jobs
+from managed_contract import aggregate as _aggregate
 from runtime_files import _read_member
 
 
@@ -73,20 +74,6 @@ def _inspect(root, row, proof):
     return dict(state="failed", reason="nonzero_exit", digest=proof)
 
 
-def _aggregate(states):
-    if "invalid" in states or "unknown" in states:
-        return "blocked"
-    if states == {"succeeded"}:
-        return "succeeded"
-    if states == {"failed"}:
-        return "failed"
-    if states == {"cancelled"}:
-        return "cancelled"
-    if states <= {"succeeded", "failed", "cancelled"}:
-        return "partial_failure" if "succeeded" in states else "failed"
-    return "incomplete"
-
-
 def assess(ledger, run_id, *, site):
     """Recompute a project-wide read-only verdict. No authority from cached views."""
     with ledger._store.transaction() as db:
@@ -95,7 +82,10 @@ def assess(ledger, run_id, *, site):
         proofs = {cid: _proof(db, row) for cid, row in rows.items()}
     root = Path(project["root"])
     frozen = json.loads(project["snapshot"])
-    current = local.verified_project(root, site=site, freeze_id=frozen["freeze_id"])
+    if ledger._store.read_only:
+        current = local.verified_project(root, site=site, freeze_id=frozen["freeze_id"], observation=True)
+    else:
+        current = local.verified_project(root, site=site, freeze_id=frozen["freeze_id"])
     if store.encode(current) != project["snapshot"]:
         raise Conflict("Frozen project changed")
 

@@ -33,7 +33,7 @@ python studio_setup.py --profiles profiles.json --state /private/studio
 }
 ~~~
 
-Windows 要经 WSL2 建项时，在对应条目增加下面的 `wsl` 对象。别名由宿主选定，target.site 指向 Linux 用户预先保存的站点。只用[已核对的 P10 目标](wsl-channel.md)。通道不唤醒已停止的发行版，单独探测只检查身份、站点、目录和存储，按实际任务检查依赖在预览时进行。数据经标准输入传输，Windows 只为已核验的数据文件建立临时目录。未配置该对象时不会加载通道。
+Windows 要经 WSL2 建项时，在对应条目增加下面的 `wsl` 对象。别名由宿主选定，target.site 指向 Linux 用户预先保存的站点。只用[已核对的 P10 目标](wsl-channel.md)。通道不唤醒已停止的发行版。Studio 的轻量探测会在目标端检查身份、目录、存储和所选用途的依赖。预览和冻结时还会根据工程重新验证。数据经标准输入传输，Windows 只为已核验的数据文件建立临时目录。未配置该对象时不会加载通道。
 
 ~~~json
 {
@@ -59,10 +59,20 @@ Windows 要经 WSL2 建项时，在对应条目增加下面的 `wsl` 对象。�
 | 请求 | 内容与边界 |
 |---|---|
 | GET /api/sites | 本人登记的别名、通道、资源限制和有效默认选择 |
-| POST /api/sites/probe | site 和 task，限 model、quick 或 refine |
+| POST /api/sites/probe | site 和 task，限 model、quick、refine，另有已登记完整构象时可选 refine-xyz |
 | POST /api/sites/save、/api/sites/clear | 保存 site 与 request，清除使用空对象 |
 | POST /api/projects/plan | site、request、zip_base64。返回 review_id、plan、有效期和实验峰数 |
 | POST /api/projects/create | 重传当前输入和预算，携带 review_id、plan_id、confirm、accept_changes、accept_concurrency 和 accept_experiment。201 返回工程 ID 与确认摘要 |
 | GET /api/projects/ID | 读取本人留存的确认摘要和冻结 ID，不查询作业 |
 
 写操作限同源 JSON，凭证不合格返回 403，未知或他人的资源返回 404。控制实例只信任宿主选择的目录与程序，假设其他进程不会并发替换私有目录。
+
+## 站点服务和复核
+
+`studio_projects.Site` 保留原生与 WSL 构造方式，在宿主内选择适配器。`site_service.Projects` 通过站点端口预览、核对确认、冻结及读取旧回执。预览与创建必须使用同一份站点登记。站点被替换、工具指纹、路径、构象来源或预算改变时须重新预览。建项不会调用调度器。读取回执只核对保存的本人记录，不能据此继续计算。
+
+探测结果的 `sources` 标注个人配置、运行依赖、系统或安装包，`reasons` 列出未通过项。只有依赖齐全的建模用途可以显示 ready。轻量检查不授予执行或安装权限。宿主可用 `site.recheck(previous)` 重测并查看 `invalidated`。规则、目标或工具变化均使旧结果失效。
+
+受信原生宿主可在构造 Site 时用 `repair=` 传入经过人工核对的完整软件路径表。先调用 `review = site.preview_repair("quick")`，核对站点、变动工具和前后摘要。仅在另行确认后调用 `site.apply_repair(review, confirmed=True)`。它重新核对同一份个人配置，保留原文件的备份，原子替换软件表后再次探测。此操作不安装软件、不改系统、不触发计算。网页、便携包、WSL 与模拟站点都没有此写入口。
+
+只读站点只向 `site_service.RegisteredSite` 注入发现能力。隔离测试用合成站点卡演示可用模块、缺包、禁止安装和缺共享目录，不注册实际 PBS 连接，不从模块列表推断队列资格。见 `tests/test_site_service.py`。

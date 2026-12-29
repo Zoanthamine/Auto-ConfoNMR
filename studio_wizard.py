@@ -68,7 +68,7 @@ pre{max-height:340px;overflow:auto;margin-top:8px;padding:12px;background:#f3f6f
 <p class="muted" data-en="Choose a registered set to skip sampling. Supply the ZIP with matching SDF files and refinement settings.">选择已登记的完整构象集可跳过采样。请同时提供含同名 SDF 和精修设置的便携包。</p>
 </div>
 <button id="probe" data-en="Check again">轻量探测 / 复查</button>
-<p class="muted" data-en="WSL checks the channel only. Water smoke tests require separate consent in the CLI.">WSL 仅核对通道。水分子自检须在命令行独立确认。</p>
+<p class="muted" data-en="Check tools for the selected task on the target. Water smoke tests require separate consent in the CLI.">按用途检查目标站点的工具。水分子自检须在命令行独立确认。</p>
 <div id="checks" role="status"></div>
 </section>
 <section class="stack">
@@ -226,7 +226,7 @@ pre{max-height:340px;overflow:auto;margin-top:8px;padding:12px;background:#f3f6f
     $('xyzTask').hidden = !reuse;
     if (reuse) $('task').value = 'refine-xyz';
     else if (previous) $('task').value = 'quick';
-    $('task').disabled = reuse || site?.backend === 'wsl';
+    $('task').disabled = reuse;
     $('checks').replaceChildren();
     if (current.record?.review_id && (reuse || previous)) display(null);
   }
@@ -336,7 +336,9 @@ pre{max-height:340px;overflow:auto;margin-top:8px;padding:12px;background:#f3f6f
     $('checks').replaceChildren();
     if (selected()) send('sites/probe',{site:$('site').value,task:$('task').value},result => {
       add($('checks'),'strong',result.status);
-      for (const [name,value] of Object.entries(result.items)) add($('checks'),'p',name + ' · ' + value);
+      for (const [name,value] of Object.entries(result.items)) {
+        add($('checks'),'p',[name,value,result.sources[name]].join(' · '));
+      }
       status('已返回探测结果。','Check results available.');
     });
   };

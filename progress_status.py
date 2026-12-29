@@ -7,7 +7,6 @@ import html
 import os
 from pathlib import Path
 import re
-import subprocess
 import tempfile
 from protocol_options import coupling_mode
 
@@ -172,26 +171,12 @@ def format_snapshot(data):
 
 def queue_text(project):
     from project_staging import require_pbs_project
-    from pbs_qstat import JobState, classify_job, valid_job_id
+    from pbs_scheduler import observe
     require_pbs_project(project)
-    warnings=[];history=read_json(Path(project)/'提交记录.json',warnings)
-    submission=read_json(Path(project)/'SUBMISSION.json',warnings)
-    job=history[-1].get('job_id') if isinstance(history,list) and history else (submission or {}).get('job_id')
-    if not job:return '尚无提交记录；未查询或提交计算。'
-    if submission and submission.get('job_id')!=job:return '提交记录与SUBMISSION作业号不一致，请核查。'
-    if not valid_job_id(job):
-        return '作业编号不完整，暂无法核实队列状态。'
     try:
-        r = subprocess.run(['qstat', '-f', job], capture_output=True, text=True, timeout=15)
-    except (OSError, subprocess.SubprocessError, UnicodeError) as exc:
-        return '队列查询暂不可用：' + str(exc)
-    state = classify_job(job, r.returncode, r.stdout, r.stderr)
-    if state == JobState.UNKNOWN:
-        return '队列作业 {} 状态无法核实，请检查站点和调度器。'.format(job)
-    if state == JobState.MISSING:
-        return '作业 {} 已不在调度器记录中；请结合PBS结束日志核实退出状态。'.format(job)
-    keep=[line.strip() for line in r.stdout.splitlines() if any(k in line for k in ('job_state =','resources_used.walltime =','resources_used.cput =','exit_status ='))]
-    return '队列作业：'+str(job)+'\n'+'\n'.join(keep)
+        return observe(project)
+    except (OSError, ValueError, RecursionError) as exc:
+        return '队列记录待核实，禁止重提：' + str(exc)
 
 
 def main(argv=None):
@@ -201,10 +186,11 @@ def main(argv=None):
     args=parser.parse_args(argv)
     data=snapshot(args.project)
     print(format_snapshot(data))
-    print(queue_text(args.project))
+    queue = queue_text(args.project)
+    print(queue)
     if args.html:
         project=Path(data['project'])
-        text='<!doctype html><html lang="zh-CN"><meta charset="utf-8"><title>实时计算进度</title><style>body{font:16px sans-serif;margin:32px;line-height:1.6}pre{white-space:pre-wrap;overflow-wrap:anywhere}</style><h1>实时计算进度</h1><p>本页是02入口最近一次读取的快照；再次运行02后刷新本页。完整文件索引见计算总览.html。</p><pre>'+html.escape(format_snapshot(data))+'</pre></html>'
+        text='<!doctype html><html lang="zh-CN"><meta charset="utf-8"><title>实时计算进度</title><style>body{font:16px sans-serif;margin:32px;line-height:1.6}pre{white-space:pre-wrap;overflow-wrap:anywhere}</style><h1>实时计算进度</h1><p>本页是02入口最近一次读取的快照；再次运行02后刷新本页。完整文件索引见计算总览.html。</p><pre>'+html.escape(format_snapshot(data)+'\n'+queue)+'</pre></html>'
         fd,name=tempfile.mkstemp(prefix='.live_progress_',dir=str(project))
         try:
             with os.fdopen(fd,'w',encoding='utf-8') as f:f.write(text)

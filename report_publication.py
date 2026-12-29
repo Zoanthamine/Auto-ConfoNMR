@@ -9,10 +9,10 @@ import time
 
 import module_options
 import nmrflow as v5
-from project_staging import require_pbs_project
+from project_config_reader import read_project, require_pbs_project
 from project_views import atomic_text
 import report_store as store
-from runtime_files import _checked, _read_member, runtime_paths
+from runtime_files import _checked, _read_member, runtime_paths, verify_report_runtime
 
 
 def render_resources():
@@ -152,8 +152,7 @@ def _views(project, cfg, manifest, *, callback):
 
 
 def _publish(project, mode, *, requested=None, verify=None, freeze_id=None, data_dir=None, prediction=False,
-             callback=False, analysis=None, batch_settings=None):
-    import project_console
+             callback=False, analysis=None, batch_settings=None, read_settings):
     import report_evidence
 
     project = Path(project).resolve()
@@ -164,7 +163,7 @@ def _publish(project, mode, *, requested=None, verify=None, freeze_id=None, data
         v5.require(v5.calculation_config(requested) == v5.calculation_config(job),
                    "Requested calculation differs from full project")
     with _locked(output, job["candidates"], reclaim=mode == "pbs") as handles:
-        _, base, settings = project_console.sync(project, write=False)
+        _, base, settings = read_settings(project)
         resolved = v5.resolve_calculation_paths(base, project)
         cfg = requested if requested is not None and not callback else resolved
         if analysis is not None:
@@ -174,8 +173,10 @@ def _publish(project, mode, *, requested=None, verify=None, freeze_id=None, data
         evidence_root = Path(data_dir).absolute() if data_dir is not None else project
 
         def snapshot():
+            if mode == "pbs":
+                verify_report_runtime(project)
             deps = _dependencies(project, cfg, handles, verify)
-            _, current, ini = project_console.sync(project, write=False)
+            _, current, ini = read_settings(project)
             v5.require(current == base and ini == settings, "Project settings changed")
             samples = report_evidence.plan(evidence_root, cfg, batch_settings or ini, prediction=prediction)
             return dict(schema=1, candidates=deps, authority=mode, prediction=prediction,
@@ -189,8 +190,13 @@ def _publish(project, mode, *, requested=None, verify=None, freeze_id=None, data
         return _views(project, cfg, manifest, callback=callback)
 
 
+def project_reader():
+    from functools import partial
+    return partial(read_project, rules=v5.project_rules())
+
+
 def publish_pbs(project, cfg, *, prediction=False, callback=False, settings=None):
     """Internal adapter, after the manual queue guard or at the end of a PBS batch."""
     require_pbs_project(project)
     return _publish(project, "pbs", requested=cfg, prediction=prediction, callback=callback,
-                    batch_settings=deepcopy(settings))
+                    batch_settings=deepcopy(settings), read_settings=project_reader())

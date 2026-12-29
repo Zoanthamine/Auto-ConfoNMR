@@ -59,6 +59,12 @@ class Boundary(LedgerCase):
 
 
 class JobTests(Boundary):
+    def setUp(self):
+        super().setUp()
+        # This fixture synthesizes its ledger snapshot and matching P05 binding.
+        self.enterContext(patch("local_project._read_record", return_value=dict(
+            root=str(self.project), site=self.site["id"], backend="local", freeze_id=FREEZE)))
+
     def test_disconnect_after_commit_recovers_without_readmission(self):
         self.change = lambda action, reply: reply.clear()
         self.error("operation_unknown", self.client.admit, "one", ["B", "A"])
@@ -124,7 +130,9 @@ class JobTests(Boundary):
         permit = supervisor.grant(aid, worker, **NOW)
         supervisor._consume(aid, worker, permit, **NOW, managed=True)
         with patch("managed_unit.matches", return_value=False), patch("os.kill") as kill:
-            status = self.client.query("one")
+            observed = self.client.query("one")
+            self.assertFalse(observed["attempts"][0]["uncertain"])
+            status = self.client.reconcile("one")
             a = status["attempts"][0]
             self.assertIs(a["uncertain"], True)
             self.assertEqual(a["connection"], "unknown")

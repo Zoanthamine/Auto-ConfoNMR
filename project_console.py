@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Chinese project settings and short manual entry points; science stays in nmrflow."""
 import argparse
-import configparser
-from contextlib import ExitStack
+import project_config_reader as reader
+from contextlib import ExitStack, contextmanager
 from datetime import datetime
 import getpass
 import hashlib
@@ -17,7 +17,8 @@ import shlex
 import tempfile
 from cluster_config import EXTERNAL_WORKBOOKS, load_site, install_resources, runtime_text, missing_resources
 from init_project import candidate_id, initialize
-from pbs_qstat import JobState, classify_job, job_record_exists, listed_jobs, read_job_record, valid_job_id
+from pbs_qstat import classify_job, job_record_exists
+import pbs_scheduler
 from project_staging import destination, local_project_at, require_pbs_project, staged_project
 from runtime_files import _read_member, copy_runtime
 
@@ -37,147 +38,8 @@ ENTRIES={'01_submit.sh':'submit','02_status.sh':'status','03_compare.sh':'compar
 
 
 def settings_text(cfg, *, plan=None):
-    if plan is not None:
-        for section in ("modules", "module_analysis"):
-            for key, value in cfg[section].items():
-                if isinstance(value, str) and any(c in value for c in "\r\n\0"):
-                    raise ValueError(f"Invalid INI value for {section}.{key}")
-    flags = {branch.get('allow_exploratory', False) for branch in cfg.get('postprocessing', [])}
-    exploratory = 'mixed' if len(flags) > 1 else 'true' if True in flags else 'false'
-    text = '''# NMR中文配置；用文本编辑器修改并保存为UTF-8。
-# 候选列表固定在job.json；新增/删除候选请建立新项目。
-# 开始计算后，电荷、预算、输出目录等计算条件不能直接修改后续跑。
-[方案]
-# coarse 的 GFN2/DFT 为 0.3 kcal/mol / 0.2 Å、300 K；fine 为 0.2 kcal/mol / 0.1 Å、350 K。
-# GFN-FF 超帧粗聚类使用独立阈值。聚类档位与 DFT 构象预算分别设置。
-clustering_profile = {clustering_profile}
-# ORCA 7 CPCM。NMR_fast 和 NMR_acc 默认并行分析。
-nmr_profile = {nmr_profile}
-# ORCA单点(CPCM)、启用CPCM的优化/频率与NMR 01–03共用；04保持气相。
-# 可选 {solvent_names}。
-solvent = {solvent}
-# 优化/频率可选 orca_b97_3c。
-opt_engine = {opt_engine_str}
-# none 为气相；cpcm 仅适用于 ORCA，Shermo 使用对应的频率结果。
-opt_solvation = {opt_solvation_str}
-# polyol 使用有限预算分层选帧；off 使用常规能量排序。
-hbond_profile = {hbond_profile_str}
-# 构象采样引擎：crest_gff_gfn2（默认：GFN-FF iMTD-GC + RDKit校验 + GFN2精修）或 crest_gfn2_quick（纯GFN2快筛）。
-sampling_engine = {sampling_engine_str}
-# CREST 采样隐式溶剂：alpb（默认，跟随 solvent）或 none（气相采样）。吡啶须设 none。
-sampling_solvation = {sampling_solvation_str}
-
-[计算]
-# 分子总电荷，中性为0；自旋多重度，闭壳层通常为1。
-charge = {charge}
-multiplicity = {multiplicity}
-# 预设名与上限、窗口不一致时，按 custom 记录。
-budget_profile = {budget_profile_str}
-# 最多送去优化的低GFN2能量构象数；0=全部，成本可能明显上升。
-max_conformers = {max_conformers}
-# 多氢键补充名额；auto 默认为 DFT 上限的三分之一（向下取整）。
-hbond_reserve_slots = {hbond_slots_str}
-# GFN2 相对能量窗口 (kcal/mol)；与 max_conformers 联用防漏低能构象。留空或 none 表示不限窗口。
-gfn2_energy_window_kcal = {window_str}
-# CREST 自动分档：auto（默认，可旋转键<=4且重原子<=45判刚性，否则柔性）/ rigid / flexible。
-sampling_tier = {sampling_tier_str}
-# GFN-FF 搜索通过 RDKit 过滤后，送入 GFN2 -mdopt 精修的最大构象数上限（超限自动粗聚类压顶）。
-sampling_gfn2_max_frames = {sampling_gfn2_max_str}
-# CREST GFF 能量窗覆盖值与 --quick 覆盖开关；auto 表示按 rigid/flexible 自动分档决定。
-sampling_ewin = {sampling_ewin_str}
-sampling_crest_quick = {sampling_quick_str}
-# 是否开启 OpenConf <=50 帧轻量并池补漏（含 Si 等未分类元素自动平滑跳过）；true/false。
-openconf_enabled = {openconf_enabled_str}
-# 当 GFN-FF 搜索失败或 RDKit 通过率过低时是否自动回退到 crest_gfn2_quick；true/false。
-sampling_auto_fallback = {sampling_fallback_str}
-# SP先于Freq时的高能构象剔除窗口 (kcal/mol)；留空或 none 表示不剔除。
-sp_freq_window_kcal = {sp_win_str}
-# Shermo 自由能占比低于此值或相对 ΔG 超窗的构象不进入耗时的 NMR/J 计算（none 不筛选）。
-nmr_min_weight = {nmr_min_w_str}
-nmr_energy_window_kcal = {nmr_win_str}
-# 对已完成DFT集合的累计分布覆盖；0.99不代表整个构象空间覆盖99%。
-population_coverage = {population_coverage}
-# 新项目直接写入本项目“过程文件”，不是链接；无需修改此项。
-# Gaussian/ORCA输入、完整输出、检查点、采样及权重都保存在这个真实目录中。
-output = {output}
-# 核数同步用于PBS单节点申请；Gaussian为总内存，ORCA为每进程内存。
-# 下面的数值要符合节点和队列限制，ORCA maxcore×cores也需留有系统余量。
-cores = {cores}
-memory_gb = {memory_gb}
-orca_maxcore_mb = {orca_maxcore_mb}
-# Shermo分布温度/K和压力/atm。低频熵插值阈值100cm-1及因子1保留job.json默认。
-temperature = {T}
-pressure = {P}
-
-[对比]
-# 01=B3LYP/6-31G(d)→DP4+；02=mPW1PW91/6-311+G(d,p)→DP4+；03=wB97XD/6-31G(d)→STS。
-# true=沿用当前自定义方案输出探索比较；false=导出输入并提示校准条件待审核。
-# mixed=保留 job.json 中每个分支的独立开关。
-# 所选方案的实际几何/分布/溶剂/版本差异会写入报告，不是标准校准的绝对可信度。
-allow_exploratory = {exploratory}
-# 允许不同候选对同一实验信号采用不同杂化/碳类/重原子分类（用于构造异构体/重排对比）。
-allow_cross_class_candidates = {cross_class}
-# 亚甲基（CH2）两氢配对策略：
-#   shift_rank      = 默认（无立体证据时按各方法自身计算位移高低 Ha↔Ha 独立配对）
-#   strict_assigned = 严守 assignments.csv 给出的物理原子，不按位移重排
-#   min_mae_legacy  = 兼容旧版几何最小 MAE 自动交换（需配合旧开关历史项目）
-ch2_pairing = {ch2_pairing_str}
-# 已有 J/NOE 立体指认的个别 CH2 位点（填基准模型碳号，如 C3,C7；留空表示不单独锁定）
-locked_ch2_sites = {locked_ch2_sites_str}
-# [历史兼容] 旧版 CH2 穷举交换开关，仅当 ch2_pairing 未设置或为 min_mae_legacy 时生效；通常保持 false。
-auto_swap_diastereotopic = {auto_swap}
-# V5 标定档 orca7_stx150_schemeC
-calibration = {calibration_name}
-# 排除所有 OH/NH/SH，包括螯合酚羟基。false 仅预警。
-exclude_exchangeable_h = {exclude_exch}
-# 缺 assignments.csv 时按 SELF-02 单调排序自动归属（DP4+/STS 免归属）；true 才启用。
-auto_assign_unassigned = {auto_assign}
-# 每个候选必须为每个实验signal提供原子归属；同一甲基3H放一个信号。
-assignments = {assignments_path}
-# signal 使用计算基准模型标号（如 C3、H2、C3-Ha、C3-Hb、C7-Me）。
-# 既有别名仍可配对输入，比较时按分子图统一；完整亚甲基双峰按位移较高 Ha、较低 Hb 对齐。
-# 归属表 atoms 填各候选自身的 1-based 计算原子索引。
-# 自动处理根目录全部experiment_样品名.csv，不限制样品数量。
-# 优先使用assignments_样品名.csv，找不到时才使用共用assignments.csv。
-# 删除/移走不参与比较的实验表；不要把同一数据重复保存为不同文件。
-experiment_pattern = experiment_*.csv
-# 兼容单表experiment.csv；不存在时不读取。一般多样品使用上面的命名即可。
-experiment = {experiment_path}
-'''.format(**cfg,T=cfg['shermo']['T'],P=cfg['shermo']['P'],
-            solvent_names=' / '.join(SOLVENTS),
-            opt_engine_str=cfg.get('opt_engine', 'gaussian'),
-            opt_solvation_str=cfg.get('opt_solvation', 'none'),
-            hbond_profile_str=cfg.get('hbond_profile', 'off'),
-            hbond_slots_str='auto' if cfg.get('hbond_reserve_slots') is None else cfg['hbond_reserve_slots'],
-            budget_profile_str=cfg.get('budget_profile', 'custom'),
-            sampling_engine_str=cfg.get('sampling_engine', 'crest_gff_gfn2'),
-            sampling_solvation_str=cfg.get('sampling_solvation', 'alpb'),
-            sampling_tier_str=cfg.get('sampling_tier', 'auto'),
-            sampling_gfn2_max_str='none' if cfg.get('sampling_gfn2_max_frames') is None else cfg.get('sampling_gfn2_max_frames'),
-            sampling_ewin_str='auto' if cfg.get('sampling_ewin') is None else cfg.get('sampling_ewin'),
-            sampling_quick_str='auto' if cfg.get('sampling_crest_quick') is None else ('true' if cfg.get('sampling_crest_quick') else 'false'),
-            openconf_enabled_str='true' if (cfg.get('openconf') or {}).get('enabled', True) else 'false',
-            sampling_fallback_str='true' if cfg.get('sampling_auto_fallback', True) else 'false',
-            window_str='none' if cfg.get('gfn2_energy_window_kcal') is None else cfg.get('gfn2_energy_window_kcal'),
-            sp_win_str='none' if cfg.get('sp_freq_window_kcal') is None else cfg.get('sp_freq_window_kcal'),
-            nmr_min_w_str='none' if cfg.get('nmr_min_weight') is None else cfg.get('nmr_min_weight'),
-            nmr_win_str='none' if cfg.get('nmr_energy_window_kcal') is None else cfg.get('nmr_energy_window_kcal'),
-            cross_class='true' if cfg.get('allow_cross_class_candidates', False) else 'false',
-            ch2_pairing_str=resolve_ch2_pairing(cfg),
-            locked_ch2_sites_str=', '.join(format_locked_ch2_sites(cfg.get('locked_ch2_sites'))),
-            auto_swap='true' if cfg.get('auto_swap_diastereotopic', False) else 'false',
-            calibration_name=cfg.get('calibration', 'official'),
-            exclude_exch='true' if cfg.get('exclude_exchangeable_h', True) else 'false',
-            auto_assign='true' if cfg.get('auto_assign_unassigned', False) else 'false',
-            experiment_path=cfg.get('experiment', 'experiment.csv'),
-            assignments_path=cfg.get('assignments', 'assignments.csv'),
-            exploratory=exploratory)+mo.settings_text(cfg)
-    if plan is None:
-        return text
-    # Do not give a frozen local project the PBS editor's instructions.
-    return ("# 本地项目冻结配置。变更需重新预览并建立新项目。\n"
-            "# cores 和 memory_gb (GiB) 为每候选预算，orca_maxcore_mb (MB) 为每进程上限。\n"
-            + "".join(line for line in text.splitlines(keepends=True) if not line.startswith("#")))
+    from nmrflow import project_rules
+    return reader.settings_text(cfg, rules=project_rules(), plan=plan)
 
 
 def publish_overview(project, cfg, *, plan=None):
@@ -350,21 +212,6 @@ def write_module_selection(project,cfg):
     atomic_text(Path(project)/'模块选择.json',json.dumps(selection,ensure_ascii=False,indent=2)+'\n')
 
 
-def direct_job_task_edit(project, ini_cfg, job_task):
-    """Recognize a job.json edit when the INI still has the last saved task details."""
-    snapshot = project/'模块选择.json'
-    try:
-        published = json.loads(snapshot.read_text(encoding='utf-8'))
-    except (OSError, ValueError):
-        return False
-    if not isinstance(published, dict) or not isinstance(published.get('modules'), dict):
-        return False
-    previous_modules = mo.options({'modules': published['modules']})
-    return (previous_modules == mo.options(ini_cfg) and
-            published.get('nmr_methods') == ini_cfg['methods'] and
-            (previous_modules != mo.options(job_task) or published['nmr_methods'] != job_task['methods']))
-
-
 def update_ini_task_details(ini, cfg):
     """Keep user comments and comparison settings when syncing a direct job edit."""
     modules = mo.options(cfg)
@@ -402,203 +249,39 @@ def install_missing_workbooks(workflow):
 def sync(project,write=True,*,submission_locked=False,append_methods=(),dp5=None):
     if local_project_at(project):
         return _sync(project,write,append_methods,dp5,frozen=True)
-    from nmrflow import output_lock
     if write and not submission_locked:
-        with output_lock(Path(project)/'运行日志/提交互斥'):
+        with _submission_gate(project):
             return _sync(project,write,append_methods,dp5)
-    return _sync(project,write,append_methods,dp5)
+    if write:
+        pbs_scheduler.require_gate(Path(project))
+    return _sync(project,write,append_methods,dp5,queue_checked=submission_locked)
 
 
-def _sync(project,write,append_methods=(),dp5=None,*,frozen=False):
-    if frozen:
-        if write or append_methods or dp5 is not None:
-            raise ValueError("Frozen local settings are read-only")
-        project = Path(project)
-        path = project / 'job.json'
-        cfg = json.loads(path.read_text(encoding='utf-8'))
-    else:
-        project = Path(project).resolve()
-        path,cfg,out=load_config(project)
-    prior = json.loads(json.dumps(cfg))
-    if path.name!='job.json':raise ValueError('这是已有完成项目的计算配置；仅支持查看/整理，不能用新入口覆盖后重新提交')
-    ini=Path(project)/'project.ini'
-    if not frozen and not ini.is_file():ini=Path(project)/'项目配置.ini'  # Read-only naming compatibility for tests and earlier snapshots.
-    if not ini.is_file():raise ValueError('缺少项目配置；请先通过00_new_project.sh建立项目')
-    p=configparser.ConfigParser(interpolation=None);p.read(ini,encoding='utf-8-sig')
-    if frozen:
-        # Include even report options and fields that the editor would infer,
-        # silently ignore or fill from defaults if omitted.
-        expected = configparser.ConfigParser(interpolation=None)
-        expected.read_string(settings_text(cfg))
-        if p != expected:
-            raise ValueError("Frozen project.ini differs from job.json")
-    known_calc={'charge','multiplicity','max_conformers','population_coverage','output','cores','memory_gb','orca_maxcore_mb','temperature','pressure'}
-    optional_calc={'budget_profile','gfn2_energy_window_kcal','sampling_tier','sampling_gfn2_max_frames','openconf_enabled','sampling_auto_fallback','sampling_ewin','sampling_crest_quick','sp_freq_window_kcal','nmr_min_weight','nmr_energy_window_kcal','hbond_reserve_slots'}
-    known_post={'allow_exploratory','assignments','experiment','experiment_pattern','upper_experiment','lower_experiment','upper_assignments','lower_assignments'}
-    optional_post={'calibration','allow_cross_class_candidates','auto_swap_diastereotopic','ch2_pairing','locked_ch2_sites','exclude_exchangeable_h','auto_assign_unassigned'}
-    if p.has_section('对比'):
-        optional_post.update(key for key in p['对比'] if mo.sample_evidence_option(key))
-    required_post={'allow_exploratory','assignments','experiment'}
-    known_protocol={'clustering_profile','nmr_profile','solvent','sampling_engine','sampling_solvation',
-                    'opt_engine','opt_solvation','hbond_profile'}
-    if set(p.sections()) not in ({'方案','计算','对比'},{'方案','计算','对比','模块','模块后处理'}) or not {'clustering_profile','nmr_profile'} <= set(p['方案']) <= known_protocol or not known_calc <= set(p['计算']) <= (known_calc | optional_calc) or not required_post <= set(p['对比']) or not set(p['对比']) <= (known_post | optional_post):
-        raise ValueError('配置的节名或字段有遗漏/拼写错误，请参考原始project.ini')
-    if cfg.get('method_layout')!=LAYOUT:raise ValueError('该项目使用历史编号；请用原固定程序，或建立新项目')
-    cfg['solvent']=canonical_solvent(p.get('方案','solvent',fallback=cfg.get('solvent','chloroform')))
-    for key in ('sampling_engine', 'sampling_solvation', 'opt_engine', 'opt_solvation'):
-        if key in p['方案']:
-            cfg[key]=p.get('方案',key).strip()
-    hbond_profile = p.get('方案', 'hbond_profile', fallback=cfg.get('hbond_profile', 'off')).strip()
-    if hbond_profile == 'off':
-        cfg.pop('hbond_profile', None)
-    else:
-        cfg['hbond_profile'] = hbond_profile
-    old_flags = {(branch['kind'], branch['method']): branch.get('allow_exploratory', False)
-                 for branch in cfg['postprocessing']}
-    apply_choices(cfg,p.get('方案','nmr_profile').strip(),p.get('方案','clustering_profile').strip())
-    job_task = {key: cfg[key] for key in ('modules','methods','task_preset') if key in cfg}
-    for key in ['charge','multiplicity','max_conformers','cores','memory_gb','orca_maxcore_mb']:cfg[key]=p.getint('计算',key)
-    slots = p.get('计算', 'hbond_reserve_slots', fallback='auto').strip().lower()
-    if hbond_profile == 'polyol' and slots not in ('', 'auto'):
-        cfg['hbond_reserve_slots'] = int(slots)
-    else:
-        cfg.pop('hbond_reserve_slots', None)
-    if 'sampling_tier' in p['计算']:
-        cfg['sampling_tier']=p.get('计算','sampling_tier').strip()
-    if 'sampling_gfn2_max_frames' in p['计算']:
-        raw_v=p.get('计算','sampling_gfn2_max_frames').strip()
-        if raw_v.lower() in ('','none','null'):
-            cfg.pop('sampling_gfn2_max_frames', None)
-        else:
-            cfg['sampling_gfn2_max_frames']=int(raw_v)
-    if 'sampling_ewin' in p['计算']:
-        raw_v=p.get('计算','sampling_ewin').strip()
-        if raw_v.lower() in ('','auto','none','null'):
-            cfg.pop('sampling_ewin', None)
-        else:
-            cfg['sampling_ewin']=float(raw_v)
-    if 'sampling_crest_quick' in p['计算']:
-        raw_v=p.get('计算','sampling_crest_quick').strip()
-        if raw_v.lower() in ('','auto','none','null'):
-            cfg.pop('sampling_crest_quick', None)
-        else:
-            cfg['sampling_crest_quick']=p.getboolean('计算','sampling_crest_quick')
-    if 'sampling_auto_fallback' in p['计算']:
-        cfg['sampling_auto_fallback']=p.getboolean('计算','sampling_auto_fallback')
-    if 'openconf_enabled' in p['计算']:
-        oc=dict(cfg.get('openconf') or {'max_out':50,'random_seed':64281,'preset':'ensemble'})
-        oc['enabled']=p.getboolean('计算','openconf_enabled')
-        cfg['openconf']=oc
-    if 'gfn2_energy_window_kcal' in p['计算']:
-        raw_win=p.get('计算','gfn2_energy_window_kcal').strip()
-        if raw_win.lower() in ('','none','null'):
-            cfg.pop('gfn2_energy_window_kcal', None)
-        else:
-            cfg['gfn2_energy_window_kcal']=float(raw_win)
-    profile = p.get('计算', 'budget_profile', fallback=cfg.get('budget_profile', '')).strip()
-    if profile:
-        preset = BUDGET_PROFILES.get(profile)
-        cfg['budget_profile'] = ('custom' if preset and any(cfg.get(key) != value for key, value in preset.items())
-                                 else profile)
-    for float_opt in ('sp_freq_window_kcal','nmr_min_weight','nmr_energy_window_kcal'):
-        if float_opt in p['计算']:
-            raw_v=p.get('计算',float_opt).strip()
-            if raw_v.lower() in ('','none','null'):
-                cfg.pop(float_opt, None)
-            else:
-                cfg[float_opt]=float(raw_v)
-    cfg['population_coverage']=p.getfloat('计算','population_coverage');cfg['output']=p.get('计算','output').strip()
-    if not cfg['output']:raise ValueError('output不能为空')
-    if frozen and cfg['output'] != '过程文件':
-        raise ValueError("Invalid frozen output path")
-    if not frozen and cfg.get('output_layout')=='direct_v1' and (Path(project)/cfg['output']).resolve() != (Path(project)/'过程文件').resolve():
-        raise ValueError('本版原始输出固定为本项目的过程文件目录；更换存储位置请调整新项目根目录')
-    cfg['shermo']['T']=p.getfloat('计算','temperature');cfg['shermo']['P']=p.getfloat('计算','pressure')
-    cfg['experiment']=p.get('对比','experiment').strip();cfg['assignments']=p.get('对比','assignments').strip()
-    if 'allow_cross_class_candidates' in p['对比']:
-        cfg['allow_cross_class_candidates']=p.getboolean('对比','allow_cross_class_candidates')
-    if 'auto_swap_diastereotopic' in p['对比']:
-        cfg['auto_swap_diastereotopic']=p.getboolean('对比','auto_swap_diastereotopic')
-    if 'ch2_pairing' in p['对比']:
-        mode_raw = p.get('对比', 'ch2_pairing').strip().lower()
-        if mode_raw not in CH2_PAIRING_MODES:
-            raise ValueError('ch2_pairing 必须为 ' + ' / '.join(CH2_PAIRING_MODES))
-        cfg['ch2_pairing'] = mode_raw
-        cfg['auto_swap_diastereotopic'] = (mode_raw == 'min_mae_legacy')
-    if 'locked_ch2_sites' in p['对比']:
-        cfg['locked_ch2_sites'] = format_locked_ch2_sites(p.get('对比', 'locked_ch2_sites'))
-    cfg['calibration']=p.get('对比','calibration',fallback=cfg.get('calibration','official'))
-    calibration_profiles.profile_path(cfg)
-    cfg.setdefault('exclude_exchangeable_h', True)
-    if 'exclude_exchangeable_h' in p['对比']:
-        cfg['exclude_exchangeable_h']=p.getboolean('对比','exclude_exchangeable_h')
-    if 'auto_assign_unassigned' in p['对比']:
-        cfg['auto_assign_unassigned']=p.getboolean('对比','auto_assign_unassigned')
-    mo.read_settings(p,cfg)
-    if frozen:
-        # ConfigParser trims whitespace and the editor compacts ANMR lists.
-        # Keep the original spelling after checking the complete INI above.
-        for section, key in (('模块', 'modules'), ('模块后处理', 'module_analysis')):
-            for name, value in prior[key].items():
-                if isinstance(value, str) and p[section].get(name) == value.strip():
-                    cfg[key][name] = value
-    direct_edit = not frozen and '模块' in p and direct_job_task_edit(project,cfg,job_task)
-    if direct_edit:
-        cfg.update(job_task)
-        apply_choices(cfg,cfg['nmr_profile'],cfg['clustering_profile'])
-        cfg['task_preset'] = infer_task_preset(cfg)
-    if append_methods or dp5 is not None:
-        extend_methods(cfg, append_methods, dp5)
-    exploratory = p.get('对比', 'allow_exploratory').strip().lower()
-    for branch in cfg['postprocessing']:
-        if exploratory == 'mixed':
-            branch['allow_exploratory'] = old_flags.get((branch['kind'], branch['method']), False)
-        else:
-            branch['allow_exploratory'] = p.getboolean('对比', 'allow_exploratory')
-    from nmrflow import (validate_config, calculation_config, is_additive_config_extension,
-                         resolve_calculation_paths, candidate_locks, output_lock)
-    validate_config(cfg)
-    if frozen:
-        # The PBS editor removes defaulted keys. V5 distinguishes an explicit
-        # null from an absent key even if the search uses the same default.
-        for key in ('sampling_gfn2_max_frames', 'sampling_ewin', 'sampling_crest_quick'):
-            if key in prior and prior[key] is None:
-                cfg.setdefault(key, None)
-        if cfg != prior or prior != json.loads(path.read_text(encoding='utf-8')):
-            raise ValueError("Frozen configuration changed during INI round trip")
-        return path,prior,p
-    target = calculation_config(resolve_calculation_paths(cfg, project))
-    changed = calculation_config(prior) != calculation_config(cfg)
-    candidate_ids = [c['id'] for c in prior['candidates']]
+def _sync(project,write,append_methods=(),dp5=None,*,frozen=False,queue_checked=False):
+    from nmrflow import project_rules, candidate_locks, output_lock
+    if frozen and write:
+        raise ValueError("Frozen local settings are read-only")
+    if not write:
+        return reader.read_project(project, rules=project_rules(), frozen=frozen,
+                                   append_methods=append_methods, dp5=dp5, extend=extend_methods)
 
-    def check_extensions():
-        extending = False
-        for cid in candidate_ids:
-            state = out/cid/'state.json'
-            if state.is_file():
-                existing = json.loads(state.read_text(encoding='utf-8'))['identity']['config']
-                if calculation_config(existing) == target:
-                    continue
-                if not is_additive_config_extension(existing, target):
-                    raise ValueError('已有计算记录，计算配置发生变化。请新建项目；只改实验表/对比开关不需要新计算。')
-                extending = True
-        return extending
-
-    extending = check_extensions()
+    project = Path(project).resolve()
+    proposal = reader.parse(project, rules=project_rules(), append_methods=append_methods,
+                            dp5=dp5, extend=extend_methods)
+    path, ini, prior = proposal.path, proposal.ini, proposal.prior
+    cfg, p, out = proposal.cfg, proposal.settings, proposal.output
+    changed, direct_edit = proposal.changed, proposal.direct_edit
+    extending = proposal.check_extensions()
     with ExitStack() as locks:
-        if write and (extending or changed or direct_edit) and out.is_dir():
-            locks.enter_context(candidate_locks(out, candidate_ids))
+        if (extending or changed or direct_edit) and out.is_dir():
+            locks.enter_context(candidate_locks(out, proposal.candidate_ids))
             locks.enter_context(output_lock(out, guard_name='.workflow.guard_post'))
             locks.enter_context(output_lock(out))
-            extending = check_extensions()
-        if prior != json.loads(path.read_text(encoding='utf-8')):
-            raise ValueError('job.json 已在同步期间更新，请重新读取并同步')
-        if not write:
-            if changed or extending or direct_edit:
-                raise ValueError('仅检查模式不接受尚未完成的计算条件改动；请核对project.ini与job.json')
-            return path,cfg,p
-        if (extending or changed) and any((project/name).is_file() for name in
-                ('提交记录.json', 'SUBMISSION.json', 'workflow/submissions.tsv')):
+            extending = proposal.check_extensions()
+        proposal.recheck()
+        pbs_scheduler.check_clear(project)
+        if not queue_checked and (extending or changed) and any((project/name).is_file() for name in
+                ('提交记录.json', 'SUBMISSION.json', 'workflow/submissions.tsv', 'pbs-requests.json')):
             queue_guard(project)
         if mo.options(cfg)['base'] == 'nmr' and (extending or mo.options(prior)['base'] == 'conformers'):
             install_missing_workbooks(project/'workflow')
@@ -665,59 +348,44 @@ def preview_inputs(project,cfg,workflow,*,plan=None):
 
 
 def queue_guard(project):
-    """Fail closed on scheduler outages and reject an active recorded submission."""
     require_pbs_project(project)
-    result = subprocess.run(['qstat', '-u', getpass.getuser()], capture_output=True, text=True, timeout=15)
-    active = listed_jobs(result.returncode, result.stdout, result.stderr)
-    if active is None:
-        error = result.stderr.strip() if isinstance(result.stderr, str) else ''
-        raise ValueError('调度服务无法核实，暂不提交，防止重复作业：' + (error or '列表回复异常'))
-    project = Path(project)
-    jobs = set()
-
-    def remember(job):
-        if not valid_job_id(job):
-            raise ValueError('无法确认旧作业状态，暂不提交：' + str(job))
-        jobs.add(job)
-
-    record = project / '提交记录.json'
-    if job_record_exists(record):
-        rows = read_job_record(record)
-        if not isinstance(rows, list):
-            raise ValueError('提交记录格式异常，请先核对：' + str(record))
-        for row in rows:
-            remember(row.get('job_id') if isinstance(row, dict) else None)
-    submission = project / 'SUBMISSION.json'
-    if job_record_exists(submission):
-        row = read_job_record(submission)
-        remember(row.get('job_id') if isinstance(row, dict) else None)
-    ledger = project / 'workflow/submissions.tsv'
-    if job_record_exists(ledger):
-        for line in ledger.read_text(encoding='utf-8').splitlines():
-            fields = line.split('\t')
-            if len(fields) != 3:
-                raise ValueError('底层提交台账格式异常，请先核对：' + str(ledger))
-            remember(fields[1])
-    for job in sorted(jobs):
-        # A listing may abbreviate the host. Never use a subsequent missing
-        # reply to override activity for the same short/qualified server name.
-        name = job.lower()
-        if any(name == other or name.startswith(other + '.') or other.startswith(name + '.')
-               for other in map(str.lower, active)):
-            raise ValueError('已有作业活动中，拒绝重复提交：' + job)
-        q = subprocess.run(['qstat', '-f', job], capture_output=True, text=True, timeout=15)
-        state = classify_job(job, q.returncode, q.stdout, q.stderr)
-        if state == JobState.ACTIVE:
-            raise ValueError('已有作业活动中，拒绝重复提交：' + job)
-        if state not in (JobState.TERMINAL, JobState.MISSING):
-            raise ValueError('无法确认旧作业状态，暂不提交：' + job)
+    pbs_scheduler.guard(project)
 
 
-def submit(project, batch_size=4, *, append_methods=(), dp5=None):
+@contextmanager
+def _submission_gate(project):
+    from nmrflow import output_lock, GateBusy, _guard_owner
+    gate = Path(project) / '运行日志/提交互斥'
+    with ExitStack() as stack:
+        try:
+            stack.enter_context(output_lock(gate, reclaim=False))
+        except GateBusy as busy:
+            owner = _guard_owner(gate / '.workflow.guard/owner.json')
+            pbs_scheduler.inspect_owner(owner)
+            raise GateBusy('Another workflow/postprocessor holds the submission gate. '
+                           'Check the owner and original receipts manually.') from busy
+        yield
+
+
+def submit(project, batch_size=4, *, append_methods=(), dp5=None, confirmation=None):
     require_pbs_project(project)
-    from nmrflow import output_lock
-    with output_lock(Path(project)/'运行日志/提交互斥'):
-        return submit_once(project, batch_size, submission_locked=True, append_methods=append_methods, dp5=dp5)
+    with _submission_gate(project):
+        return submit_once(project, batch_size, submission_locked=True, append_methods=append_methods,
+                           dp5=dp5, confirmation=confirmation)
+
+
+def reconcile(project, request, batch, result, evidence, *, job=None, authority=None):
+    """Trusted site operator records a finding. This operation cannot submit."""
+    require_pbs_project(project)
+    with _submission_gate(project):
+        return pbs_scheduler.reconcile(Path(project).resolve(), request, batch, result, evidence,
+                                       job=job, authority=authority)
+
+
+def cancel_batch(project, request, batch, job, confirmed_candidates):
+    require_pbs_project(project)
+    with _submission_gate(project):
+        return pbs_scheduler.cancel(Path(project).resolve(), request, batch, job, confirmed_candidates)
 
 
 def _pending_candidates(project, cfg, out):
@@ -737,37 +405,40 @@ def _pending_candidates(project, cfg, out):
     return pending
 
 
-def submit_once(project, batch_size=4, *, submission_locked=False, append_methods=(), dp5=None):
-    # A queued job reads job.json later: check the queue BEFORE rewriting it.
-    project=Path(project)
+def _submission_plan(project, cfg, batch_size):
+    from nmrflow import calculation_config
+    _, _, out = load_config(project)
+    pending = _pending_candidates(project, cfg, out)
+    if not pending:
+        raise ValueError('本项目已经计算完成。复看用02，改实验数据用03，不重新提交。')
+    return pbs_scheduler.plan(project, cfg, pending, batch_size, calculation_config(cfg))
+
+
+def preview_submission(project, batch_size=4):
     require_pbs_project(project)
+    _, cfg, _ = sync(project, write=False)
+    return _submission_plan(project, cfg, batch_size)
+
+
+def submit_once(project, batch_size=4, *, submission_locked=False, append_methods=(), dp5=None,
+                confirmation=None):
+    project = Path(project)
+    require_pbs_project(project)
+    if not submission_locked:
+        return submit(project, batch_size, append_methods=append_methods, dp5=dp5, confirmation=confirmation)
+    pbs_scheduler.require_gate(project)
     queue_guard(project)
     options = {'append_methods': append_methods, 'dp5': dp5} if append_methods or dp5 is not None else {}
-    path,cfg,_=sync(project,submission_locked=submission_locked,**options)
-    _,_,out=load_config(project)
-    size=max(1,int(batch_size or 1))
-    pending=_pending_candidates(project,cfg,out)
-    if not pending:raise ValueError('本项目已经计算完成。复看用02，改实验数据用03，不重新提交。')
-    batches=[pending[i:i+size] for i in range(0,len(pending),size)]
-    restrict_subset = len(pending) < len(cfg['candidates']) or len(batches) > 1
-    print('检查配置、软件和输入，通过后提交{}批……'.format(len(batches)),flush=True)
-    record=Path(project)/'提交记录.json';rows=json.loads(record.read_text(encoding='utf-8')) if record.exists() else []
-    submitted=[]
-    for group in batches:
-        command=['bash',str(ROOT/'submit.sh'),str(path)]
-        if restrict_subset:
-            command.append(':'.join(group))
-        r=subprocess.run(command,cwd=str(project),capture_output=True,text=True)
-        stamp=datetime.now().strftime('%Y%m%d_%H%M%S_%f')
-        atomic_text(Path(project)/'运行日志'/('submit_'+stamp+'.log'),r.stdout+r.stderr)
-        print(r.stdout,end='');print(r.stderr,end='',file=sys.stderr)
-        if r.returncode:raise ValueError('检查或提交未成功；先查看运行日志/submit文件，不盲目再次提交')
-        m=re.search(r'Submitted\s+(\S+)\.',r.stdout)
-        if not m:raise ValueError('提交返回值无法识别；请检查submissions.tsv和队列，禁止直接重提')
-        rows.append({'job_id':m[1],'submitted':stamp,'candidates':group,
-                     'config_sha256':hashlib.sha256(path.read_bytes()).hexdigest()})
-        submitted.append({'job_id':m[1],'candidates':group})
-    atomic_text(record,json.dumps(rows,ensure_ascii=False,indent=2)+'\n')
+    if confirmation is not None:
+        if options or preview_submission(project, batch_size) != confirmation:
+            raise ValueError('提交计划已改变，请重新确认')
+    _, cfg, _ = sync(project, submission_locked=True, **options)
+    plan = _submission_plan(project, cfg, batch_size)
+    if confirmation is not None and plan != confirmation:
+        raise ValueError('实际提交计划已改变，请重新确认')
+    print('检查配置、软件和输入，通过后提交{}批……'.format(len(plan['groups'])), flush=True)
+    submitted, rows = pbs_scheduler.dispatch(project, ROOT/'submit.sh', plan, atomic_text)
+    atomic_text(project/'提交记录.json', json.dumps(rows, ensure_ascii=False, indent=2)+'\n')
     print('以后运行02_status.sh查看；总日志在运行日志/run_*.log，量化正文在过程文件内独立软件日志。')
     return submitted
 
@@ -834,7 +505,12 @@ def automatic_post(project, cfg, output):
 
 
 def main():
-    p=argparse.ArgumentParser(description=__doc__);p.add_argument('action',choices=['prepare','submit','status','compare','collect']);p.add_argument('project',nargs='?');p.add_argument('--inputs',nargs='+');p.add_argument('--charge',type=int,default=0);p.add_argument('--multiplicity',type=int,default=1);p.add_argument('--cap',type=int,default=None)
+    p=argparse.ArgumentParser(description=__doc__);p.add_argument('action',choices=['prepare','submit','status','compare','collect','preview','observe','receipts','reconcile']);p.add_argument('project',nargs='?');p.add_argument('--inputs',nargs='+');p.add_argument('--charge',type=int,default=0);p.add_argument('--multiplicity',type=int,default=1);p.add_argument('--cap',type=int,default=None)
+    p.add_argument('--request', help='待核实请求的完整编号')
+    p.add_argument('--batch', type=int, help='批次序号，从 1 开始')
+    p.add_argument('--finding', choices=['accepted', 'rejected', 'unknown'])
+    p.add_argument('--evidence', help='站点核对回执或工单索引')
+    p.add_argument('--job-id', help='含服务器名的完整作业号')
     p.add_argument('--from-export', type=Path, help='prepare：从 Studio 的 studio_export.json 导入建项参数')
     p.add_argument('--budget-profile',choices=list(BUDGET_PROFILES)+['custom'],default='rigid',help='构象预算档位：ultra_rigid(4.0,6) / rigid(5.0,10) / flexible(5.0,15) / very_flexible(6.0,25) / custom')
     p.add_argument('--gfn2-window',type=float,default=None,help='自定义GFN2能量窗口(kcal/mol)，留空按档位')
@@ -873,6 +549,8 @@ def main():
     p.add_argument('--batch-size',type=int,default=4,dest='batch_size',help='提交时每批候选数，默认4；候选更多时拆成多作业并发')
     p.add_argument('--calibration', choices=calibration_profiles.PROFILES, help='建项标定档，或本次比较临时覆盖 INI')
     a=p.parse_args()
+    if a.action!='reconcile' and any(x is not None for x in (a.request,a.batch,a.finding,a.evidence,a.job_id)):
+        p.error('核实参数仅限 reconcile')
     if a.prediction_only and (a.action != 'compare' or a.check_only or a.auto_assign):
         p.error('--prediction-only 仅用于 compare，不能同时检查或自动归属实验表')
     if a.ann_pra or a.annpra_only or a.dp5:
@@ -951,6 +629,16 @@ def main():
                 submit(project,a.batch_size,append_methods=appended,dp5=a.dp5)
             else:
                 submit(project,a.batch_size)
+        elif a.action=='preview':
+            print(json.dumps(preview_submission(project, a.batch_size), ensure_ascii=False))
+        elif a.action in ('observe', 'receipts'):
+            require_pbs_project(project)
+            print(pbs_scheduler.observe(project, offline=a.action=='receipts'))
+        elif a.action=='reconcile':
+            if not (a.request and a.batch and a.finding and a.evidence):
+                p.error('核实要求 --request --batch --finding --evidence')
+            reconcile(project, a.request, a.batch, a.finding, a.evidence, job=a.job_id)
+            print(pbs_scheduler.observe(project, offline=True))
         elif a.action=='status':status(project)
         elif a.action=='compare':compare(project,a.check_only,a.annpra_only,a.experiment,a.assignments,a.annpra_method,a.auto_assign,dp5=a.dp5,calibration=a.calibration,prediction=a.prediction_only)
         else:print(json.dumps(collect(project,True),ensure_ascii=False))

@@ -74,13 +74,14 @@ def _budget(record, job, count):
     return expected
 
 
-def verified_project(project, *, site, freeze_id):
+def verified_project(project, *, site, freeze_id, observation=False):
     """Bind a trusted caller's explicit freeze ID to ledger inputs, never a permit."""
     if not isinstance(freeze_id, str) or not re.fullmatch("[0-9a-f]{64}", freeze_id):
         raise ValueError("Expected an approved freeze ID")
     try:
         site = deepcopy(site)
-        receipt = local_project.check(project, site=site)
+        check = local_project.read_snapshot if observation else local_project.check
+        receipt = check(project, site=site)
         root = Path(project).resolve(strict=True)
         if (type(receipt["schema_version"]) is not int or receipt["schema_version"] != 1
                 or receipt["freeze_id"] != freeze_id or receipt["root"] != str(root)

@@ -7,7 +7,7 @@ import local_project
 import managed_recovery as recovery
 from nmrflow import require
 from project_staging import LOCAL_RECEIPT, require_pbs_project
-from report_publication import _publish, _recorded
+from report_publication import _publish, _recorded, project_reader
 
 
 def replay(project, *, data_dir=None, prediction=False, analysis=None):
@@ -19,7 +19,7 @@ def replay(project, *, data_dir=None, prediction=False, analysis=None):
             inspect_candidate(root, candidate["id"])
         return _recorded(root, cfg)
 
-    return _publish(project, "replay", verify=verify, data_dir=data_dir,
+    return _publish(project, "replay", read_settings=project_reader(), verify=verify, data_dir=data_dir,
                     prediction=prediction, analysis=analysis)
 
 
@@ -62,5 +62,5 @@ def publish_local(ledger, run_id, *, site, data_dir=None, prediction=False, anal
                                        manifest=seal["files"]["conformers.json"])
             return candidates
 
-        return _publish(Path(row["root"]), "managed", verify=verify, freeze_id=verdict["freeze_id"],
+        return _publish(Path(row["root"]), "managed", read_settings=project_reader(), verify=verify, freeze_id=verdict["freeze_id"],
                         data_dir=data_dir, prediction=prediction, analysis=analysis)

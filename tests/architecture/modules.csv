@@ -22,6 +22,7 @@ ecd_compare,ecd_compare,domain,1,ecd postprocess
 effective_plan,effective_plan,application,,
 experiment_batch,experiment_batch,application,1,ann_pra calibration_profiles comparison_audit conformer_exports coupling diagnostic_report ecd isomer_align model_numbering module_options nmrflow noe population_sensitivity postprocess project_views report_publication report_store spectrum
 init_project,init_project,entry,1,project_staging
+installer,installer,host,,
 isomer_align,isomer_align,domain,1,nmr_assignment nmrflow
 ledger_capacity,ledger_capacity,domain,,
 ledger_dispatch,ledger_dispatch,adapter,2,local_ledger
@@ -29,11 +30,14 @@ ledger_project,ledger_project,adapter,,
 ledger_store,ledger_store,adapter,,
 local_ledger,local_ledger,adapter,2,ledger_dispatch managed_jobs
 local_project,local_project,application,,
+managed_contract,managed_contract,application,,
 managed_host,managed_host,host,2,ledger_dispatch local_ledger managed_jobs managed_unit managed_views
 managed_jobs,managed_jobs,adapter,2,ledger_dispatch local_ledger managed_unit managed_v5
+managed_linux,managed_linux,adapter,,
 managed_recovery,managed_recovery,application,,
 managed_reports,managed_reports,application,,
 managed_resources,managed_resources,adapter,,
+managed_service,managed_service,application,,
 managed_unit,managed_unit,adapter,2,ledger_dispatch
 managed_v5,managed_v5,adapter,2,attempt_artifacts local_ledger managed_host managed_jobs managed_unit
 managed_views,managed_views,adapter,2,local_ledger managed_jobs
@@ -46,6 +50,8 @@ noe,noe,domain,1,experiment_batch isomer_align module_options nmrflow postproces
 orca7,orca7,domain,1,nmrflow
 orca_smoke,orca_smoke,adapter,,
 pbs_qstat,pbs_qstat,domain,,
+pbs_receipts,pbs_receipts,adapter,,
+pbs_scheduler,pbs_scheduler,adapter,,
 personal_site,personal_site,adapter,,
 plan_protocol,plan_protocol,application,,
 polyol,polyol,domain,1,postprocess
@@ -53,7 +59,8 @@ population_sensitivity,population_sensitivity,domain,1,orca7
 portable_archive,portable_archive,adapter,,
 postprocess,postprocess,domain,1,calibration_profiles isomer_align model_numbering module_options nmr_assignment nmrflow orca7 polyol project_views protocol_options solvent_options v5_workbook
 progress_status,progress_status,adapter,1,project_staging protocol_options
-project_console,project_console,entry,1,calibration_profiles experiment_batch init_project isomer_align module_options nmrflow orca7 progress_status project_options project_staging project_views protocol_options report_publication solvent_options studio_export
+project_config_reader,project_config_reader,application,,
+project_console,project_console,host,1,calibration_profiles experiment_batch init_project isomer_align module_options nmrflow orca7 progress_status project_options project_staging project_views protocol_options report_publication solvent_options studio_export
 project_options,project_options,domain,1,calibration_profiles module_options nmrflow polyol protocol_options solvent_options
 project_staging,project_staging,adapter,1,project_views
 project_views,project_views,entry,1,experiment_batch module_options progress_status protocol_options
@@ -63,7 +70,7 @@ replay_population,replay_population,entry,,
 replay_rc2,replay_rc2,entry,,
 report_curves,report_curves,domain,1,ecd ecd_compare experiment_batch module_options nmrflow spectrum
 report_evidence,report_evidence,domain,1,diagnostic_report experiment_batch isomer_align module_options nmrflow postprocess
-report_publication,report_publication,application,1,module_options nmrflow project_console project_staging project_views report_evidence report_store report_validation sampling
+report_publication,report_publication,application,1,module_options nmrflow project_views report_evidence report_store report_validation sampling
 report_store,report_store,adapter,1,project_views
 report_structure3d,report_structure3d,domain,,
 report_validation,report_validation,domain,1,coupling coupling_methods diagnostic_report isomer_align module_options nmrflow noe orca7 report_curves report_evidence
@@ -71,9 +78,11 @@ resource_budget,resource_budget,domain,,
 runtime_files,runtime_files,adapter,,
 sampling,sampling,adapter,1,nmr_assignment nmrflow protocol_options solvent_options
 sc03_core,sc03_core,domain,,
+site_adapters,site_adapters,adapter,,
 site_card,site_card,domain,,
 site_doctor,site_doctor,adapter,,
 site_probes,site_probes,adapter,,
+site_service,site_service,application,,
 solvent_options,solvent_options,domain,1,orca7
 spectrum,spectrum,domain,1,calibration_profiles coupling module_options nmrflow orca7 postprocess project_views protocol_options
 stereo_enum,stereo_enum,domain,,
@@ -82,9 +91,9 @@ stereocheck_v03,stereocheck_v03,domain,,
 sts_sensitivity,sts_sensitivity,domain,,
 studio_control,studio_control,entry,,
 studio_delivery,studio_delivery,application,,
-studio_engine,studio_engine,application,3,wsl_control wsl_protocol
+studio_engine,studio_engine,application,,
 studio_export,studio_export,application,1,calibration_profiles module_options nmr_assignment nmrflow polyol protocol_options solvent_options
-studio_projects,studio_projects,application,,
+studio_projects,studio_projects,host,,
 studio_reports,studio_reports,entry,,
 studio_runs,studio_runs,application,,
 studio_setup,studio_setup,host,,
@@ -100,7 +109,7 @@ verified_ensemble,verified_ensemble,application,,
 web_studio,web_studio,entry,,
 workflow_log,workflow_log,adapter,,
 wsl_channel,wsl_channel,adapter,,
-wsl_control,wsl_control,adapter,3,studio_engine wsl_delivery wsl_protocol
+wsl_control,wsl_control,adapter,3,wsl_delivery wsl_protocol
 wsl_delivery,wsl_delivery,adapter,3,wsl_control wsl_protocol
 wsl_entry,wsl_entry,host,,
 wsl_jobs,wsl_jobs,adapter,4,wsl_mirror

@@ -17,7 +17,8 @@ target = Target("Ubuntu", "alice", 1000, "/home/alice/env/bin/python",
 GiB = 1 << 30
 costs = dict(work=GiB, scratch=2*GiB, output=GiB)
 channel = Channel(target, Path("D:/NMR/reports"), costs, start=False)
-print(channel.probe())
+print(channel.probe())            # 兼容原有身份和存储探测
+print(channel.discover("quick"))  # 另查快筛工具。只接受四种轻量用途
 
 manifest = Path("D:/NMR/export/studio_export.json")
 options = dict(
@@ -42,7 +43,9 @@ print(created["receipt"]["root"], created["receipt"]["freeze_id"])
 
 Windows 只将盘符根交给目标发行版的 wslpath 做可见性诊断。即使 `mount` 为 `unavailable`，输入也始终走标准输入。客户端只接受绝对路径下的 studio_export.json 与相邻 Studio 数据，拒绝链接、重解析点、共享硬链接、非法成员和带 BOM 的文本。ZIP 需先在 Studio 重新导出为目录。UTF-8 换行和字节保持原样。总计最多 1,024 个数据文件、32 MiB，结构大小沿用便携包限制，编码后的单条消息上限 48 MiB。
 
-协议 v1 每个进程处理一份 UTF-8 JSON。请求含 version、id、target、action 和 body。响应按版本、请求 ID 和动作配对，只有 result 或 error 其中之一。先 hello，再执行 probe、preview 或 create。客户端使用系统 wsl.exe、固定参数数组和精简环境，显式选择用户、发行版及工作目录。Linux 入口逐次核验身份，按文件重算 SHA-256。预览给出计划和输入摘要，建项重新读取并确认，按 P05 独占发布。清单摘要保存在 plan.json，结构和表格另以原字节存放。客户端验证预算、计划与冻结摘要、目标和文件清单。摘要用于核对一致性，安装目录、解释器与站点配置必须可信。
+协议 v1 每个进程处理一份 UTF-8 JSON。请求含 version、id、target、action 和 body。响应按版本、请求 ID 和动作配对，只有 result 或 error 其中之一。先 hello，再执行 probe、discover、preview 或 create。客户端使用系统 wsl.exe、固定参数数组和精简环境，显式选择用户、发行版及工作目录。Linux 入口逐次核验身份，按文件重算 SHA-256。预览给出计划和输入摘要，建项重新读取并确认，按 P05 独占发布。清单摘要保存在 plan.json，结构和表格另以原字节存放。客户端验证预算、计划与冻结摘要、目标和文件清单。摘要用于核对一致性，安装目录、解释器与站点配置必须可信。
+
+`discover` 是 v1 的可选只读动作，正文只用 storage 和 task。用途限 model、quick、refine 和 refine-xyz。只返回预定义的工具名、来源、状态、用途和摘要。接收端旧版不认识此动作时停止，不切换到其他站点，不把通道连通解释成依赖齐全。原有 `probe` 保留存储检查语义。
 
 工作与临时空间按 Linux 设备合计。Windows 从当前用户的 WSL2 注册信息找到实际 VHDX，把两项预算之和计入其承载卷。输出预算单列，卷 GUID 相同时再合计。字节数为调用者提供的正整数估计值，实际使用量仍可能超出估计。
 

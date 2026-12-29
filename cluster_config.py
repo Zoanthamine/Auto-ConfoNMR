@@ -60,6 +60,7 @@ def load_site(path=None):
         raise ValueError('extra_qsub_args应为参数列表')
     if scheduler['queue']!='pub_cpu' or any('mem=' in x or x.startswith('-q') for x in [scheduler['node_resource'],*scheduler['extra_qsub_args']]):
         raise ValueError('Use pub_cpu without PBS memory or queue overrides')
+    _check_account_args(scheduler['extra_qsub_args'])
     return site
 
 
@@ -104,8 +105,35 @@ def runtime_text(site):
     return '\n'.join(lines)
 
 
-def scheduler_arguments(site, cfg):
+def _check_account_args(args):
+    """The compatibility profile permits account and group options only."""
+    allowed = {'-A': r'[A-Za-z0-9][\w.-]*', '-W': r'group_list=[A-Za-z0-9][\w.-]*'}
+    if (not isinstance(args, list) or not all(isinstance(arg, str) for arg in args)
+            or len(args) % 2 or len(set(args[::2])) != len(args[::2])
+            or any(k not in allowed or not re.fullmatch(allowed[k], v, re.ASCII)
+                   for k, v in zip(args[::2], args[1::2]))):
+        raise ValueError('Unregistered PBS account or group options')
+
+
+# Selected by the host. Project JSON cannot enroll a new queue. The second
+# profile is preview-only, with no live submission binding.
+_PROFILES = {'pub_cpu': ('pub_cpu', ('nodes=1:ppn={cores}', 'select=1:ncpus={cores}')),
+             'pbs-sim-v1': ('sim-cpu', ('select=1:ncpus={cores}',))}
+
+
+def scheduler_arguments(site, cfg, *, profile='pub_cpu'):
     s = site['scheduler']
+    if profile not in _PROFILES:
+        raise ValueError('Unregistered PBS profile')
+    queue, resources = _PROFILES[profile]
+    if (s.get('type') != 'pbs' or s.get('queue') != queue
+            or s.get('node_resource') not in resources
+            or not re.fullmatch(r'[0-9]+:[0-5][0-9]:[0-5][0-9]', s['walltime'])
+            or type(cfg['cores']) is not int or cfg['cores'] < 1):
+        raise ValueError('PBS queue, time or resources differ from the registered profile')
+    _check_account_args(s['extra_qsub_args'])
+    if profile != 'pub_cpu' and s['extra_qsub_args']:
+        raise ValueError('Unregistered PBS overrides')
     resource = s['node_resource'].format(cores=cfg['cores'], memory_gb=cfg['memory_gb'])
     args = ['-q', s['queue'], '-l', resource, '-l', 'walltime='+s['walltime'], *s['extra_qsub_args']]
     if any('\n' in a or '\r' in a for a in args):

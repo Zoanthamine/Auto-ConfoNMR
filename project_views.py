@@ -11,6 +11,7 @@ import shutil
 import tempfile
 import time
 from urllib.parse import quote
+from project_config_reader import load_config
 from module_options import options
 from progress_status import snapshot, read_json
 
@@ -34,14 +35,6 @@ def atomic_text(path, text):
         publish_directory(Path(name), path, replace=True)
     finally:
         if os.path.exists(name):os.unlink(name)
-
-
-def load_config(project):
-    project=Path(project).resolve()
-    p=next((project/name for name in ['job.json','job_compute.json'] if (project/name).is_file()),None)
-    if p is None:raise ValueError('找不到 job.json 或 job_compute.json：'+str(project))
-    c=json.loads(p.read_text(encoding='utf-8'))
-    return p,c,(project/c['output']).resolve()
 
 
 def link_file(source,target,copy=False):

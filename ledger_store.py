@@ -173,13 +173,18 @@ def event(db, attempt_id):
 class Store:
     def claims(self, project):
         """Serialize admissions and retries before changing any candidate files."""
+        if self.read_only:
+            raise ValueError("Read-only ledger cannot claim work")
         if sys.platform != "linux":
             return _fixture_lock
         self._check_root()
         name = hashlib.sha256(project.encode("utf-8")).hexdigest()
         return exclusive(self.root / f"claims-{name}.lock")
 
-    def __init__(self, *, initialize=None):
+    def __init__(self, *, initialize=None, read_only=False):
+        if read_only and initialize is not None:
+            raise ValueError("Read-only ledger cannot be provisioned")
+        self.read_only = read_only
         self.root = _directory()
         self.owner = str(os.getuid()) if hasattr(os, "getuid") else "isolated-test"
         self.path = self.root / "ledger.sqlite3"
@@ -281,6 +286,7 @@ class Store:
     @contextmanager
     def transaction(self, operation=None, *, read_only=False):
         """Fresh connections for threads/processes. Never retry an uncertain commit."""
+        read_only = self.read_only or read_only
         if operation and read_only:
             raise ValueError("Read-only transaction cannot perform an operation")
         with closing(self._connect(read_only=read_only)) as db:

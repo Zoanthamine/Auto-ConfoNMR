@@ -118,7 +118,9 @@ class EngineTests(Boundary):
         with patch("managed_unit.matches", return_value=True) as live, patch("os.kill") as kill:
             for available, state in ((True, "stale"), (False, "unknown")):
                 live.return_value = available
-                view = call(self.remote, "query")
+                before = call(self.remote, "query")
+                self.assertEqual(before["attempts"][0]["connection"], "stale")
+                view = call(self.remote, "reconcile", before)
                 self.assertEqual(view["attempts"][0]["connection"], state)
                 self.error("conflict", call, self.engine, "cancel", view, **subject(view["attempts"][0]))
                 self.assertEqual(len(self.db.reservations()), 1)

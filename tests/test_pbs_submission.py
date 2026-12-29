@@ -59,7 +59,7 @@ class SiteValidationTest(unittest.TestCase):
                     site = site_config(root)
                     site["scheduler"].update(override)
                     config.write_text(json.dumps(site), encoding="utf-8")
-                    with self.assertRaises(ValueError):
+                    with self.assertRaisesRegex(ValueError, "^Use pub_cpu without PBS memory or queue overrides$"):
                         cluster_config.load_site(config)
 
 
@@ -93,6 +93,9 @@ class LedgerRecoveryTests(unittest.TestCase):
         self.record = self.root / "提交记录.json"
         self.ledger = self.root / "workflow" / "submissions.tsv"
         self.ledger.parent.mkdir()
+        config = self.ledger.parent / "config/cluster.json"
+        config.parent.mkdir()
+        config.write_text(json.dumps(site_config(self.root)), encoding="utf-8")
         cfg = json.loads((ROOT / "job.example.json").read_bytes())
         cfg.update(output="results", candidates=[{"id": cid, "input": f"{cid}.xyz"} for cid in "ABC"])
         self.job.write_text(json.dumps(cfg), encoding="utf-8")
@@ -163,11 +166,16 @@ class LedgerRecoveryTests(unittest.TestCase):
         # B still says complete, but its manifest no longer matches the receipt.
         (output / "B" / "conformers.json").write_bytes(b'{"changed":true}')
         query = ["qstat", "-f", "1.test"]
-        self.run.side_effect = [
-            subprocess.CompletedProcess(self.listing, 0, "", ""),
-            subprocess.CompletedProcess(query, 0, "job_state = F\n", ""),
-            subprocess.CompletedProcess(self.wrapper, 0, "Submitted 3.test.\n", ""),
-        ]
+        def submit_batch(cmd, **kwargs):
+            if cmd == self.listing:
+                return subprocess.CompletedProcess(cmd, 0, "", "")
+            if cmd == query:
+                return subprocess.CompletedProcess(cmd, 0, "job_state = F\n", "")
+            self.assertEqual(cmd, self.wrapper + ["B:C"])
+            self.append_job("3.test")
+            return subprocess.CompletedProcess(cmd, 0, "Submitted 3.test.\n", "")
+
+        self.run.side_effect = submit_batch
         submitted = project_console.submit(self.root, batch_size=4)
         self.assertEqual([c.args[0] for c in self.run.call_args_list],
                          [self.listing, query, self.wrapper + ["B:C"]])

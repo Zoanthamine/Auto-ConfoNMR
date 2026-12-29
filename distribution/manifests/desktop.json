@@ -32,11 +32,14 @@
     "ledger_store.py",
     "local_ledger.py",
     "local_project.py",
+    "managed_contract.py",
     "managed_host.py",
     "managed_jobs.py",
+    "managed_linux.py",
     "managed_recovery.py",
     "managed_reports.py",
     "managed_resources.py",
+    "managed_service.py",
     "managed_unit.py",
     "managed_v5.py",
     "managed_views.py",
@@ -49,6 +52,8 @@
     "orca7.py",
     "orca_smoke.py",
     "pbs_qstat.py",
+    "pbs_receipts.py",
+    "pbs_scheduler.py",
     "personal_site.py",
     "plan_protocol.py",
     "polyol.py",
@@ -65,6 +70,7 @@
     "profiles/v5_orca7/tms_6solv.json",
     "profiles/v5_orca7/v5_registry.json",
     "progress_status.py",
+    "project_config_reader.py",
     "project_console.py",
     "project_options.py",
     "project_staging.py",
@@ -90,9 +96,11 @@
     "runtime_files.py",
     "sampling.py",
     "sc03_core.py",
+    "site_adapters.py",
     "site_card.py",
     "site_doctor.py",
     "site_probes.py",
+    "site_service.py",
     "solvent_options.py",
     "spectrum.py",
     "spectrum_scaling.json",
@@ -131,7 +139,7 @@
   "role": "desktop",
   "schema": 1,
   "tree": {
-    "bytes": 2468077,
-    "sha256": "2c4c3b994df07cc505ef3bb29529155a0da0de82d90f8b47e6265e02ebf765fb"
+    "bytes": 2521961,
+    "sha256": "1da5db5f6e0c5a0a3277b7b5fb4c9cb13207921f14bde663399c58b874c8b912"
   }
 }

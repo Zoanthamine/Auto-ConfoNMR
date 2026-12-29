@@ -1,9 +1,13 @@
 """Versioned user preferences, independent of project files and PBS configuration."""
+from contextlib import contextmanager
 import json
 import os
 from pathlib import Path
 import re
 import tempfile
+
+from managed_contract import require
+from runtime_files import _checked
 
 
 _REQUIRED = {'schema_version', 'id', 'kind', 'python', 'software'}
@@ -75,6 +79,15 @@ def _unique_fields(pairs):
     return obj
 
 
+def _invalid(value):
+    raise ValueError("Unexpected value")
+
+
+def write_record(path, data):
+    """Atomic private Studio state, never a grant to execute a job."""
+    _replace(path, json.dumps(data, allow_nan=False).encode("utf8"))
+
+
 def load_site(site_id):
     """Read an explicitly selected profile. Never auto-select another site on error."""
     try:
@@ -113,3 +126,31 @@ def save_site(site, *, confirmed=False):
     except OSError as exc:
         raise ValueError(f'Cannot save personal site: {exc}') from exc
     return path
+
+
+def check_parents(path):
+    for parent in reversed(path.parents):
+        _checked(parent, directory=True)
+
+
+@contextmanager
+def locked(path):
+    """An OS lock survives neither process death nor a closed handle. Never unlink it."""
+    check_parents(path)
+    try:
+        with path.open("xb"):
+            pass
+    except FileExistsError:
+        pass
+    meta = _checked(path, directory=False)
+    require(meta.st_nlink == 1, "mirror_conflict")
+    with path.open("r+b") as handle:
+        fd = handle.fileno()
+        require(os.path.samestat(meta, os.fstat(fd)), "mirror_conflict")
+        if os.name == "nt":
+            import msvcrt
+            msvcrt.locking(fd, msvcrt.LK_LOCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(fd, fcntl.LOCK_EX)
+        yield

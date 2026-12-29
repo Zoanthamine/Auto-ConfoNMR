@@ -195,7 +195,9 @@ def cycles(graph):
 def violations(info, layers):
     for src, deps in info.imports.items():
         for dest in sorted(deps):
-            if dest in DRIVERS and layers[src] in {"domain", "application", "entry"}:
+            if src in {"project_console", "studio_projects"} and dest in {"qsub", "qstat", "qdel"}:
+                yield src, dest
+            elif dest in DRIVERS and layers[src] in {"domain", "application", "entry"}:
                 yield src, dest
             elif dest in layers and (layers[dest] not in ALLOWED[layers[src]] or (src, dest) in REMOVE
                                      or (layers[src] == "entry" and dest == "project_console")):

@@ -178,6 +178,18 @@ def _process_alive(pid):
     return True
 
 
+def project_rules():
+    """Bind the installed scientific policy, never a module supplied by a project."""
+    import module_options
+    import protocol_options
+    import solvent_options
+    from project_config_reader import Rules
+    return Rules(module_options, protocol_options, solvent_options, validate_config,
+                 calibration_profiles.profile_path, resolve_calculation_paths, calculation_config,
+                 is_additive_config_extension, CH2_PAIRING_MODES, format_locked_ch2_sites,
+                 resolve_ch2_pairing)
+
+
 def _pbs_job_state(pbs_job_id):
     """'running' / 'finished' for a reliable reply, None for an inconclusive query.
 
@@ -199,10 +211,10 @@ def _pbs_job_state(pbs_job_id):
     if '.' in job_str and 'PBS_SERVER' not in env:
         env['PBS_SERVER'] = job_str.split('.', 1)[1].split('.', 1)[0]
     try:
-        done = subprocess.run([qstat, '-f', job_str], capture_output=True, text=True, timeout=15, env=env)
+        from pbs_qstat import query_job
+        state, _ = query_job(job_str, run=subprocess.run, executable=qstat, env=env)
     except (OSError, subprocess.SubprocessError, UnicodeError):
         return None
-    state = classify_job(job_str, done.returncode, done.stdout, done.stderr)
     if state in (JobState.TERMINAL, JobState.MISSING):
         return 'finished'
     return 'running' if state == JobState.ACTIVE else None

@@ -27,6 +27,8 @@
     "noe.py",
     "orca7.py",
     "pbs_qstat.py",
+    "pbs_receipts.py",
+    "pbs_scheduler.py",
     "polyol.py",
     "population_sensitivity.py",
     "portable_archive.py",
@@ -41,6 +43,7 @@
     "profiles/v5_orca7/tms_6solv.json",
     "profiles/v5_orca7/v5_registry.json",
     "progress_status.py",
+    "project_config_reader.py",
     "project_console.py",
     "project_options.py",
     "project_staging.py",
@@ -92,7 +95,7 @@
     "resources/isostat"
   ],
   "tree": {
-    "bytes": 1857699,
-    "sha256": "bd5ae9fd4cf7ac037c0582025933cf248348a43792a9c431513f097edb1b7b7d"
+    "bytes": 1891332,
+    "sha256": "cfe47fca89de41077e15d6368697f7997c11a41e0cbd69d323a33470dbd48439"
   }
 }

@@ -8,20 +8,7 @@ import sys
 import tempfile
 
 
-LOCAL_RECEIPT = "local-freeze.json"
-
-
-def local_project_at(project):
-    # A missing or damaged receipt must not turn a frozen local job into PBS.
-    root = Path(project)
-    return os.path.lexists(root / LOCAL_RECEIPT) or (
-        (root / "workflow/nmrflow.py").is_file() and not (root / "workflow/run_nmr.pbs").is_file()
-    )
-
-
-def require_pbs_project(project):
-    if local_project_at(project):
-        raise ValueError("Frozen local projects do not use the PBS execution or status entry points")
+from project_config_reader import LOCAL_RECEIPT, local_project_at, require_pbs_project
 
 
 def destination(path, source):

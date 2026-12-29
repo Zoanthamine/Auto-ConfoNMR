@@ -4,20 +4,20 @@ from pathlib import Path
 
 import report_store
 from studio_reports import RegisteredReport
-from wsl_control import _job
-from wsl_jobs import WslProject
-from wsl_protocol import ChannelError, require
+from managed_contract import ChannelError, require
 
 
 class Delivery:
     def __init__(self, engine, record):
         self.scope = dict(project=record["project_id"], freeze_id=record["freeze_id"])
         require(engine.scope == self.scope, "conflict")
-        if engine.site.channel is None:
+        if engine.site.backend == "local":
+            self.engine = engine
             self.site = engine.site.load()
             self.root = Path(self.site["work_root"]) / self.scope["project"]
             self.remote = None
         else:
+            from wsl_jobs import WslProject
             self.remote = WslProject(engine.site.channel, self.scope["project"], self.scope["freeze_id"])
             self.root = self.remote.root
 
@@ -52,7 +52,7 @@ class Delivery:
                     expected_version=data["expected_version"], prediction=data["prediction"])
         if self.remote:
             return self.remote._call("publish", **body)
-        return _job("publish", dict(self.scope, **body), self.site, self.root)
+        return self.engine.publish(**body)
 
     def report(self, data):
         try:

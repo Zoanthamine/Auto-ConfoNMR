@@ -83,7 +83,7 @@ class LocalControl:
 
     def enable_projects(self, owner, projects):
         """Opt in only for a host-selected principal and set of trusted sites."""
-        from studio_projects import Projects
+        from site_service import Projects
         _check_owner(owner)
         with self._lock:
             if self._closed or owner in self._projects or not isinstance(projects, Projects):

@@ -25,20 +25,13 @@ fi
 # shellcheck disable=SC1091
 source "$SCRIPT_DIR/cluster_runtime.sh"
 readonly PYTHON="${CONFONMR_PYTHON:?Missing Python in project environment}"
-"$PYTHON" "$SCRIPT_DIR/nmrflow.py" check "$config"
-args_text="$("$PYTHON" "$SCRIPT_DIR/cluster_config.py" scheduler-args "$config")"
-mapfile -t scheduler_args <<< "$args_text"
+# Only the gate owner can hand this worker its approved batch via stdin.
 subset=""
-variable_string="JOB_CONFIG=$config"
 if [[ $# -eq 2 ]]; then
   subset="${2//,/:}"
   if [[ ! "$subset" =~ ^[A-Za-z0-9_-]+(:[A-Za-z0-9_-]+)*$ ]]; then
     printf 'Candidate subset must contain comma- or colon-separated IDs (letters, digits, _ or -).\n' >&2
     exit 2
   fi
-  tag="b_$(printf '%s' "$subset" | sha256sum | cut -c1-8)"
-  variable_string="$variable_string,CANDIDATE_SUBSET=$subset,BATCH_TAG=$tag"
 fi
-job_id="$(qsub "${scheduler_args[@]}" -v "$variable_string" "$SCRIPT_DIR/run_nmr.pbs")"
-printf '%s\t%s\t%s\n' "$(date -Is)" "$job_id" "$config" >> "$SCRIPT_DIR/submissions.tsv"
-printf 'Submitted %s. Monitor with qstat -f %s\n' "$job_id" "$job_id"
+exec "$PYTHON" "$SCRIPT_DIR/pbs_scheduler.py" "$config" "$PYTHON" "$SCRIPT_DIR/nmrflow.py" "$subset"

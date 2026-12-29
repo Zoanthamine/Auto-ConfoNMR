@@ -1,19 +1,25 @@
 """Trusted host API. Local records are replaceable observations, never dispatch authority."""
-from contextlib import contextmanager
 from dataclasses import asdict
 import errno
 import os
 
+from managed_contract import check_progress, matches, members
+from personal_site import check_parents, locked
 from project_views import atomic_text
 from runtime_files import _checked
 from site_probes import fingerprint
-from wsl_control import check_progress, members, matches
 from wsl_protocol import ChannelError, PROJECT, SHA, decode, encode, require
 
 
-def check_parents(path):
-    for parent in reversed(path.parents):
-        _checked(parent, directory=True)
+def proxy(channel):
+    """Bind the engine to this confirmed target before any operation."""
+    target = channel.target
+
+    def send(action, body):
+        require(channel.target == target, "wrong_target")
+        return channel._control(action, body)
+
+    return send
 
 
 def directory(path):
@@ -26,29 +32,6 @@ def directory(path):
             raise ChannelError("windows_space") from exc
         raise ChannelError("mirror_conflict") from exc
     return path
-
-
-@contextmanager
-def locked(path):
-    """An OS lock survives neither process death nor a closed handle. Never unlink it."""
-    check_parents(path)
-    try:
-        with path.open("xb"):
-            pass
-    except FileExistsError:
-        pass
-    meta = _checked(path, directory=False)
-    require(meta.st_nlink == 1, "mirror_conflict")
-    with path.open("r+b") as handle:
-        fd = handle.fileno()
-        require(os.path.samestat(meta, os.fstat(fd)), "mirror_conflict")
-        if os.name == "nt":
-            import msvcrt
-            msvcrt.locking(fd, msvcrt.LK_LOCK, 1)
-        else:
-            import fcntl
-            fcntl.flock(fd, fcntl.LOCK_EX)
-        yield
 
 
 def record(path):
@@ -117,7 +100,7 @@ class WslProject:
                 check_parents(path)
                 atomic_text(path, encode(dict(candidates=names, view=result)).decode())
             except OSError as exc:
-                if action in ("cancel", "admit"):
+                if action in ("cancel", "admit", "reconcile"):
                     raise ChannelError("operation_unknown") from exc
                 raise
             return result
@@ -130,6 +113,10 @@ class WslProject:
 
     def query(self, key):
         return self._update("query", key)
+
+    def reconcile(self, key):
+        """Explicitly check a previously observed run against the target supervisor."""
+        return self._update("reconcile", key)
 
     def cancel(self, key, *, run_id, candidate, attempt_id, version):
         return self._update("cancel", key, run_id=run_id, candidate=candidate,

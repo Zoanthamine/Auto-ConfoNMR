@@ -86,7 +86,8 @@ def _exchange(prefix, target, message, work_root=None):
                        data=data, timeout=180)
         return _reply(message, process, work_root)
     except ChannelError as exc:
-        if (message["action"] in ("admit", "cancel", "publish", "studio_admit", "studio_cancel", "studio_retry")
+        if (message["action"] in ("admit", "cancel", "reconcile", "publish", "studio_admit",
+                                  "studio_cancel", "studio_retry", "studio_reconcile")
                 and exc.code not in ERRORS - {"wrong_target", "incompatible"}):
             raise ChannelError("operation_unknown") from exc
         # Even a truncated success may follow a committed P05 rename.
@@ -163,6 +164,10 @@ class Channel:
 
     def probe(self):
         return self._call("probe")
+
+    def discover(self, task):
+        """A purpose-limited tool check, separate from P10's storage-only probe."""
+        return self._call("discover", task=task)
 
     def preview(self, manifest, *, limits, request, ensemble=None):
         return self._call("preview", manifest, limits=limits, request=request, ensemble=ensemble)

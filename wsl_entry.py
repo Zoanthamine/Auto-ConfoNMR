@@ -80,7 +80,7 @@ def _dispatch(message):
     _identity(target)
     try:
         site = personal_site.load_site(target.site)
-        require(site["python"] == sys.executable, "site_unavailable")
+        require(site["python"] == sys.executable and site["id"] == target.site, "site_unavailable")
     except (ValueError, OSError) as exc:
         raise ChannelError("site_unavailable") from exc
     action, body = message["action"], message["body"]
@@ -95,9 +95,14 @@ def _dispatch(message):
             require(root.resolve(strict=True) == root and _on_distro_disk(root), "unsafe_root")
         except (OSError, ValueError, RuntimeError) as exc:
             raise ChannelError("unsafe_root") from exc
-        return dispatch(message, site, root / body["project"])
+        from managed_host import launch
+        return dispatch(message, site, root / body["project"], launch=launch)
     result = dict(volumes=_storage(site, body["storage"]))
     if action == "probe":
+        return result
+    if action == "discover":
+        from site_doctor import inspect_task
+        result["observation"] = inspect_task(site, body["task"])
         return result
 
     result["live"] = _capacity(body)
@@ -111,9 +116,19 @@ def _dispatch(message):
             result["plan"] = local_project.preview(data["files"], **options)
         else:
             project = Path(site["work_root"]) / body["project"]
+
+            def recheck():
+                _identity(target)
+                require(personal_site.load_site(target.site) == site, "site_unavailable")
+                _storage(site, body["storage"])
+                _capacity(body)
+
             result["receipt"] = local_project.create(
                 project, data["files"], **options, plan_id=body["plan_id"],
-                accept_changes=body["accept_changes"], accept_concurrency=body["accept_concurrency"])
+                accept_changes=body["accept_changes"], accept_concurrency=body["accept_concurrency"],
+                before_publish=recheck)
+    except ChannelError:
+        raise
     except FileExistsError as exc:
         raise ChannelError("project_exists") from exc
     except (KeyError, TypeError, ValueError) as exc:

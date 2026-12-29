@@ -26,6 +26,8 @@ nmrflow.py,yes,yes
 noe.py,yes,yes
 orca7.py,yes,yes
 pbs_qstat.py,yes,yes
+pbs_receipts.py,yes,yes
+pbs_scheduler.py,yes,yes
 polyol.py,yes,yes
 population_sensitivity.py,yes,yes
 portable_archive.py,yes,yes
@@ -40,6 +42,7 @@ profiles/v5_orca7/sts_heavy_exploratory.json,yes,yes
 profiles/v5_orca7/tms_6solv.json,yes,yes
 profiles/v5_orca7/v5_registry.json,yes,yes
 progress_status.py,yes,yes
+project_config_reader.py,yes,yes
 project_console.py,yes,yes
 project_options.py,yes,yes
 project_staging.py,yes,yes

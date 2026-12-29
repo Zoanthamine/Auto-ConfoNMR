@@ -8,10 +8,10 @@ from uuid import uuid4
 import ledger_store as store
 
 
-def verified_project(project, *, site, freeze_id):
+def verified_project(project, *, site, freeze_id, observation=False):
     # Response recovery and accounting must work without loading V5 or a site.
     from ledger_project import verified_project as verify
-    return verify(project, site=site, freeze_id=freeze_id)
+    return verify(project, site=site, freeze_id=freeze_id, observation=observation)
 
 
 class Conflict(ValueError):
@@ -149,8 +149,8 @@ class Ledger:
         store.Store(initialize=limits)
         return cls()
 
-    def __init__(self):
-        self._store = store.Store()
+    def __init__(self, *, read_only=False):
+        self._store = store.Store(read_only=read_only)
         self.owner = self._store.owner
 
     def admit(self, project, *, site, freeze_id, key, candidates, intent="compute",
@@ -160,6 +160,8 @@ class Ledger:
         Only the transaction winner receives IDs for dispatch. A replay gets an
         empty tuple even if its original attempts are still queued.
         """
+        if self._store.read_only:
+            raise Conflict("Read-only ledger cannot admit work")
         members = _request(key, candidates)
         batch = store.encode(members)
         name = os.path.normcase(os.path.abspath(project))

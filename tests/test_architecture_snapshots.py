@@ -41,6 +41,8 @@ import pbs_qstat
 import project_console
 assert nmrflow.classify_job is project_console.classify_job is pbs_qstat.classify_job
 assert pbs_qstat.classify_job("1.test", 1, "", "Invalid Job Id") is pbs_qstat.JobState.UNKNOWN
+import project_config_reader
+import pbs_scheduler
 import report_publication
 import sampling
 assert nmrflow.ROOT == workflow and project_console.ROOT == workflow
@@ -98,7 +100,7 @@ class ManifestTests(unittest.TestCase):
             return set(re.findall(r"/([\w./]+\.py)\b", text))
 
         targets = {"00_new_project.sh": {"project_console.py"},
-                   "submit.sh": {"nmrflow.py", "cluster_config.py"},
+                   "submit.sh": {"nmrflow.py", "pbs_scheduler.py"},
                    "run_nmr.pbs": {"nmrflow.py", "project_views.py"}}
         for name, expected in targets.items():
             self.assertEqual(scripts((layer_guard.ROOT / name).read_text(encoding="utf-8")), expected)

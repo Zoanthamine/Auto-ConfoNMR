@@ -7,6 +7,7 @@ import math
 from pathlib import PurePosixPath
 import re
 
+from managed_contract import BASIC, ChannelError, PROJECT, SHA, STUDIO, fields, require
 import portable_archive as archive
 from personal_site import _check_id, _unique_fields
 from resource_budget import plan_budget
@@ -16,30 +17,12 @@ from site_probes import fingerprint
 VERSION = 1
 MAX_WIRE = 48 << 20
 MAX_FILES = 1024
-PROJECT = re.compile("[a-z0-9][a-z0-9_-]{0,63}")
-SHA = re.compile("[0-9a-f]{64}")
 ERRORS = {"invalid_request", "incompatible", "wrong_target", "wrong_user", "site_unavailable",
           "unsafe_root", "invalid_input", "linux_space", "resources", "plan_rejected",
           "project_exists", "creation_failed", "creation_unknown", "probe_failed",
           "not_found", "conflict", "operation_unknown", "publication_rejected", "ledger_unavailable",
           "invalid_report", "stale_release"}
-STUDIO = ("studio_admit", "studio_query", "studio_cancel", "studio_retry")
-CONTROL = ("admit", "query", "cancel", "publish", "manifest", "read", *STUDIO)
-
-
-class ChannelError(ValueError):
-    def __init__(self, code):
-        self.code = code
-        super().__init__(code)
-
-
-def require(ok, code="invalid_request"):
-    if not ok:
-        raise ChannelError(code)
-
-
-def fields(data, keys):
-    require(isinstance(data, dict) and data.keys() == set(keys))
+CONTROL = (*BASIC, "manifest", "read", *STUDIO)
 
 
 def _number(text):
@@ -144,9 +127,11 @@ def check_body(action, body):
     if action == "hello":
         fields(body, ())
         return
-    require(action in ("probe", "preview", "create"))
+    require(action in ("probe", "discover", "preview", "create"))
     keys = ["storage"]
-    if action != "probe":
+    if action == "discover":
+        keys.append("task")
+    if action in ("preview", "create"):
         keys.extend(("data", "limits", "request"))
     if action == "create":
         keys.extend(("project", "plan_id", "accept_changes", "accept_concurrency"))
@@ -157,7 +142,10 @@ def check_body(action, body):
         require(isinstance(body["project"], str) and PROJECT.fullmatch(body["project"]))
         require(isinstance(body["plan_id"], str) and SHA.fullmatch(body["plan_id"]))
         require(all(type(body[k]) is bool for k in ("accept_changes", "accept_concurrency")))
-    if action != "probe":
+    if action == "discover":
+        from site_doctor import LIGHT_TASKS
+        require(body["task"] in LIGHT_TASKS)
+    if action in ("preview", "create"):
         unpack(body["data"])
         try:
             plan_budget(body["limits"], body["request"])
@@ -215,6 +203,22 @@ def _check_result(message, result, work_root):
     _check_storage(result["volumes"], body["storage"])
     if action == "probe":
         fields(result, ("volumes",))
+        return
+    if action == "discover":
+        from site_doctor import ITEM_SOURCES, ITEM_STATUSES
+        fields(result, ("volumes", "observation"))
+        facts = result["observation"]
+        fields(facts, ("task", "status", "fingerprint", "items", "sources"))
+        require(facts["task"] == body["task"] and SHA.fullmatch(facts["fingerprint"]))
+        require(facts["status"] in ("ready", "unverified", "blocked"))
+        items = facts["items"]
+        require(isinstance(items, dict) and items.keys() <= ITEM_SOURCES.keys())
+        require(facts["sources"] == {k: ITEM_SOURCES[k] for k in items})
+        require(set(items.values()) <= ITEM_STATUSES)
+        require(facts["status"] == "blocked" or all(v == "ok" for v in items.values()))
+        if facts["status"] == "ready":
+            require(body["task"] == "model" and {
+                "python", "registry", "version_file", "loopback", "rdkit", "work_root"} <= items.keys())
         return
     fields(result, ("volumes", "live", "sha256", "plan" if action == "preview" else "receipt"))
     hashes = body["data"]["sha256"]

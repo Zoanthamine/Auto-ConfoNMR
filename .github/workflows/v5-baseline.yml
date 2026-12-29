@@ -37,7 +37,13 @@ jobs:
       - name: Run README examples and validate the simulated report
         run: python tests/run_offline.py
       - name: Exercise PBS guards and Linux submission scripts without a queue
-        run: python -m unittest discover -s tests -p "test_pbs*.py" -v
+        run: python tests/pbs_ci.py
+      - name: Verify CI rejects discovery gaps, accidental skips and incorrect calls
+        run: python -m unittest discover -s tests -p "test_ci_contract.py" -v
+      - name: Exercise read-only project settings and publication races
+        run: python -m unittest discover -s tests -p "test_project_reader.py" -v
+      - name: Check user installation, interruptions and recovery
+        run: python -m unittest discover -s tests -p "test_installer.py" -v
       - name: Check portable Studio imports and project creation
         run: python -m unittest discover -s tests -p "test_portable*.py" -v
       - name: Check site selection and task requirements without chemistry

@@ -47,9 +47,13 @@ def engines(projects, policy):
         if (not isinstance(costs, dict) or costs.keys() != {"output_bytes", "scratch_bytes"}
                 or not all(type(n) is int and 0 < n < 2**63 for n in costs.values())):
             raise ValueError("Expected two positive per-candidate storage estimates")
-        if site.channel is None and sys.platform != "linux":
+        if site.backend not in ("local", "wsl"):
+            raise ValueError("Expected a managed site")
+        if site.backend == "local" and sys.platform != "linux":
             raise ValueError("Native execution requires Linux")
-        result[name] = lambda record, s=site, c=costs: Engine(s, record["project_id"], record["freeze_id"], **c)
+        port = site.jobs()
+        result[name] = lambda record, s=site, c=costs, p=port: Engine(
+            s, record["project_id"], record["freeze_id"], port=p, **c)
     return result
 
 

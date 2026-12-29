@@ -1,4 +1,6 @@
 """Reviewed V5 workflow files shared by local and PBS project snapshots."""
+import hashlib
+import json
 import os
 from pathlib import Path
 import stat
@@ -11,7 +13,8 @@ ann_pra annpra_nmr annpra_tables calibration_profiles cluster_config comparison_
 conformer_exports coupling coupling_methods diagnostic_report dp5_single ecd ecd_compare
 experiment_batch init_project isomer_align model_numbering module_options nmr_assignment
 nmrflow noe orca7 pbs_qstat polyol population_sensitivity portable_archive postprocess progress_status
-project_console project_options project_staging project_views protocol_options report_structure3d
+project_console project_config_reader project_options project_staging project_views protocol_options report_structure3d
+pbs_receipts pbs_scheduler
 report_store report_publication report_evidence report_validation report_curves
 runtime_files sampling sc03_core solvent_options spectrum stereo_enum stereocheck
 stereocheck_v03 studio_export task_requirements v5_workbook workflow_log
@@ -39,6 +42,24 @@ _PBS = frozenset({"submit.sh", "run_nmr.pbs"})
 def runtime_paths(*, pbs):
     """Return relative POSIX names of files supplied by the installation."""
     return _COMMON | _PBS if pbs else _COMMON
+
+
+def verify_report_runtime(project):
+    """Verify installed inputs without following a filename from the project."""
+    project = Path(project)
+    source = Path(__file__).resolve().parent
+    def unique(items):
+        if len(dict(items)) != len(items):
+            raise ValueError("Duplicate frozen runtime entry")
+        return dict(items)
+    recorded = json.loads(_read_member(project, "程序版本SHA256.json"), object_pairs_hook=unique)
+    if not isinstance(recorded, dict):
+        raise ValueError("Invalid frozen runtime inventory")
+    for name in sorted(runtime_paths(pbs=False)):
+        digest = hashlib.sha256(_read_member(project / "workflow", name)).hexdigest()
+        if (recorded.get(str(Path(name))) != digest
+                or hashlib.sha256(_read_member(source, name)).hexdigest() != digest):
+            raise ValueError("Different frozen report runtime: " + name)
 
 
 def _checked(path, *, directory):
