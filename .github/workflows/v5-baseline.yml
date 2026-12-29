@@ -70,3 +70,9 @@ jobs:
         run: python -m unittest discover -s tests -p "test_studio_oobe.py" -v
       - name: Check local Studio project confirmation and reopening
         run: python -m unittest discover -s tests -p "test_studio_projects.py" -v
+      - name: Check Studio engine and ledger integration
+        run: python -m unittest discover -s tests -p "test_studio_engine.py" -v
+      - name: Check Studio run ownership and reconciliation
+        run: python -m unittest discover -s tests -p "test_studio_runs.py" -v
+      - name: Exercise Studio task history in Chromium
+        run: python -m unittest discover -s tests -p "test_studio_tasks.py" -v

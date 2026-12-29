@@ -1,0 +1,279 @@
+"""Static fragments used only by the trusted project wizard."""
+
+TASK_STYLE = r"""
+.tasks-head{margin:18px 0;justify-content:space-between}
+#tasks .row h2{margin:0}#tasks code{display:block}
+#tasks .task-layout{display:grid;gap:18px;grid-template-columns:minmax(230px,1fr) minmax(0,2fr)}
+#tasks .task-layout>div{min-width:0}
+#runList{max-height:390px;overflow:auto}
+#runList button{display:block;width:100%;text-align:left;font-weight:500;font-size:13px}
+#runList button[aria-current=true]{border-color:#096e68;background:#e4f4ef}
+.attempt{border:1px solid #dbe5e7;border-radius:10px;padding:14px}
+.attempt strong{font-size:16px}.attempt p{margin:5px 0}
+.attempt .row{justify-content:space-between}.attempt button{padding:6px 11px}
+#runEvents{max-height:290px;overflow:auto}#runEvents li{margin:8px 0}
+@media(max-width:790px){#tasks .task-layout{grid-template-columns:100%}}
+"""
+
+TASK_HTML = r"""
+<div class="row tasks-head">
+<button id="openTasks" disabled data-en="Jobs and history">作业与历史</button>
+<p class="muted" data-en="To submit, first create or open a snapshot. Closing this window does not cancel jobs.">提交前请创建或打开快照。关闭窗口不会取消作业。</p>
+</div>
+<fieldset id="tasks" disabled hidden>
+<section class="stack">
+<div class="row"><h2><small>04</small><span data-en="Jobs and history">作业与历史</span></h2>
+<p id="runStatus" class="notice" role="status"></p></div>
+<div id="runSubmission" class="stack" hidden>
+<div id="runProject"></div>
+<label class="row"><input id="runConfirm" type="checkbox" autocomplete="off">
+<span data-en="I approve submission of all candidates in this snapshot for computation.">我同意提交此快照的全部候选进行计算。</span></label>
+<button class="primary" id="submitRun" disabled data-en="Submit for computation">提交计算</button>
+<p class="muted" data-en="Acceptance records the request. Execution requires a separate resource check.">受理只登记请求。实际启动还需核验资源。</p>
+</div>
+<div class="task-layout">
+<div class="stack">
+<div class="row"><b data-en="My jobs">我的作业</b><button id="refreshRuns" data-en="Refresh history">刷新历史</button></div>
+<div id="runList" class="stack"></div>
+</div>
+<div class="stack">
+<div class="row"><b data-en="Job details">作业详情</b><button id="refreshRun" data-en="Check status">查询状态</button></div>
+<code id="runId"></code>
+<div id="runConfirmed" class="muted"></div>
+<div id="runSummary"></div>
+<div id="attempts" class="stack"></div>
+<details id="eventLog" hidden><summary data-en="Event history">事件记录</summary><ol id="runEvents"></ol></details>
+</div>
+</div>
+</section>
+</fieldset>
+"""
+
+# Inserted inside the wizard closure. Each open owns one request at a time,
+# its event cursor and its timer. No bearer, request key or run data is persisted.
+TASK_SCRIPT = r"""
+  let tasks;
+  function resetTasks() {
+    clearTimeout(tasks?.timer);
+    tasks = null;
+    $('openTasks').disabled = !current?.token;
+    $('tasks').hidden = $('tasks').disabled = true;
+    $('runSubmission').hidden = true;
+    $('runConfirm').checked = false;
+    $('submitRun').disabled = true;
+    for (const id of ['runProject','runList','runId','runConfirmed','runSummary','attempts','runEvents','runStatus'])
+      $(id).replaceChildren();
+  }
+  function runMessage(zh,en,error=false) {
+    tasks.message = [zh,en];
+    $('runStatus').className = error ? 'error' : 'notice';
+    $('runStatus').textContent = t(zh,en);
+  }
+  function attemptLabel(row) {
+    if (row.uncertain) return t('状态未知','Unknown');
+    if (row.cancelling) return t('取消中，等待退出证据','Cancelling, awaiting exit evidence');
+    if (row.verified) return t('核验通过','Verified');
+    if (row.reason === 'invalid_evidence') return t('证据核验失败','Invalid evidence');
+    if (row.reason === 'verification_unavailable') return t('暂时无法核验','Verification unavailable');
+    return ({
+      queued:t('排队中','Queued'), reserved:t('资源已预留','Reserved'),
+      registered:t('已登记','Registered'), permitted:t('启动中','Starting'),
+      consumed:t('运行中','Running'), verifying:t('核验中','Verifying'),
+      failed:t('失败','Failed'), cancelled:t('已取消','Cancelled')
+    })[row.outcome || row.state] || row.state;
+  }
+  function attempt(row) {
+    const view = tasks.view;
+    const box = add($('attempts'),'div','');
+    box.className = 'attempt';
+    box.dataset.candidate = row.candidate;
+    const title = add(box,'div','');
+    title.className = 'row';
+    add(title,'strong',row.candidate + ' · ' + attemptLabel(row));
+    const connection = {pending:t('待连接','Pending'), connected:t('已连接','Connected'),
+      closed:t('已结束','Closed'), stale:t('心跳过期','Stale heartbeat'), unknown:t('未知','Unknown')};
+    add(title,'span',t('连接','Connection') + ' · ' + connection[row.connection]).className = 'muted';
+    add(box,'code',t('尝试','Attempt') + ' ' + row.attempt_id + ' · v' + row.version);
+    add(box,'p',[row.stage, t('软件启动 / 结束','Tool starts / finishes') + ' · ' +
+      row.started + ' / ' + row.finished].filter(Boolean).join(' · '));
+    if (row.reason === 'nonzero_exit') add(box,'p',t('程序异常退出','Nonzero exit') + ' · ' + row.reason).className = 'warning';
+    if (row.uncertain) add(box,'p',t('退出证据不足，继续保留额度。','Unconfirmed exit. Capacity remains reserved.')).className = 'warning';
+    if (row.coverage) {
+      const c = row.coverage;
+      const details = add(box,'details','');
+      add(details,'summary',t('采样构象','Sampled frames') + ' · ' + c.ensemble_total +
+        (c.dft_selected ? t('，入选 DFT ',' · DFT selected ') + c.dft_selected : t(' · GFN2 快筛',' · GFN2 screen')));
+      for (const [stage,count] of Object.entries(c.stages)) {
+        add(details,'p',stage + ' · ' + count.entering + ' → ' + count.retained);
+      }
+      if (c.dft_selected) add(details,'p',t('性质覆盖仅限频率合格集合','Property coverage within frequency-qualified frames') +
+        ' · ' + (c.coverage_within_computed_ensemble * 100).toFixed(2) + '%');
+    }
+    const safe = !tasks.offline && !row.uncertain && !row.cancelling &&
+      !['stale','unknown'].includes(row.connection);
+    function action(name,label,allowed) {
+      const btn = add(box,'button',label);
+      btn.dataset.action = name;
+      btn.disabled = !safe || !allowed;
+      btn.onclick = () => {
+        if (!confirm(label + ' · ' + row.candidate + ' · ' + row.attempt_id + '?')) return;
+        const body = {candidate:row.candidate, attempt_id:row.attempt_id, version:row.version, confirm:true};
+        runRequest(async get => applyView(await get('/' + view.run_id + '/' + name,body)));
+      };
+    }
+    action('cancel',t('取消此尝试','Cancel attempt'),row.state !== 'exited');
+    box.append(' ');
+    action('retry',t('仅重试此候选','Retry this candidate'),view.submit && row.retryable);
+  }
+  function renderTasks() {
+    if (!tasks) return;
+    const {view,project,list,key,events,message} = tasks;
+    if (message) $('runStatus').textContent = t(...message);
+    $('runSubmission').hidden = !project;
+    if (project) {
+      const submitted = list.some(r => r.key === project.key) || tasks.requested === project.key;
+      const enabled = project.enabled && project.submit && !submitted && !tasks.offline;
+      $('runConfirm').disabled = !enabled;
+      $('submitRun').disabled = !enabled || !$('runConfirm').checked;
+      const root = $('runProject');
+      root.replaceChildren();
+      add(root,'strong',project.site + ' · ' + project.candidates.join(' / '));
+      add(root,'code',t('工程','Project') + ' ' + project.project_id);
+      add(root,'code',t('冻结 ID','Freeze ID') + ' ' + project.freeze_id);
+      if (!enabled) add(root,'p',submitted ? t('已有请求，请查询原记录。','Check the existing request.') :
+        t('此站点未开放提交，当前仅供查阅。','Submission disabled for this site. Read only.')).className = 'muted';
+    }
+    const history = $('runList');
+    history.replaceChildren();
+    if (!list.length) add(history,'p',t('暂无记录','No records')).className = 'muted';
+    for (const item of list) {
+      const btn = add(history,'button',item.site + ' · ' + item.project_id);
+      add(btn,'code',item.run_id || t('待确认','Unconfirmed'));
+      if (item.confirmed_utc) add(btn,'span',item.confirmed_utc).className = 'muted';
+      btn.setAttribute('aria-current',String(key === item.key));
+      btn.onclick = () => {
+        if (tasks.key !== item.key) chooseRequest(item.key);
+        checkRun();
+      };
+    }
+    $('refreshRun').disabled = !key;
+    $('refreshRun').textContent = view?.more ? t('读取后续事件','Load more events') : t('查询状态','Check status');
+    $('runId').textContent = view?.run_id || '';
+    $('runConfirmed').textContent = view ? t('最近确认','Last confirmed') + ' · ' + view.confirmed_utc : '';
+    const state = {incomplete:t('尚未完成','Incomplete'),blocked:t('需核对','Review required'),
+      partial_failure:t('部分失败','Partial failure'),failed:t('失败','Failed'),
+      succeeded:t('全部核验通过','All verified'),cancelled:t('已取消','Cancelled')};
+    $('runSummary').textContent = view ? [view.site,view.project_id,state[view.assessment],
+      view.peaks ? t('实验峰','Peaks') + ' · ' + view.peaks : t('仅预测','Prediction only')].join(' · ') : '';
+    $('attempts').replaceChildren();
+    if (view) view.attempts.forEach(attempt);
+    $('eventLog').hidden = !events.size;
+    $('runEvents').replaceChildren();
+    for (const e of events.values()) {
+      const item = add($('runEvents'),'li','#' + e.seq + ' · ' + e.utc + ' · ' + e.kind + ' · ' + e.state);
+      add(item,'code',e.candidate + ' · ' + e.attempt_id);
+    }
+  }
+  function chooseRequest(key) {
+    tasks.key = key;
+    tasks.cursor = 0;
+    tasks.events.clear();
+    tasks.view = null;
+    $('runConfirm').checked = false;
+    renderTasks();
+  }
+  function applyView(view) {
+    if (view.key !== tasks.key || (tasks.view && tasks.view.run_id !== view.run_id)) throw Error();
+    tasks.view = view;
+    tasks.offline = !view.online;
+    // Another window may have cached a later page. An offline snapshot can
+    // describe the run, but it cannot acknowledge event delivery here.
+    if (view.online) {
+      for (const e of view.events) tasks.events.set(e.seq,e);
+      tasks.cursor = Math.max(tasks.cursor, view.cursor);
+    }
+    const {key,project_id,run_id,site,confirmed_utc} = view;
+    tasks.list = [{key,project_id,run_id,site,confirmed_utc}, ...tasks.list.filter(r => r.key !== key)];
+    if (tasks.offline) runMessage('连接断开，显示最近确认的记录。','Disconnected. Showing last confirmed data.',true);
+    else runMessage('已核对作业记录。','Job record confirmed.');
+  }
+  function checkRun() {
+    runRequest(async get => {
+      const view = tasks.view;
+      const path = view ? '/' + view.run_id + '?after=' + tasks.cursor : '/key/' + tasks.key;
+      applyView(await get(path));
+    });
+  }
+  async function runRequest(work) {
+    const panel = tasks;
+    if (!panel || panel.busy || !current?.token) return;
+    clearTimeout(panel.timer);
+    panel.busy = $('tasks').disabled = true;
+    runMessage('正在核对…','Checking…');
+    let writing = false;
+    async function get(path,data) {
+      const headers = {Authorization:'Bearer ' + current.token};
+      const options = {headers,credentials:'omit',cache:'no-store',redirect:'error'};
+      if (data) {
+        writing = true;
+        headers['Content-Type'] = 'application/json';
+        options.method = 'POST';
+        options.body = JSON.stringify(data);
+      }
+      const response = await fetch('/api/runs' + path,options);
+      const result = await response.json();
+      if (tasks !== panel || !response.ok) throw response.status;
+      return result;
+    }
+    try {
+      await work(get);
+    } catch (code) {
+      if (tasks !== panel) return;
+      panel.offline = true;
+      if (code === 403) {
+        failure(403,{});
+        $('controls').disabled = true;
+      } else if (code === 404) runMessage('未找到记录或此宿主未启用作业。','Record unavailable or jobs disabled.',true);
+      else if (code === 409) runMessage('记录冲突，请重新查询。','Conflict. Check status again.',true);
+      else if (writing) runMessage('结果未确认，请查询原请求，勿重发。','Unconfirmed. Look up the request without resubmitting.',true);
+      else runMessage('连接断开，保留最近确认的记录。','Disconnected. Last confirmation retained.',true);
+    } finally {
+      if (tasks === panel) {
+        panel.busy = $('tasks').disabled = false;
+        renderTasks();
+        if (!panel.offline && panel.view?.attempts.some(a => a.state !== 'exited' && !a.uncertain)) {
+          panel.timer = setTimeout(checkRun,12000);
+        }
+      }
+    }
+  }
+  $('runConfirm').onchange = renderTasks;
+  $('submitRun').onclick = () => {
+    if ($('submitRun').disabled || !$('runConfirm').checked) return;
+    const {key,project_id,freeze_id,candidates} = tasks.project;
+    tasks.requested = key;
+    chooseRequest(key);
+    runRequest(async get => applyView(await get('',{project_id,freeze_id,key,candidates,confirm:true})));
+  };
+  $('refreshRun').onclick = checkRun;
+  $('refreshRuns').onclick = () => runRequest(async get => {
+    const {runs} = await get('');
+    tasks.list = runs;
+    runMessage('历史已刷新。','History refreshed.');
+  });
+  $('openTasks').onclick = () => {
+    if (!current?.token || current.busy || tasks?.busy) return;
+    if (!tasks) {
+      tasks = {list:[],events:new Map()};
+      $('tasks').hidden = false;
+    }
+    $('tasks').scrollIntoView({block:'start'});
+    runRequest(async get => {
+      const {runs} = await get('');
+      tasks.list = runs;
+      const id = current.record?.project_id;
+      if (id) tasks.project = await get('/project/' + id);
+      runMessage('请选择作业或核对提交范围。','Choose a job or review submission.');
+    });
+  };
+"""

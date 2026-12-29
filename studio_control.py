@@ -20,6 +20,9 @@ _UNKNOWN = (404, {"ok": False})
 _WRITES = {"/api/sites/" + key for key in ("probe", "save", "clear")} | {
     "/api/projects/plan", "/api/projects/create"}
 _PROJECT = re.compile(r"/api/projects/([0-9a-f]{32})")
+_RUN_WRITE = re.compile(r"/api/runs(?:/[0-9a-f]{32}/(?:cancel|retry))?")
+_RUN_READ = re.compile(r"/api/runs(?:/project/[0-9a-f]{32}|/key/[0-9a-f]{64}"
+                       r"|/[0-9a-f]{32}(?:\?after=(?:0|[1-9][0-9]{0,17}))?)?")
 
 
 def _check_owner(owner):
@@ -42,8 +45,9 @@ def _admitted(handler, origin):
     if (origins or handler.command == "POST") and origins != [origin]:
         return False
     lengths = fields.get_all("Content-Length", [])
-    if handler.command == "POST" and handler.path in _WRITES:
-        limit = 12 << 20 if handler.path.startswith("/api/projects/") else 4096
+    if handler.command == "POST" and (handler.path in _WRITES or _RUN_WRITE.fullmatch(handler.path)):
+        limit = (12 << 20 if handler.path.startswith("/api/projects/") else
+                 512 << 10 if handler.path == "/api/runs" else 4096)
         return ("Transfer-Encoding" not in fields and "Content-Encoding" not in fields
                 and fields.get_all("Content-Type") == ["application/json"]
                 and len(lengths) == 1 and re.fullmatch("[1-9][0-9]{0,7}", lengths[0])
@@ -59,6 +63,7 @@ class LocalControl:
         self._resources = {}
         self._reports = {}
         self._projects = {}
+        self._runs = {}
         self._lock = Lock()
         self._closed = False
 
@@ -83,6 +88,15 @@ class LocalControl:
             if self._closed or owner in self._projects or not isinstance(projects, Projects):
                 raise ValueError("Cannot enable project setup")
             self._projects[owner] = projects
+
+    def enable_runs(self, owner, engines, *, submit=False):
+        """Install host factories independently of project creation. No browser switch."""
+        from studio_runs import Runs
+        _check_owner(owner)
+        with self._lock:
+            if self._closed or owner in self._runs or owner not in self._projects:
+                raise ValueError("Cannot enable job history")
+            self._runs[owner] = Runs(self._projects[owner], engines, submit)
 
     def register(self, owner, kind):
         _check_owner(owner)
@@ -112,6 +126,7 @@ class LocalControl:
             self._resources.clear()
             self._reports.clear()
             self._projects.clear()
+            self._runs.clear()
 
     def _project_request(self, handler, projects, session, token):
         # Recheck after waiting for the body, site probes and any other requester.
@@ -169,8 +184,10 @@ class LocalControl:
                     return 200, {"id": rid, "kind": entry[1]}
             setup = ((method == "POST" and path in _WRITES)
                      or (method == "GET" and (path == "/api/sites" or _PROJECT.fullmatch(path))))
-            if setup:
-                projects = self._projects.get(session[0])
+            runs = ((method == "POST" and _RUN_WRITE.fullmatch(path))
+                    or (method == "GET" and _RUN_READ.fullmatch(path)))
+            if setup or runs:
+                projects = (self._runs if runs else self._projects).get(session[0])
                 if projects is None:
                     return _UNKNOWN
             else:
@@ -181,7 +198,7 @@ class LocalControl:
                 report = self._reports.get(rid)
                 if report is None or self._resources[rid][0] != session[0]:
                     return _UNKNOWN
-        if setup:
+        if setup or runs:
             return self._project_request(handler, projects, session, token)
         try:
             result = report.preview() if key is None else report.download(key)

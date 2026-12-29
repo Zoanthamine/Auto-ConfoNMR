@@ -1,14 +1,18 @@
 """T40. Real Studio sessions, HTTP handlers and Chromium, with an inert execution engine."""
-from datetime import datetime, timezone
 from copy import deepcopy
+from datetime import datetime, timezone
 import json
 import os
 from pathlib import Path
+import subprocess
+from unittest.mock import patch
 
 from playwright.sync_api import expect, sync_playwright
 
+import nmrflow
 import test_studio_projects as projects
 from test_studio_control import start
+from wsl_protocol import ChannelError
 
 
 def utc():
@@ -35,6 +39,8 @@ class Engine:
 
     def observe(self, candidate, kind, **changes):
         row = self.rows[candidate]
+        if changes.get("outcome") == "cancelled":
+            changes["reason"] = "cancelled"
         row.update(changes)
         seq = len(self.events) + 1
         if kind != "software":
@@ -62,8 +68,10 @@ class Engine:
                 self.observe(name, "cancel", cancelling=True)
         else:
             assert action == "query"
+        page = self.events[after:after + 256]
+        cursor = page[-1]["seq"] if page else after
         return dict(instance=self.instance, run_id=self.run, attempts=deepcopy(list(self.rows.values())),
-                    cursor=len(self.events), more=False, confirmed_utc=utc(), events=self.events[after:],
+                    cursor=cursor, more=cursor < len(self.events), confirmed_utc=utc(), events=page,
                     assessment=self.assessment)
 
 
@@ -96,10 +104,11 @@ class TaskBrowser(projects.Fixture):
             target = Path(folder)
             target.mkdir(parents=True, exist_ok=True)
             path = target / self._testMethodName
-            page.locator("#tasks").screenshot(path=path.with_suffix(".png"))
+            page.locator("#tasks" if page.is_visible("#tasks") else ".intro").screenshot(
+                path=path.with_suffix(".png"))
             data = dict(requests=self.urls, actions=self.engine.calls, events=self.engine.events,
                         admissions=self.engine.admissions, browser=self.browser.version,
-                        launches=projects.subprocess.Popen.call_count, candidates=projects.nmrflow.run_candidate.call_count)
+                        launches=subprocess.Popen.call_count, candidates=nmrflow.run_candidate.call_count)
             path.with_suffix(".json").write_text(json.dumps(data, indent=2), encoding="utf8")
 
     def open_window(self, server=None):
@@ -148,10 +157,12 @@ class TaskBrowser(projects.Fixture):
     def test_lost_reply_recovers_by_key_without_second_post(self):
         self.select_project(self.page)
         replies = []
+
         def lose(route):
             reply = route.fetch()
             replies.append(reply.status)
             route.abort()
+
         self.page.route("**/api/runs", lose, times=1)
         self.page.click("#submitRun")
         expect(self.page.locator("#runStatus")).to_contain_text("未确认")
@@ -206,7 +217,7 @@ class TaskBrowser(projects.Fixture):
         self.action("A", "cancel")
         expect(self.candidate("A")).to_contain_text("已取消")
         self.engine.observe("B", "transition", state="consumed", connection="connected", heartbeat=utc())
-        self.engine.observe("B", "software", started=3, finished=2, stage="CREST")
+        self.engine.observe("B", "software", started=3, finished=2, stage="CREST GFN2搜索")
         self.page.click("#refreshRun")
         expect(self.candidate("B")).to_contain_text("CREST")
         expect(self.candidate("B")).to_contain_text("3 / 2")
@@ -215,6 +226,7 @@ class TaskBrowser(projects.Fixture):
         expect(self.candidate("B").locator('[data-action="cancel"]')).to_be_disabled()
         self.engine.observe("B", "exit", state="exited", outcome="cancelled",
                             connection="closed", cancelling=False)
+        self.engine.assessment = "cancelled"
         self.page.click("#refreshRun")
         expect(self.candidate("B")).to_contain_text("已取消")
         self.assertEqual(self.engine.calls.count("cancel"), 2)
@@ -223,7 +235,9 @@ class TaskBrowser(projects.Fixture):
     def test_only_retry_failed_peer_and_show_both_attempts(self):
         self.admit()
         self.engine.observe("A", "exit", state="exited", connection="closed", outcome="verifying",
-                            verified=True, started=8, finished=8)
+                            verified=True, started=8, finished=8,
+                            coverage=dict(ensemble_total=8, dft_selected=0,
+                                          coverage_within_computed_ensemble=1., stages={}))
         self.engine.observe("B", "exit", state="exited", connection="closed", outcome="failed",
                             reason="nonzero_exit", retryable=True)
         self.engine.assessment = "partial_failure"
@@ -240,3 +254,35 @@ class TaskBrowser(projects.Fixture):
         expect(self.page.locator("#runEvents")).to_contain_text("c" * 32)
         self.assertEqual(self.engine.calls.count("retry"), 1)
         self.assertEqual(self.engine.admissions, 1)
+
+    def test_other_window_cannot_advance_a_disconnected_history_cursor(self):
+        self.admit()
+        peer = self.open_window()
+        peer.click("#openTasks")
+        self.engine.observe("A", "transition", state="consumed", connection="connected", heartbeat=utc())
+        for count in range(1, 261):
+            self.engine.observe("A", "software", started=count, finished=count)
+        peer.click("#runList button")
+        expect(peer.locator("#runEvents li")).to_have_count(256)
+        peer.click("#refreshRun")
+        expect(peer.locator("#runEvents li")).to_have_count(263)
+        with patch.object(self.engine, "call", side_effect=ChannelError("timeout")):
+            self.page.click("#refreshRun")
+            expect(self.page.locator("#runStatus")).to_contain_text("断开")
+            expect(self.candidate("A").locator('[data-action="cancel"]')).to_be_disabled()
+        with self.page.expect_response("**/api/runs/*?after=2"):
+            self.page.click("#refreshRun")
+        expect(self.page.locator("#runEvents li")).to_have_count(258)
+        self.page.click("#refreshRun")
+        expect(self.page.locator("#runEvents li")).to_have_count(263)
+        expect(self.candidate("A")).to_contain_text("260 / 260")
+
+    def test_changed_or_expired_session_drops_old_controls(self):
+        self.admit()
+        self.control.close()
+        with self.page.expect_response("**/api/runs/**") as reply:
+            self.page.click("#refreshRun")
+        self.assertEqual(reply.value.status, 403)
+        expect(self.page.locator("#tasks")).to_be_hidden()
+        expect(self.page.locator("#openTasks")).to_be_disabled()
+        self.assertNotIn(self.engine.run, self.page.content())

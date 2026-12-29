@@ -1,6 +1,7 @@
 """T40. Real P14 project, HTTP controls and owner-private restartable history."""
 from concurrent.futures import ThreadPoolExecutor
 import json
+from unittest.mock import patch
 from unittest.mock import Mock
 
 import test_studio_projects as projects
@@ -119,3 +120,24 @@ class Runs(projects.Fixture):
         index.write_text(index.read_text().replace(self.run, "0"*32))
         self.call(self.detail, status=409)
         self.engine.call.assert_called_once()
+
+    def test_host_policy_is_separate_from_profiles_and_rollback_is_readable(self):
+        import studio_setup
+        server = start(self, local_control=True)
+        profiles = self.root / "profiles.json"
+        profiles.write_text(json.dumps({"offline": dict(limits=projects.LIMITS, request=projects.REQUEST)}))
+        catalog = studio_setup.profiles(self.state, profiles)
+        policy = self.root / "limits.json"
+        atomic = dict(output_bytes=4096, scratch_bytes=1024)
+        with patch("studio_setup.sys.platform", "linux"):
+            for bad in ({"unknown": atomic}, {"offline": dict(atomic, command="run")},
+                        {"offline": dict(atomic, output_bytes=True)}):
+                policy.write_text(json.dumps(bad))
+                with self.assertRaises(ValueError):
+                    studio_setup.engines(catalog, policy)
+            policy.write_text(json.dumps({"offline": atomic}))
+            server.control.enable_projects("alice", catalog)
+            server.control.enable_runs("alice", studio_setup.engines(catalog, policy))
+        view = self.call("runs", server=server, token=server.control.issue("alice"))
+        self.assertFalse(view["submit"])
+        self.assertEqual(view["sites"], ["offline"])

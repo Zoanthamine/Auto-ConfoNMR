@@ -3,6 +3,7 @@ import argparse
 from functools import partial
 import json
 from pathlib import Path
+import sys
 
 import personal_site
 from studio_projects import Projects, Site
@@ -31,21 +32,48 @@ def profiles(state, config):
     return Projects(state, sites)
 
 
+def engines(projects, policy):
+    """Storage estimates are part of a separate trusted host policy, never the bundle."""
+    from studio_engine import Engine
+    data = json.loads(policy.read_text(encoding="utf-8-sig"), object_pairs_hook=personal_site._unique_fields)
+    if not isinstance(data, dict) or not data or not data.keys() <= projects.sites.keys():
+        raise ValueError("Use only confirmed site IDs")
+    result = {}
+    for name, costs in data.items():
+        site = projects.sites[name]
+        if (not isinstance(costs, dict) or costs.keys() != {"output_bytes", "scratch_bytes"}
+                or not all(type(n) is int and 0 < n < 2**63 for n in costs.values())):
+            raise ValueError("Expected two positive per-candidate storage estimates")
+        if site.channel is None and sys.platform != "linux":
+            raise ValueError("Native execution requires Linux")
+        result[name] = lambda record, s=site, c=costs: Engine(s, record["project_id"], record["freeze_id"], **c)
+    return result
+
+
 def connect(page, server, owner):
     """Only a fresh isolated page under the control of this host may receive the session."""
     url = server.url + "/wizard"
     response = page.goto(url)
     if response is None or response.status != 200 or page.url != url:
         raise RuntimeError("Cannot open the local wizard")
-    page.evaluate("([url, token]) => { if (location.href === url) return window.openProjectWizard(token) }",
-                  [url, server.control.issue(owner)])
+    def deliver():
+        if page.url == url:
+            page.evaluate("([url, token]) => { if (location.href === url && self === top)"
+                          " return window.openProjectWizard(token) }", [url, server.control.issue(owner)])
+
+    deliver()
+    page.on("load", lambda _: deliver())
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--profiles", type=Path, required=True, help="Trusted site catalogue JSON")
     parser.add_argument("--state", type=Path, required=True, help="Existing private directory for this user")
+    parser.add_argument("--run-policy", type=Path, help="Trusted Linux/WSL site storage estimates for job control")
+    parser.add_argument("--allow-submit", action="store_true", help="Enable explicit admission and retry")
     args = parser.parse_args()
+    if args.allow_submit and not args.run_policy:
+        parser.error("--allow-submit requires --run-policy")
     projects = profiles(args.state, args.profiles)
     from playwright.sync_api import sync_playwright
     with sync_playwright() as driver:
@@ -53,6 +81,8 @@ def main():
         server, thread, _ = start_server(local_control=True)
         try:
             server.control.enable_projects("desktop", projects)
+            server.control.enable_runs("desktop", engines(projects, args.run_policy) if args.run_policy else {},
+                                       submit=args.allow_submit)
             page = browser.new_page(service_workers="block")
             connect(page, server, "desktop")
             page.wait_for_event("close", timeout=0)
