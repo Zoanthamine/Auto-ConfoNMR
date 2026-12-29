@@ -20,7 +20,7 @@ _UNKNOWN = (404, {"ok": False})
 _WRITES = {"/api/sites/" + key for key in ("probe", "save", "clear")} | {
     "/api/projects/plan", "/api/projects/create"}
 _PROJECT = re.compile(r"/api/projects/([0-9a-f]{32})")
-_RUN_WRITE = re.compile(r"/api/runs(?:/[0-9a-f]{32}/(?:cancel|retry))?")
+_RUN_WRITE = re.compile(r"/api/runs(?:/[0-9a-f]{32}/(?:cancel|retry|open|publish))?")
 _RUN_READ = re.compile(r"/api/runs(?:/project/[0-9a-f]{32}|/key/[0-9a-f]{64}"
                        r"|/[0-9a-f]{32}(?:\?after=(?:0|[1-9][0-9]{0,17}))?)?")
 
@@ -89,14 +89,15 @@ class LocalControl:
                 raise ValueError("Cannot enable project setup")
             self._projects[owner] = projects
 
-    def enable_runs(self, owner, engines, *, submit=False):
+    def enable_runs(self, owner, engines, *, submit=False, publish=False):
         """Install host factories independently of project creation. No browser switch."""
         from studio_runs import Runs
         _check_owner(owner)
         with self._lock:
             if self._closed or owner in self._runs or owner not in self._projects:
                 raise ValueError("Cannot enable job history")
-            self._runs[owner] = Runs(self._projects[owner], engines, submit)
+            self._runs[owner] = Runs(self._projects[owner], engines, submit, publish,
+                                     lambda report: self._register(owner, "report", report))
 
     def register(self, owner, kind):
         _check_owner(owner)

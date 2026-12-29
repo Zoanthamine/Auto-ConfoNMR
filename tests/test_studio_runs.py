@@ -121,6 +121,23 @@ class Runs(projects.Fixture):
         self.call(self.detail, status=409)
         self.engine.call.assert_called_once()
 
+    def test_unreadable_peer_does_not_block_lookup_and_counts_never_reverse(self):
+        from site_probes import fingerprint
+        peer = self.state / (fingerprint("alice") + "-run-" + "f"*64 + ".json")
+        peer.write_bytes(b'{"entry":')
+        def observe(*args, **kwargs):
+            result = self.dispatch(*args, **kwargs)
+            result["attempts"][0].update(started=3, finished=2)
+            return result
+        self.engine.call.side_effect = observe
+        self.call("runs", self.intent, status=202)
+        self.assertEqual(self.call("runs")["damaged"], 1)
+        self.assertTrue(self.call(self.detail)["online"])
+        self.engine.call.side_effect = self.dispatch
+        view = self.call(self.detail)
+        self.assertFalse(view["online"])
+        self.assertEqual(view["attempts"][0]["finished"], 2)
+
     def test_host_policy_is_separate_from_profiles_and_rollback_is_readable(self):
         import studio_setup
         server = start(self, local_control=True)

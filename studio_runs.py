@@ -7,7 +7,7 @@ from personal_site import _unique_fields
 from runtime_files import _checked, _read_member
 from site_probes import fingerprint
 from studio_projects import _invalid, _write
-from wsl_control import HEX_ID, check_progress, matches, number
+from wsl_control import HEX_ID, RELEASE, check_progress, matches, number
 from wsl_jobs import locked
 from wsl_protocol import ChannelError, require
 
@@ -16,6 +16,8 @@ _CONFLICT = 409, {"error": "conflict"}
 _UNAVAILABLE = 503, {"error": "unavailable"}
 _ADMIT = {"confirm", "key", "project_id", "freeze_id", "candidates"}
 _SUBJECT = {"confirm", "attempt_id", "candidate", "version"}
+_DELIVERY = {"publish": {"confirm", "expected_version", "prediction"},
+             "open": {"confirm", "expected_version", "sample"}}
 _OBSERVATION = ("run_id", "cursor", "events", "more", "confirmed_utc", "assessment")
 _ATTEMPT = ("candidate", "attempt_id", "version", "state", "connection", "heartbeat",
             "cancelling", "uncertain", "outcome", "started", "finished", "stage",
@@ -28,13 +30,19 @@ def _body(raw, action):
         return {}
     value = json.loads(raw.decode("utf8"), object_pairs_hook=_unique_fields,
                        parse_float=_invalid, parse_constant=_invalid)
-    if not isinstance(value, dict) or value.keys() != (_ADMIT if action == "admit" else _SUBJECT):
+    if not isinstance(value, dict) or value.keys() != (_ADMIT if action == "admit" else _DELIVERY.get(action, _SUBJECT)):
         raise ValueError("Unexpected job fields")
     if value["confirm"] is not True:
         raise ChannelError("conflict")
     if action == "admit":
         if not matches(HEX_ID, value["project_id"]):
             raise ValueError("Invalid project ID")
+    elif action in _DELIVERY:
+        version = value["expected_version"]
+        if action == "publish":
+            require(type(value["prediction"]) is bool and version is None, "conflict")
+        else:
+            require(matches(RELEASE, version) and isinstance(value["sample"], str), "conflict")
     elif (not number(value["version"]) or not matches(HEX_ID, value["attempt_id"])
           or not isinstance(value["candidate"], str)):
         raise ValueError("Invalid subject")
@@ -46,6 +54,7 @@ def _public(entry, submit):
     result = {k: view[k] for k in _OBSERVATION}
     result.update({k: entry[k] for k in ("project_id", "key", "site", "peaks", "online")})
     result["submit"] = submit
+    result["delivery"] = entry.get("delivery")
     result["attempts"] = [{k: a[k] for k in _ATTEMPT} for a in view["attempts"]]
     result["events"] = [{k: e[k] for k in _EVENT} for e in view["events"]]
     return result
@@ -67,14 +76,39 @@ def _subject(action, entry, data, submit):
 
 
 class Runs:
-    def __init__(self, projects, engines, submit):
+    def __init__(self, projects, engines, submit, publish, register):
         self.projects = projects
         self.root = projects.root
         self.engines = dict(engines)
-        if (type(submit) is not bool or not self.engines.keys() <= projects.sites.keys()
+        if (type(submit) is not bool or type(publish) is not bool or not self.engines.keys() <= projects.sites.keys()
                 or not all(callable(factory) for factory in self.engines.values())):
             raise ValueError("Expected factories for trusted sites")
         self.submit = submit
+        self.publish = publish
+        self.register = register
+
+    def _deliver(self, engine, record, action, item, data, guard):
+        from studio_delivery import Delivery
+        require(item["online"] and item["view"], "conflict")
+        delivery = Delivery(engine, record)
+        if action == "open":
+            report = delivery.report(data)
+            guard()
+            return 200, dict(report_id=self.register(report))
+        require(self.publish and item["view"]["assessment"] == "succeeded"
+                and (record["peaks"] or data["prediction"]), "conflict")
+        guard()
+        delivery.publish(item["key"], item["view"], data)
+
+    def _delivery_status(self, engine, record, view):
+        if view["assessment"] != "succeeded":
+            return None
+        from studio_delivery import Delivery
+        try:
+            return Delivery(engine, record).status(self.publish)
+        except (ValueError, OSError, TypeError, KeyError, RuntimeError):
+            return dict(enabled=False, remote=False, source=None, local=None,
+                        samples=[], state="unavailable")
 
     def _intent(self, prefix, project):
         status, record = self.projects._read("/api/projects/" + project, prefix, None)
@@ -99,11 +133,18 @@ class Runs:
         _write(path, dict(entry=item, digest=fingerprint([path.name, item])))
 
     def _history(self, prefix):
+        rows = []
+        damaged = 0
         for path in self.root.glob(prefix + "run-*.json"):
-            item = self._load(path)
-            view = item["view"] or {}
-            yield dict(key=item["key"], project_id=item["project_id"], site=item["site"],
-                       run_id=view.get("run_id"), confirmed_utc=view.get("confirmed_utc"))
+            try:
+                item = self._load(path)
+                view = item["view"] or {}
+                rows.append(dict(key=item["key"], project_id=item["project_id"], site=item["site"],
+                                 run_id=view.get("run_id"), confirmed_utc=view.get("confirmed_utc")))
+            except (ValueError, KeyError, TypeError, RecursionError, OSError):
+                # A bad observation is not a reason to strand other running jobs.
+                damaged += 1
+        return sorted(rows, key=lambda r: r["confirmed_utc"] or "", reverse=True), damaged
 
     def handle(self, path, raw, owner, token, guard):
         guard()
@@ -111,8 +152,8 @@ class Runs:
         try:
             _checked(self.root, directory=True)
             if path == "/api/runs" and raw is None:
-                history = sorted(self._history(prefix), key=lambda r: r["confirmed_utc"] or "", reverse=True)
-                return 200, dict(runs=history, sites=sorted(self.engines), submit=self.submit)
+                history, damaged = self._history(prefix)
+                return 200, dict(runs=history, damaged=damaged, sites=sorted(self.engines), submit=self.submit)
             if path.startswith("/api/runs/project/"):
                 _, intent = self._intent(prefix, path.split("/")[-1])
                 enabled = intent["site"] in self.engines
@@ -130,9 +171,10 @@ class Runs:
                 key = route.split("/")[-1]
             else:
                 run = route.split("/")[3]
-                key = next((r["key"] for r in self._history(prefix) if r["run_id"] == run), None)
+                history, damaged = self._history(prefix)
+                key = next((r["key"] for r in history if r["run_id"] == run), None)
                 if key is None:
-                    return _NOT_FOUND
+                    return _CONFLICT if damaged else _NOT_FOUND
             # Concurrent browsers and separate desktop hosts share the lock for
             # one intent. Never hold a listener lock while waiting on a channel.
             path = self.root / (prefix + "run-" + key + ".json")
@@ -140,7 +182,10 @@ class Runs:
                 return _NOT_FOUND
             with locked(path.with_suffix(".lock")):
                 guard()
-                item = self._load(path)
+                try:
+                    item = self._load(path)
+                except (ValueError, OSError, TypeError, KeyError, RecursionError):
+                    return _CONFLICT
                 if item is None and action != "admit":
                     return _NOT_FOUND
                 project = item["project_id"] if item else data["project_id"]
@@ -163,7 +208,7 @@ class Runs:
                 options = {}
                 if action == "admit":
                     options["candidates"] = intent["candidates"]
-                elif action != "query":
+                elif action != "query" and action not in _DELIVERY:
                     options = _subject(action, item, data, self.submit)
                 old = item["view"]
                 try:
@@ -171,6 +216,11 @@ class Runs:
                         raise ChannelError("unavailable")
                     engine = factory(record)
                     guard()
+                    if action in _DELIVERY:
+                        reply = self._deliver(engine, record, action, item, data, guard)
+                        if reply:
+                            return reply
+                        action = "query"
                     view = engine.call(action, key=key, run_id=old and old["run_id"],
                                        instance=old and old["instance"], after=after, **options)
                     require(matches(HEX_ID, view["run_id"]) and matches(HEX_ID, view["instance"])
@@ -180,17 +230,21 @@ class Runs:
                         require(old["instance"] == view["instance"] and old["run_id"] == view["run_id"],
                                 "invalid_response")
                         check_progress(old, view, action)
+                        for prior, row in zip(old["attempts"], view["attempts"]):
+                            if prior["attempt_id"] == row["attempt_id"]:
+                                require(row["started"] >= prior["started"] and row["finished"] >= prior["finished"],
+                                        "invalid_response")
                 except (ChannelError, OSError, ValueError, RuntimeError, sqlite3.Error) as exc:
                     if isinstance(exc, PermissionError):
                         raise
-                    if getattr(exc, "code", None) == "conflict":
+                    if getattr(exc, "code", None) in ("conflict", "publication_rejected", "stale_release"):
                         return _CONFLICT
                     item["online"] = False
                     self._save(path, item)
                     if old and action == "query" and not submitting:
                         return 200, _public(item, False)
                     return _UNAVAILABLE
-                item.update(view=view, online=True)
+                item.update(view=view, online=True, delivery=self._delivery_status(engine, record, view))
                 self._save(path, item)
                 return (202 if submitting else 200), _public(item, self.submit)
         except PermissionError:

@@ -10,17 +10,17 @@ from unittest.mock import patch
 from playwright.sync_api import expect
 
 from local_ledger import Ledger
+from portable_archive import read_zip
 import nmrflow
 import report_store
 import test_recovery_flow as flow
 import test_studio_projects as projects
-from test_studio_control import start
 import web_studio
 from studio_engine import Engine
 from studio_projects import Site
 
 
-class Delivery(projects.Fixture):
+class DeliveryFixture(projects.Fixture):
     row = flow.FlowCase.row
     execute = flow.FlowCase.execute
 
@@ -72,6 +72,22 @@ class Delivery(projects.Fixture):
         return (self.launch.call_count, list(self.calls),
                 [self.row(c)["attempt_id"] for c in ("A", "B")])
 
+
+class Delivery(DeliveryFixture):
+    def test_verified_report_only_opens_by_frozen_project_version_and_sample(self):
+        self.admit()
+        self.complete()
+        self.assertEqual(self.call(self.path)["assessment"], "succeeded")
+        view = self.call(self.path + "/publish", dict(confirm=True, prediction=True, expected_version=None))
+        item = view["delivery"]
+        self.assertEqual(item["state"], "published")
+        request = dict(confirm=True, sample=item["samples"][0], expected_version=item["local"])
+        self.call(self.path + "/open", dict(request, expected_version="release_" + "d"*32), status=409)
+        report = self.call(self.path + "/open", request)
+        self.assertEqual(len(report["report_id"]), 32)
+        self.call("reports/" + report["report_id"], token=self.control.issue("bob"), status=404)
+        self.assertEqual(self.before, self.counts())
+
     def test_incomplete_or_unconfirmed_publication_fails_without_work(self):
         self.admit()
         request = dict(confirm=True, prediction=True, expected_version=None)
@@ -87,7 +103,7 @@ class Delivery(projects.Fixture):
         self.assertEqual(self.before, self.counts())
 
 
-class DeliveryBrowser(Delivery):
+class DeliveryBrowser(DeliveryFixture):
     @classmethod
     def setUpClass(cls):
         driver = projects.sync_playwright().start()
@@ -96,6 +112,25 @@ class DeliveryBrowser(Delivery):
         cls.addClassCleanup(cls.browser.close)
 
     def test_sdf_snapshot_separate_consent_reconnect_publish_open_download(self):
+        model = self.browser.new_page(accept_downloads=True)
+        self.addCleanup(model.close)
+        server, thread, url = web_studio.start_server()
+        self.addCleanup(server.server_close)
+        self.addCleanup(thread.join)
+        self.addCleanup(server.shutdown)
+        model.goto(url)
+        model.click("#skipSetup")
+        original = read_zip(self.bundle)
+        model.set_input_files("#customFiles", [
+            dict(name=c+".sdf", mimeType="chemical/x-mdl-sdfile", buffer=original[f"inputs/{c}.sdf"].encode())
+            for c in "AB"])
+        expect(model.locator("#variants .card")).to_have_count(2)
+        model.click(".task-panel details > summary")
+        model.select_option("#conformer_weight", "gfn2_energy")
+        with model.expect_download() as export:
+            model.click("#exportZipBtn")
+        self.bundle = export.value.path().read_bytes()
+        self.assertIsNone(json.loads(read_zip(self.bundle)["studio_export.json"])["experiment"])
         page = self.browser.new_page(service_workers="block", accept_downloads=True)
         self.addCleanup(page.close)
         page.set_default_timeout(10000)
@@ -107,6 +142,7 @@ class DeliveryBrowser(Delivery):
         page.select_option("#site", "desk")
         page.set_input_files("#bundle", dict(name="2-butanol.zip", mimeType="application/zip", buffer=self.bundle))
         page.click("#plan")
+        expect(page.locator("#confirm")).to_be_visible()
         for name in ("acceptChanges", "acceptConcurrency", "confirm"):
             if page.locator("#" + name).is_visible():
                 page.check("#" + name)

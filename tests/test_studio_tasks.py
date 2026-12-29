@@ -177,6 +177,40 @@ class TaskBrowser(projects.Fixture):
         self.assertEqual(self.engine.admissions, 1)
         self.assertEqual(self.engine.calls.count("admit"), 1)
 
+    def test_first_history_failure_recovers_project_consent_on_reconnect(self):
+        page = self.page
+        page.fill("#projectId", self.record["project_id"])
+        page.click("#reopen")
+        expect(page.locator("#summary")).to_contain_text(self.record["freeze_id"])
+        page.route("**/api/runs", lambda route: route.abort(), times=1)
+        page.click("#openTasks")
+        expect(page.locator("#runStatus")).to_contain_text("断开")
+        page.click("#openTasks")
+        expect(page.locator("#runStatus")).to_contain_text("核对提交范围")
+        expect(page.locator("#runConfirm")).to_be_enabled()
+        expect(page.locator("#runConfirm")).not_to_be_checked()
+        expect(page.locator("#submitRun")).to_be_disabled()
+        self.assertEqual(self.engine.calls, [])
+
+    def test_damaged_history_warning_preserves_other_jobs(self):
+        self.admit()
+        peer = self.open_window()
+
+        def damaged(route):
+            real = route.fetch()
+            route.fulfill(response=real, json={**real.json(), "damaged": 2})
+
+        peer.route("**/api/runs", damaged, times=1)
+        peer.click("#openTasks")
+        expect(peer.locator("#runList")).to_contain_text("2 条损坏记录")
+        peer.click("#runList button")
+        expect(peer.locator("#runId")).to_have_text(self.engine.run)
+        peer.click("#langToggle")
+        expect(peer.locator("#runList")).to_contain_text("2 damaged")
+        peer.click("#refreshRuns")
+        expect(peer.locator("#runList")).not_to_contain_text("damaged")
+        self.assertEqual(self.engine.admissions, 1)
+
     def admit(self):
         self.select_project(self.page)
         with self.page.expect_response("**/api/runs") as response:
@@ -202,6 +236,10 @@ class TaskBrowser(projects.Fixture):
         expect(self.page.locator("#runStatus")).to_contain_text("断开")
         expect(self.page.locator("#runConfirmed")).to_have_text(seen)
         expect(self.candidate("A")).to_contain_text("排队")
+        expect(self.candidate("A").locator('[data-action="cancel"]')).to_be_disabled()
+        self.page.unroute("**/api/runs/**")
+        self.page.click("#openTasks")
+        expect(self.page.locator("#tasks")).to_be_enabled()
         expect(self.candidate("A").locator('[data-action="cancel"]')).to_be_disabled()
         self.server.shutdown()
         self.server.server_close()

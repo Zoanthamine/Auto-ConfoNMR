@@ -71,9 +71,10 @@ def main():
     parser.add_argument("--state", type=Path, required=True, help="Existing private directory for this user")
     parser.add_argument("--run-policy", type=Path, help="Trusted Linux/WSL site storage estimates for job control")
     parser.add_argument("--allow-submit", action="store_true", help="Enable explicit admission and retry")
+    parser.add_argument("--allow-publish", action="store_true", help="Enable explicit report publication")
     args = parser.parse_args()
-    if args.allow_submit and not args.run_policy:
-        parser.error("--allow-submit requires --run-policy")
+    if (args.allow_submit or args.allow_publish) and not args.run_policy:
+        parser.error("Job actions require --run-policy")
     projects = profiles(args.state, args.profiles)
     from playwright.sync_api import sync_playwright
     with sync_playwright() as driver:
@@ -82,7 +83,7 @@ def main():
         try:
             server.control.enable_projects("desktop", projects)
             server.control.enable_runs("desktop", engines(projects, args.run_policy) if args.run_policy else {},
-                                       submit=args.allow_submit)
+                                       submit=args.allow_submit, publish=args.allow_publish)
             page = browser.new_page(service_workers="block")
             connect(page, server, "desktop")
             page.wait_for_event("close", timeout=0)

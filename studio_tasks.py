@@ -12,6 +12,8 @@ TASK_STYLE = r"""
 .attempt strong{font-size:16px}.attempt p{margin:5px 0}
 .attempt .row{justify-content:space-between}.attempt button{padding:6px 11px}
 #runEvents{max-height:290px;overflow:auto}#runEvents li{margin:8px 0}
+#delivery{border-top:1px solid #dbe5e7;padding-top:14px}
+#delivery .row label{min-width:0;flex:1 1 190px}
 @media(max-width:790px){#tasks .task-layout{grid-template-columns:100%}}
 """
 
@@ -43,6 +45,19 @@ TASK_HTML = r"""
 <div id="runSummary"></div>
 <div id="attempts" class="stack"></div>
 <details id="eventLog" hidden><summary data-en="Event history">事件记录</summary><ol id="runEvents"></ol></details>
+<div id="delivery" class="stack" hidden>
+<h2><small>05</small><span data-en="Reports">报告交付</span></h2>
+<div id="deliveryState"></div>
+<div class="row">
+<label class="row"><input id="prediction" type="checkbox" disabled autocomplete="off">
+<span data-en="Prediction only, without experimental comparison">仅预测，不作实验对照</span></label>
+<button id="publish" class="primary" disabled data-en="Publish report">发布报告</button>
+</div>
+<div class="row">
+<label><span data-en="Local report sample">本地报告样品</span><select id="reportSample" disabled></select></label>
+<button id="openReport" disabled data-en="Open in viewer">在新窗口查看</button>
+</div>
+</div>
 </div>
 </div>
 </section>
@@ -61,6 +76,7 @@ TASK_SCRIPT = r"""
     $('runSubmission').hidden = true;
     $('runConfirm').checked = false;
     $('submitRun').disabled = true;
+    renderDelivery(null);
     for (const id of ['runProject','runList','runId','runConfirmed','runSummary','attempts','runEvents','runStatus'])
       $(id).replaceChildren();
   }
@@ -125,6 +141,79 @@ TASK_SCRIPT = r"""
     box.append(' ');
     action('retry',t('仅重试此候选','Retry this candidate'),view.submit && row.retryable);
   }
+  function renderDelivery(view) {
+    const root = $('deliveryState'), choice = $('reportSample');
+    const sample = choice.value;
+    root.replaceChildren();
+    choice.replaceChildren();
+    $('delivery').hidden = !view;
+    $('publish').disabled = $('prediction').disabled = $('openReport').disabled = choice.disabled = true;
+    if (!view) {
+      $('prediction').checked = false;
+      return;
+    }
+    const d = view.delivery;
+    if (!view.peaks) $('prediction').checked = true;
+    if (view.assessment !== 'succeeded') {
+      add(root,'p',t('全部候选核验通过后才能发布。','All candidates must be verified before publication.')).className = 'muted';
+      return;
+    }
+    if (!d || d.state === 'unavailable') {
+      add(root,'p',t('无法核对交付状态，请检查站点与版本。','Cannot verify delivery. Check site and version.')).className = 'warning';
+      return;
+    }
+    const state = {
+      pending:t('待发布','Unpublished'), published:t('已发布','Published'),
+      transfer_required:t('待同步到本机','Local transfer required'), verified:t('本机镜像已核验','Local mirror verified')
+    };
+    add(root,'strong',state[d.state]);
+    if (d.source) add(root,'code',t('发布版本','Published version') + ' · ' + d.source);
+    if (d.remote && d.local) add(root,'code',t('本机版本','Local version') + ' · ' + d.local);
+    if (!d.enabled) add(root,'p',t('此宿主未开放发布。','Publication disabled on this host.')).className = 'muted';
+    if (!view.peaks) add(root,'p',t('未提供实验峰，只能发布预测结果。','No experimental peaks. Prediction only.')).className = 'muted';
+    $('publish').disabled = tasks.offline || !d.enabled || d.state !== 'pending' || !!d.source;
+    $('prediction').disabled = $('publish').disabled || !view.peaks;
+    for (const name of d.samples) add(choice,'option',name).value = name;
+    if (d.samples.includes(sample)) choice.value = sample;
+    $('openReport').disabled = choice.disabled = tasks.offline || !d.local || !d.samples.length;
+  }
+  $('publish').onclick = () => {
+    if ($('publish').disabled) return;
+    const {run_id,peaks} = tasks.view;
+    const prediction = !peaks || $('prediction').checked;
+    const question = prediction ? t('确认发布仅预测报告？','Publish a prediction-only report?') :
+      t('确认发布含实验对照的报告？','Publish a report with experimental comparison?');
+    if (!confirm(question + '\n' + run_id)) return;
+    const body = {confirm:true,prediction,expected_version:null};
+    runRequest(async get => applyView(await get('/' + run_id + '/publish',body)));
+  };
+  $('openReport').onclick = () => {
+    if ($('openReport').disabled) return;
+    const panel = tasks, {run_id,delivery} = panel.view;
+    const body = {confirm:true,sample:$('reportSample').value,expected_version:delivery.local};
+    // Detach before navigation. Never put a bearer in a URL, message or storage.
+    const url = location.origin + '/viewer';
+    const popup = window.open('about:blank','_blank');
+    if (!popup) return runMessage('请允许打开报告窗口。','Allow a new window for the report.',true);
+    popup.opener = null;
+    popup.location.replace(url);
+    runRequest(async get => {
+      const {report_id} = await get('/' + run_id + '/open',body);
+      for (let i = 0; i < 100 && tasks === panel && !popup.closed; i++) {
+        try {
+          if (popup.location.href === url && popup.top === popup && popup.opener === null &&
+              typeof popup.openReport === 'function') {
+            await popup.openReport(report_id,current.token);
+            if (tasks === panel) runMessage('请在新窗口核对报告。','Check the report in the new window.');
+            return;
+          }
+          if (popup.location.href !== 'about:blank' && popup.location.href !== url) break;
+        } catch { break; }
+        await new Promise(resolve => setTimeout(resolve,50));
+      }
+      if (tasks === panel) runMessage('无法连接报告窗口，请重新打开。','Viewer unavailable. Open it again.',true);
+    });
+  };
   function renderTasks() {
     if (!tasks) return;
     const {view,project,list,key,events,message} = tasks;
@@ -145,6 +234,8 @@ TASK_SCRIPT = r"""
     }
     const history = $('runList');
     history.replaceChildren();
+    if (tasks.damaged) add(history,'p',t('有 ' + tasks.damaged + ' 条损坏记录，已隔离，请检查原台账。',
+      tasks.damaged + ' damaged records isolated. Check the original ledger.')).className = 'warning';
     if (!list.length) add(history,'p',t('暂无记录','No records')).className = 'muted';
     for (const item of list) {
       const btn = add(history,'button',item.site + ' · ' + item.project_id);
@@ -167,6 +258,7 @@ TASK_SCRIPT = r"""
       view.peaks ? t('实验峰','Peaks') + ' · ' + view.peaks : t('仅预测','Prediction only')].join(' · ') : '';
     $('attempts').replaceChildren();
     if (view) view.attempts.forEach(attempt);
+    renderDelivery(view);
     $('eventLog').hidden = !events.size;
     $('runEvents').replaceChildren();
     for (const e of events.values()) {
@@ -256,11 +348,19 @@ TASK_SCRIPT = r"""
     runRequest(async get => applyView(await get('',{project_id,freeze_id,key,candidates,confirm:true})));
   };
   $('refreshRun').onclick = checkRun;
-  $('refreshRuns').onclick = () => runRequest(async get => {
-    const {runs} = await get('');
+  async function loadHistory(get) {
+    const {runs,damaged} = await get('');
     tasks.list = runs;
-    runMessage('历史已刷新。','History refreshed.');
-  });
+    tasks.damaged = damaged;
+    const id = current.record?.project_id;
+    if (id) tasks.project = await get('/project/' + id);
+    // Reloading project metadata can recover a failed initial connection.
+    // Only a new detail response can make a cached attempt actionable.
+    if (!tasks.view) tasks.offline = false;
+    if (tasks.offline) runMessage('详情仍离线，请重新查询状态。','Details still offline. Check status again.',true);
+    else runMessage('请选择作业或核对提交范围。','Choose a job or review submission.');
+  }
+  $('refreshRuns').onclick = () => runRequest(loadHistory);
   $('openTasks').onclick = () => {
     if (!current?.token || current.busy || tasks?.busy) return;
     if (!tasks) {
@@ -268,12 +368,6 @@ TASK_SCRIPT = r"""
       $('tasks').hidden = false;
     }
     $('tasks').scrollIntoView({block:'start'});
-    runRequest(async get => {
-      const {runs} = await get('');
-      tasks.list = runs;
-      const id = current.record?.project_id;
-      if (id) tasks.project = await get('/project/' + id);
-      runMessage('请选择作业或核对提交范围。','Choose a job or review submission.');
-    });
+    runRequest(loadHistory);
   };
 """

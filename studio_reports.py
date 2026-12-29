@@ -94,7 +94,7 @@ def _check_exclusions(root, prefix, files):
 
 
 class RegisteredReport:
-    def __init__(self, project, sample):
+    def __init__(self, project, sample, *, version=None, freeze_id=None):
         from comparison_audit import COUPLING_FIELDS
 
         project = Path(project)
@@ -107,6 +107,10 @@ class RegisteredReport:
         root = results / pointer["version"]
         self.manifest = Member(root / "manifest.json", sha256=pointer["manifest_sha256"])
         manifest = report_store.verified(results, pointer)
+        if version is not None and (manifest["version"] != version
+                                    or manifest["inputs"].get("authority") != "managed"
+                                    or manifest["inputs"].get("freeze_id") != freeze_id):
+            raise ValueError("Report version or frozen project changed")
         rows = [row for row in manifest["samples"] if row["sample"] == sample]
         if len(rows) != 1:
             raise ValueError("Unknown or ambiguous report sample")
