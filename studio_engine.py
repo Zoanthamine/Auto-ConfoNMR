@@ -167,6 +167,10 @@ def check_view(body, data):
     else:
         control._check_view(body, plain)
     for a in data["attempts"]:
+        if a["state"] not in ("consumed", "exited"):
+            require(a["started"] == a["finished"] == 0 and a["stage"] is None)
+        if not a["uncertain"] and a["state"] != "exited":
+            require((a["connection"] == "pending") == (a["heartbeat"] is None))
         require(control.number(a["started"], 0) and control.number(a["finished"], 0)
                 and a["finished"] <= a["started"]
                 and (a["stage"] is None or control.matches(_STAGE, a["stage"]))
@@ -196,6 +200,15 @@ def operate(ledger, operation, body, site, project):
     import managed_jobs as jobs
     import managed_recovery as recovery
 
+    # A work root may be shared by several site aliases. Verify the immutable
+    # binding without probing tools, including when only cancellation is enabled.
+    import local_project
+    try:
+        receipt = local_project._read_record(project, local_project.LOCAL_RECEIPT, "freeze_id")
+    except (OSError, ValueError) as exc:
+        raise ChannelError("conflict") from exc
+    require(receipt.get("freeze_id") == body["freeze_id"] and receipt.get("site") == site["id"]
+            and receipt.get("root") == str(project) and receipt.get("backend") == "local", "conflict")
     new = ()
     if operation == "studio_admit":
         _, new = ledger.admit(project, site=site, freeze_id=body["freeze_id"], key=body["key"],

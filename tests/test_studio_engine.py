@@ -28,6 +28,8 @@ class EngineTests(Boundary):
     def setUp(self):
         super().setUp()
         self.launch = self.enterContext(patch("managed_host.launch"))
+        self.enterContext(patch("local_project._read_record", return_value=dict(
+            root=str(self.project), site=self.site["id"], backend="local", freeze_id=FREEZE)))
         self.enterContext(patch("subprocess.Popen", side_effect=AssertionError("no child")))
         self.engine = self.make(Site(lambda: self.site, LIMITS, REQUEST))
         self.remote = self.make(Site(None, LIMITS, REQUEST, channel=self.channel))
@@ -62,7 +64,8 @@ class EngineTests(Boundary):
         self.assertEqual(result["run_id"], self.db.lookup(self.project, "first"))
         self.assertEqual(call(self.remote, "admit", candidates=["A", "B"])["run_id"], result["run_id"])
         self.error("conflict", call, self.remote, "admit", candidates=["A"])
-        for patch_row in (dict(started=False), dict(stage="/private"), dict(extra=True),
+        for patch_row in (dict(started=4, finished=3), dict(connection="connected", heartbeat=None),
+                          dict(started=False), dict(stage="/private"), dict(extra=True),
                           dict(verified=True), dict(retryable=True), dict(reason="private")):
             def change(action, reply):
                 data = reply["result"]["payload"]
@@ -128,6 +131,14 @@ class RecoveryTests(FlowCase):
     def create(self, **options):
         self.project = self.root / "p1"
         return super().create(**options)
+
+    def test_same_root_with_changed_site_may_not_cancel_by_key(self):
+        engine = Engine(Site(lambda: self.site, LIMITS, REQUEST), "p1", self.freeze,
+                        output_bytes=400, scratch_bytes=300)
+        view = call(engine, "query")
+        with patch.dict(self.site, id="different"), self.assertRaisesRegex(ChannelError, "conflict"):
+            call(engine, "cancel", view, **subject(view["attempts"][0]))
+        self.assertEqual(self.row("A")["state"], "queued")
 
     def test_real_partial_evidence_retry_only_failed_attempt(self):
         import wsl_channel
