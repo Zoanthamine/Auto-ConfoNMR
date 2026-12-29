@@ -69,8 +69,8 @@ def _read_text(stream, name, size, *, preserve_bom=False):
         raise ValueError("便携包文件不是 UTF-8 文本：" + name) from exc
 
 
-def read_zip(raw):
-    """Read a root-level or single-folder v1 export, ignoring scripts and guides."""
+def read_zip(raw, *, strict_transfer=False):
+    """Read only v1 data. Preserve UTF-8 BOMs when matching an independent byte digest."""
     if len(raw) > MAX_ZIP_BYTES:
         raise ValueError("ZIP 文件过大")
     try:
@@ -103,7 +103,7 @@ def read_zip(raw):
                 name = info.filename[len(prefix):]
                 if is_studio_data(name):
                     with zf.open(info) as stream:
-                        files[name] = _read_text(stream, name, info.file_size)
+                        files[name] = _read_text(stream, name, info.file_size, preserve_bom=strict_transfer)
             return files
     except (zipfile.BadZipFile, EOFError, OSError, RuntimeError, zlib.error) as exc:
         raise ValueError("无法读取 ZIP 包：" + str(exc)) from exc

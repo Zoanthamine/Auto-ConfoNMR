@@ -2,14 +2,19 @@
 import json
 import os
 from pathlib import Path
-from unittest.mock import Mock
+import subprocess
+from unittest.mock import Mock, patch
+from urllib.parse import urlsplit
 
 from playwright.sync_api import expect, sync_playwright
 
 from ensemble_cases import bundle
 import local_project
+import nmrflow
+from portable_archive import read_directory, read_zip
 import studio_projects
 import studio_setup
+from test_portable_import import zipped
 from test_studio_control import start
 import test_studio_projects as projects
 from test_studio_tasks import Engine
@@ -73,12 +78,38 @@ class EnsembleGuard(EnsembleCase):
         self.assertFalse(self.projects())
         self.assertFalse(self.engine.calls)
 
+    def test_adding_a_bom_to_the_companion_sdf_changes_its_identity(self):
+        files = read_zip(self.raw)
+        files["inputs/B.sdf"] = "\ufeff" + files["inputs/B.sdf"]
+        changed = dict(self.body, **zipped(files))
+        self.call("projects/plan", changed, status=400)
+        self.probe.assert_not_called()
+        review = self.call("projects/plan", self.body)
+        self.call("projects/create", projects.approve(review, changed), status=409)
+        self.assertFalse(self.projects())
+        # Ordinary Studio v1 imports continue to accept a UTF-8 BOM.
+        del changed["ensemble"]
+        self.assertEqual(self.call("projects/plan", changed)["plan"]["source"]["kind"], "new_sampling")
+
+    def test_source_replaced_during_local_freeze_discards_the_stage(self):
+        review = self.call("projects/plan", self.body)
+        approval = projects.approve(review, self.body)
+        validate = local_project._validate
+
+        def replace(*args, **kwargs):
+            checked = validate(*args, **kwargs)
+            self.path.write_bytes(self.path.read_bytes() + b" ")
+            return checked
+
+        with patch.object(local_project, "_validate", side_effect=replace):
+            self.call("projects/create", approval, status=409)
+        self.assertFalse(self.projects() or list(self.root.glob(".freeze-*")))
+
     def test_wsl_forwards_only_verified_source_and_redacted_snapshot(self):
         channel = Mock()
         def preview(manifest, **options):
             self.assertEqual(options["ensemble"], self.ensemble)
             self.assertFalse((manifest.parent / self.path.name).exists())
-            from portable_archive import read_directory
             return {"plan": local_project.preview(read_directory(manifest), site=self.site, **options)}
         channel.preview.side_effect = preview
         channel.create.return_value = {"receipt": {"freeze_id": "f"*64}}
@@ -132,7 +163,7 @@ class EnsembleBrowser(EnsembleCase):
         page.set_default_timeout(5000)
         events, errors = [], []
         page.on("pageerror", lambda e: errors.append(str(e)))
-        page.on("response", lambda r: events.append([r.request.method, r.url.split("/")[-1], r.status]))
+        page.on("response", lambda r: events.append([r.request.method, urlsplit(r.url).path, r.status]))
 
         def connect(server, token):
             page.goto(server.url + "/wizard")
@@ -147,7 +178,8 @@ class EnsembleBrowser(EnsembleCase):
             if folder := os.getenv("STUDIO_ENSEMBLE_EVIDENCE"):
                 root = Path(folder)
                 root.mkdir(parents=True, exist_ok=True)
-                data = dict(record=record, requests=events, calls=self.engine.calls, browser=self.browser.version)
+                data = dict(record=record, requests=events, calls=self.engine.calls, browser=self.browser.version,
+                            launches=subprocess.Popen.call_count, candidates=nmrflow.run_candidate.call_count)
                 (root / (name + ".json")).write_text(json.dumps(data, indent=2), encoding="utf8")
                 page.screenshot(path=root / (name + ".png"), full_page=True)
 
@@ -163,7 +195,8 @@ class EnsembleBrowser(EnsembleCase):
         self.assertTrue(self.probe.call_args.kwargs["with_sdf"])
         package = dict(name="case.zip", mimeType="application/zip", buffer=self.raw)
         page.set_input_files("#bundle", package)
-        page.click("#plan")
+        with page.expect_response("**/api/projects/plan") as result:
+            page.click("#plan")
         summary = page.locator("#summary dl")
         for text in ("复用", "A", "B", "8 帧", "GFN2", "hartree", "CREST", self.ensemble["sha256"]):
             expect(summary).to_contain_text(text)
@@ -171,6 +204,7 @@ class EnsembleBrowser(EnsembleCase):
         expect(page.locator("#create")).to_be_disabled()
         page.check("#acceptChanges")
         expect(page.locator("#create")).to_be_enabled()
+        capture("preview", result.value.json())
         page.set_input_files("#bundle", dict(package, name="again.zip"))
         expect(page.locator("#create")).to_be_disabled()
         page.click("#plan")
@@ -189,10 +223,12 @@ class EnsembleBrowser(EnsembleCase):
         connect(**self.closed())
         expect(page.locator("#ensemble")).to_be_hidden()
         page.fill("#projectId", record["project_id"])
-        page.click("#reopen")
+        with page.expect_response("**/api/projects/" + record["project_id"]) as reopened:
+            page.click("#reopen")
+        self.assertEqual(reopened.value.json(), record)
         expect(summary).to_contain_text(record["freeze_id"])
         expect(summary).to_contain_text(self.ensemble["sha256"])
         page.click("#openTasks")
         expect(page.locator("#runProject")).to_contain_text(record["freeze_id"])
         expect(page.locator("#runConfirm")).to_be_disabled()
-        capture("reopened", record)
+        capture("reopened", reopened.value.json())

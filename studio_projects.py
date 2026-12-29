@@ -2,10 +2,11 @@
 import base64
 from contextlib import contextmanager
 from copy import deepcopy
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import json
 import os
 from pathlib import Path
+import re
 import secrets
 import tempfile
 from threading import Lock
@@ -19,6 +20,7 @@ from resource_budget import plan_budget
 from runtime_files import _checked, _read_member
 import site_doctor
 from site_probes import fingerprint
+import verified_ensemble
 
 
 TTL = 300
@@ -38,7 +40,11 @@ def _invalid(value):
 def _decode(raw, path):
     data = json.loads(raw.decode("utf8"), object_pairs_hook=personal_site._unique_fields,
                       parse_constant=_invalid, parse_float=_invalid)
-    if not isinstance(data, dict) or data.keys() != _FIELDS[path]:
+    expected = _FIELDS[path]
+    if isinstance(data, dict) and "ensemble" in data and "zip_base64" in expected:
+        personal_site._check_id(data["ensemble"])
+        expected = expected | {"ensemble"}
+    if not isinstance(data, dict) or data.keys() != expected:
         raise ValueError("Invalid fields")
     if "confirm" in data and not all(type(data[k]) is bool for k in _DECISIONS):
         raise ValueError("Expected separate decisions")
@@ -82,23 +88,48 @@ class Site:
     limits: dict
     request: dict
     channel: object = None
+    ensembles: dict = field(default_factory=dict)
 
     def __post_init__(self):
         if (self.channel is None) != callable(self.load):
             raise ValueError("Choose one local profile or WSL channel")
         plan_budget(self.limits, self.request)
+        if not isinstance(self.ensembles, dict):
+            raise ValueError("Expected registered ensemble aliases")
+        for alias, entry in self.ensembles.items():
+            personal_site._check_id(alias)
+            if (not isinstance(entry, dict) or entry.keys() != {"path", "sha256"}
+                    or not isinstance(entry["sha256"], str) or not re.fullmatch("[a-f0-9]{64}", entry["sha256"])):
+                raise ValueError("Expected an ensemble path and independent SHA-256")
+            personal_site._check_path("ensemble", entry["path"])
 
     def describe(self, key):
         return dict(id=key, backend="local" if self.load else "wsl",
-                    limits=self.limits, request=self.request)
+                    limits=self.limits, request=self.request, ensembles=sorted(self.ensembles))
+
+    def allows_source(self, source):
+        # Reopening a snapshot never grants permission to start a withdrawn source.
+        return source["kind"] == "new_sampling" or (
+            source["kind"] == "verified_ensemble" and
+            any(entry["sha256"] == source["sha256"] for entry in self.ensembles.values()))
+
+    def read_ensemble(self, alias):
+        entry = self.ensembles.get(alias)
+        if entry is None:
+            raise ValueError("Unregistered ensemble")
+        try:
+            return verified_ensemble.load(entry["path"], entry["sha256"])
+        except OSError as exc:
+            raise ValueError("Cannot read registered ensemble") from exc
 
     def probe(self, task):
-        if task not in ("model", "quick", "refine"):
+        if task not in ("model", "quick", "refine") and not (task == "refine-xyz" and self.ensembles):
             raise ValueError("Expected a lightweight task")
         if self.channel is not None:
             self.channel.probe()
             return dict(status="unverified", items={"channel": "ok"})
-        result = site_doctor.diagnose(self.load(), task, project_report=task != "model")
+        result = site_doctor.diagnose(self.load(), task, with_sdf=task == "refine-xyz",
+                                      project_report=task != "model")
         return dict(status=result["status"], items={k: v["status"] for k, v in result["items"].items()})
 
 
@@ -198,6 +229,7 @@ class Projects:
 
     def _project(self, site, body, prefix, token, guard):
         creating = "review_id" in body
+        alias = body.get("ensemble")
         if creating:
             review = self.reviews.get(body["review_id"])
             if review is None or review["session"] != token:
@@ -208,13 +240,23 @@ class Projects:
                 return _conflict("expired")
             if body["site"] != review["site"]:
                 return _conflict("changed", list(_diff(review["site"], body["site"], "site")))
+            if alias != review["ensemble"]:
+                return _conflict("changed", list(_diff(review["ensemble"], alias, "ensemble")))
             if not body["confirm"] or body["plan_id"] != review["plan"]["plan_id"]:
                 return _conflict("confirmation_required")
 
         try:
             options = dict(limits=deepcopy(site.limits), request=body["request"])
             plan_budget(**options)
-            files = portable_archive.read_zip(base64.b64decode(body["zip_base64"], validate=True))
+            if alias is not None:
+                if alias not in site.ensembles:
+                    return _conflict("ensemble_unavailable") if creating else _UNKNOWN
+                try:
+                    options["ensemble"] = site.read_ensemble(alias)
+                except ValueError:
+                    return _conflict("ensemble_changed") if creating else (400, {"error": "invalid_ensemble"})
+            archive = base64.b64decode(body["zip_base64"], validate=True)
+            files = portable_archive.read_zip(archive, strict_transfer=alias is not None)
             guard()
             with _snapshot(site, files) as (source, profile):
                 if site.channel is None:
@@ -222,12 +264,16 @@ class Projects:
                 else:
                     plan = site.channel.preview(source, **options)["plan"]
                 guard()
+                origin = plan["source"]
+                if (origin["kind"] != ("verified_ensemble" if alias else "new_sampling")
+                        or alias and origin["sha256"] != options["ensemble"]["sha256"]):
+                    raise ValueError("Different ensemble in preview")
                 peaks = len((json.loads(files[portable_archive.MANIFEST])["experiment"] or {}).get("rows", []))
                 if not creating:
                     key = secrets.token_hex(16)
                     if len(self.reviews) >= 64:
                         del self.reviews[next(iter(self.reviews))]
-                    self.reviews[key] = dict(session=token, site=body["site"], plan=plan,
+                    self.reviews[key] = dict(session=token, site=body["site"], ensemble=alias, plan=plan,
                                              deadline=self.clock() + TTL, used=False)
                     return 200, dict(review_id=key, site=body["site"], plan=plan, peaks=peaks, ttl=TTL)
 
@@ -235,6 +281,13 @@ class Projects:
                     guard()
                     if self.clock() >= review["deadline"]:
                         raise Expired
+
+                def before_publish():
+                    # For WSL this is the last local check, just before handing
+                    # the immutable snapshot to the trusted Linux receiver.
+                    if alias and site.read_ensemble(alias) != options["ensemble"]:
+                        raise ValueError("Changed ensemble before creation")
+                    current()
 
                 current()
                 differences = list(_diff(review["plan"], plan))
@@ -254,8 +307,9 @@ class Projects:
                 current()
                 if site.channel is None:
                     receipt = local_project.create(Path(profile["work_root"]) / project, source,
-                                                   site=profile, before_publish=current, **consent, **options)
+                                                   site=profile, before_publish=before_publish, **consent, **options)
                 else:
+                    before_publish()
                     receipt = site.channel.create(source, project=project, **consent, **options)["receipt"]
         except PermissionError:
             raise

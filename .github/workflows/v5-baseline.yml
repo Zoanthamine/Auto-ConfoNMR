@@ -70,6 +70,8 @@ jobs:
         run: python -m unittest discover -s tests -p "test_studio_oobe.py" -v
       - name: Check local Studio project confirmation and reopening
         run: python -m unittest discover -s tests -p "test_studio_projects.py" -v
+      - name: Verify pinned ensemble selection and derivation in Chromium
+        run: python -m unittest discover -s tests -p "test_studio_ensemble.py" -v
       - name: Check Studio engine and ledger integration
         run: python -m unittest discover -s tests -p "test_studio_engine.py" -v
       - name: Check Studio run ownership and reconciliation
