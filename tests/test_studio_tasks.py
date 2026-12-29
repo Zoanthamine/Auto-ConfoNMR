@@ -1,0 +1,242 @@
+"""T40. Real Studio sessions, HTTP handlers and Chromium, with an inert execution engine."""
+from datetime import datetime, timezone
+from copy import deepcopy
+import json
+import os
+from pathlib import Path
+
+from playwright.sync_api import expect, sync_playwright
+
+import test_studio_projects as projects
+from test_studio_control import start
+
+
+def utc():
+    return datetime.now(timezone.utc).isoformat()
+
+
+class Engine:
+    """Script guardian observations. Only the HTTP service can admit, cancel or retry."""
+    run = "1" * 32
+    instance = "2" * 32
+
+    def __init__(self):
+        self.calls, self.events, self.rows = [], [], {}
+        self.admissions = 0
+        self.assessment = "incomplete"
+
+    def queue(self, candidate, aid, kind="transition"):
+        self.rows[candidate] = dict(candidate=candidate, run_id=self.run, attempt_id=aid,
+                                    heartbeat=None, outcome=None, connection="pending",
+                                    state="queued", uncertain=False, cancelling=False,
+                                    started=0, finished=0, stage=None, reason=None, verified=False,
+                                    retryable=False, coverage=None)
+        self.observe(candidate, kind)
+
+    def observe(self, candidate, kind, **changes):
+        row = self.rows[candidate]
+        row.update(changes)
+        seq = len(self.events) + 1
+        if kind != "software":
+            row["version"] = seq
+        self.events.append(dict(run_id=self.run, candidate=candidate, attempt_id=row["attempt_id"],
+                                state=row["state"], uncertain=row["uncertain"], kind=kind, seq=seq, utc=utc()))
+
+    def call(self, action, *, key, run_id, instance, after, **options):
+        self.calls.append(action)
+        if action == "admit":
+            self.admissions += 1
+            for name in options["candidates"]:
+                self.queue(name, name.lower() * 32)
+        elif action in ("cancel", "retry"):
+            name = options["candidate"]
+            row = self.rows[name]
+            assert all(options[k] == row[k] for k in ("attempt_id", "version"))
+            if action == "retry":
+                assert row["retryable"]
+                self.assessment = "incomplete"
+                self.queue(name, "c" * 32, "retry")
+            elif row["state"] == "queued":
+                self.observe(name, "exit", state="exited", connection="closed", outcome="cancelled")
+            else:
+                self.observe(name, "cancel", cancelling=True)
+        else:
+            assert action == "query"
+        return dict(instance=self.instance, run_id=self.run, attempts=deepcopy(list(self.rows.values())),
+                    cursor=len(self.events), more=False, confirmed_utc=utc(), events=self.events[after:],
+                    assessment=self.assessment)
+
+
+class TaskBrowser(projects.Fixture):
+    @classmethod
+    def setUpClass(cls):
+        driver = sync_playwright().start()
+        cls.addClassCleanup(driver.stop)
+        cls.browser = driver.chromium.launch()
+        cls.addClassCleanup(cls.browser.close)
+
+    def setUp(self):
+        super().setUp()
+        self.urls, self.errors, self.credentials = [], [], []
+        self.engine = Engine()
+        self.control.enable_runs("alice", {"desk": lambda record: self.engine}, submit=True)
+        body = projects.sample()
+        review = self.call("projects/plan", body)
+        self.record = self.call("projects/create", projects.approve(review, body), status=201)
+        self.page = self.open_window()
+
+    def tearDown(self):
+        super().tearDown()
+        self.assertEqual(self.errors, [])
+        page = self.page
+        material = [page.url, page.content(), json.dumps(self.urls), json.dumps(page.context.storage_state())]
+        self.assertFalse(any(token in value for value in material for token in self.credentials))
+        self.assertEqual(page.evaluate("[localStorage.length,sessionStorage.length,document.cookie]"), [0, 0, ""])
+        if folder := os.getenv("STUDIO_WIZARD_EVIDENCE"):
+            target = Path(folder)
+            target.mkdir(parents=True, exist_ok=True)
+            path = target / self._testMethodName
+            page.locator("#tasks").screenshot(path=path.with_suffix(".png"))
+            data = dict(requests=self.urls, actions=self.engine.calls, events=self.engine.events,
+                        admissions=self.engine.admissions, browser=self.browser.version,
+                        launches=projects.subprocess.Popen.call_count, candidates=projects.nmrflow.run_candidate.call_count)
+            path.with_suffix(".json").write_text(json.dumps(data, indent=2), encoding="utf8")
+
+    def open_window(self, server=None):
+        server = server or self.server
+        page = self.browser.new_page(viewport={"width": 1280, "height": 960}, service_workers="block")
+        self.addCleanup(page.close)
+        page.set_default_timeout(6000)
+        page.on("pageerror", lambda error: self.errors.append(str(error)))
+        page.on("response", lambda r: self.urls.append([r.request.method, r.url.removeprefix(server.url), r.status]))
+        page.goto(server.url + "/wizard")
+        self.connect(page, server)
+        return page
+
+    def connect(self, page, server):
+        token = server.control.issue("alice")
+        self.credentials.append(token)
+        page.evaluate("token => window.openProjectWizard(token)", token)
+
+    def select_project(self, page):
+        page.fill("#projectId", self.record["project_id"])
+        page.click("#reopen")
+        expect(page.locator("#summary")).to_contain_text(self.record["freeze_id"])
+        page.click("#openTasks")
+        expect(page.locator("#runConfirm")).to_be_enabled()
+        expect(page.locator("#submitRun")).to_be_disabled()
+        page.check("#runConfirm")
+        expect(page.locator("#submitRun")).to_be_enabled()
+
+    def test_two_windows_recover_one_run_from_history(self):
+        peer = self.open_window()
+        for page in (self.page, peer):
+            self.select_project(page)
+        self.assertEqual(self.engine.calls, [])
+        for page in (self.page, peer):
+            page.click("#submitRun")
+            expect(page.locator("#runId")).to_have_text(self.engine.run)
+        self.assertEqual(self.engine.admissions, 1)
+        self.page.reload()
+        expect(self.page.locator("#submitRun")).to_be_disabled()
+        self.connect(self.page, self.server)
+        self.page.click("#openTasks")
+        self.page.click("#runList button")
+        expect(self.page.locator("#runId")).to_have_text(self.engine.run)
+        self.assertEqual(self.engine.admissions, 1)
+
+    def test_lost_reply_recovers_by_key_without_second_post(self):
+        self.select_project(self.page)
+        replies = []
+        def lose(route):
+            reply = route.fetch()
+            replies.append(reply.status)
+            route.abort()
+        self.page.route("**/api/runs", lose, times=1)
+        self.page.click("#submitRun")
+        expect(self.page.locator("#runStatus")).to_contain_text("未确认")
+        expect(self.page.locator("#submitRun")).to_be_disabled()
+        self.assertEqual(replies, [202])
+        with self.page.expect_response("**/api/runs/key/*"):
+            self.page.click("#refreshRun")
+        expect(self.page.locator("#runId")).to_have_text(self.engine.run)
+        self.assertEqual(self.engine.admissions, 1)
+        self.assertEqual(self.engine.calls.count("admit"), 1)
+
+    def admit(self):
+        self.select_project(self.page)
+        with self.page.expect_response("**/api/runs") as response:
+            self.page.click("#submitRun")
+        self.assertEqual(response.value.status, 202)
+        expect(self.page.locator("#runId")).to_have_text(self.engine.run)
+
+    def candidate(self, name):
+        return self.page.locator(f'#attempts [data-candidate="{name}"]')
+
+    def action(self, name, action):
+        self.page.once("dialog", lambda dialog: dialog.accept())
+        with self.page.expect_response(f"**/api/runs/{self.engine.run}/{action}") as response:
+            self.candidate(name).locator(f'[data-action="{action}"]').click()
+        self.assertEqual(response.value.status, 200)
+
+    def test_disconnect_retains_last_confirmation_then_new_service_recovers(self):
+        self.admit()
+        seen = self.page.inner_text("#runConfirmed")
+        self.assertTrue(seen)
+        self.page.route("**/api/runs/**", lambda route: route.abort())
+        self.page.click("#refreshRun")
+        expect(self.page.locator("#runStatus")).to_contain_text("断开")
+        expect(self.page.locator("#runConfirmed")).to_have_text(seen)
+        expect(self.candidate("A")).to_contain_text("排队")
+        expect(self.candidate("A").locator('[data-action="cancel"]')).to_be_disabled()
+        self.server.shutdown()
+        self.server.server_close()
+        new = start(self, local_control=True)
+        self.configure(new.control)
+        new.control.enable_runs("alice", {"desk": lambda record: self.engine}, submit=False)
+        self.page = self.open_window(new)
+        self.page.click("#openTasks")
+        self.page.click("#runList button")
+        expect(self.page.locator("#runId")).to_have_text(self.engine.run)
+        expect(self.candidate("A").locator('[data-action="cancel"]')).to_be_enabled()
+        self.assertEqual(self.engine.admissions, 1)
+
+    def test_cancel_before_and_after_start_then_wait_for_exit(self):
+        self.admit()
+        self.action("A", "cancel")
+        expect(self.candidate("A")).to_contain_text("已取消")
+        self.engine.observe("B", "transition", state="consumed", connection="connected", heartbeat=utc())
+        self.engine.observe("B", "software", started=3, finished=2, stage="CREST")
+        self.page.click("#refreshRun")
+        expect(self.candidate("B")).to_contain_text("CREST")
+        expect(self.candidate("B")).to_contain_text("3 / 2")
+        self.action("B", "cancel")
+        expect(self.candidate("B")).to_contain_text("取消中")
+        expect(self.candidate("B").locator('[data-action="cancel"]')).to_be_disabled()
+        self.engine.observe("B", "exit", state="exited", outcome="cancelled",
+                            connection="closed", cancelling=False)
+        self.page.click("#refreshRun")
+        expect(self.candidate("B")).to_contain_text("已取消")
+        self.assertEqual(self.engine.calls.count("cancel"), 2)
+        self.assertTrue(any("?after=3" in route for _, route, _ in self.urls))
+
+    def test_only_retry_failed_peer_and_show_both_attempts(self):
+        self.admit()
+        self.engine.observe("A", "exit", state="exited", connection="closed", outcome="verifying",
+                            verified=True, started=8, finished=8)
+        self.engine.observe("B", "exit", state="exited", connection="closed", outcome="failed",
+                            reason="nonzero_exit", retryable=True)
+        self.engine.assessment = "partial_failure"
+        self.page.click("#langToggle")
+        self.page.click("#refreshRun")
+        expect(self.candidate("A")).to_contain_text("Verified")
+        expect(self.candidate("B")).to_contain_text("nonzero_exit")
+        expect(self.candidate("A").locator('[data-action="retry"]')).to_be_disabled()
+        self.action("B", "retry")
+        expect(self.candidate("A")).to_contain_text("8 / 8")
+        expect(self.candidate("B")).to_contain_text("c" * 32)
+        expect(self.candidate("B")).to_contain_text("Queued")
+        expect(self.page.locator("#runEvents")).to_contain_text("b" * 32)
+        expect(self.page.locator("#runEvents")).to_contain_text("c" * 32)
+        self.assertEqual(self.engine.calls.count("retry"), 1)
+        self.assertEqual(self.engine.admissions, 1)
