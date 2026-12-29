@@ -1,9 +1,12 @@
 """T41. Exercise 2-butanol projects with real HTTP and ledger, simulated chemistry only."""
 from contextlib import redirect_stdout, redirect_stderr
+from dataclasses import replace
+import hashlib
 import io
 import json
 import os
 from pathlib import Path
+import subprocess
 import sys
 from unittest.mock import patch
 
@@ -18,6 +21,7 @@ import test_studio_projects as projects
 import web_studio
 from studio_engine import Engine
 from studio_projects import Site
+from test_studio_control import start
 
 
 class DeliveryFixture(projects.Fixture):
@@ -53,6 +57,7 @@ class DeliveryFixture(projects.Fixture):
         self.bind(created, view)
 
     def bind(self, created, view):
+        self.plan_freeze = created["freeze_id"]
         self.project = self.root / created["project_id"]
         self.output = self.project / "过程文件"
         self.run_id = view["run_id"]
@@ -74,6 +79,59 @@ class DeliveryFixture(projects.Fixture):
 
 
 class Delivery(DeliveryFixture):
+    def test_republish_and_repeat_transfer_do_not_start_another_attempt(self):
+        import wsl_channel
+        import wsl_entry
+        from test_wsl_channel import TARGET, COST
+        from wsl_jobs import WslProject
+        self.admit()
+        self.complete()
+        channel = wsl_channel.Channel(replace(TARGET, site=self.site["id"]), self.root, COST)
+        self.site_info = Site(None, projects.LIMITS, projects.REQUEST, channel=channel)
+
+        def receiver(args, *, data, timeout):
+            return subprocess.CompletedProcess(args, 0, wsl_entry.respond(data), b"")
+
+        self.enterContext(patch("wsl_entry._identity"))
+        self.enterContext(patch("wsl_entry._on_distro_disk", return_value=True))
+        self.enterContext(patch("personal_site.load_site", return_value=self.site))
+        self.enterContext(patch.object(channel, "_connect", return_value=([], str(self.root), None)))
+        self.enterContext(patch("wsl_channel._run", side_effect=receiver))
+        self.assertEqual(self.call(self.path)["assessment"], "succeeded")
+        publish = dict(prediction=True, confirm=True, expected_version=None)
+        first = self.call(self.path + "/publish", publish)["delivery"]
+        self.assertEqual(first["state"], "transfer_required")
+        version = first["source"]
+        self.assertIsNone(first["local"])
+        again = self.call(self.path + "/publish", dict(publish, expected_version=version))["delivery"]
+        self.assertEqual(again["source"], version)
+        route = "reports/" + again["transfer_id"] + "/transfer"
+        self.call(route, dict(confirm=True, expected_version="release_" + "e"*32), status=409)
+        copy = dict(confirm=True, expected_version=version)
+        self.call(route, copy, token=self.control.issue("bob"), status=404)
+        self.call(route, dict(copy, output="elsewhere"), status=400)
+        for _ in range(2):
+            mirror = self.call(route, copy)["delivery"]
+            self.assertEqual(mirror["state"], "verified")
+            self.assertEqual(mirror["local"], version)
+        root = WslProject(channel, self.project.name, self.plan_freeze).root
+        self.assertEqual(report_store.latest(root), report_store.latest(self.project))
+        self.assertEqual(self.before, self.counts())
+
+    def test_closed_host_can_reopen_snapshot_without_authorizing_any_job(self):
+        self.admit()
+        self.complete()
+        self.call(self.path)
+        other = start(self, local_control=True)
+        self.configure(other.control)
+        other.control.enable_runs("alice", {"desk": self.adapter})
+        session = dict(server=other, token=other.control.issue("alice"))
+        self.assertEqual(self.call("projects/" + self.project.name, **session)["freeze_id"], self.plan_freeze)
+        self.assertFalse(self.call(self.path, **session)["delivery"]["enabled"])
+        self.call(self.path + "/publish", dict(prediction=True, confirm=True, expected_version=None),
+                  status=409, **session)
+        self.assertEqual(self.before, self.counts())
+
     def test_verified_report_only_opens_by_frozen_project_version_and_sample(self):
         self.admit()
         self.complete()
@@ -181,12 +239,21 @@ class DeliveryBrowser(DeliveryFixture):
         frame.locator("details").evaluate_all("nodes=>nodes.forEach(n=>n.open=true)")
         with report.expect_download() as item:
             links.first.click()
-        self.assertTrue(item.value.path().stat().st_size)
+        body = item.value.path().read_bytes()
+        digest = hashlib.sha256(body).hexdigest()
+        manifest = report_store.latest(self.project)
+        self.assertIn(digest, {manifest["files"][p]["sha256"] for p in manifest["attachments"].values()
+                               if Path(p).name == item.value.suggested_filename})
+        page.once("dialog", lambda d: d.accept())
+        with page.expect_response("**/publish", timeout=45000) as repeated:
+            page.click("#publish", timeout=4000)
+        self.assertEqual(repeated.value.status, 200)
+        self.assertEqual(repeated.value.json()["delivery"]["source"], version)
         self.assertEqual(self.before, self.counts())
         if folder := os.getenv("STUDIO_WIZARD_EVIDENCE"):
             dest = Path(folder)
             dest.mkdir(parents=True, exist_ok=True)
             page.screenshot(path=dest/"published.png", full_page=True)
             (dest/"publication.json").write_text(json.dumps(dict(
-                version=version, requests=trace, download=item.value.suggested_filename,
+                version=version, requests=trace, download=item.value.suggested_filename, sha256=digest,
                 new_attempts=0, actual_calculations=0), indent=2), encoding="utf8")
