@@ -1,0 +1,1562 @@
+{
+  "ubuntu": {
+    "openmpi_source_sha256": "466f68e3132a1dc02710cc2011fafced8336d98359fa2dae4dddcfd5719f12a9",
+    "python": "3.12.16",
+    "tools": {
+      "crest": {
+        "bytes": 58561984,
+        "sha256": "201db7940796c4af3652245ba7c8e1a4234767f4e19223772fbd83098d5f2142"
+      },
+      "obabel": {
+        "sha256": "ec1abb4cb7f31d4b7f2e7255200f793508b4b6c87e84735e849eb804e23987b2"
+      },
+      "openmpi": {
+        "sha256": "4135e6e388e8a35924e53dee9ee9825023c3a452bb2ef8bdc1130ceafb66dc56"
+      },
+      "python": {
+        "sha256": "9a073c8d6862d78257f05069dbc1b426903e394403c0666d28a8ed2a33839976"
+      }
+    },
+    "versions": {
+      "contourpy": "1.4.0",
+      "cycler": "0.12.1",
+      "et-xmlfile": "2.0.0",
+      "fonttools": "4.69.1",
+      "greenlet": "3.5.6",
+      "kiwisolver": "1.5.1",
+      "matplotlib": "3.11.2",
+      "numpy": "2.5.5",
+      "openbabel-wheel": "3.1.1.23",
+      "openpyxl": "3.1.5",
+      "packaging": "26.4",
+      "pillow": "13.0.0",
+      "playwright": "1.66.1",
+      "pyparsing": "3.3.4",
+      "python-dateutil": "4.0.0",
+      "rdkit": "2026.9.3",
+      "scipy": "1.18.1",
+      "tzdata": "2026.6"
+    }
+  },
+  "windows": {
+    "browser": {
+      "driver": {
+        "bytes": 100523336,
+        "format": "PE-amd64",
+        "sha256": "b1ace379282a421fdd144e7b4b6870bec23daba268f8919e3405b307d7c5500e"
+      },
+      "driver_notices": {
+        "LICENSE": {
+          "bytes": 11601,
+          "sha256": "45873d00a0dd243596deb4aa23b2493b3d1f0671921bf2538ea431d7380220eb"
+        },
+        "NOTICE": {
+          "bytes": 254,
+          "sha256": "6d602191187b35b9b01d2cffa01c8469c2c8d9de8a96f1bf868e0f264f51c81d"
+        },
+        "ThirdPartyNotices.txt": {
+          "bytes": 676,
+          "sha256": "a549d329bad8806fe279f0ecae0fc0270dec7e7c2dc8ec10f90e394f7c32b144"
+        }
+      },
+      "full_cache_present": false,
+      "headless": {
+        "bytes": 232057856,
+        "format": "PE-amd64",
+        "sha256": "d5bdc79c2460b0b3019e206886dee7a8ae7a42f89121d0bc0a26579642ecd5bc"
+      },
+      "linux_headless_deps": [],
+      "revision": "1260",
+      "shell_notice": {
+        "bytes": 2511434,
+        "sha256": "a6155a4f15d994ba8ead2c67a8c4cf03eee84f23dc9fad9126d0bd6d359d923f"
+      },
+      "version": "161.0.8219.4"
+    },
+    "conda": {
+      "bzip2": {
+        "bytes": 91870,
+        "checked": true,
+        "dependencies": [
+          "vc",
+          "vs2015_runtime"
+        ],
+        "license": "bzip2-1.0.8",
+        "sha256": "4e30c9bfd4501555b0859c863e95ea044290babf3bf190b9d4fb38b06cf15c3c",
+        "source": "https://repo.anaconda.com/pkgs/main/win-64/bzip2-1.0.8-h2bbff1b_6.conda",
+        "version": "1.0.8"
+      },
+      "ca-certificates": {
+        "bytes": 112639,
+        "checked": true,
+        "dependencies": [
+          "__win"
+        ],
+        "license": "MPL-2.0",
+        "sha256": "ad1a1f7e1a2021603c1c03d3a6dfaf1101124a673629332578fd69e420212676",
+        "source": "https://repo.anaconda.com/pkgs/main/noarch/ca-certificates-2026.12.3-h382c6e5_0.conda",
+        "version": "2026.12.3"
+      },
+      "libexpat": {
+        "bytes": 135781,
+        "checked": true,
+        "dependencies": [
+          "ucrt",
+          "vc",
+          "vc14_runtime"
+        ],
+        "license": "MIT",
+        "sha256": "aed34f647116abad1bd3e5d49c542efa0a43c3be0468aa9e72eea06693299844",
+        "source": "https://repo.anaconda.com/pkgs/main/win-64/libexpat-2.10.0-hd7fb8db_0.conda",
+        "version": "2.10.0"
+      },
+      "libffi": {
+        "bytes": 120818,
+        "checked": true,
+        "dependencies": [
+          "ucrt",
+          "vc",
+          "vc14_runtime"
+        ],
+        "license": "MIT",
+        "sha256": "52fa61549a14619aa53c0ae875f6d969fd97c92edffce64bfd7277e2557a726e",
+        "source": "https://repo.anaconda.com/pkgs/main/win-64/libffi-3.4.8-h42d73b9_3.conda",
+        "version": "3.4.8"
+      },
+      "libzlib": {
+        "bytes": 64908,
+        "checked": true,
+        "dependencies": [
+          "ucrt",
+          "vc",
+          "vc14_runtime"
+        ],
+        "license": "Zlib",
+        "sha256": "ee9ff49405717b96ec8d9b586beaaf96b741ffc4d37df6623f1d599ab8bdbb14",
+        "source": "https://repo.anaconda.com/pkgs/main/win-64/libzlib-1.3.2-h1c6eee0_0.conda",
+        "version": "1.3.2"
+      },
+      "openssl": {
+        "bytes": 9301007,
+        "checked": true,
+        "dependencies": [
+          "ca-certificates",
+          "ucrt",
+          "vc",
+          "vc14_runtime"
+        ],
+        "license": "Apache-2.0",
+        "sha256": "eaed11c095bee73e2a7bd5a0fb81393618d136d3e743dea5bf8b793b0366b3f9",
+        "source": "https://repo.anaconda.com/pkgs/main/win-64/openssl-3.5.10-hbb43b14_0.conda",
+        "version": "3.5.10"
+      },
+      "packaging": {
+        "bytes": 382815,
+        "checked": true,
+        "dependencies": [
+          "python"
+        ],
+        "license": "Apache-2.0 or BSD-2-Clause",
+        "sha256": "672296beed81491ed3245f92d3527fad5d905772357471e69bd1a85486d5a504",
+        "source": "https://repo.anaconda.com/pkgs/main/win-64/packaging-26.3-py312haa95532_0.conda",
+        "version": "26.3"
+      },
+      "pip": {
+        "bytes": 1197394,
+        "checked": true,
+        "dependencies": [
+          "python",
+          "setuptools",
+          "wheel"
+        ],
+        "license": "MIT",
+        "sha256": "b795a5520306bf54aa8d0ae86531c6035881f31169a35066b3e0fb1eb9ca8740",
+        "source": "https://repo.anaconda.com/pkgs/main/noarch/pip-26.2.2-pyhc872135_0.conda",
+        "version": "26.2.2"
+      },
+      "python": {
+        "bytes": 15434761,
+        "checked": true,
+        "dependencies": [
+          "bzip2",
+          "libexpat",
+          "libffi",
+          "libzlib",
+          "openssl",
+          "pip",
+          "sqlite",
+          "tk",
+          "tzdata",
+          "ucrt",
+          "vc",
+          "vc14_runtime",
+          "xz"
+        ],
+        "license": "PSF-2.0",
+        "sha256": "d8f8769c151b812ace5e4a8e3a73b972af6b21d8b302f892e4f684c28adbcce0",
+        "source": "https://repo.anaconda.com/pkgs/main/win-64/python-3.12.16-hd7b1df3_0.conda",
+        "version": "3.12.16"
+      },
+      "setuptools": {
+        "bytes": 1362789,
+        "checked": true,
+        "dependencies": [
+          "python"
+        ],
+        "license": "MIT",
+        "sha256": "6e496641dc77a8d99dac05f77a7284b658cc14aeb247ff391cf979f0ba535d41",
+        "source": "https://repo.anaconda.com/pkgs/main/win-64/setuptools-84.2.1-py312haa95532_0.conda",
+        "version": "84.2.1"
+      },
+      "sqlite": {
+        "bytes": 990496,
+        "checked": true,
+        "dependencies": [
+          "ucrt",
+          "vc",
+          "vc14_runtime"
+        ],
+        "license": "blessing",
+        "sha256": "ad16ab11e8ad65c402e5bf844d7b3517e50ec659a816754f1f3582fd65c3df28",
+        "source": "https://repo.anaconda.com/pkgs/main/win-64/sqlite-3.54.1-hee5a0db_0.conda",
+        "version": "3.54.1"
+      },
+      "tk": {
+        "bytes": 3700492,
+        "checked": true,
+        "dependencies": [
+          "ucrt",
+          "vc",
+          "vc14_runtime",
+          "zlib"
+        ],
+        "license": "TCL",
+        "sha256": "2f7e9d06b513bcabce6d9ae195e45ccf94fd249edfefc591a5430a9f6f92a7fa",
+        "source": "https://repo.anaconda.com/pkgs/main/win-64/tk-8.6.15-hf199647_0.conda",
+        "version": "8.6.15"
+      },
+      "tzdata": {
+        "bytes": 119652,
+        "checked": true,
+        "dependencies": [],
+        "license": "CC-PDDC OR BSD-3-Clause",
+        "sha256": "52adc4b0a9cce2ffb8ad319d54b7c940ae7961f7caf7ce6851eec4b3f542c368",
+        "source": "https://repo.anaconda.com/pkgs/main/noarch/tzdata-2026c-he532380_0.conda",
+        "version": "2026c"
+      },
+      "ucrt": {
+        "bytes": 634816,
+        "checked": true,
+        "dependencies": [],
+        "license": "LicenseRef-MicrosoftWindowsSDK10",
+        "sha256": "9dfca4fb23f20e62a48b9c52e2fdf4d0d34bb31eb6a930c2195fcd10651b3cc3",
+        "source": "https://repo.anaconda.com/pkgs/main/win-64/ucrt-10.0.22621.0-haa95532_0.conda",
+        "version": "10.0.22621.0"
+      },
+      "vc": {
+        "bytes": 16822,
+        "checked": true,
+        "dependencies": [
+          "vc14_runtime"
+        ],
+        "license": "BSD-3-Clause",
+        "sha256": "81f68bd3f7e74032547fc3c2b1d7d914b2688cc11f2470625c5c65d49d1474bd",
+        "source": "https://repo.anaconda.com/pkgs/main/win-64/vc-14.3-h2df5915_12.conda",
+        "version": "14.3"
+      },
+      "vc14_runtime": {
+        "bytes": 679595,
+        "checked": true,
+        "dependencies": [
+          "ucrt"
+        ],
+        "license": "LicenseRef-MicrosoftVisualCpp2015-2022Runtime",
+        "sha256": "492ba65a50d99120e047469057f5eaddd3043cf17a18761653d1b3ae5d9d6c84",
+        "source": "https://repo.anaconda.com/pkgs/main/win-64/vc14_runtime-14.44.35208-h4927774_12.conda",
+        "version": "14.44.35208"
+      },
+      "vs2015_runtime": {
+        "bytes": 16841,
+        "checked": true,
+        "dependencies": [
+          "vc14_runtime"
+        ],
+        "license": "BSD-3-Clause",
+        "sha256": "5b484a4b7df0133f60fd9e12dcf1926f868eaa34a2c3ddad8475169a1a99d9fa",
+        "source": "https://repo.anaconda.com/pkgs/main/win-64/vs2015_runtime-14.44.35208-ha6b5a95_12.conda",
+        "version": "14.44.35208"
+      },
+      "wheel": {
+        "bytes": 101991,
+        "checked": true,
+        "dependencies": [
+          "packaging",
+          "python"
+        ],
+        "license": "MIT",
+        "sha256": "eb0ea27ca4d6ad27b980ae44245e4646a12f1605d39b30f47576dac2544a9233",
+        "source": "https://repo.anaconda.com/pkgs/main/win-64/wheel-0.48.0-py312haa95532_0.conda",
+        "version": "0.48.0"
+      },
+      "xz": {
+        "bytes": 273475,
+        "checked": true,
+        "dependencies": [
+          "ucrt",
+          "vc",
+          "vc14_runtime"
+        ],
+        "license": "LGPL-2.1-or-later and GPL-2.0-or-later and 0BSD",
+        "sha256": "786d5df4b6f0097eeef2c07c642119a80b8b97ed062fd956707d2810bd15428a",
+        "source": "https://repo.anaconda.com/pkgs/main/win-64/xz-5.8.4-hb851c79_0.conda",
+        "version": "5.8.4"
+      },
+      "zlib": {
+        "bytes": 847370,
+        "checked": true,
+        "dependencies": [
+          "libzlib",
+          "ucrt",
+          "vc",
+          "vc14_runtime"
+        ],
+        "license": "Zlib",
+        "sha256": "538f7c9b5ed6fa388c51bd499c736fd474826bcd7f2908456e9d2050b486e476",
+        "source": "https://repo.anaconda.com/pkgs/main/win-64/zlib-1.3.2-h1c6eee0_0.conda",
+        "version": "1.3.2"
+      }
+    },
+    "executable": {
+      "bytes": 105288,
+      "format": "PE-amd64",
+      "sha256": "8ca4da526986e93e627ee6bff1fc1f8a2bccfca5f5e393b15ad7689c44614f09"
+    },
+    "packages": {
+      "contourpy": {
+        "dependencies": [
+          "numpy"
+        ],
+        "installed": {
+          "bytes": 626223,
+          "files": 25,
+          "sha256": "f403eb4ae4000b2171ffd23d1d922787270aaf7096781bad86d715c09e245af3"
+        },
+        "license": "BSD-3-Clause",
+        "tags": [
+          "cp312-cp312-win_amd64"
+        ],
+        "version": "1.4.0"
+      },
+      "cycler": {
+        "dependencies": [],
+        "installed": {
+          "bytes": 22088,
+          "files": 7,
+          "sha256": "e24481ac0f413369cd95639a5edae0ea1a7b1a26fa848c806f8b2417a6025363"
+        },
+        "license": "see METADATA and bundled license files",
+        "tags": [
+          "py3-none-any"
+        ],
+        "version": "0.12.1"
+      },
+      "et-xmlfile": {
+        "dependencies": [],
+        "installed": {
+          "bytes": 58366,
+          "files": 10,
+          "sha256": "a74c4513f66599d09ffe9d8117adf659a2e85885721a6344c04b327bb14936de"
+        },
+        "license": "MIT",
+        "tags": [
+          "py3-none-any"
+        ],
+        "version": "2.0.0"
+      },
+      "fonttools": {
+        "dependencies": [],
+        "installed": {
+          "bytes": 14563556,
+          "files": 383,
+          "sha256": "66ab8582adf043649cd974972ae0099e5854946187200699357f859c2ada7bdf"
+        },
+        "license": "MIT",
+        "tags": [
+          "cp312-cp312-win_amd64"
+        ],
+        "version": "4.69.1"
+      },
+      "greenlet": {
+        "dependencies": [],
+        "installed": {
+          "bytes": 846530,
+          "files": 98,
+          "sha256": "64a7d6183f0e8e7e93f7d13d9214736323ac343a8b36f716fd6edcc9f00f20a5"
+        },
+        "license": "MIT AND PSF-2.0",
+        "tags": [
+          "cp312-cp312-win_amd64"
+        ],
+        "version": "3.5.6"
+      },
+      "kiwisolver": {
+        "dependencies": [],
+        "installed": {
+          "bytes": 171511,
+          "files": 10,
+          "sha256": "97a9131881d13344cd5dbf693d7f0cdb6411a0ca555b606b6f2db746847a34d4"
+        },
+        "license": "see METADATA and bundled license files",
+        "tags": [
+          "cp312-cp312-win_amd64"
+        ],
+        "version": "1.5.1"
+      },
+      "matplotlib": {
+        "dependencies": [
+          "contourpy",
+          "cycler",
+          "fonttools",
+          "kiwisolver",
+          "numpy",
+          "packaging",
+          "pillow",
+          "pyparsing",
+          "python-dateutil"
+        ],
+        "installed": {
+          "bytes": 23248780,
+          "files": 602,
+          "sha256": "7795d3eb4803fa531a926943e23fe014228e1c775957dea80b4ad179d048a7b1"
+        },
+        "license": "see METADATA and bundled license files",
+        "tags": [
+          "cp312-cp312-win_amd64"
+        ],
+        "version": "3.11.2"
+      },
+      "numpy": {
+        "dependencies": [],
+        "installed": {
+          "bytes": 41875684,
+          "files": 946,
+          "sha256": "1cbe5bdeb4f7743702fcd44827db641e632732e286bbfdc196ee8ad9e2fd5adb"
+        },
+        "license": "BSD-3-Clause AND 0BSD AND MIT AND Zlib AND CC0-1.0",
+        "tags": [
+          "cp312-cp312-win_amd64"
+        ],
+        "version": "2.5.5"
+      },
+      "openpyxl": {
+        "dependencies": [
+          "et-xmlfile"
+        ],
+        "installed": {
+          "bytes": 847318,
+          "files": 196,
+          "sha256": "e50f7a414fcffd7326055f5693b15ee183f1849a927b458115aec2e5a578f4b5"
+        },
+        "license": "MIT",
+        "tags": [
+          "py2-none-any",
+          "py3-none-any"
+        ],
+        "version": "3.1.5"
+      },
+      "packaging": {
+        "dependencies": [],
+        "installed": {
+          "bytes": 496840,
+          "files": 28,
+          "sha256": "e6060f618bde0b10195043e63a27c90e0df5b3ea8a748353281d10aef53feb21"
+        },
+        "license": "Apache-2.0 OR BSD-2-Clause",
+        "tags": [
+          "py3-none-any"
+        ],
+        "version": "26.3"
+      },
+      "pillow": {
+        "dependencies": [],
+        "installed": {
+          "bytes": 14875487,
+          "files": 120,
+          "sha256": "543dd790d54e67c80c5c5460850308b7abd3cc6301f6403dd4f59a3e3537c015"
+        },
+        "license": "MIT-CMU",
+        "tags": [
+          "cp312-cp312-win_amd64"
+        ],
+        "version": "13.0.0"
+      },
+      "playwright": {
+        "dependencies": [
+          "greenlet"
+        ],
+        "installed": {
+          "bytes": 118064185,
+          "files": 241,
+          "sha256": "3a45e734c7d8c96fa0c71fdd0d0e6c86f222d5426277917749cc5267938e2c2f"
+        },
+        "license": "Apache-2.0",
+        "tags": [
+          "py3-none-any"
+        ],
+        "version": "1.66.1"
+      },
+      "pyparsing": {
+        "dependencies": [],
+        "installed": {
+          "bytes": 473136,
+          "files": 23,
+          "sha256": "8de7899e1d383c38695bc4fa59594ee8e4744f142f1ec4c9fbe465725eff4db1"
+        },
+        "license": "MIT",
+        "tags": [
+          "py3-none-any"
+        ],
+        "version": "3.3.4"
+      },
+      "python-dateutil": {
+        "dependencies": [
+          "tzdata"
+        ],
+        "installed": {
+          "bytes": 322197,
+          "files": 26,
+          "sha256": "3c488d67cc636e0294277ce5213c15445a5d76b77e05a683d0c55af035da6a2c"
+        },
+        "license": "BSD-3-Clause",
+        "tags": [
+          "py3-none-any"
+        ],
+        "version": "4.0.0"
+      },
+      "rdkit": {
+        "dependencies": [
+          "numpy",
+          "pillow"
+        ],
+        "installed": {
+          "bytes": 60132448,
+          "files": 951,
+          "sha256": "599161c0a14cea5d15d19184b2ef8ce5852d450cc8e54e999b7ccf0583ceff33"
+        },
+        "license": "BSD-3-Clause",
+        "tags": [
+          "cp312-cp312-win_amd64"
+        ],
+        "version": "2026.9.3"
+      },
+      "scipy": {
+        "dependencies": [
+          "numpy"
+        ],
+        "installed": {
+          "bytes": 107845294,
+          "files": 1536,
+          "sha256": "b45bebdd0f4425c0bf6b02be0dec19a9dc803e107eed3bf9ba0df544641f4744"
+        },
+        "license": "see METADATA and bundled license files",
+        "tags": [
+          "cp312-cp312-win_amd64"
+        ],
+        "version": "1.18.1"
+      },
+      "tzdata": {
+        "dependencies": [],
+        "installed": {
+          "bytes": 527743,
+          "files": 633,
+          "sha256": "6d1df09678fabc2305a32595e735ecaefc48d0098c9127cfb97f0239a7a3df97"
+        },
+        "license": "Apache-2.0",
+        "tags": [
+          "py2-none-any",
+          "py3-none-any"
+        ],
+        "version": "2026.6"
+      }
+    },
+    "python": "3.12.16",
+    "tools": {}
+  },
+  "wsl": {
+    "browser": {
+      "driver": {
+        "bytes": 153670584,
+        "format": "ELF-x86_64",
+        "sha256": "6ed25b3b5f44fc7cc4802bd4e71535b0a55a0b693f4d60c7f134b0ee06042a33"
+      },
+      "driver_notices": {
+        "LICENSE": {
+          "bytes": 11601,
+          "sha256": "45873d00a0dd243596deb4aa23b2493b3d1f0671921bf2538ea431d7380220eb"
+        },
+        "NOTICE": {
+          "bytes": 254,
+          "sha256": "6d602191187b35b9b01d2cffa01c8469c2c8d9de8a96f1bf868e0f264f51c81d"
+        },
+        "ThirdPartyNotices.txt": {
+          "bytes": 676,
+          "sha256": "a549d329bad8806fe279f0ecae0fc0270dec7e7c2dc8ec10f90e394f7c32b144"
+        }
+      },
+      "full_cache_present": false,
+      "headless": {
+        "bytes": 226835792,
+        "format": "ELF-x86_64",
+        "sha256": "f97d08df3502f909fdcaec1d608ae12b3e0e9b461aa9414e6335a43aa1c764ad"
+      },
+      "linux_headless_deps": [
+        "ca-certificates",
+        "fonts-liberation",
+        "libasound2 (>= 1.0.17)",
+        "libatk-bridge2.0-0 (>= 2.5.3)",
+        "libatk1.0-0 (>= 2.11.90)",
+        "libatspi2.0-0 (>= 2.9.90)",
+        "libc6 (>= 2.25)",
+        "libcairo2 (>= 1.14.0)",
+        "libcups2 (>= 1.7.0)",
+        "libcurl3-gnutls | libcurl3-nss | libcurl4 | libcurl3",
+        "libdbus-1-3 (>= 1.9.14)",
+        "libexpat1 (>= 2.1~beta3)",
+        "libgbm1 (>= 17.1.0~rc2)",
+        "libglib2.0-0 (>= 2.49.3)",
+        "libgtk-3-0 (>= 3.9.10) | libgtk-4-1",
+        "libnspr4 (>= 2:4.9-2~)",
+        "libnss3 (>= 2:3.35)",
+        "libpango-1.0-0 (>= 1.14.0)",
+        "libudev1 (>= 183)",
+        "libvulkan1",
+        "libx11-6 (>= 2:1.4.99.1)",
+        "libxcb1 (>= 1.9.2)",
+        "libxcomposite1 (>= 1:0.4.4-1)",
+        "libxdamage1 (>= 1:1.1)",
+        "libxext6",
+        "libxfixes3",
+        "libxkbcommon0 (>= 0.5.0)",
+        "libxrandr2",
+        "wget",
+        "xdg-utils (>= 1.0.2)"
+      ],
+      "revision": "1260",
+      "shell_notice": {
+        "bytes": 2422078,
+        "sha256": "ce00e00f869a24305c3b2d269cefc1bdcc876dd76ea66b2a92860a3d0542fb85"
+      },
+      "version": "161.0.8219.4"
+    },
+    "conda": {
+      "_libgcc_mutex": {
+        "bytes": 3473,
+        "checked": true,
+        "dependencies": [],
+        "license": null,
+        "sha256": "476626712f60e5ef0fe04c354727152b1ee5285d57ccd3575c7be930122bd051",
+        "source": "https://repo.anaconda.com/pkgs/main/linux-64/_libgcc_mutex-0.1-main.conda",
+        "version": "0.1"
+      },
+      "_openmp_mutex": {
+        "bytes": 6672,
+        "checked": true,
+        "dependencies": [],
+        "license": "BSD-3-Clause",
+        "sha256": "2f2c16a33f51ba032e8d4929b4d2e9173d81931d8d280a4a4a85a2412e8bdaf0",
+        "source": "https://repo.anaconda.com/pkgs/main/linux-64/_openmp_mutex-5.1-52_gnu.conda",
+        "version": "5.1"
+      },
+      "bzip2": {
+        "bytes": 268384,
+        "checked": true,
+        "dependencies": [
+          "libgcc-ng"
+        ],
+        "license": "bzip2-1.0.8",
+        "sha256": "235f266d5f9c3c61748bb1af0eff21bc7ed2a2a356b97ff28d9c1135039b08b0",
+        "source": "https://repo.anaconda.com/pkgs/main/linux-64/bzip2-1.0.8-h5eee18b_6.conda",
+        "version": "1.0.8"
+      },
+      "ca-certificates": {
+        "bytes": 112792,
+        "checked": true,
+        "dependencies": [
+          "__unix"
+        ],
+        "license": "MPL-2.0",
+        "sha256": "4ad208f1bf97793ee4ccc174bed5051228ad718b46bf37ccfebd753f0245ec2f",
+        "source": "https://repo.anaconda.com/pkgs/main/noarch/ca-certificates-2026.12.3-h59cdc77_0.conda",
+        "version": "2026.12.3"
+      },
+      "ld_impl_linux-64": {
+        "bytes": 742162,
+        "checked": true,
+        "dependencies": [
+          "__glibc"
+        ],
+        "license": "GPL-3.0-only",
+        "sha256": "4a4875ab4354d4a1bf1695850efad8787d7063387ed6b5aec5ecb659869e2590",
+        "source": "https://repo.anaconda.com/pkgs/main/linux-64/ld_impl_linux-64-2.44-h9e0c5a2_3.conda",
+        "version": "2.44"
+      },
+      "libexpat": {
+        "bytes": 135103,
+        "checked": true,
+        "dependencies": [
+          "__glibc",
+          "libgcc"
+        ],
+        "license": "MIT",
+        "sha256": "1d29ff2965eae93da3520725b14f98e6c726b87cacbab817afe3c311c6a4f16b",
+        "source": "https://repo.anaconda.com/pkgs/main/linux-64/libexpat-2.10.0-h7354ed3_0.conda",
+        "version": "2.10.0"
+      },
+      "libffi": {
+        "bytes": 140210,
+        "checked": true,
+        "dependencies": [
+          "__glibc",
+          "libgcc",
+          "libstdcxx"
+        ],
+        "license": "MIT",
+        "sha256": "d000d5d1843f472c7c8f750af2113013c74e9dcdcbe58220568d9d37df5a8607",
+        "source": "https://repo.anaconda.com/pkgs/main/linux-64/libffi-3.4.8-h06d3fd0_3.conda",
+        "version": "3.4.8"
+      },
+      "libgcc": {
+        "bytes": 822224,
+        "checked": true,
+        "dependencies": [
+          "__glibc",
+          "_openmp_mutex"
+        ],
+        "license": "GPL-3.0-only WITH GCC-exception-3.1",
+        "sha256": "10fbca6e0cc0da1018f82f3c92e3841e734e704dbfee5df88ae652a49d8b402f",
+        "source": "https://repo.anaconda.com/pkgs/main/linux-64/libgcc-15.2.0-h69a1729_8.conda",
+        "version": "15.2.0"
+      },
+      "libgcc-ng": {
+        "bytes": 28452,
+        "checked": true,
+        "dependencies": [
+          "_libgcc_mutex",
+          "libgcc"
+        ],
+        "license": "GPL-3.0-only WITH GCC-exception-3.1",
+        "sha256": "3b4b734309a58b3ded42e01aecfbb91b029ad22d768a4c9f0f4f0006a3172203",
+        "source": "https://repo.anaconda.com/pkgs/main/linux-64/libgcc-ng-15.2.0-h166f726_8.conda",
+        "version": "15.2.0"
+      },
+      "libstdcxx": {
+        "bytes": 3902423,
+        "checked": true,
+        "dependencies": [
+          "__glibc",
+          "libgcc"
+        ],
+        "license": "GPL-3.0-only WITH GCC-exception-3.1",
+        "sha256": "30b7a96c0f1f527d16ec9ec7f80404f34d4b916332cca0634111ed077d7fc870",
+        "source": "https://repo.anaconda.com/pkgs/main/linux-64/libstdcxx-15.2.0-h39759b7_8.conda",
+        "version": "15.2.0"
+      },
+      "libuuid": {
+        "bytes": 28110,
+        "checked": true,
+        "dependencies": [
+          "libgcc-ng"
+        ],
+        "license": "BSD-3-Clause",
+        "sha256": "2a401aafabac51b7736cfe12d2ab205d29052640ea8183253c9d0a8e7ed0d49a",
+        "source": "https://repo.anaconda.com/pkgs/main/linux-64/libuuid-1.41.5-h5eee18b_0.conda",
+        "version": "1.41.5"
+      },
+      "libxcb": {
+        "bytes": 440690,
+        "checked": true,
+        "dependencies": [
+          "libgcc-ng",
+          "pthread-stubs",
+          "xorg-libxau",
+          "xorg-libxdmcp"
+        ],
+        "license": "MIT",
+        "sha256": "f9cd1564fc83261ddba7496404f18143d4f8fda52e42c040005c1b1ad3e47f56",
+        "source": "https://repo.anaconda.com/pkgs/main/linux-64/libxcb-1.17.0-h9b100fa_0.conda",
+        "version": "1.17.0"
+      },
+      "libzlib": {
+        "bytes": 61662,
+        "checked": true,
+        "dependencies": [
+          "__glibc",
+          "libgcc"
+        ],
+        "license": "Zlib",
+        "sha256": "02b0d3bad12d15c668f06a32283907608bcfb49ca40d9d09d3bcfe6bd4765f31",
+        "source": "https://repo.anaconda.com/pkgs/main/linux-64/libzlib-1.3.2-h47b2149_0.conda",
+        "version": "1.3.2"
+      },
+      "ncurses": {
+        "bytes": 914805,
+        "checked": true,
+        "dependencies": [
+          "__glibc",
+          "libgcc",
+          "libstdcxx"
+        ],
+        "license": "MIT AND X11",
+        "sha256": "a080cfac9b51bb62dcd54823622e602cd8cd8d67406c76cbbdfc0602f9e822b8",
+        "source": "https://repo.anaconda.com/pkgs/main/linux-64/ncurses-6.6-hfaaeb4e_0.conda",
+        "version": "6.6"
+      },
+      "openssl": {
+        "bytes": 5942274,
+        "checked": true,
+        "dependencies": [
+          "__glibc",
+          "ca-certificates",
+          "libgcc"
+        ],
+        "license": "Apache-2.0",
+        "sha256": "b7861a8ed8de8f2807b3896edd0e131faab9be800aa9f121ef835f7f28b43f27",
+        "source": "https://repo.anaconda.com/pkgs/main/linux-64/openssl-3.5.10-h1b28b03_0.conda",
+        "version": "3.5.10"
+      },
+      "packaging": {
+        "bytes": 381974,
+        "checked": true,
+        "dependencies": [
+          "python"
+        ],
+        "license": "Apache-2.0 or BSD-2-Clause",
+        "sha256": "ff8f7196530fb3bec1201cbb490e08dbbdfea6af5624ce4d38f56958000c706b",
+        "source": "https://repo.anaconda.com/pkgs/main/linux-64/packaging-26.3-py312h06a4308_0.conda",
+        "version": "26.3"
+      },
+      "pip": {
+        "bytes": 1197394,
+        "checked": true,
+        "dependencies": [
+          "python",
+          "setuptools",
+          "wheel"
+        ],
+        "license": "MIT",
+        "sha256": "b795a5520306bf54aa8d0ae86531c6035881f31169a35066b3e0fb1eb9ca8740",
+        "source": "https://repo.anaconda.com/pkgs/main/noarch/pip-26.2.2-pyhc872135_0.conda",
+        "version": "26.2.2"
+      },
+      "pthread-stubs": {
+        "bytes": 7522,
+        "checked": true,
+        "dependencies": [
+          "__glibc",
+          "libgcc"
+        ],
+        "license": "MIT",
+        "sha256": "f9ccf45615a75712116b79a4b02fbc69e681b4e82d65a0dd11430fac3244623c",
+        "source": "https://repo.anaconda.com/pkgs/main/linux-64/pthread-stubs-0.3-h47b2149_2.conda",
+        "version": "0.3"
+      },
+      "python": {
+        "bytes": 31767354,
+        "checked": true,
+        "dependencies": [
+          "bzip2",
+          "ld_impl_linux-64",
+          "libexpat",
+          "libffi",
+          "libgcc",
+          "libuuid",
+          "libzlib",
+          "ncurses",
+          "openssl",
+          "pip",
+          "readline",
+          "sqlite",
+          "tk",
+          "tzdata",
+          "xz"
+        ],
+        "license": "PSF-2.0",
+        "sha256": "c43124455dbdfe7b4581d988b5a7f9ca1535e5e9576c913ca65285dc836fc9cf",
+        "source": "https://repo.anaconda.com/pkgs/main/linux-64/python-3.12.16-hcd0331c_0.conda",
+        "version": "3.12.16"
+      },
+      "readline": {
+        "bytes": 481826,
+        "checked": true,
+        "dependencies": [
+          "__glibc",
+          "libgcc-ng",
+          "ncurses"
+        ],
+        "license": "GPL-3.0-only",
+        "sha256": "0a438fa74f2776bde137017d6c18214b5da65b557f6a59f877fa4e091582f789",
+        "source": "https://repo.anaconda.com/pkgs/main/linux-64/readline-8.3-hc2a1206_0.conda",
+        "version": "8.3"
+      },
+      "setuptools": {
+        "bytes": 1361818,
+        "checked": true,
+        "dependencies": [
+          "python"
+        ],
+        "license": "MIT",
+        "sha256": "fe6683f45350c0b64823667054fef105459aea5a3a4587ccc9f05a0415de3a37",
+        "source": "https://repo.anaconda.com/pkgs/main/linux-64/setuptools-84.2.1-py312h06a4308_0.conda",
+        "version": "84.2.1"
+      },
+      "sqlite": {
+        "bytes": 1330079,
+        "checked": true,
+        "dependencies": [
+          "__glibc",
+          "libgcc",
+          "libzlib",
+          "ncurses",
+          "readline",
+          "zlib"
+        ],
+        "license": "blessing",
+        "sha256": "4b77e46deb119fab3e2b8c829fc791b7467d56214afe674ff62e22c2a31bf39e",
+        "source": "https://repo.anaconda.com/pkgs/main/linux-64/sqlite-3.54.1-h795bf6d_0.conda",
+        "version": "3.54.1"
+      },
+      "tk": {
+        "bytes": 3610181,
+        "checked": true,
+        "dependencies": [
+          "__glibc",
+          "libgcc-ng",
+          "xorg-libx11",
+          "zlib"
+        ],
+        "license": "TCL",
+        "sha256": "a3bcd301ddd0bdb2f52f9bd3274fabe3c33d43ed61e58ee657efeac01b4be157",
+        "source": "https://repo.anaconda.com/pkgs/main/linux-64/tk-8.6.15-h54e0aa7_0.conda",
+        "version": "8.6.15"
+      },
+      "tzdata": {
+        "bytes": 119652,
+        "checked": true,
+        "dependencies": [],
+        "license": "CC-PDDC OR BSD-3-Clause",
+        "sha256": "52adc4b0a9cce2ffb8ad319d54b7c940ae7961f7caf7ce6851eec4b3f542c368",
+        "source": "https://repo.anaconda.com/pkgs/main/noarch/tzdata-2026c-he532380_0.conda",
+        "version": "2026c"
+      },
+      "wheel": {
+        "bytes": 76958,
+        "checked": true,
+        "dependencies": [
+          "packaging",
+          "python"
+        ],
+        "license": "MIT",
+        "sha256": "7cf8d37913352d1e57ff48a9a2c427b404834ec6e00e28b5d08563322bd53e1b",
+        "source": "https://repo.anaconda.com/pkgs/main/linux-64/wheel-0.48.0-py312h06a4308_0.conda",
+        "version": "0.48.0"
+      },
+      "xorg-libx11": {
+        "bytes": 839520,
+        "checked": true,
+        "dependencies": [
+          "__glibc",
+          "libgcc",
+          "libxcb",
+          "xorg-xorgproto"
+        ],
+        "license": "MIT",
+        "sha256": "bfa0f3f6232453ef46663209af0d5f59f179f609e39ba8c36c8afaabd61473b1",
+        "source": "https://repo.anaconda.com/pkgs/main/linux-64/xorg-libx11-1.8.14-h65de747_0.conda",
+        "version": "1.8.14"
+      },
+      "xorg-libxau": {
+        "bytes": 13582,
+        "checked": true,
+        "dependencies": [
+          "libgcc-ng"
+        ],
+        "license": "MIT",
+        "sha256": "68acf87da69a0237d5083798a9cc9b89d2887a84a5323aa740006b53cd5159ef",
+        "source": "https://repo.anaconda.com/pkgs/main/linux-64/xorg-libxau-1.0.12-h9b100fa_0.conda",
+        "version": "1.0.12"
+      },
+      "xorg-libxdmcp": {
+        "bytes": 19260,
+        "checked": true,
+        "dependencies": [
+          "libgcc-ng"
+        ],
+        "license": "MIT",
+        "sha256": "459c8497d1c22b020404b481fa12011abeb27d8eefde37dd4ac9f5a443fd5ac7",
+        "source": "https://repo.anaconda.com/pkgs/main/linux-64/xorg-libxdmcp-1.1.5-h9b100fa_0.conda",
+        "version": "1.1.5"
+      },
+      "xorg-xorgproto": {
+        "bytes": 567811,
+        "checked": true,
+        "dependencies": [
+          "__glibc",
+          "libgcc"
+        ],
+        "license": "MIT",
+        "sha256": "1fc1b37830927279255d31775497f8abf5b872e924ed48fedab129ee6a75657a",
+        "source": "https://repo.anaconda.com/pkgs/main/linux-64/xorg-xorgproto-2025.1-h47b2149_0.conda",
+        "version": "2025.1"
+      },
+      "xz": {
+        "bytes": 667254,
+        "checked": true,
+        "dependencies": [
+          "__glibc",
+          "libgcc"
+        ],
+        "license": "LGPL-2.1-or-later and GPL-2.0-or-later and 0BSD",
+        "sha256": "d9383d80b09c9cbb3b1b689f173e84d6e75a4a61ecd4eebee6dae0adc6441793",
+        "source": "https://repo.anaconda.com/pkgs/main/linux-64/xz-5.8.4-h140a991_0.conda",
+        "version": "5.8.4"
+      },
+      "zlib": {
+        "bytes": 94060,
+        "checked": true,
+        "dependencies": [
+          "__glibc",
+          "libgcc",
+          "libzlib"
+        ],
+        "license": "Zlib",
+        "sha256": "4bb61142e8fe22510086c1030e1ff3ad4888ebf9bf0a11e9931594e8549a9d42",
+        "source": "https://repo.anaconda.com/pkgs/main/linux-64/zlib-1.3.2-h47b2149_0.conda",
+        "version": "1.3.2"
+      }
+    },
+    "elf": {
+      "files": {
+        "crest": {
+          "bytes": 58561984,
+          "format": "ELF-x86_64",
+          "needed": [],
+          "sha256": "201db7940796c4af3652245ba7c8e1a4234767f4e19223772fbd83098d5f2142"
+        },
+        "isostat": {
+          "bytes": 2818965,
+          "format": "ELF-x86_64",
+          "needed": [
+            "ld-linux-x86-64.so.2",
+            "libc.so.6",
+            "libdl.so.2",
+            "libgcc_s.so.1",
+            "libm.so.6",
+            "libpthread.so.0"
+          ],
+          "sha256": "1605925c66bcbe8ea555b2c66d1d013744547e8c7fbd95c3e4eaf2a535d2bd28"
+        },
+        "ld-linux-x86-64.so.2": {
+          "bytes": 240936,
+          "format": "ELF-x86_64",
+          "needed": [],
+          "sha256": "a87fec14aeedb537d0b2a80c6a3308b82e774d86541dff4654a75ab1fd22df0a"
+        },
+        "libc.so.6": {
+          "bytes": 2220400,
+          "format": "ELF-x86_64",
+          "needed": [
+            "ld-linux-x86-64.so.2"
+          ],
+          "sha256": "4ebb1967c395ca547dcfeaeeab7a2819724604a331aede44e8a749a7e1a4628e"
+        },
+        "libdl.so.2": {
+          "bytes": 14432,
+          "format": "ELF-x86_64",
+          "needed": [
+            "libc.so.6"
+          ],
+          "sha256": "9cb9b7e3171939e7409e26773f44f3f22e200ec2e6936a5d7484a4f9b81d92f2"
+        },
+        "libgcc_s.so.1": {
+          "bytes": 125488,
+          "format": "ELF-x86_64",
+          "needed": [
+            "libc.so.6"
+          ],
+          "sha256": "fc9d43b2f6c20e53b009238f767c5b949d202389e20de9e202ea684b4ba3729a"
+        },
+        "libm.so.6": {
+          "bytes": 940560,
+          "format": "ELF-x86_64",
+          "needed": [
+            "ld-linux-x86-64.so.2",
+            "libc.so.6"
+          ],
+          "sha256": "045fdb0436a8fb0d651f039e3444a9cbffc011d379c82b979cebf43571053eca"
+        },
+        "libmpi.so.40": {
+          "bytes": 1380000,
+          "format": "ELF-x86_64",
+          "needed": [
+            "libc.so.6",
+            "libdl.so.2",
+            "libm.so.6",
+            "libopen-pal.so.40",
+            "libopen-rte.so.40",
+            "libpthread.so.0",
+            "librt.so.1",
+            "libutil.so.1"
+          ],
+          "sha256": "d9f9ca7b9ae3d2bc5726cd701733e6a87739b7240620a038b51323f117ad5037"
+        },
+        "libopen-pal.so.40": {
+          "bytes": 1172056,
+          "format": "ELF-x86_64",
+          "needed": [
+            "libc.so.6",
+            "libdl.so.2",
+            "libm.so.6",
+            "libpthread.so.0",
+            "librt.so.1",
+            "libutil.so.1"
+          ],
+          "sha256": "0ed244455dd18cd59d3490fbd4af2ade93a938ac6e1fee948d27547aabf059a8"
+        },
+        "libopen-rte.so.40": {
+          "bytes": 835824,
+          "format": "ELF-x86_64",
+          "needed": [
+            "libc.so.6",
+            "libdl.so.2",
+            "libm.so.6",
+            "libopen-pal.so.40",
+            "libpthread.so.0",
+            "librt.so.1",
+            "libutil.so.1"
+          ],
+          "sha256": "6bb59690c3e08f9e5b1e0f16227b244d720c5bb7f120e3103ef6e9ab374ee813"
+        },
+        "libopenbabel.so.7": {
+          "bytes": 3185408,
+          "format": "ELF-x86_64",
+          "needed": [
+            "ld-linux-x86-64.so.2",
+            "libc.so.6",
+            "libdl.so.2",
+            "libgcc_s.so.1",
+            "libm.so.6",
+            "libpthread.so.0",
+            "libstdc++.so.6",
+            "libz.so.1"
+          ],
+          "sha256": "6d7f789b40f0d656c465e30dbca0a1986a5e5ac7dd820d1d7ed698eb973e36b0"
+        },
+        "libpthread.so.0": {
+          "bytes": 21448,
+          "format": "ELF-x86_64",
+          "needed": [
+            "libc.so.6"
+          ],
+          "sha256": "fbed9505adacada2abb37c6b43be2df6de81e742712c6025694ba48de62c7e78"
+        },
+        "mdlformat.so": {
+          "bytes": 261801,
+          "format": "ELF-x86_64",
+          "needed": [
+            "libc.so.6",
+            "libcairo-83b71c49.so.2.11514.0",
+            "libdl.so.2",
+            "libgcc_s.so.1",
+            "libinchi.so.0",
+            "libm.so.6",
+            "libopenbabel.so.7",
+            "libpthread.so.0",
+            "libstdc++.so.6",
+            "libz.so.1"
+          ],
+          "sha256": "57091fd3ee42242b2205998659dec90fd5220e50a9d925303916f03461dd36a7"
+        },
+        "mol2format.so": {
+          "bytes": 98265,
+          "format": "ELF-x86_64",
+          "needed": [
+            "libc.so.6",
+            "libcairo-83b71c49.so.2.11514.0",
+            "libdl.so.2",
+            "libgcc_s.so.1",
+            "libinchi.so.0",
+            "libm.so.6",
+            "libopenbabel.so.7",
+            "libpthread.so.0",
+            "libstdc++.so.6",
+            "libz.so.1"
+          ],
+          "sha256": "354f373f2c32002880baab37f9bfa3164b72e341021a69831a2ac2ba1e30a887"
+        },
+        "obabel": {
+          "bytes": 37512,
+          "format": "ELF-x86_64",
+          "needed": [
+            "libc.so.6",
+            "libdl.so.2",
+            "libgcc_s.so.1",
+            "libm.so.6",
+            "libopenbabel.so.7",
+            "libpthread.so.0",
+            "libstdc++.so.6",
+            "libz.so.1"
+          ],
+          "sha256": "2b7d42119630bc6c4671ebde8dea5a0370148c3bc03ab54b172a9d54f2deacf1"
+        },
+        "openmpi": {
+          "bytes": 18272,
+          "format": "ELF-x86_64",
+          "needed": [
+            "libc.so.6",
+            "libopen-pal.so.40",
+            "libopen-rte.so.40"
+          ],
+          "sha256": "564d15ea633156c59cac4505a5b2b601e6b15d6d4a571d52ed74d3158dd3ed4c"
+        },
+        "shermo": {
+          "bytes": 1511931,
+          "format": "ELF-x86_64",
+          "needed": [
+            "libc.so.6",
+            "libdl.so.2",
+            "libgcc_s.so.1",
+            "libm.so.6",
+            "libpthread.so.0"
+          ],
+          "sha256": "b44856c727610120fde10865714ef2c11783a4d929ca6274cf59d122be6991d4"
+        },
+        "xtb": {
+          "bytes": 55484128,
+          "format": "ELF-x86_64",
+          "needed": [],
+          "sha256": "3a4fb07254a1097076d6eb4526330621505f5677bf4fcb6165e835a8d940c5f4"
+        },
+        "xyzformat.so": {
+          "bytes": 74961,
+          "format": "ELF-x86_64",
+          "needed": [
+            "libc.so.6",
+            "libcairo-83b71c49.so.2.11514.0",
+            "libdl.so.2",
+            "libgcc_s.so.1",
+            "libinchi.so.0",
+            "libm.so.6",
+            "libopenbabel.so.7",
+            "libpthread.so.0",
+            "libstdc++.so.6",
+            "libz.so.1"
+          ],
+          "sha256": "e3645411a98f5344378d56e5b5a92743239b53c08ff38b4089e11d8f87cc4ada"
+        }
+      },
+      "packages": {
+        "libc6": "2.35-0ubuntu3.18",
+        "libgcc-s1": "12.3.0-1ubuntu1~22.04.3",
+        "openssh-client": "1:8.9p1-3ubuntu0.18"
+      }
+    },
+    "executable": {
+      "bytes": 31502640,
+      "format": "ELF-x86_64",
+      "sha256": "9fe81c76ee369f58c142aba722e6faab19c579a84de4cb9809117dbf4ea430fe"
+    },
+    "packages": {
+      "contourpy": {
+        "dependencies": [
+          "numpy"
+        ],
+        "installed": {
+          "bytes": 1126259,
+          "files": 24,
+          "sha256": "444c1bc015e9fd06a43bff194c673b6b6659489643fc83a23d600b2f171d57c2"
+        },
+        "license": "BSD-3-Clause",
+        "tags": [
+          "cp312-cp312-manylinux_2_27_x86_64",
+          "cp312-cp312-manylinux_2_28_x86_64"
+        ],
+        "version": "1.4.0"
+      },
+      "cycler": {
+        "dependencies": [],
+        "installed": {
+          "bytes": 22088,
+          "files": 7,
+          "sha256": "e24481ac0f413369cd95639a5edae0ea1a7b1a26fa848c806f8b2417a6025363"
+        },
+        "license": "see METADATA and bundled license files",
+        "tags": [
+          "py3-none-any"
+        ],
+        "version": "0.12.1"
+      },
+      "et-xmlfile": {
+        "dependencies": [],
+        "installed": {
+          "bytes": 58366,
+          "files": 10,
+          "sha256": "a74c4513f66599d09ffe9d8117adf659a2e85885721a6344c04b327bb14936de"
+        },
+        "license": "MIT",
+        "tags": [
+          "py3-none-any"
+        ],
+        "version": "2.0.0"
+      },
+      "fonttools": {
+        "dependencies": [],
+        "installed": {
+          "bytes": 28698544,
+          "files": 383,
+          "sha256": "81cc10cf03114bc1599165f74086138617275ea7ff8659f04a2ddc5a57966819"
+        },
+        "license": "MIT",
+        "tags": [
+          "cp312-cp312-manylinux_2_17_x86_64",
+          "cp312-cp312-manylinux2014_x86_64"
+        ],
+        "version": "4.69.1"
+      },
+      "greenlet": {
+        "dependencies": [],
+        "installed": {
+          "bytes": 2038593,
+          "files": 98,
+          "sha256": "c75ba9d2c3ffb53de0803cac87c7dee78deff7c1aae1e37e5e22349257ed32ad"
+        },
+        "license": "MIT AND PSF-2.0",
+        "tags": [
+          "cp312-cp312-manylinux_2_24_x86_64",
+          "cp312-cp312-manylinux_2_28_x86_64"
+        ],
+        "version": "3.5.6"
+      },
+      "kiwisolver": {
+        "dependencies": [],
+        "installed": {
+          "bytes": 5759071,
+          "files": 10,
+          "sha256": "956603a7153a99fd9e04a8df52ae79a95aa8cf694527dc44dd65919d18a4012c"
+        },
+        "license": "see METADATA and bundled license files",
+        "tags": [
+          "cp312-cp312-manylinux_2_17_x86_64",
+          "cp312-cp312-manylinux2014_x86_64"
+        ],
+        "version": "1.5.1"
+      },
+      "matplotlib": {
+        "dependencies": [
+          "contourpy",
+          "cycler",
+          "fonttools",
+          "kiwisolver",
+          "numpy",
+          "packaging",
+          "pillow",
+          "pyparsing",
+          "python-dateutil"
+        ],
+        "installed": {
+          "bytes": 24959383,
+          "files": 602,
+          "sha256": "be424d6670cbf30f8e161d7c5edb6d77113d259899c9c004f4cfb161abe555ca"
+        },
+        "license": "see METADATA and bundled license files",
+        "tags": [
+          "cp312-cp312-manylinux_2_17_x86_64",
+          "cp312-cp312-manylinux2014_x86_64"
+        ],
+        "version": "3.11.2"
+      },
+      "numpy": {
+        "dependencies": [],
+        "installed": {
+          "bytes": 52684526,
+          "files": 925,
+          "sha256": "ca1942eec92b241b9546fd746864367cdbc22fa9275c920e9aee59c18fd65113"
+        },
+        "license": "BSD-3-Clause AND 0BSD AND MIT AND Zlib AND CC0-1.0",
+        "tags": [
+          "cp312-cp312-manylinux_2_27_x86_64",
+          "cp312-cp312-manylinux_2_28_x86_64"
+        ],
+        "version": "2.5.5"
+      },
+      "openbabel-wheel": {
+        "dependencies": [],
+        "installed": {
+          "bytes": 47832548,
+          "files": 347,
+          "sha256": "99c37930fd0cf52c1c4cdf9169d6c91736c3692f5a92d39177e51d5bbc13547e"
+        },
+        "license": "see METADATA and bundled license files",
+        "tags": [
+          "cp312-cp312-manylinux_2_17_x86_64",
+          "cp312-cp312-manylinux2014_x86_64"
+        ],
+        "version": "3.1.1.23"
+      },
+      "openpyxl": {
+        "dependencies": [
+          "et-xmlfile"
+        ],
+        "installed": {
+          "bytes": 847318,
+          "files": 196,
+          "sha256": "e50f7a414fcffd7326055f5693b15ee183f1849a927b458115aec2e5a578f4b5"
+        },
+        "license": "MIT",
+        "tags": [
+          "py2-none-any",
+          "py3-none-any"
+        ],
+        "version": "3.1.5"
+      },
+      "packaging": {
+        "dependencies": [],
+        "installed": {
+          "bytes": 496840,
+          "files": 28,
+          "sha256": "e6060f618bde0b10195043e63a27c90e0df5b3ea8a748353281d10aef53feb21"
+        },
+        "license": "Apache-2.0 OR BSD-2-Clause",
+        "tags": [
+          "py3-none-any"
+        ],
+        "version": "26.3"
+      },
+      "pillow": {
+        "dependencies": [],
+        "installed": {
+          "bytes": 20398070,
+          "files": 139,
+          "sha256": "7feae6de6e311f2fe75c3ca2bf4106136c2cbfa23adcfbfe17ef998b92b692fd"
+        },
+        "license": "MIT-CMU",
+        "tags": [
+          "cp312-cp312-manylinux_2_27_x86_64",
+          "cp312-cp312-manylinux_2_28_x86_64"
+        ],
+        "version": "13.0.0"
+      },
+      "playwright": {
+        "dependencies": [
+          "greenlet"
+        ],
+        "installed": {
+          "bytes": 171208518,
+          "files": 241,
+          "sha256": "8d3a804c0a353696d5c4da6afed6b7af941764a4dc14eb4b237b2dc6bf09c623"
+        },
+        "license": "Apache-2.0",
+        "tags": [
+          "py3-none-any"
+        ],
+        "version": "1.66.1"
+      },
+      "pyparsing": {
+        "dependencies": [],
+        "installed": {
+          "bytes": 473136,
+          "files": 23,
+          "sha256": "8de7899e1d383c38695bc4fa59594ee8e4744f142f1ec4c9fbe465725eff4db1"
+        },
+        "license": "MIT",
+        "tags": [
+          "py3-none-any"
+        ],
+        "version": "3.3.4"
+      },
+      "python-dateutil": {
+        "dependencies": [
+          "tzdata"
+        ],
+        "installed": {
+          "bytes": 322197,
+          "files": 26,
+          "sha256": "3c488d67cc636e0294277ce5213c15445a5d76b77e05a683d0c55af035da6a2c"
+        },
+        "license": "BSD-3-Clause",
+        "tags": [
+          "py3-none-any"
+        ],
+        "version": "4.0.0"
+      },
+      "rdkit": {
+        "dependencies": [
+          "numpy",
+          "pillow"
+        ],
+        "installed": {
+          "bytes": 77296033,
+          "files": 947,
+          "sha256": "73b63ad079c5376dd507904f196c12fd3436944f2ae74309205bfc5c7db4c591"
+        },
+        "license": "BSD-3-Clause",
+        "tags": [
+          "cp312-cp312-manylinux_2_28_x86_64"
+        ],
+        "version": "2026.9.3"
+      },
+      "scipy": {
+        "dependencies": [
+          "numpy"
+        ],
+        "installed": {
+          "bytes": 111800814,
+          "files": 1433,
+          "sha256": "445a8a24b10ae6a3a8db26ad95b149788c5661c6612e8d380e321e64526bd662"
+        },
+        "license": "see METADATA and bundled license files",
+        "tags": [
+          "cp312-cp312-manylinux_2_27_x86_64",
+          "cp312-cp312-manylinux_2_28_x86_64"
+        ],
+        "version": "1.18.1"
+      },
+      "tzdata": {
+        "dependencies": [],
+        "installed": {
+          "bytes": 527743,
+          "files": 633,
+          "sha256": "6d1df09678fabc2305a32595e735ecaefc48d0098c9127cfb97f0239a7a3df97"
+        },
+        "license": "Apache-2.0",
+        "tags": [
+          "py2-none-any",
+          "py3-none-any"
+        ],
+        "version": "2026.6"
+      }
+    },
+    "python": "3.12.16",
+    "tools": {
+      "crest": {
+        "bytes": 58561984,
+        "format": "ELF-x86_64",
+        "sha256": "201db7940796c4af3652245ba7c8e1a4234767f4e19223772fbd83098d5f2142"
+      },
+      "obabel": {
+        "bytes": 208,
+        "format": "script",
+        "sha256": "b33cda80cedadb5c9c1ff9c35ec3c5d816bf9c959c488eac7046243886256ab8"
+      },
+      "obabel_binary": {
+        "bytes": 37512,
+        "format": "ELF-x86_64",
+        "sha256": "2b7d42119630bc6c4671ebde8dea5a0370148c3bc03ab54b172a9d54f2deacf1"
+      },
+      "openmpi": {
+        "bytes": 18272,
+        "format": "ELF-x86_64",
+        "sha256": "564d15ea633156c59cac4505a5b2b601e6b15d6d4a571d52ed74d3158dd3ed4c"
+      }
+    }
+  }
+}

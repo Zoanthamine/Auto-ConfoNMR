@@ -1,0 +1,428 @@
+{
+  "architecture": "x86_64",
+  "capabilities": {
+    "model": [
+      "application",
+      "chromium",
+      "greenlet",
+      "host",
+      "numpy",
+      "pillow",
+      "playwright",
+      "python",
+      "rdkit"
+    ],
+    "population": [
+      "application",
+      "host",
+      "numpy",
+      "pillow",
+      "python",
+      "rdkit",
+      "scipy"
+    ]
+  },
+  "components": {
+    "application": {
+      "artifact": null,
+      "blockers": [
+        "no-approved-signed-release",
+        "no-frozen-release-archive"
+      ],
+      "dependencies": [
+        "python"
+      ],
+      "distribution": "bundle",
+      "license": "LICENSE + LICENSE_NOTICE.md",
+      "observed": {
+        "bytes": 2468077,
+        "sha256": "2c4c3b994df07cc505ef3bb29529155a0da0de82d90f8b47e6265e02ebf765fb"
+      },
+      "rollback": null,
+      "source": "manifests/desktop.json",
+      "verification": "file-index.json tree digest and import closure",
+      "version": "5.0.0-rc2"
+    },
+    "chromium": {
+      "artifact": null,
+      "blockers": [
+        "no-approved-signed-release",
+        "full-browser-missing",
+        "distribution-review-required"
+      ],
+      "dependencies": [
+        "host",
+        "playwright"
+      ],
+      "distribution": "approved-fetch",
+      "license": null,
+      "observed": null,
+      "rollback": null,
+      "source": "Playwright browsers.json revision 1260",
+      "verification": "full graphical browser, third-party notices, runtime libraries and visible window",
+      "version": "161.0.8219.4"
+    },
+    "contourpy": {
+      "artifact": null,
+      "blockers": [
+        "no-approved-signed-release",
+        "wheel-origin-hash-and-notices-unverified"
+      ],
+      "dependencies": [
+        "numpy",
+        "python"
+      ],
+      "distribution": "approved-fetch",
+      "license": null,
+      "observed": null,
+      "rollback": null,
+      "source": "https://pypi.org/project/contourpy/1.4.0/",
+      "tags": [],
+      "verification": "pin wheel bytes, tag, notices, native libraries and import bindings",
+      "version": "1.4.0"
+    },
+    "cycler": {
+      "artifact": null,
+      "blockers": [
+        "no-approved-signed-release",
+        "wheel-origin-hash-and-notices-unverified"
+      ],
+      "dependencies": [
+        "python"
+      ],
+      "distribution": "approved-fetch",
+      "license": null,
+      "observed": null,
+      "rollback": null,
+      "source": "https://pypi.org/project/cycler/0.12.1/",
+      "tags": [],
+      "verification": "pin wheel bytes, tag, notices, native libraries and import bindings",
+      "version": "0.12.1"
+    },
+    "et-xmlfile": {
+      "artifact": null,
+      "blockers": [
+        "no-approved-signed-release",
+        "wheel-origin-hash-and-notices-unverified"
+      ],
+      "dependencies": [
+        "python"
+      ],
+      "distribution": "approved-fetch",
+      "license": null,
+      "observed": null,
+      "rollback": null,
+      "source": "https://pypi.org/project/et-xmlfile/2.0.0/",
+      "tags": [],
+      "verification": "pin wheel bytes, tag, notices, native libraries and import bindings",
+      "version": "2.0.0"
+    },
+    "fonttools": {
+      "artifact": null,
+      "blockers": [
+        "no-approved-signed-release",
+        "wheel-origin-hash-and-notices-unverified"
+      ],
+      "dependencies": [
+        "python"
+      ],
+      "distribution": "approved-fetch",
+      "license": null,
+      "observed": null,
+      "rollback": null,
+      "source": "https://pypi.org/project/fonttools/4.69.1/",
+      "tags": [],
+      "verification": "pin wheel bytes, tag, notices, native libraries and import bindings",
+      "version": "4.69.1"
+    },
+    "greenlet": {
+      "artifact": null,
+      "blockers": [
+        "no-approved-signed-release",
+        "wheel-origin-hash-and-notices-unverified"
+      ],
+      "dependencies": [
+        "python"
+      ],
+      "distribution": "approved-fetch",
+      "license": null,
+      "observed": null,
+      "rollback": null,
+      "source": "https://pypi.org/project/greenlet/3.5.6/",
+      "tags": [],
+      "verification": "pin wheel bytes, tag, notices, native libraries and import bindings",
+      "version": "3.5.6"
+    },
+    "host": {
+      "artifact": null,
+      "blockers": [
+        "no-approved-signed-release",
+        "target-system-inventory-required"
+      ],
+      "dependencies": [],
+      "distribution": "local-only",
+      "license": null,
+      "observed": null,
+      "rollback": null,
+      "source": "target operating system",
+      "verification": "system library versions, architecture, CPU and filesystem features",
+      "version": null
+    },
+    "kiwisolver": {
+      "artifact": null,
+      "blockers": [
+        "no-approved-signed-release",
+        "wheel-origin-hash-and-notices-unverified"
+      ],
+      "dependencies": [
+        "python"
+      ],
+      "distribution": "approved-fetch",
+      "license": null,
+      "observed": null,
+      "rollback": null,
+      "source": "https://pypi.org/project/kiwisolver/1.5.1/",
+      "tags": [],
+      "verification": "pin wheel bytes, tag, notices, native libraries and import bindings",
+      "version": "1.5.1"
+    },
+    "matplotlib": {
+      "artifact": null,
+      "blockers": [
+        "no-approved-signed-release",
+        "wheel-origin-hash-and-notices-unverified"
+      ],
+      "dependencies": [
+        "contourpy",
+        "cycler",
+        "fonttools",
+        "kiwisolver",
+        "numpy",
+        "packaging",
+        "pillow",
+        "pyparsing",
+        "python",
+        "python-dateutil"
+      ],
+      "distribution": "approved-fetch",
+      "license": null,
+      "observed": null,
+      "rollback": null,
+      "source": "https://pypi.org/project/matplotlib/3.11.2/",
+      "tags": [],
+      "verification": "pin wheel bytes, tag, notices, native libraries and import bindings",
+      "version": "3.11.2"
+    },
+    "numpy": {
+      "artifact": null,
+      "blockers": [
+        "no-approved-signed-release",
+        "wheel-origin-hash-and-notices-unverified"
+      ],
+      "dependencies": [
+        "python"
+      ],
+      "distribution": "approved-fetch",
+      "license": null,
+      "observed": null,
+      "rollback": null,
+      "source": "https://pypi.org/project/numpy/2.5.5/",
+      "tags": [],
+      "verification": "pin wheel bytes, tag, notices, native libraries and import bindings",
+      "version": "2.5.5"
+    },
+    "openpyxl": {
+      "artifact": null,
+      "blockers": [
+        "no-approved-signed-release",
+        "wheel-origin-hash-and-notices-unverified"
+      ],
+      "dependencies": [
+        "et-xmlfile",
+        "python"
+      ],
+      "distribution": "approved-fetch",
+      "license": null,
+      "observed": null,
+      "rollback": null,
+      "source": "https://pypi.org/project/openpyxl/3.1.5/",
+      "tags": [],
+      "verification": "pin wheel bytes, tag, notices, native libraries and import bindings",
+      "version": "3.1.5"
+    },
+    "packaging": {
+      "artifact": null,
+      "blockers": [
+        "no-approved-signed-release",
+        "wheel-origin-hash-and-notices-unverified"
+      ],
+      "dependencies": [
+        "python"
+      ],
+      "distribution": "approved-fetch",
+      "license": null,
+      "observed": null,
+      "rollback": null,
+      "source": "https://pypi.org/project/packaging/26.4/",
+      "tags": [],
+      "verification": "pin wheel bytes, tag, notices, native libraries and import bindings",
+      "version": "26.4"
+    },
+    "pillow": {
+      "artifact": null,
+      "blockers": [
+        "no-approved-signed-release",
+        "wheel-origin-hash-and-notices-unverified"
+      ],
+      "dependencies": [
+        "python"
+      ],
+      "distribution": "approved-fetch",
+      "license": null,
+      "observed": null,
+      "rollback": null,
+      "source": "https://pypi.org/project/pillow/13.0.0/",
+      "tags": [],
+      "verification": "pin wheel bytes, tag, notices, native libraries and import bindings",
+      "version": "13.0.0"
+    },
+    "playwright": {
+      "artifact": null,
+      "blockers": [
+        "no-approved-signed-release",
+        "wheel-origin-hash-and-notices-unverified"
+      ],
+      "dependencies": [
+        "greenlet",
+        "python"
+      ],
+      "distribution": "approved-fetch",
+      "license": null,
+      "observed": null,
+      "rollback": null,
+      "source": "https://pypi.org/project/playwright/1.66.1/",
+      "tags": [],
+      "verification": "pin wheel bytes, tag, notices, native libraries and import bindings",
+      "version": "1.66.1"
+    },
+    "pyparsing": {
+      "artifact": null,
+      "blockers": [
+        "no-approved-signed-release",
+        "wheel-origin-hash-and-notices-unverified"
+      ],
+      "dependencies": [
+        "python"
+      ],
+      "distribution": "approved-fetch",
+      "license": null,
+      "observed": null,
+      "rollback": null,
+      "source": "https://pypi.org/project/pyparsing/3.3.4/",
+      "tags": [],
+      "verification": "pin wheel bytes, tag, notices, native libraries and import bindings",
+      "version": "3.3.4"
+    },
+    "python": {
+      "artifact": null,
+      "blockers": [
+        "no-approved-signed-release",
+        "native-runtime-archive-and-runtime-dependencies-unverified"
+      ],
+      "dependencies": [
+        "host"
+      ],
+      "distribution": "approved-fetch",
+      "license": null,
+      "observed": {
+        "sha256": "9a073c8d6862d78257f05069dbc1b426903e394403c0666d28a8ed2a33839976"
+      },
+      "rollback": null,
+      "source": "native historical interpreter",
+      "verification": "CPython 3.12 ABI and shared libraries",
+      "version": "3.12.16"
+    },
+    "python-dateutil": {
+      "artifact": null,
+      "blockers": [
+        "no-approved-signed-release",
+        "wheel-origin-hash-and-notices-unverified"
+      ],
+      "dependencies": [
+        "python",
+        "tzdata"
+      ],
+      "distribution": "approved-fetch",
+      "license": null,
+      "observed": null,
+      "rollback": null,
+      "source": "https://pypi.org/project/python-dateutil/4.0.0/",
+      "tags": [],
+      "verification": "pin wheel bytes, tag, notices, native libraries and import bindings",
+      "version": "4.0.0"
+    },
+    "rdkit": {
+      "artifact": null,
+      "blockers": [
+        "no-approved-signed-release",
+        "wheel-origin-hash-and-notices-unverified"
+      ],
+      "dependencies": [
+        "numpy",
+        "pillow",
+        "python"
+      ],
+      "distribution": "approved-fetch",
+      "license": null,
+      "observed": null,
+      "rollback": null,
+      "source": "https://pypi.org/project/rdkit/2026.9.3/",
+      "tags": [],
+      "verification": "pin wheel bytes, tag, notices, native libraries and import bindings",
+      "version": "2026.9.3"
+    },
+    "scipy": {
+      "artifact": null,
+      "blockers": [
+        "no-approved-signed-release",
+        "wheel-origin-hash-and-notices-unverified"
+      ],
+      "dependencies": [
+        "numpy",
+        "python"
+      ],
+      "distribution": "approved-fetch",
+      "license": null,
+      "observed": null,
+      "rollback": null,
+      "source": "https://pypi.org/project/scipy/1.18.1/",
+      "tags": [],
+      "verification": "pin wheel bytes, tag, notices, native libraries and import bindings",
+      "version": "1.18.1"
+    },
+    "tzdata": {
+      "artifact": null,
+      "blockers": [
+        "no-approved-signed-release",
+        "wheel-origin-hash-and-notices-unverified"
+      ],
+      "dependencies": [
+        "python"
+      ],
+      "distribution": "approved-fetch",
+      "license": null,
+      "observed": null,
+      "rollback": null,
+      "source": "https://pypi.org/project/tzdata/2026.6/",
+      "tags": [],
+      "verification": "pin wheel bytes, tag, notices, native libraries and import bindings",
+      "version": "2026.6"
+    }
+  },
+  "download_enabled": false,
+  "platform": "ubuntu",
+  "rollback": "retain previous verified installation",
+  "schema": 1,
+  "status": "blocked-candidate",
+  "target": "ubuntu-desktop"
+}

@@ -1,0 +1,189 @@
+id,expected
+phase8/66ceb493/oracle/R1/short/other-id/first,UNKNOWN
+phase8/66ceb493/oracle/R1/short/other-id/last,UNKNOWN
+phase8/66ceb493/oracle/R1/short/same-id/first,UNKNOWN
+phase8/66ceb493/oracle/R1/short/same-id/last,UNKNOWN
+phase8/66ceb493/oracle/R1/short/running/first,UNKNOWN
+phase8/66ceb493/oracle/R1/short/running/last,UNKNOWN
+phase8/66ceb493/oracle/R1/short/repeat/first,UNKNOWN
+phase8/66ceb493/oracle/R1/short/repeat/last,UNKNOWN
+phase8/66ceb493/oracle/R1/short/access/first,UNKNOWN
+phase8/66ceb493/oracle/R1/short/access/last,UNKNOWN
+phase8/66ceb493/oracle/R1/short/offline/first,UNKNOWN
+phase8/66ceb493/oracle/R1/short/offline/last,UNKNOWN
+phase8/66ceb493/oracle/R1/short/unauthorized/first,UNKNOWN
+phase8/66ceb493/oracle/R1/short/unauthorized/last,UNKNOWN
+phase8/66ceb493/oracle/R1/short/qstat/first,UNKNOWN
+phase8/66ceb493/oracle/R1/short/qstat/last,UNKNOWN
+phase8/66ceb493/oracle/R1/list/other-id/first,UNKNOWN
+phase8/66ceb493/oracle/R1/list/other-id/last,UNKNOWN
+phase8/66ceb493/oracle/R1/list/same-id/first,UNKNOWN
+phase8/66ceb493/oracle/R1/list/same-id/last,UNKNOWN
+phase8/66ceb493/oracle/R1/list/running/first,UNKNOWN
+phase8/66ceb493/oracle/R1/list/running/last,UNKNOWN
+phase8/66ceb493/oracle/R1/list/repeat/first,UNKNOWN
+phase8/66ceb493/oracle/R1/list/repeat/last,UNKNOWN
+phase8/66ceb493/oracle/R1/list/access/first,UNKNOWN
+phase8/66ceb493/oracle/R1/list/access/last,UNKNOWN
+phase8/66ceb493/oracle/R1/list/offline/first,UNKNOWN
+phase8/66ceb493/oracle/R1/list/offline/last,UNKNOWN
+phase8/66ceb493/oracle/R1/list/unauthorized/first,UNKNOWN
+phase8/66ceb493/oracle/R1/list/unauthorized/last,UNKNOWN
+phase8/66ceb493/oracle/R1/list/qstat/first,UNKNOWN
+phase8/66ceb493/oracle/R1/list/qstat/last,UNKNOWN
+phase8/66ceb493/oracle/R1/path/other-id/first,UNKNOWN
+phase8/66ceb493/oracle/R1/path/other-id/last,UNKNOWN
+phase8/66ceb493/oracle/R1/path/same-id/first,UNKNOWN
+phase8/66ceb493/oracle/R1/path/same-id/last,UNKNOWN
+phase8/66ceb493/oracle/R1/path/running/first,UNKNOWN
+phase8/66ceb493/oracle/R1/path/running/last,UNKNOWN
+phase8/66ceb493/oracle/R1/path/repeat/first,UNKNOWN
+phase8/66ceb493/oracle/R1/path/repeat/last,UNKNOWN
+phase8/66ceb493/oracle/R1/path/access/first,UNKNOWN
+phase8/66ceb493/oracle/R1/path/access/last,UNKNOWN
+phase8/66ceb493/oracle/R1/path/offline/first,UNKNOWN
+phase8/66ceb493/oracle/R1/path/offline/last,UNKNOWN
+phase8/66ceb493/oracle/R1/path/unauthorized/first,UNKNOWN
+phase8/66ceb493/oracle/R1/path/unauthorized/last,UNKNOWN
+phase8/66ceb493/oracle/R1/path/qstat/first,UNKNOWN
+phase8/66ceb493/oracle/R1/path/qstat/last,UNKNOWN
+phase8/66ceb493/oracle/R2/header-after-state,UNKNOWN
+phase8/66ceb493/oracle/R2/header-after-name,UNKNOWN
+phase8/66ceb493/oracle/R2/duplicate-state,UNKNOWN
+phase8/66ceb493/oracle/R2/other-header,UNKNOWN
+phase8/66ceb493/oracle/R2/different-server,UNKNOWN
+phase8/66ceb493/oracle/R2/with-id/tab,UNKNOWN
+phase8/66ceb493/oracle/R2/without-id/tab,UNKNOWN
+phase8/66ceb493/oracle/R2/with-id/spaces,UNKNOWN
+phase8/66ceb493/oracle/R2/without-id/spaces,UNKNOWN
+phase8/66ceb493/oracle/R2/with-id/deeper,UNKNOWN
+phase8/66ceb493/oracle/R2/without-id/deeper,UNKNOWN
+phase8/66ceb493/oracle/R2/with-id/tab-space,UNKNOWN
+phase8/66ceb493/oracle/R2/without-id/tab-space,UNKNOWN
+phase8/66ceb493/oracle/R2/with-id/space-tab,UNKNOWN
+phase8/66ceb493/oracle/R2/without-id/space-tab,UNKNOWN
+phase8/66ceb493/oracle/R3/prefix/R,ACTIVE
+phase8/66ceb493/oracle/R3/control/R,ACTIVE
+phase8/66ceb493/oracle/R3/path-wrap/R,ACTIVE
+phase8/66ceb493/oracle/R3/wrapped-value/R,ACTIVE
+phase8/66ceb493/oracle/control/bare/R,ACTIVE
+phase8/66ceb493/oracle/control/crlf/R,ACTIVE
+phase8/66ceb493/oracle/R3/prefix/Q,ACTIVE
+phase8/66ceb493/oracle/R3/control/Q,ACTIVE
+phase8/66ceb493/oracle/R3/path-wrap/Q,ACTIVE
+phase8/66ceb493/oracle/R3/wrapped-value/Q,ACTIVE
+phase8/66ceb493/oracle/control/bare/Q,ACTIVE
+phase8/66ceb493/oracle/control/crlf/Q,ACTIVE
+phase8/66ceb493/oracle/R3/prefix/F,TERMINAL
+phase8/66ceb493/oracle/R3/control/F,TERMINAL
+phase8/66ceb493/oracle/R3/path-wrap/F,TERMINAL
+phase8/66ceb493/oracle/R3/wrapped-value/F,TERMINAL
+phase8/66ceb493/oracle/control/bare/F,TERMINAL
+phase8/66ceb493/oracle/control/crlf/F,TERMINAL
+phase8/66ceb493/oracle/R3/prefix/C,TERMINAL
+phase8/66ceb493/oracle/R3/control/C,TERMINAL
+phase8/66ceb493/oracle/R3/path-wrap/C,TERMINAL
+phase8/66ceb493/oracle/R3/wrapped-value/C,TERMINAL
+phase8/66ceb493/oracle/control/bare/C,TERMINAL
+phase8/66ceb493/oracle/control/crlf/C,TERMINAL
+phase8/66ceb493/secondary/tab/ECONNREFUSED/before,UNKNOWN
+phase8/66ceb493/secondary/tab/ECONNREFUSED/after,UNKNOWN
+phase8/66ceb493/secondary/spaces/ECONNREFUSED/before,UNKNOWN
+phase8/66ceb493/secondary/spaces/ECONNREFUSED/after,UNKNOWN
+phase8/66ceb493/secondary/tab/EACCES/before,UNKNOWN
+phase8/66ceb493/secondary/tab/EACCES/after,UNKNOWN
+phase8/66ceb493/secondary/spaces/EACCES/before,UNKNOWN
+phase8/66ceb493/secondary/spaces/EACCES/after,UNKNOWN
+phase8/66ceb493/secondary/tab/ETIMEDOUT/before,UNKNOWN
+phase8/66ceb493/secondary/tab/ETIMEDOUT/after,UNKNOWN
+phase8/66ceb493/secondary/spaces/ETIMEDOUT/before,UNKNOWN
+phase8/66ceb493/secondary/spaces/ETIMEDOUT/after,UNKNOWN
+phase8/66ceb493/secondary/tab/连接失败/before,UNKNOWN
+phase8/66ceb493/secondary/tab/连接失败/after,UNKNOWN
+phase8/66ceb493/secondary/spaces/连接失败/before,UNKNOWN
+phase8/66ceb493/secondary/spaces/连接失败/after,UNKNOWN
+phase8/66ceb493/secondary/Variable_List,UNKNOWN
+phase8/66ceb493/secondary/variable_list,UNKNOWN
+phase8/66ceb493/secondary/VARIABLE_LIST,UNKNOWN
+phase8/66ceb493/secondary/ordinary-variable,TERMINAL
+phase8/66ceb493/secondary/ordinary-path,TERMINAL
+phase8/66ceb493/wrap_points/list/EACCES,UNKNOWN
+phase8/66ceb493/wrap_points/list/Timeout,UNKNOWN
+phase8/66ceb493/wrap_points/list/连接失败,UNKNOWN
+phase8/66ceb493/wrap_points/list/error=1,UNKNOWN
+phase8/66ceb493/wrap_points/list/output.log,TERMINAL
+phase8/66ceb493/wrap_points/list/more,TERMINAL
+phase8/66ceb493/wrap_points/path/EACCES,UNKNOWN
+phase8/66ceb493/wrap_points/path/Timeout,UNKNOWN
+phase8/66ceb493/wrap_points/path/连接失败,UNKNOWN
+phase8/66ceb493/wrap_points/path/error=1,UNKNOWN
+phase8/66ceb493/wrap_points/path/output.log,TERMINAL
+phase8/66ceb493/wrap_points/path/more,TERMINAL
+phase8/66ceb493/probes/C01,TERMINAL
+phase8/66ceb493/probes/C02,ACTIVE
+phase8/66ceb493/probes/C03,UNKNOWN
+phase8/66ceb493/probes/C04,MISSING
+phase8/66ceb493/probes/C05,UNKNOWN
+phase8/66ceb493/probes/A01,UNKNOWN
+phase8/66ceb493/probes/A02,UNKNOWN
+phase8/66ceb493/probes/A03,UNKNOWN
+phase8/66ceb493/probes/A04,UNKNOWN
+phase8/66ceb493/probes/C06,UNKNOWN
+phase8/66ceb493/probes/A05,UNKNOWN
+phase8/66ceb493/probes/A06,UNKNOWN
+phase8/66ceb493/probes/A07,UNKNOWN
+phase8/66ceb493/probes/B01,TERMINAL
+phase8/66ceb493/probes/C07,TERMINAL
+phase8/66ceb493/probes/B02,UNKNOWN
+phase8/66ceb493/probes/B03,UNKNOWN
+phase8/66ceb493/probes/B04,MISSING
+phase8/66ceb493/probes/D01,UNKNOWN
+phase8/66ceb493/probes/D02,UNKNOWN
+phase8/66ceb493/probes/D03,UNKNOWN
+phase8/66ceb493/probes/D04,TERMINAL
+phase8/66ceb493/probes/D05,UNKNOWN
+phase8/66ceb493/probes/D06,UNKNOWN
+phase8/66ceb493/probes/D07,UNKNOWN
+phase8/66ceb493/probes/D08,TERMINAL
+phase8/66ceb493/probes/P01,UNKNOWN
+phase8/66ceb493/probes/P02,UNKNOWN
+phase8/66ceb493/probes/P03,UNKNOWN
+phase8/66ceb493/probes/P04,UNKNOWN
+phase8/66ceb493/probes/P05,UNKNOWN
+phase8/66ceb493/probes/P06,UNKNOWN
+phase8/66ceb493/probes/P07,UNKNOWN
+phase8/66ceb493/probes/P08,UNKNOWN
+phase8/66ceb493/probes/P09,UNKNOWN
+phase8/66ceb493/probes/P10,UNKNOWN
+phase8/66ceb493/probes/P11,UNKNOWN
+phase8/66ceb493/probes/P12,UNKNOWN
+phase8/66ceb493/probes/P13,ACTIVE
+phase8/66ceb493/probes/P14,MISSING
+phase8/66ceb493/probes/P15,MISSING
+phase8/66ceb493/probes/P16,UNKNOWN
+phase8/66ceb493/probes/P17,ACTIVE
+phase8/66ceb493/probes/P18,ACTIVE
+phase8/66ceb493/probes/P19,TERMINAL
+phase8/66ceb493/probes/P20,TERMINAL
+phase8/66ceb493/probes/P21,UNKNOWN
+phase8/66ceb493/bash/C01,exit=0 extra_qsub=2 retry=1 append=1
+phase8/66ceb493/bash/C02,exit=1 extra_qsub=0 retry=0 append=0
+phase8/66ceb493/bash/C05,exit=1 extra_qsub=0 retry=0 append=0
+phase8/66ceb493/bash/A01,exit=1 extra_qsub=0 retry=0 append=0
+phase8/66ceb493/bash/A02,exit=1 extra_qsub=0 retry=0 append=0
+phase8/66ceb493/bash/A03,exit=1 extra_qsub=0 retry=0 append=0
+phase8/66ceb493/bash/A04,exit=1 extra_qsub=0 retry=0 append=0
+phase8/66ceb493/bash/C06,exit=1 extra_qsub=0 retry=0 append=0
+phase8/66ceb493/bash/A05,exit=1 extra_qsub=0 retry=0 append=0
+phase8/66ceb493/bash/A06,exit=1 extra_qsub=0 retry=0 append=0
+phase8/66ceb493/bash/A07,exit=1 extra_qsub=0 retry=0 append=0
+phase8/66ceb493/bash/B01,exit=0 extra_qsub=2 retry=1 append=1
+phase8/66ceb493/bash/C07,exit=0 extra_qsub=2 retry=1 append=1
+phase8/66ceb493/bash/D01,exit=1 extra_qsub=0 retry=0 append=0
+phase8/66ceb493/bash/D02,exit=1 extra_qsub=0 retry=0 append=0
+phase8/66ceb493/bash/D03,exit=1 extra_qsub=0 retry=0 append=0
+phase8/66ceb493/bash/D04,exit=0 extra_qsub=2 retry=1 append=1
+phase8/66ceb493/bash/D05,exit=1 extra_qsub=0 retry=0 append=0
+phase8/66ceb493/bash/D06,exit=1 extra_qsub=0 retry=0 append=0
+phase8/66ceb493/bash/D07,exit=1 extra_qsub=0 retry=0 append=0
+phase8/66ceb493/bash/D08,exit=0 extra_qsub=2 retry=1 append=1

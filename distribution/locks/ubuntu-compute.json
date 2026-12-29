@@ -1,0 +1,672 @@
+{
+  "architecture": "x86_64",
+  "capabilities": {
+    "population": [
+      "application",
+      "host",
+      "numpy",
+      "pillow",
+      "python",
+      "rdkit",
+      "scipy"
+    ],
+    "sdf-quick": [
+      "application",
+      "crest",
+      "host",
+      "isostat",
+      "numpy",
+      "obabel",
+      "openbabel-wheel",
+      "pillow",
+      "python",
+      "rdkit"
+    ],
+    "sdf-refine": [
+      "application",
+      "crest",
+      "et-xmlfile",
+      "host",
+      "isostat",
+      "numpy",
+      "obabel",
+      "openbabel-wheel",
+      "openmpi",
+      "openpyxl",
+      "orca",
+      "pillow",
+      "python",
+      "rdkit",
+      "shermo"
+    ],
+    "xyz-ecd": [
+      "application",
+      "contourpy",
+      "cycler",
+      "et-xmlfile",
+      "fonttools",
+      "host",
+      "isostat",
+      "kiwisolver",
+      "matplotlib",
+      "numpy",
+      "openmpi",
+      "openpyxl",
+      "orca",
+      "packaging",
+      "pillow",
+      "pyparsing",
+      "python",
+      "python-dateutil",
+      "rdkit",
+      "shermo",
+      "tzdata"
+    ],
+    "xyz-free-energy": [
+      "application",
+      "host",
+      "isostat",
+      "numpy",
+      "openmpi",
+      "orca",
+      "pillow",
+      "python",
+      "rdkit",
+      "shermo"
+    ],
+    "xyz-j": [
+      "application",
+      "et-xmlfile",
+      "host",
+      "isostat",
+      "numpy",
+      "openmpi",
+      "openpyxl",
+      "orca",
+      "pillow",
+      "python",
+      "rdkit",
+      "shermo"
+    ],
+    "xyz-noe-spectrum": [
+      "application",
+      "et-xmlfile",
+      "host",
+      "isostat",
+      "numpy",
+      "openmpi",
+      "openpyxl",
+      "orca",
+      "pillow",
+      "python",
+      "rdkit",
+      "shermo"
+    ],
+    "xyz-refine": [
+      "application",
+      "et-xmlfile",
+      "host",
+      "isostat",
+      "numpy",
+      "openmpi",
+      "openpyxl",
+      "orca",
+      "pillow",
+      "python",
+      "rdkit",
+      "shermo"
+    ]
+  },
+  "components": {
+    "application": {
+      "artifact": null,
+      "blockers": [
+        "no-approved-signed-release",
+        "no-frozen-release-archive"
+      ],
+      "dependencies": [
+        "python"
+      ],
+      "distribution": "bundle",
+      "license": "LICENSE + LICENSE_NOTICE.md",
+      "observed": {
+        "bytes": 2109722,
+        "sha256": "8b6ce8afddf19e7d8d0edf8cbcf92abe1159a725a67543ba3e279e6b6ccfe8ca"
+      },
+      "rollback": null,
+      "source": "manifests/remote.json",
+      "verification": "file-index.json tree digest and import closure",
+      "version": "5.0.0-rc2"
+    },
+    "contourpy": {
+      "artifact": null,
+      "blockers": [
+        "no-approved-signed-release",
+        "wheel-origin-hash-and-notices-unverified"
+      ],
+      "dependencies": [
+        "numpy",
+        "python"
+      ],
+      "distribution": "approved-fetch",
+      "license": null,
+      "observed": null,
+      "rollback": null,
+      "source": "https://pypi.org/project/contourpy/1.4.0/",
+      "tags": [],
+      "verification": "pin wheel bytes, tag, notices, native libraries and import bindings",
+      "version": "1.4.0"
+    },
+    "crest": {
+      "artifact": null,
+      "blockers": [
+        "no-approved-signed-release",
+        "source-and-redistribution-unconfirmed"
+      ],
+      "dependencies": [
+        "host"
+      ],
+      "distribution": "local-only",
+      "license": null,
+      "observed": {
+        "bytes": 58561984,
+        "sha256": "201db7940796c4af3652245ba7c8e1a4234767f4e19223772fbd83098d5f2142"
+      },
+      "rollback": null,
+      "source": "existing Linux installation",
+      "verification": "CREST binary, version and linked libraries",
+      "version": "3.0.2"
+    },
+    "cycler": {
+      "artifact": null,
+      "blockers": [
+        "no-approved-signed-release",
+        "wheel-origin-hash-and-notices-unverified"
+      ],
+      "dependencies": [
+        "python"
+      ],
+      "distribution": "approved-fetch",
+      "license": null,
+      "observed": null,
+      "rollback": null,
+      "source": "https://pypi.org/project/cycler/0.12.1/",
+      "tags": [],
+      "verification": "pin wheel bytes, tag, notices, native libraries and import bindings",
+      "version": "0.12.1"
+    },
+    "et-xmlfile": {
+      "artifact": null,
+      "blockers": [
+        "no-approved-signed-release",
+        "wheel-origin-hash-and-notices-unverified"
+      ],
+      "dependencies": [
+        "python"
+      ],
+      "distribution": "approved-fetch",
+      "license": null,
+      "observed": null,
+      "rollback": null,
+      "source": "https://pypi.org/project/et-xmlfile/2.0.0/",
+      "tags": [],
+      "verification": "pin wheel bytes, tag, notices, native libraries and import bindings",
+      "version": "2.0.0"
+    },
+    "fonttools": {
+      "artifact": null,
+      "blockers": [
+        "no-approved-signed-release",
+        "wheel-origin-hash-and-notices-unverified"
+      ],
+      "dependencies": [
+        "python"
+      ],
+      "distribution": "approved-fetch",
+      "license": null,
+      "observed": null,
+      "rollback": null,
+      "source": "https://pypi.org/project/fonttools/4.69.1/",
+      "tags": [],
+      "verification": "pin wheel bytes, tag, notices, native libraries and import bindings",
+      "version": "4.69.1"
+    },
+    "host": {
+      "artifact": null,
+      "blockers": [
+        "no-approved-signed-release",
+        "target-system-inventory-required"
+      ],
+      "dependencies": [],
+      "distribution": "local-only",
+      "license": null,
+      "observed": null,
+      "rollback": null,
+      "source": "target operating system",
+      "verification": "system library versions, architecture, CPU and filesystem features",
+      "version": null
+    },
+    "isostat": {
+      "artifact": null,
+      "blockers": [
+        "no-approved-signed-release",
+        "binary-origin-and-terms-review",
+        "unknown-version",
+        "no-copy-grant-confirmed"
+      ],
+      "dependencies": [
+        "host"
+      ],
+      "distribution": "local-only",
+      "license": "confonmr-resources/notices/Molclus_LICENSE.txt",
+      "notices_and_data": [
+        "notices/Molclus_LICENSE.txt"
+      ],
+      "observed": {
+        "bytes": 2818965,
+        "format": "ELF-x86_64",
+        "sha256": "1605925c66bcbe8ea555b2c66d1d013744547e8c7fbd95c3e4eaf2a535d2bd28"
+      },
+      "rollback": null,
+      "source": "confonmr-resources/isostat",
+      "verification": "version, source, copy rights, execute bit and libraries",
+      "version": null
+    },
+    "kiwisolver": {
+      "artifact": null,
+      "blockers": [
+        "no-approved-signed-release",
+        "wheel-origin-hash-and-notices-unverified"
+      ],
+      "dependencies": [
+        "python"
+      ],
+      "distribution": "approved-fetch",
+      "license": null,
+      "observed": null,
+      "rollback": null,
+      "source": "https://pypi.org/project/kiwisolver/1.5.1/",
+      "tags": [],
+      "verification": "pin wheel bytes, tag, notices, native libraries and import bindings",
+      "version": "1.5.1"
+    },
+    "matplotlib": {
+      "artifact": null,
+      "blockers": [
+        "no-approved-signed-release",
+        "wheel-origin-hash-and-notices-unverified"
+      ],
+      "dependencies": [
+        "contourpy",
+        "cycler",
+        "fonttools",
+        "kiwisolver",
+        "numpy",
+        "packaging",
+        "pillow",
+        "pyparsing",
+        "python",
+        "python-dateutil"
+      ],
+      "distribution": "approved-fetch",
+      "license": null,
+      "observed": null,
+      "rollback": null,
+      "source": "https://pypi.org/project/matplotlib/3.11.2/",
+      "tags": [],
+      "verification": "pin wheel bytes, tag, notices, native libraries and import bindings",
+      "version": "3.11.2"
+    },
+    "numpy": {
+      "artifact": null,
+      "blockers": [
+        "no-approved-signed-release",
+        "wheel-origin-hash-and-notices-unverified"
+      ],
+      "dependencies": [
+        "python"
+      ],
+      "distribution": "approved-fetch",
+      "license": null,
+      "observed": null,
+      "rollback": null,
+      "source": "https://pypi.org/project/numpy/2.5.5/",
+      "tags": [],
+      "verification": "pin wheel bytes, tag, notices, native libraries and import bindings",
+      "version": "2.5.5"
+    },
+    "obabel": {
+      "artifact": null,
+      "blockers": [
+        "no-approved-signed-release",
+        "source-and-redistribution-unconfirmed"
+      ],
+      "dependencies": [
+        "host",
+        "openbabel-wheel"
+      ],
+      "distribution": "local-only",
+      "license": null,
+      "observed": {
+        "sha256": "ec1abb4cb7f31d4b7f2e7255200f793508b4b6c87e84735e849eb804e23987b2"
+      },
+      "rollback": null,
+      "source": "existing Linux installation",
+      "verification": "CLI version, actual ELF, SDF/MOL2/XYZ format plugins and data",
+      "version": "3.1.0"
+    },
+    "openbabel-wheel": {
+      "artifact": null,
+      "blockers": [
+        "no-approved-signed-release",
+        "wheel-origin-hash-and-notices-unverified"
+      ],
+      "dependencies": [
+        "python"
+      ],
+      "distribution": "approved-fetch",
+      "license": null,
+      "observed": null,
+      "rollback": null,
+      "source": "https://pypi.org/project/openbabel-wheel/3.1.1.23/",
+      "tags": [],
+      "verification": "pin wheel bytes, tag, notices, native libraries and import bindings",
+      "version": "3.1.1.23"
+    },
+    "openconf": {
+      "artifact": null,
+      "blockers": [
+        "no-approved-signed-release",
+        "no-approved-version-or-source"
+      ],
+      "dependencies": [
+        "rdkit"
+      ],
+      "distribution": "local-only",
+      "license": null,
+      "observed": null,
+      "rollback": null,
+      "source": null,
+      "verification": "optional module identity and RDKit FreeSASA support",
+      "version": null
+    },
+    "openmpi": {
+      "artifact": null,
+      "blockers": [
+        "no-approved-signed-release",
+        "source-and-redistribution-unconfirmed"
+      ],
+      "dependencies": [
+        "host"
+      ],
+      "distribution": "local-only",
+      "license": null,
+      "observed": {
+        "sha256": "4135e6e388e8a35924e53dee9ee9825023c3a452bb2ef8bdc1130ceafb66dc56",
+        "source_sha256": "466f68e3132a1dc02710cc2011fafced8336d98359fa2dae4dddcfd5719f12a9"
+      },
+      "rollback": null,
+      "source": "existing Linux installation",
+      "verification": "mpirun, worker links, libmpi paths and communication under separate approval",
+      "version": "4.1.8"
+    },
+    "openpyxl": {
+      "artifact": null,
+      "blockers": [
+        "no-approved-signed-release",
+        "wheel-origin-hash-and-notices-unverified"
+      ],
+      "dependencies": [
+        "et-xmlfile",
+        "python"
+      ],
+      "distribution": "approved-fetch",
+      "license": null,
+      "observed": null,
+      "rollback": null,
+      "source": "https://pypi.org/project/openpyxl/3.1.5/",
+      "tags": [],
+      "verification": "pin wheel bytes, tag, notices, native libraries and import bindings",
+      "version": "3.1.5"
+    },
+    "orca": {
+      "artifact": null,
+      "blockers": [
+        "no-approved-signed-release",
+        "no-redistribution",
+        "local-authority-and-vendor-provenance-required"
+      ],
+      "dependencies": [
+        "host",
+        "openmpi"
+      ],
+      "distribution": "user-import",
+      "license": "vendor entitlement required",
+      "observed": null,
+      "rollback": null,
+      "source": "authorized existing installation or user-owned local archive only",
+      "verification": "owner permission, Linux AVX2 build, matching launcher and worker links",
+      "version": "7.0.0"
+    },
+    "packaging": {
+      "artifact": null,
+      "blockers": [
+        "no-approved-signed-release",
+        "wheel-origin-hash-and-notices-unverified"
+      ],
+      "dependencies": [
+        "python"
+      ],
+      "distribution": "approved-fetch",
+      "license": null,
+      "observed": null,
+      "rollback": null,
+      "source": "https://pypi.org/project/packaging/26.4/",
+      "tags": [],
+      "verification": "pin wheel bytes, tag, notices, native libraries and import bindings",
+      "version": "26.4"
+    },
+    "pillow": {
+      "artifact": null,
+      "blockers": [
+        "no-approved-signed-release",
+        "wheel-origin-hash-and-notices-unverified"
+      ],
+      "dependencies": [
+        "python"
+      ],
+      "distribution": "approved-fetch",
+      "license": null,
+      "observed": null,
+      "rollback": null,
+      "source": "https://pypi.org/project/pillow/13.0.0/",
+      "tags": [],
+      "verification": "pin wheel bytes, tag, notices, native libraries and import bindings",
+      "version": "13.0.0"
+    },
+    "pyparsing": {
+      "artifact": null,
+      "blockers": [
+        "no-approved-signed-release",
+        "wheel-origin-hash-and-notices-unverified"
+      ],
+      "dependencies": [
+        "python"
+      ],
+      "distribution": "approved-fetch",
+      "license": null,
+      "observed": null,
+      "rollback": null,
+      "source": "https://pypi.org/project/pyparsing/3.3.4/",
+      "tags": [],
+      "verification": "pin wheel bytes, tag, notices, native libraries and import bindings",
+      "version": "3.3.4"
+    },
+    "python": {
+      "artifact": null,
+      "blockers": [
+        "no-approved-signed-release",
+        "native-runtime-archive-and-runtime-dependencies-unverified"
+      ],
+      "dependencies": [
+        "host"
+      ],
+      "distribution": "approved-fetch",
+      "license": null,
+      "observed": {
+        "sha256": "9a073c8d6862d78257f05069dbc1b426903e394403c0666d28a8ed2a33839976"
+      },
+      "rollback": null,
+      "source": "native historical interpreter",
+      "verification": "CPython 3.12 ABI and shared libraries",
+      "version": "3.12.16"
+    },
+    "python-dateutil": {
+      "artifact": null,
+      "blockers": [
+        "no-approved-signed-release",
+        "wheel-origin-hash-and-notices-unverified"
+      ],
+      "dependencies": [
+        "python",
+        "tzdata"
+      ],
+      "distribution": "approved-fetch",
+      "license": null,
+      "observed": null,
+      "rollback": null,
+      "source": "https://pypi.org/project/python-dateutil/4.0.0/",
+      "tags": [],
+      "verification": "pin wheel bytes, tag, notices, native libraries and import bindings",
+      "version": "4.0.0"
+    },
+    "rdkit": {
+      "artifact": null,
+      "blockers": [
+        "no-approved-signed-release",
+        "wheel-origin-hash-and-notices-unverified"
+      ],
+      "dependencies": [
+        "numpy",
+        "pillow",
+        "python"
+      ],
+      "distribution": "approved-fetch",
+      "license": null,
+      "observed": null,
+      "rollback": null,
+      "source": "https://pypi.org/project/rdkit/2026.9.3/",
+      "tags": [],
+      "verification": "pin wheel bytes, tag, notices, native libraries and import bindings",
+      "version": "2026.9.3"
+    },
+    "scipy": {
+      "artifact": null,
+      "blockers": [
+        "no-approved-signed-release",
+        "wheel-origin-hash-and-notices-unverified"
+      ],
+      "dependencies": [
+        "numpy",
+        "python"
+      ],
+      "distribution": "approved-fetch",
+      "license": null,
+      "observed": null,
+      "rollback": null,
+      "source": "https://pypi.org/project/scipy/1.18.1/",
+      "tags": [],
+      "verification": "pin wheel bytes, tag, notices, native libraries and import bindings",
+      "version": "1.18.1"
+    },
+    "shermo": {
+      "artifact": null,
+      "blockers": [
+        "no-approved-signed-release",
+        "binary-origin-and-terms-review"
+      ],
+      "dependencies": [
+        "host"
+      ],
+      "distribution": "local-only",
+      "license": "confonmr-resources/notices/Shermo_LICENSE.txt",
+      "notices_and_data": [
+        "notices/Shermo_LICENSE.txt"
+      ],
+      "observed": {
+        "bytes": 1511931,
+        "format": "ELF-x86_64",
+        "sha256": "b44856c727610120fde10865714ef2c11783a4d929ca6274cf59d122be6991d4"
+      },
+      "rollback": null,
+      "source": "confonmr-resources/bin/Shermo",
+      "verification": "origin, terms, citation, settings and libraries",
+      "version": "2.4.1"
+    },
+    "tzdata": {
+      "artifact": null,
+      "blockers": [
+        "no-approved-signed-release",
+        "wheel-origin-hash-and-notices-unverified"
+      ],
+      "dependencies": [
+        "python"
+      ],
+      "distribution": "approved-fetch",
+      "license": null,
+      "observed": null,
+      "rollback": null,
+      "source": "https://pypi.org/project/tzdata/2026.6/",
+      "tags": [],
+      "verification": "pin wheel bytes, tag, notices, native libraries and import bindings",
+      "version": "2026.6"
+    },
+    "xtb": {
+      "artifact": null,
+      "blockers": [
+        "no-approved-signed-release",
+        "binary-origin-and-terms-review"
+      ],
+      "dependencies": [
+        "host"
+      ],
+      "distribution": "local-only",
+      "license": "confonmr-resources/licenses/xtb-6.6.1/",
+      "notices_and_data": [
+        "licenses/xtb-6.6.1/COPYING",
+        "licenses/xtb-6.6.1/COPYING.LESSER",
+        "licenses/xtb-6.6.1/share/licenses/mctc-lib/jsonfortran/LICENSE",
+        "licenses/xtb-license.txt",
+        "share/licenses/mctc-lib/jsonfortran/LICENSE",
+        "share/xtb/.param_gfnff.xtb",
+        "share/xtb/param_gfn0-xtb.txt",
+        "share/xtb/param_gfn1-si-xtb.txt",
+        "share/xtb/param_gfn1-xtb.txt",
+        "share/xtb/param_gfn2-xtb.txt",
+        "share/xtb/param_ipea-xtb.txt",
+        "sources/xtb-6.6.1-source.tar.xz",
+        "sources/xtb-dependencies/dftd4-v3.4.0.tar.gz",
+        "sources/xtb-dependencies/mstore-v0.2.0.tar.gz",
+        "sources/xtb-dependencies/multicharge-v0.2.0.tar.gz",
+        "sources/xtb-dependencies/s-dftd3-v0.6.0.tar.gz",
+        "sources/xtb-dependencies/test-drive-v0.3.0.tar.gz",
+        "sources/xtb-dependencies/toml-f-v0.2.3.tar.gz"
+      ],
+      "observed": {
+        "bytes": 55484128,
+        "format": "ELF-x86_64",
+        "sha256": "3a4fb07254a1097076d6eb4526330621505f5677bf4fcb6165e835a8d940c5f4"
+      },
+      "rollback": null,
+      "source": "confonmr-resources/bin/xtb",
+      "verification": "sources, notices, ELF, GFN2 parameters and XTBPATH",
+      "version": "6.6.1"
+    }
+  },
+  "download_enabled": false,
+  "platform": "ubuntu",
+  "rollback": "retain previous verified installation",
+  "schema": 1,
+  "status": "blocked-candidate",
+  "target": "ubuntu-compute"
+}

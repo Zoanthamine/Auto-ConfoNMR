@@ -78,6 +78,12 @@ def ledger_jobs(ledger):
     return [row.split("\t")[1:] for row in ledger.read_text(encoding="utf-8").splitlines()]
 
 
+def submission_snapshot(project):
+    names = ("job.json", "project.ini", "提交记录.json", "SUBMISSION.json", "workflow/submissions.tsv")
+    return {p.name: (p.read_bytes(), p.stat().st_mtime_ns) if p.exists() else None
+            for p in (project / name for name in names)}
+
+
 class LedgerRecoveryTests(unittest.TestCase):
     """Exercise submit() and its real queue guard on both Windows and Linux."""
 
@@ -103,11 +109,7 @@ class LedgerRecoveryTests(unittest.TestCase):
             stream.write(f"2026-01-01T00:00:00Z\t{job_id}\t{self.job}\n")
 
     def assert_retry_blocked(self, reason, *queries):
-        def snapshot():
-            return [(p.read_bytes(), p.stat().st_mtime_ns) if p.exists() else None
-                    for p in (self.job, self.ledger, self.record)]
-
-        before = snapshot()
+        before = submission_snapshot(self.root)
         self.sync.reset_mock()
         self.sync.side_effect = AssertionError("Retry reached sync before clearing the queue guard")
         self.run.reset_mock()
@@ -116,6 +118,9 @@ class LedgerRecoveryTests(unittest.TestCase):
             cmd = ["qstat", "-f", job_id]
             if state is None:
                 answers.append(subprocess.CompletedProcess(cmd, 1, "", "cannot connect to server"))
+            elif state == "mixed":
+                answers.append(subprocess.CompletedProcess(
+                    cmd, 1, "qstat: Unauthorized\n", f"qstat: Unknown Job Id {job_id}\n"))
             else:
                 answers.append(subprocess.CompletedProcess(cmd, 0, f"job_state = {state}\n", ""))
         self.run.side_effect = answers
@@ -127,7 +132,7 @@ class LedgerRecoveryTests(unittest.TestCase):
         self.sync.assert_not_called()
         self.assertEqual([call.args for call in self.run.call_args_list],
                          [(p.args,) for p in answers])
-        self.assertEqual(snapshot(), before)
+        self.assertEqual(submission_snapshot(self.root), before)
 
     def test_second_batch_failure_stops_later_batches_and_protects_first(self):
         # Model only the submit.sh boundary. The Linux test exercises its real TSV writer.
@@ -179,6 +184,14 @@ class LedgerRecoveryTests(unittest.TestCase):
         self.assert_retry_blocked("已有作业活动中，拒绝重复提交",
                                   ("1.test", "F"), ("2.test", "C"), ("3.test", "R"))
 
+    def test_mixed_error_stops_at_first_unverified_job_across_ledgers(self):
+        self.record.write_text('[{"job_id":"1.test"}]', encoding="utf-8")
+        (self.root / "SUBMISSION.json").write_text('{"job_id":"2.test"}', encoding="utf-8")
+        self.append_job("1.test")
+        self.append_job("3.test")
+        self.assert_retry_blocked("无法确认旧作业状态，暂不提交",
+                                  ("1.test", "F"), ("2.test", "mixed"))
+
     def test_truncated_ledger_blocks_before_sync(self):
         self.ledger.write_text("timestamp\t1.test\n", encoding="utf-8")
         self.assert_retry_blocked("底层提交台账格式异常，请先核对")
@@ -206,6 +219,12 @@ if name == "qsub":
         sys.exit("fixture: qsub rejected batch")
     print(f"{number}.pbs.test")
 elif name == "qstat" and args[:1] == ["-f"]:
+    if os.getenv("MIXED_QSTAT"):
+        print("qstat: Unknown Job Id " + args[1])
+        sys.exit("qstat: cannot connect to server")
+    if "FIXTURE_QSTAT_REPLY" in os.environ:
+        print(os.environ["FIXTURE_QSTAT_REPLY"])
+        sys.exit(0)
     print("job_state = " + os.environ["FIXTURE_JOB_STATE"])
 """
 
@@ -299,21 +318,38 @@ class SubmissionTest(unittest.TestCase):
         self.assertIn(",CANDIDATE_SUBSET=A_1:B-2,", attempts[0][0][-2])
         self.assertIn(",CANDIDATE_SUBSET=C,", attempts[1][0][-2])
 
-        before = self.job.read_bytes(), self.job.stat().st_mtime_ns
-        blocked = self.invoke(*command, expected_exit=1, FIXTURE_JOB_STATE="R")
-        self.assertIn("停止：已有作业活动中，拒绝重复提交：1.pbs.test", blocked.stderr.splitlines())
+        before = submission_snapshot(self.project)
+        checks = self.calls("site-python")
         listing, query = ["-u", "pbs-user"], ["-f", "1.pbs.test"]
-        self.assertEqual([row[0] for row in self.calls("qstat")], [listing, listing, query])
-        self.assertEqual(self.calls("qsub"), attempts)
-        self.assertEqual((self.job.read_bytes(), self.job.stat().st_mtime_ns), before)
-        self.assertEqual(ledger.read_bytes(), first)
-        self.assertFalse(record.exists())
+        expected_queries = [listing]
+        for env, reason in (
+            ({"FIXTURE_JOB_STATE": "R"}, "已有作业活动中，拒绝重复提交"),
+            ({"MIXED_QSTAT": "1"}, "无法确认旧作业状态，暂不提交"),
+            ({"FIXTURE_QSTAT_REPLY": "Job Id: 1.pbs.test\n    Job_Name = demo\n"
+                                     "\tjob_state = R\n    job_state = F"},
+             "无法确认旧作业状态，暂不提交"),
+            ({"FIXTURE_QSTAT_REPLY": "    job_state = F\nJob Id: 1.pbs.test\n    Job_Name = demo"},
+             "无法确认旧作业状态，暂不提交"),
+            ({"FIXTURE_QSTAT_REPLY": "Job Id: 1.pbs.test\n    Variable_List = X=1,\n        job_state=F"},
+             "无法确认旧作业状态，暂不提交"),
+            ({"FIXTURE_QSTAT_REPLY": "Job Id: 1.pbs.test\n    Job_Name = demo\n        EACCES\n    job_state = F"},
+             "无法确认旧作业状态，暂不提交"),
+        ):
+            blocked = self.invoke(*command, expected_exit=1, **env)
+            self.assertIn(f"停止：{reason}：1.pbs.test", blocked.stderr.splitlines())
+            expected_queries.extend([listing, query])
+            self.assertEqual([row[0] for row in self.calls("qstat")], expected_queries)
+            self.assertEqual(self.calls("site-python"), checks)
+            self.assertEqual(self.calls("qsub"), attempts)
+            self.assertEqual(submission_snapshot(self.project), before)
 
         # The first batch now has matching completion receipts. Only C remains.
         mark_complete(self.job, "A_1", "B-2")
-        self.invoke(*command, FIXTURE_JOB_STATE="F")
+        finished = ("Job Id: 1.pbs.test\n    job_state = F\n"
+                    "    Variable_List = PADDING=" + "x" * 40 + ",\n\tUNAUTHORIZED_USER=0")
+        self.invoke(*command, FIXTURE_QSTAT_REPLY=finished)
         self.assertEqual([row[0] for row in self.calls("qstat")],
-                         [listing, listing, query, listing, query])
+                         expected_queries + [listing, query])
         calls = self.calls("qsub")
         self.assertEqual(len(calls), 3)
         self.assertEqual(calls[2], attempts[1])

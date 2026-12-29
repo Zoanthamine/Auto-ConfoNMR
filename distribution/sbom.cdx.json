@@ -1,0 +1,6030 @@
+{
+  "bomFormat": "CycloneDX",
+  "components": [
+    {
+      "bom-ref": "windows-desktop/application",
+      "name": "application",
+      "properties": [
+        {
+          "name": "confonmr:target",
+          "value": "windows-desktop"
+        },
+        {
+          "name": "confonmr:architecture",
+          "value": "x86_64"
+        },
+        {
+          "name": "confonmr:route",
+          "value": "bundle"
+        },
+        {
+          "name": "confonmr:blocked",
+          "value": "no-approved-signed-release,no-frozen-release-archive"
+        },
+        {
+          "name": "confonmr:source",
+          "value": "manifests/desktop.json"
+        },
+        {
+          "name": "confonmr:license-evidence",
+          "value": "LICENSE + LICENSE_NOTICE.md"
+        },
+        {
+          "name": "confonmr:observed-sha256",
+          "value": "2c4c3b994df07cc505ef3bb29529155a0da0de82d90f8b47e6265e02ebf765fb"
+        }
+      ],
+      "type": "application",
+      "version": "5.0.0-rc2"
+    },
+    {
+      "bom-ref": "windows-desktop/chromium",
+      "name": "chromium",
+      "properties": [
+        {
+          "name": "confonmr:target",
+          "value": "windows-desktop"
+        },
+        {
+          "name": "confonmr:architecture",
+          "value": "x86_64"
+        },
+        {
+          "name": "confonmr:route",
+          "value": "approved-fetch"
+        },
+        {
+          "name": "confonmr:blocked",
+          "value": "no-approved-signed-release,full-browser-missing,distribution-review-required"
+        },
+        {
+          "name": "confonmr:source",
+          "value": "Playwright browsers.json revision 1260"
+        }
+      ],
+      "type": "application",
+      "version": "161.0.8219.4"
+    },
+    {
+      "bom-ref": "windows-desktop/conda-bzip2",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "4e30c9bfd4501555b0859c863e95ea044290babf3bf190b9d4fb38b06cf15c3c"
+        }
+      ],
+      "name": "conda-bzip2",
+      "properties": [
+        {
+          "name": "confonmr:target",
+          "value": "windows-desktop"
+        },
+        {
+          "name": "confonmr:architecture",
+          "value": "x86_64"
+        },
+        {
+          "name": "confonmr:route",
+          "value": "approved-fetch"
+        },
+        {
+          "name": "confonmr:blocked",
+          "value": "no-approved-signed-release,channel-and-redistribution-review"
+        },
+        {
+          "name": "confonmr:source",
+          "value": "https://repo.anaconda.com/pkgs/main/win-64/bzip2-1.0.8-h2bbff1b_6.conda"
+        },
+        {
+          "name": "confonmr:license-evidence",
+          "value": "bzip2-1.0.8"
+        }
+      ],
+      "type": "library",
+      "version": "1.0.8"
+    },
+    {
+      "bom-ref": "windows-desktop/conda-ca-certificates",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "ad1a1f7e1a2021603c1c03d3a6dfaf1101124a673629332578fd69e420212676"
+        }
+      ],
+      "name": "conda-ca-certificates",
+      "properties": [
+        {
+          "name": "confonmr:target",
+          "value": "windows-desktop"
+        },
+        {
+          "name": "confonmr:architecture",
+          "value": "x86_64"
+        },
+        {
+          "name": "confonmr:route",
+          "value": "approved-fetch"
+        },
+        {
+          "name": "confonmr:blocked",
+          "value": "no-approved-signed-release,channel-and-redistribution-review"
+        },
+        {
+          "name": "confonmr:source",
+          "value": "https://repo.anaconda.com/pkgs/main/noarch/ca-certificates-2026.12.3-h382c6e5_0.conda"
+        },
+        {
+          "name": "confonmr:license-evidence",
+          "value": "MPL-2.0"
+        }
+      ],
+      "type": "library",
+      "version": "2026.12.3"
+    },
+    {
+      "bom-ref": "windows-desktop/conda-libexpat",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "aed34f647116abad1bd3e5d49c542efa0a43c3be0468aa9e72eea06693299844"
+        }
+      ],
+      "name": "conda-libexpat",
+      "properties": [
+        {
+          "name": "confonmr:target",
+          "value": "windows-desktop"
+        },
+        {
+          "name": "confonmr:architecture",
+          "value": "x86_64"
+        },
+        {
+          "name": "confonmr:route",
+          "value": "approved-fetch"
+        },
+        {
+          "name": "confonmr:blocked",
+          "value": "no-approved-signed-release,channel-and-redistribution-review"
+        },
+        {
+          "name": "confonmr:source",
+          "value": "https://repo.anaconda.com/pkgs/main/win-64/libexpat-2.10.0-hd7fb8db_0.conda"
+        },
+        {
+          "name": "confonmr:license-evidence",
+          "value": "MIT"
+        }
+      ],
+      "type": "library",
+      "version": "2.10.0"
+    },
+    {
+      "bom-ref": "windows-desktop/conda-libffi",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "52fa61549a14619aa53c0ae875f6d969fd97c92edffce64bfd7277e2557a726e"
+        }
+      ],
+      "name": "conda-libffi",
+      "properties": [
+        {
+          "name": "confonmr:target",
+          "value": "windows-desktop"
+        },
+        {
+          "name": "confonmr:architecture",
+          "value": "x86_64"
+        },
+        {
+          "name": "confonmr:route",
+          "value": "approved-fetch"
+        },
+        {
+          "name": "confonmr:blocked",
+          "value": "no-approved-signed-release,channel-and-redistribution-review"
+        },
+        {
+          "name": "confonmr:source",
+          "value": "https://repo.anaconda.com/pkgs/main/win-64/libffi-3.4.8-h42d73b9_3.conda"
+        },
+        {
+          "name": "confonmr:license-evidence",
+          "value": "MIT"
+        }
+      ],
+      "type": "library",
+      "version": "3.4.8"
+    },
+    {
+      "bom-ref": "windows-desktop/conda-libzlib",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "ee9ff49405717b96ec8d9b586beaaf96b741ffc4d37df6623f1d599ab8bdbb14"
+        }
+      ],
+      "name": "conda-libzlib",
+      "properties": [
+        {
+          "name": "confonmr:target",
+          "value": "windows-desktop"
+        },
+        {
+          "name": "confonmr:architecture",
+          "value": "x86_64"
+        },
+        {
+          "name": "confonmr:route",
+          "value": "approved-fetch"
+        },
+        {
+          "name": "confonmr:blocked",
+          "value": "no-approved-signed-release,channel-and-redistribution-review"
+        },
+        {
+          "name": "confonmr:source",
+          "value": "https://repo.anaconda.com/pkgs/main/win-64/libzlib-1.3.2-h1c6eee0_0.conda"
+        },
+        {
+          "name": "confonmr:license-evidence",
+          "value": "Zlib"
+        }
+      ],
+      "type": "library",
+      "version": "1.3.2"
+    },
+    {
+      "bom-ref": "windows-desktop/conda-openssl",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "eaed11c095bee73e2a7bd5a0fb81393618d136d3e743dea5bf8b793b0366b3f9"
+        }
+      ],
+      "name": "conda-openssl",
+      "properties": [
+        {
+          "name": "confonmr:target",
+          "value": "windows-desktop"
+        },
+        {
+          "name": "confonmr:architecture",
+          "value": "x86_64"
+        },
+        {
+          "name": "confonmr:route",
+          "value": "approved-fetch"
+        },
+        {
+          "name": "confonmr:blocked",
+          "value": "no-approved-signed-release,channel-and-redistribution-review"
+        },
+        {
+          "name": "confonmr:source",
+          "value": "https://repo.anaconda.com/pkgs/main/win-64/openssl-3.5.10-hbb43b14_0.conda"
+        },
+        {
+          "name": "confonmr:license-evidence",
+          "value": "Apache-2.0"
+        }
+      ],
+      "type": "library",
+      "version": "3.5.10"
+    },
+    {
+      "bom-ref": "windows-desktop/conda-packaging",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "672296beed81491ed3245f92d3527fad5d905772357471e69bd1a85486d5a504"
+        }
+      ],
+      "name": "conda-packaging",
+      "properties": [
+        {
+          "name": "confonmr:target",
+          "value": "windows-desktop"
+        },
+        {
+          "name": "confonmr:architecture",
+          "value": "x86_64"
+        },
+        {
+          "name": "confonmr:route",
+          "value": "approved-fetch"
+        },
+        {
+          "name": "confonmr:blocked",
+          "value": "no-approved-signed-release,channel-and-redistribution-review"
+        },
+        {
+          "name": "confonmr:source",
+          "value": "https://repo.anaconda.com/pkgs/main/win-64/packaging-26.3-py312haa95532_0.conda"
+        },
+        {
+          "name": "confonmr:license-evidence",
+          "value": "Apache-2.0 or BSD-2-Clause"
+        }
+      ],
+      "type": "library",
+      "version": "26.3"
+    },
+    {
+      "bom-ref": "windows-desktop/conda-pip",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "b795a5520306bf54aa8d0ae86531c6035881f31169a35066b3e0fb1eb9ca8740"
+        }
+      ],
+      "name": "conda-pip",
+      "properties": [
+        {
+          "name": "confonmr:target",
+          "value": "windows-desktop"
+        },
+        {
+          "name": "confonmr:architecture",
+          "value": "x86_64"
+        },
+        {
+          "name": "confonmr:route",
+          "value": "approved-fetch"
+        },
+        {
+          "name": "confonmr:blocked",
+          "value": "no-approved-signed-release,channel-and-redistribution-review"
+        },
+        {
+          "name": "confonmr:source",
+          "value": "https://repo.anaconda.com/pkgs/main/noarch/pip-26.2.2-pyhc872135_0.conda"
+        },
+        {
+          "name": "confonmr:license-evidence",
+          "value": "MIT"
+        }
+      ],
+      "type": "library",
+      "version": "26.2.2"
+    },
+    {
+      "bom-ref": "windows-desktop/conda-setuptools",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "6e496641dc77a8d99dac05f77a7284b658cc14aeb247ff391cf979f0ba535d41"
+        }
+      ],
+      "name": "conda-setuptools",
+      "properties": [
+        {
+          "name": "confonmr:target",
+          "value": "windows-desktop"
+        },
+        {
+          "name": "confonmr:architecture",
+          "value": "x86_64"
+        },
+        {
+          "name": "confonmr:route",
+          "value": "approved-fetch"
+        },
+        {
+          "name": "confonmr:blocked",
+          "value": "no-approved-signed-release,channel-and-redistribution-review"
+        },
+        {
+          "name": "confonmr:source",
+          "value": "https://repo.anaconda.com/pkgs/main/win-64/setuptools-84.2.1-py312haa95532_0.conda"
+        },
+        {
+          "name": "confonmr:license-evidence",
+          "value": "MIT"
+        }
+      ],
+      "type": "library",
+      "version": "84.2.1"
+    },
+    {
+      "bom-ref": "windows-desktop/conda-sqlite",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "ad16ab11e8ad65c402e5bf844d7b3517e50ec659a816754f1f3582fd65c3df28"
+        }
+      ],
+      "name": "conda-sqlite",
+      "properties": [
+        {
+          "name": "confonmr:target",
+          "value": "windows-desktop"
+        },
+        {
+          "name": "confonmr:architecture",
+          "value": "x86_64"
+        },
+        {
+          "name": "confonmr:route",
+          "value": "approved-fetch"
+        },
+        {
+          "name": "confonmr:blocked",
+          "value": "no-approved-signed-release,channel-and-redistribution-review"
+        },
+        {
+          "name": "confonmr:source",
+          "value": "https://repo.anaconda.com/pkgs/main/win-64/sqlite-3.54.1-hee5a0db_0.conda"
+        },
+        {
+          "name": "confonmr:license-evidence",
+          "value": "blessing"
+        }
+      ],
+      "type": "library",
+      "version": "3.54.1"
+    },
+    {
+      "bom-ref": "windows-desktop/conda-tk",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "2f7e9d06b513bcabce6d9ae195e45ccf94fd249edfefc591a5430a9f6f92a7fa"
+        }
+      ],
+      "name": "conda-tk",
+      "properties": [
+        {
+          "name": "confonmr:target",
+          "value": "windows-desktop"
+        },
+        {
+          "name": "confonmr:architecture",
+          "value": "x86_64"
+        },
+        {
+          "name": "confonmr:route",
+          "value": "approved-fetch"
+        },
+        {
+          "name": "confonmr:blocked",
+          "value": "no-approved-signed-release,channel-and-redistribution-review"
+        },
+        {
+          "name": "confonmr:source",
+          "value": "https://repo.anaconda.com/pkgs/main/win-64/tk-8.6.15-hf199647_0.conda"
+        },
+        {
+          "name": "confonmr:license-evidence",
+          "value": "TCL"
+        }
+      ],
+      "type": "library",
+      "version": "8.6.15"
+    },
+    {
+      "bom-ref": "windows-desktop/conda-tzdata",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "52adc4b0a9cce2ffb8ad319d54b7c940ae7961f7caf7ce6851eec4b3f542c368"
+        }
+      ],
+      "name": "conda-tzdata",
+      "properties": [
+        {
+          "name": "confonmr:target",
+          "value": "windows-desktop"
+        },
+        {
+          "name": "confonmr:architecture",
+          "value": "x86_64"
+        },
+        {
+          "name": "confonmr:route",
+          "value": "approved-fetch"
+        },
+        {
+          "name": "confonmr:blocked",
+          "value": "no-approved-signed-release,channel-and-redistribution-review"
+        },
+        {
+          "name": "confonmr:source",
+          "value": "https://repo.anaconda.com/pkgs/main/noarch/tzdata-2026c-he532380_0.conda"
+        },
+        {
+          "name": "confonmr:license-evidence",
+          "value": "CC-PDDC OR BSD-3-Clause"
+        }
+      ],
+      "type": "library",
+      "version": "2026c"
+    },
+    {
+      "bom-ref": "windows-desktop/conda-ucrt",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "9dfca4fb23f20e62a48b9c52e2fdf4d0d34bb31eb6a930c2195fcd10651b3cc3"
+        }
+      ],
+      "name": "conda-ucrt",
+      "properties": [
+        {
+          "name": "confonmr:target",
+          "value": "windows-desktop"
+        },
+        {
+          "name": "confonmr:architecture",
+          "value": "x86_64"
+        },
+        {
+          "name": "confonmr:route",
+          "value": "approved-fetch"
+        },
+        {
+          "name": "confonmr:blocked",
+          "value": "no-approved-signed-release,channel-and-redistribution-review"
+        },
+        {
+          "name": "confonmr:source",
+          "value": "https://repo.anaconda.com/pkgs/main/win-64/ucrt-10.0.22621.0-haa95532_0.conda"
+        },
+        {
+          "name": "confonmr:license-evidence",
+          "value": "LicenseRef-MicrosoftWindowsSDK10"
+        }
+      ],
+      "type": "library",
+      "version": "10.0.22621.0"
+    },
+    {
+      "bom-ref": "windows-desktop/conda-vc",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "81f68bd3f7e74032547fc3c2b1d7d914b2688cc11f2470625c5c65d49d1474bd"
+        }
+      ],
+      "name": "conda-vc",
+      "properties": [
+        {
+          "name": "confonmr:target",
+          "value": "windows-desktop"
+        },
+        {
+          "name": "confonmr:architecture",
+          "value": "x86_64"
+        },
+        {
+          "name": "confonmr:route",
+          "value": "approved-fetch"
+        },
+        {
+          "name": "confonmr:blocked",
+          "value": "no-approved-signed-release,channel-and-redistribution-review"
+        },
+        {
+          "name": "confonmr:source",
+          "value": "https://repo.anaconda.com/pkgs/main/win-64/vc-14.3-h2df5915_12.conda"
+        },
+        {
+          "name": "confonmr:license-evidence",
+          "value": "BSD-3-Clause"
+        }
+      ],
+      "type": "library",
+      "version": "14.3"
+    },
+    {
+      "bom-ref": "windows-desktop/conda-vc14_runtime",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "492ba65a50d99120e047469057f5eaddd3043cf17a18761653d1b3ae5d9d6c84"
+        }
+      ],
+      "name": "conda-vc14_runtime",
+      "properties": [
+        {
+          "name": "confonmr:target",
+          "value": "windows-desktop"
+        },
+        {
+          "name": "confonmr:architecture",
+          "value": "x86_64"
+        },
+        {
+          "name": "confonmr:route",
+          "value": "approved-fetch"
+        },
+        {
+          "name": "confonmr:blocked",
+          "value": "no-approved-signed-release,channel-and-redistribution-review"
+        },
+        {
+          "name": "confonmr:source",
+          "value": "https://repo.anaconda.com/pkgs/main/win-64/vc14_runtime-14.44.35208-h4927774_12.conda"
+        },
+        {
+          "name": "confonmr:license-evidence",
+          "value": "LicenseRef-MicrosoftVisualCpp2015-2022Runtime"
+        }
+      ],
+      "type": "library",
+      "version": "14.44.35208"
+    },
+    {
+      "bom-ref": "windows-desktop/conda-vs2015_runtime",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "5b484a4b7df0133f60fd9e12dcf1926f868eaa34a2c3ddad8475169a1a99d9fa"
+        }
+      ],
+      "name": "conda-vs2015_runtime",
+      "properties": [
+        {
+          "name": "confonmr:target",
+          "value": "windows-desktop"
+        },
+        {
+          "name": "confonmr:architecture",
+          "value": "x86_64"
+        },
+        {
+          "name": "confonmr:route",
+          "value": "approved-fetch"
+        },
+        {
+          "name": "confonmr:blocked",
+          "value": "no-approved-signed-release,channel-and-redistribution-review"
+        },
+        {
+          "name": "confonmr:source",
+          "value": "https://repo.anaconda.com/pkgs/main/win-64/vs2015_runtime-14.44.35208-ha6b5a95_12.conda"
+        },
+        {
+          "name": "confonmr:license-evidence",
+          "value": "BSD-3-Clause"
+        }
+      ],
+      "type": "library",
+      "version": "14.44.35208"
+    },
+    {
+      "bom-ref": "windows-desktop/conda-wheel",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "eb0ea27ca4d6ad27b980ae44245e4646a12f1605d39b30f47576dac2544a9233"
+        }
+      ],
+      "name": "conda-wheel",
+      "properties": [
+        {
+          "name": "confonmr:target",
+          "value": "windows-desktop"
+        },
+        {
+          "name": "confonmr:architecture",
+          "value": "x86_64"
+        },
+        {
+          "name": "confonmr:route",
+          "value": "approved-fetch"
+        },
+        {
+          "name": "confonmr:blocked",
+          "value": "no-approved-signed-release,channel-and-redistribution-review"
+        },
+        {
+          "name": "confonmr:source",
+          "value": "https://repo.anaconda.com/pkgs/main/win-64/wheel-0.48.0-py312haa95532_0.conda"
+        },
+        {
+          "name": "confonmr:license-evidence",
+          "value": "MIT"
+        }
+      ],
+      "type": "library",
+      "version": "0.48.0"
+    },
+    {
+      "bom-ref": "windows-desktop/conda-xz",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "786d5df4b6f0097eeef2c07c642119a80b8b97ed062fd956707d2810bd15428a"
+        }
+      ],
+      "name": "conda-xz",
+      "properties": [
+        {
+          "name": "confonmr:target",
+          "value": "windows-desktop"
+        },
+        {
+          "name": "confonmr:architecture",
+          "value": "x86_64"
+        },
+        {
+          "name": "confonmr:route",
+          "value": "approved-fetch"
+        },
+        {
+          "name": "confonmr:blocked",
+          "value": "no-approved-signed-release,channel-and-redistribution-review"
+        },
+        {
+          "name": "confonmr:source",
+          "value": "https://repo.anaconda.com/pkgs/main/win-64/xz-5.8.4-hb851c79_0.conda"
+        },
+        {
+          "name": "confonmr:license-evidence",
+          "value": "LGPL-2.1-or-later and GPL-2.0-or-later and 0BSD"
+        }
+      ],
+      "type": "library",
+      "version": "5.8.4"
+    },
+    {
+      "bom-ref": "windows-desktop/conda-zlib",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "538f7c9b5ed6fa388c51bd499c736fd474826bcd7f2908456e9d2050b486e476"
+        }
+      ],
+      "name": "conda-zlib",
+      "properties": [
+        {
+          "name": "confonmr:target",
+          "value": "windows-desktop"
+        },
+        {
+          "name": "confonmr:architecture",
+          "value": "x86_64"
+        },
+        {
+          "name": "confonmr:route",
+          "value": "approved-fetch"
+        },
+        {
+          "name": "confonmr:blocked",
+          "value": "no-approved-signed-release,channel-and-redistribution-review"
+        },
+        {
+          "name": "confonmr:source",
+          "value": "https://repo.anaconda.com/pkgs/main/win-64/zlib-1.3.2-h1c6eee0_0.conda"
+        },
+        {
+          "name": "confonmr:license-evidence",
+          "value": "Zlib"
+        }
+      ],
+      "type": "library",
+      "version": "1.3.2"
+    },
+    {
+      "bom-ref": "windows-desktop/contourpy",
+      "name": "contourpy",
+      "properties": [
+        {
+          "name": "confonmr:target",
+          "value": "windows-desktop"
+        },
+        {
+          "name": "confonmr:architecture",
+          "value": "x86_64"
+        },
+        {
+          "name": "confonmr:route",
+          "value": "approved-fetch"
+        },
+        {
+          "name": "confonmr:blocked",
+          "value": "no-approved-signed-release,wheel-origin-hash-and-notices-unverified"
+        },
+        {
+          "name": "confonmr:source",
+          "value": "https://pypi.org/project/contourpy/1.4.0/"
+        },
+        {
+          "name": "confonmr:license-evidence",
+          "value": "BSD-3-Clause"
+        },
+        {
+          "name": "confonmr:observed-sha256",
+          "value": "f403eb4ae4000b2171ffd23d1d922787270aaf7096781bad86d715c09e245af3"
+        }
+      ],
+      "type": "library",
+      "version": "1.4.0"
+    },
+    {
+      "bom-ref": "windows-desktop/cycler",
+      "name": "cycler",
+      "properties": [
+        {
+          "name": "confonmr:target",
+          "value": "windows-desktop"
+        },
+        {
+          "name": "confonmr:architecture",
+          "value": "x86_64"
+        },
+        {
+          "name": "confonmr:route",
+          "value": "approved-fetch"
+        },
+        {
+          "name": "confonmr:blocked",
+          "value": "no-approved-signed-release,wheel-origin-hash-and-notices-unverified"
+        },
+        {
+          "name": "confonmr:source",
+          "value": "https://pypi.org/project/cycler/0.12.1/"
+        },
+        {
+          "name": "confonmr:license-evidence",
+          "value": "see METADATA and bundled license files"
+        },
+        {
+          "name": "confonmr:observed-sha256",
+          "value": "e24481ac0f413369cd95639a5edae0ea1a7b1a26fa848c806f8b2417a6025363"
+        }
+      ],
+      "type": "library",
+      "version": "0.12.1"
+    },
+    {
+      "bom-ref": "windows-desktop/et-xmlfile",
+      "name": "et-xmlfile",
+      "properties": [
+        {
+          "name": "confonmr:target",
+          "value": "windows-desktop"
+        },
+        {
+          "name": "confonmr:architecture",
+          "value": "x86_64"
+        },
+        {
+          "name": "confonmr:route",
+          "value": "approved-fetch"
+        },
+        {
+          "name": "confonmr:blocked",
+          "value": "no-approved-signed-release,wheel-origin-hash-and-notices-unverified"
+        },
+        {
+          "name": "confonmr:source",
+          "value": "https://pypi.org/project/et-xmlfile/2.0.0/"
+        },
+        {
+          "name": "confonmr:license-evidence",
+          "value": "MIT"
+        },
+        {
+          "name": "confonmr:observed-sha256",
+          "value": "a74c4513f66599d09ffe9d8117adf659a2e85885721a6344c04b327bb14936de"
+        }
+      ],
+      "type": "library",
+      "version": "2.0.0"
+    },
+    {
+      "bom-ref": "windows-desktop/fonttools",
+      "name": "fonttools",
+      "properties": [
+        {
+          "name": "confonmr:target",
+          "value": "windows-desktop"
+        },
+        {
+          "name": "confonmr:architecture",
+          "value": "x86_64"
+        },
+        {
+          "name": "confonmr:route",
+          "value": "approved-fetch"
+        },
+        {
+          "name": "confonmr:blocked",
+          "value": "no-approved-signed-release,wheel-origin-hash-and-notices-unverified"
+        },
+        {
+          "name": "confonmr:source",
+          "value": "https://pypi.org/project/fonttools/4.69.1/"
+        },
+        {
+          "name": "confonmr:license-evidence",
+          "value": "MIT"
+        },
+        {
+          "name": "confonmr:observed-sha256",
+          "value": "66ab8582adf043649cd974972ae0099e5854946187200699357f859c2ada7bdf"
+        }
+      ],
+      "type": "library",
+      "version": "4.69.1"
+    },
+    {
+      "bom-ref": "windows-desktop/greenlet",
+      "name": "greenlet",
+      "properties": [
+        {
+          "name": "confonmr:target",
+          "value": "windows-desktop"
+        },
+        {
+          "name": "confonmr:architecture",
+          "value": "x86_64"
+        },
+        {
+          "name": "confonmr:route",
+          "value": "approved-fetch"
+        },
+        {
+          "name": "confonmr:blocked",
+          "value": "no-approved-signed-release,wheel-origin-hash-and-notices-unverified"
+        },
+        {
+          "name": "confonmr:source",
+          "value": "https://pypi.org/project/greenlet/3.5.6/"
+        },
+        {
+          "name": "confonmr:license-evidence",
+          "value": "MIT AND PSF-2.0"
+        },
+        {
+          "name": "confonmr:observed-sha256",
+          "value": "64a7d6183f0e8e7e93f7d13d9214736323ac343a8b36f716fd6edcc9f00f20a5"
+        }
+      ],
+      "type": "library",
+      "version": "3.5.6"
+    },
+    {
+      "bom-ref": "windows-desktop/host",
+      "name": "host",
+      "properties": [
+        {
+          "name": "confonmr:target",
+          "value": "windows-desktop"
+        },
+        {
+          "name": "confonmr:architecture",
+          "value": "x86_64"
+        },
+        {
+          "name": "confonmr:route",
+          "value": "local-only"
+        },
+        {
+          "name": "confonmr:blocked",
+          "value": "no-approved-signed-release,target-system-inventory-required"
+        },
+        {
+          "name": "confonmr:source",
+          "value": "target operating system"
+        }
+      ],
+      "type": "operating-system"
+    },
+    {
+      "bom-ref": "windows-desktop/kiwisolver",
+      "name": "kiwisolver",
+      "properties": [
+        {
+          "name": "confonmr:target",
+          "value": "windows-desktop"
+        },
+        {
+          "name": "confonmr:architecture",
+          "value": "x86_64"
+        },
+        {
+          "name": "confonmr:route",
+          "value": "approved-fetch"
+        },
+        {
+          "name": "confonmr:blocked",
+          "value": "no-approved-signed-release,wheel-origin-hash-and-notices-unverified"
+        },
+        {
+          "name": "confonmr:source",
+          "value": "https://pypi.org/project/kiwisolver/1.5.1/"
+        },
+        {
+          "name": "confonmr:license-evidence",
+          "value": "see METADATA and bundled license files"
+        },
+        {
+          "name": "confonmr:observed-sha256",
+          "value": "97a9131881d13344cd5dbf693d7f0cdb6411a0ca555b606b6f2db746847a34d4"
+        }
+      ],
+      "type": "library",
+      "version": "1.5.1"
+    },
+    {
+      "bom-ref": "windows-desktop/matplotlib",
+      "name": "matplotlib",
+      "properties": [
+        {
+          "name": "confonmr:target",
+          "value": "windows-desktop"
+        },
+        {
+          "name": "confonmr:architecture",
+          "value": "x86_64"
+        },
+        {
+          "name": "confonmr:route",
+          "value": "approved-fetch"
+        },
+        {
+          "name": "confonmr:blocked",
+          "value": "no-approved-signed-release,wheel-origin-hash-and-notices-unverified"
+        },
+        {
+          "name": "confonmr:source",
+          "value": "https://pypi.org/project/matplotlib/3.11.2/"
+        },
+        {
+          "name": "confonmr:license-evidence",
+          "value": "see METADATA and bundled license files"
+        },
+        {
+          "name": "confonmr:observed-sha256",
+          "value": "7795d3eb4803fa531a926943e23fe014228e1c775957dea80b4ad179d048a7b1"
+        }
+      ],
+      "type": "library",
+      "version": "3.11.2"
+    },
+    {
+      "bom-ref": "windows-desktop/numpy",
+      "name": "numpy",
+      "properties": [
+        {
+          "name": "confonmr:target",
+          "value": "windows-desktop"
+        },
+        {
+          "name": "confonmr:architecture",
+          "value": "x86_64"
+        },
+        {
+          "name": "confonmr:route",
+          "value": "approved-fetch"
+        },
+        {
+          "name": "confonmr:blocked",
+          "value": "no-approved-signed-release,wheel-origin-hash-and-notices-unverified"
+        },
+        {
+          "name": "confonmr:source",
+          "value": "https://pypi.org/project/numpy/2.5.5/"
+        },
+        {
+          "name": "confonmr:license-evidence",
+          "value": "BSD-3-Clause AND 0BSD AND MIT AND Zlib AND CC0-1.0"
+        },
+        {
+          "name": "confonmr:observed-sha256",
+          "value": "1cbe5bdeb4f7743702fcd44827db641e632732e286bbfdc196ee8ad9e2fd5adb"
+        }
+      ],
+      "type": "library",
+      "version": "2.5.5"
+    },
+    {
+      "bom-ref": "windows-desktop/openpyxl",
+      "name": "openpyxl",
+      "properties": [
+        {
+          "name": "confonmr:target",
+          "value": "windows-desktop"
+        },
+        {
+          "name": "confonmr:architecture",
+          "value": "x86_64"
+        },
+        {
+          "name": "confonmr:route",
+          "value": "approved-fetch"
+        },
+        {
+          "name": "confonmr:blocked",
+          "value": "no-approved-signed-release,wheel-origin-hash-and-notices-unverified"
+        },
+        {
+          "name": "confonmr:source",
+          "value": "https://pypi.org/project/openpyxl/3.1.5/"
+        },
+        {
+          "name": "confonmr:license-evidence",
+          "value": "MIT"
+        },
+        {
+          "name": "confonmr:observed-sha256",
+          "value": "e50f7a414fcffd7326055f5693b15ee183f1849a927b458115aec2e5a578f4b5"
+        }
+      ],
+      "type": "library",
+      "version": "3.1.5"
+    },
+    {
+      "bom-ref": "windows-desktop/packaging",
+      "name": "packaging",
+      "properties": [
+        {
+          "name": "confonmr:target",
+          "value": "windows-desktop"
+        },
+        {
+          "name": "confonmr:architecture",
+          "value": "x86_64"
+        },
+        {
+          "name": "confonmr:route",
+          "value": "approved-fetch"
+        },
+        {
+          "name": "confonmr:blocked",
+          "value": "no-approved-signed-release,wheel-origin-hash-and-notices-unverified"
+        },
+        {
+          "name": "confonmr:source",
+          "value": "https://pypi.org/project/packaging/26.3/"
+        },
+        {
+          "name": "confonmr:license-evidence",
+          "value": "Apache-2.0 OR BSD-2-Clause"
+        },
+        {
+          "name": "confonmr:observed-sha256",
+          "value": "e6060f618bde0b10195043e63a27c90e0df5b3ea8a748353281d10aef53feb21"
+        }
+      ],
+      "type": "library",
+      "version": "26.3"
+    },
+    {
+      "bom-ref": "windows-desktop/pillow",
+      "name": "pillow",
+      "properties": [
+        {
+          "name": "confonmr:target",
+          "value": "windows-desktop"
+        },
+        {
+          "name": "confonmr:architecture",
+          "value": "x86_64"
+        },
+        {
+          "name": "confonmr:route",
+          "value": "approved-fetch"
+        },
+        {
+          "name": "confonmr:blocked",
+          "value": "no-approved-signed-release,wheel-origin-hash-and-notices-unverified"
+        },
+        {
+          "name": "confonmr:source",
+          "value": "https://pypi.org/project/pillow/13.0.0/"
+        },
+        {
+          "name": "confonmr:license-evidence",
+          "value": "MIT-CMU"
+        },
+        {
+          "name": "confonmr:observed-sha256",
+          "value": "543dd790d54e67c80c5c5460850308b7abd3cc6301f6403dd4f59a3e3537c015"
+        }
+      ],
+      "type": "library",
+      "version": "13.0.0"
+    },
+    {
+      "bom-ref": "windows-desktop/playwright",
+      "name": "playwright",
+      "properties": [
+        {
+          "name": "confonmr:target",
+          "value": "windows-desktop"
+        },
+        {
+          "name": "confonmr:architecture",
+          "value": "x86_64"
+        },
+        {
+          "name": "confonmr:route",
+          "value": "approved-fetch"
+        },
+        {
+          "name": "confonmr:blocked",
+          "value": "no-approved-signed-release,wheel-origin-hash-and-notices-unverified"
+        },
+        {
+          "name": "confonmr:source",
+          "value": "https://pypi.org/project/playwright/1.66.1/"
+        },
+        {
+          "name": "confonmr:license-evidence",
+          "value": "Apache-2.0"
+        },
+        {
+          "name": "confonmr:observed-sha256",
+          "value": "3a45e734c7d8c96fa0c71fdd0d0e6c86f222d5426277917749cc5267938e2c2f"
+        }
+      ],
+      "type": "library",
+      "version": "1.66.1"
+    },
+    {
+      "bom-ref": "windows-desktop/pyparsing",
+      "name": "pyparsing",
+      "properties": [
+        {
+          "name": "confonmr:target",
+          "value": "windows-desktop"
+        },
+        {
+          "name": "confonmr:architecture",
+          "value": "x86_64"
+        },
+        {
+          "name": "confonmr:route",
+          "value": "approved-fetch"
+        },
+        {
+          "name": "confonmr:blocked",
+          "value": "no-approved-signed-release,wheel-origin-hash-and-notices-unverified"
+        },
+        {
+          "name": "confonmr:source",
+          "value": "https://pypi.org/project/pyparsing/3.3.4/"
+        },
+        {
+          "name": "confonmr:license-evidence",
+          "value": "MIT"
+        },
+        {
+          "name": "confonmr:observed-sha256",
+          "value": "8de7899e1d383c38695bc4fa59594ee8e4744f142f1ec4c9fbe465725eff4db1"
+        }
+      ],
+      "type": "library",
+      "version": "3.3.4"
+    },
+    {
+      "bom-ref": "windows-desktop/python",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "d8f8769c151b812ace5e4a8e3a73b972af6b21d8b302f892e4f684c28adbcce0"
+        }
+      ],
+      "name": "python",
+      "properties": [
+        {
+          "name": "confonmr:target",
+          "value": "windows-desktop"
+        },
+        {
+          "name": "confonmr:architecture",
+          "value": "x86_64"
+        },
+        {
+          "name": "confonmr:route",
+          "value": "approved-fetch"
+        },
+        {
+          "name": "confonmr:blocked",
+          "value": "no-approved-signed-release,channel-and-redistribution-review"
+        },
+        {
+          "name": "confonmr:source",
+          "value": "https://repo.anaconda.com/pkgs/main/win-64/python-3.12.16-hd7b1df3_0.conda"
+        },
+        {
+          "name": "confonmr:license-evidence",
+          "value": "PSF-2.0"
+        },
+        {
+          "name": "confonmr:observed-sha256",
+          "value": "8ca4da526986e93e627ee6bff1fc1f8a2bccfca5f5e393b15ad7689c44614f09"
+        }
+      ],
+      "type": "application",
+      "version": "3.12.16"
+    },
+    {
+      "bom-ref": "windows-desktop/python-dateutil",
+      "name": "python-dateutil",
+      "properties": [
+        {
+          "name": "confonmr:target",
+          "value": "windows-desktop"
+        },
+        {
+          "name": "confonmr:architecture",
+          "value": "x86_64"
+        },
+        {
+          "name": "confonmr:route",
+          "value": "approved-fetch"
+        },
+        {
+          "name": "confonmr:blocked",
+          "value": "no-approved-signed-release,wheel-origin-hash-and-notices-unverified"
+        },
+        {
+          "name": "confonmr:source",
+          "value": "https://pypi.org/project/python-dateutil/4.0.0/"
+        },
+        {
+          "name": "confonmr:license-evidence",
+          "value": "BSD-3-Clause"
+        },
+        {
+          "name": "confonmr:observed-sha256",
+          "value": "3c488d67cc636e0294277ce5213c15445a5d76b77e05a683d0c55af035da6a2c"
+        }
+      ],
+      "type": "library",
+      "version": "4.0.0"
+    },
+    {
+      "bom-ref": "windows-desktop/rdkit",
+      "name": "rdkit",
+      "properties": [
+        {
+          "name": "confonmr:target",
+          "value": "windows-desktop"
+        },
+        {
+          "name": "confonmr:architecture",
+          "value": "x86_64"
+        },
+        {
+          "name": "confonmr:route",
+          "value": "approved-fetch"
+        },
+        {
+          "name": "confonmr:blocked",
+          "value": "no-approved-signed-release,wheel-origin-hash-and-notices-unverified"
+        },
+        {
+          "name": "confonmr:source",
+          "value": "https://pypi.org/project/rdkit/2026.9.3/"
+        },
+        {
+          "name": "confonmr:license-evidence",
+          "value": "BSD-3-Clause"
+        },
+        {
+          "name": "confonmr:observed-sha256",
+          "value": "599161c0a14cea5d15d19184b2ef8ce5852d450cc8e54e999b7ccf0583ceff33"
+        }
+      ],
+      "type": "library",
+      "version": "2026.9.3"
+    },
+    {
+      "bom-ref": "windows-desktop/scipy",
+      "name": "scipy",
+      "properties": [
+        {
+          "name": "confonmr:target",
+          "value": "windows-desktop"
+        },
+        {
+          "name": "confonmr:architecture",
+          "value": "x86_64"
+        },
+        {
+          "name": "confonmr:route",
+          "value": "approved-fetch"
+        },
+        {
+          "name": "confonmr:blocked",
+          "value": "no-approved-signed-release,wheel-origin-hash-and-notices-unverified"
+        },
+        {
+          "name": "confonmr:source",
+          "value": "https://pypi.org/project/scipy/1.18.1/"
+        },
+        {
+          "name": "confonmr:license-evidence",
+          "value": "see METADATA and bundled license files"
+        },
+        {
+          "name": "confonmr:observed-sha256",
+          "value": "b45bebdd0f4425c0bf6b02be0dec19a9dc803e107eed3bf9ba0df544641f4744"
+        }
+      ],
+      "type": "library",
+      "version": "1.18.1"
+    },
+    {
+      "bom-ref": "windows-desktop/tzdata",
+      "name": "tzdata",
+      "properties": [
+        {
+          "name": "confonmr:target",
+          "value": "windows-desktop"
+        },
+        {
+          "name": "confonmr:architecture",
+          "value": "x86_64"
+        },
+        {
+          "name": "confonmr:route",
+          "value": "approved-fetch"
+        },
+        {
+          "name": "confonmr:blocked",
+          "value": "no-approved-signed-release,wheel-origin-hash-and-notices-unverified"
+        },
+        {
+          "name": "confonmr:source",
+          "value": "https://pypi.org/project/tzdata/2026.6/"
+        },
+        {
+          "name": "confonmr:license-evidence",
+          "value": "Apache-2.0"
+        },
+        {
+          "name": "confonmr:observed-sha256",
+          "value": "6d1df09678fabc2305a32595e735ecaefc48d0098c9127cfb97f0239a7a3df97"
+        }
+      ],
+      "type": "library",
+      "version": "2026.6"
+    },
+    {
+      "bom-ref": "ubuntu-desktop/application",
+      "name": "application",
+      "properties": [
+        {
+          "name": "confonmr:target",
+          "value": "ubuntu-desktop"
+        },
+        {
+          "name": "confonmr:architecture",
+          "value": "x86_64"
+        },
+        {
+          "name": "confonmr:route",
+          "value": "bundle"
+        },
+        {
+          "name": "confonmr:blocked",
+          "value": "no-approved-signed-release,no-frozen-release-archive"
+        },
+        {
+          "name": "confonmr:source",
+          "value": "manifests/desktop.json"
+        },
+        {
+          "name": "confonmr:license-evidence",
+          "value": "LICENSE + LICENSE_NOTICE.md"
+        },
+        {
+          "name": "confonmr:observed-sha256",
+          "value": "2c4c3b994df07cc505ef3bb29529155a0da0de82d90f8b47e6265e02ebf765fb"
+        }
+      ],
+      "type": "application",
+      "version": "5.0.0-rc2"
+    },
+    {
+      "bom-ref": "ubuntu-desktop/chromium",
+      "name": "chromium",
+      "properties": [
+        {
+          "name": "confonmr:target",
+          "value": "ubuntu-desktop"
+        },
+        {
+          "name": "confonmr:architecture",
+          "value": "x86_64"
+        },
+        {
+          "name": "confonmr:route",
+          "value": "approved-fetch"
+        },
+        {
+          "name": "confonmr:blocked",
+          "value": "no-approved-signed-release,full-browser-missing,distribution-review-required"
+        },
+        {
+          "name": "confonmr:source",
+          "value": "Playwright browsers.json revision 1260"
+        }
+      ],
+      "type": "application",
+      "version": "161.0.8219.4"
+    },
+    {
+      "bom-ref": "ubuntu-desktop/contourpy",
+      "name": "contourpy",
+      "properties": [
+        {
+          "name": "confonmr:target",
+          "value": "ubuntu-desktop"
+        },
+        {
+          "name": "confonmr:architecture",
+          "value": "x86_64"
+        },
+        {
+          "name": "confonmr:route",
+          "value": "approved-fetch"
+        },
+        {
+          "name": "confonmr:blocked",
+          "value": "no-approved-signed-release,wheel-origin-hash-and-notices-unverified"
+        },
+        {
+          "name": "confonmr:source",
+          "value": "https://pypi.org/project/contourpy/1.4.0/"
+        }
+      ],
+      "type": "library",
+      "version": "1.4.0"
+    },
+    {
+      "bom-ref": "ubuntu-desktop/cycler",
+      "name": "cycler",
+      "properties": [
+        {
+          "name": "confonmr:target",
+          "value": "ubuntu-desktop"
+        },
+        {
+          "name": "confonmr:architecture",
+          "value": "x86_64"
+        },
+        {
+          "name": "confonmr:route",
+          "value": "approved-fetch"
+        },
+        {
+          "name": "confonmr:blocked",
+          "value": "no-approved-signed-release,wheel-origin-hash-and-notices-unverified"
+        },
+        {
+          "name": "confonmr:source",
+          "value": "https://pypi.org/project/cycler/0.12.1/"
+        }
+      ],
+      "type": "library",
+      "version": "0.12.1"
+    },
+    {
+      "bom-ref": "ubuntu-desktop/et-xmlfile",
+      "name": "et-xmlfile",
+      "properties": [
+        {
+          "name": "confonmr:target",
+          "value": "ubuntu-desktop"
+        },
+        {
+          "name": "confonmr:architecture",
+          "value": "x86_64"
+        },
+        {
+          "name": "confonmr:route",
+          "value": "approved-fetch"
+        },
+        {
+          "name": "confonmr:blocked",
+          "value": "no-approved-signed-release,wheel-origin-hash-and-notices-unverified"
+        },
+        {
+          "name": "confonmr:source",
+          "value": "https://pypi.org/project/et-xmlfile/2.0.0/"
+        }
+      ],
+      "type": "library",
+      "version": "2.0.0"
+    },
+    {
+      "bom-ref": "ubuntu-desktop/fonttools",
+      "name": "fonttools",
+      "properties": [
+        {
+          "name": "confonmr:target",
+          "value": "ubuntu-desktop"
+        },
+        {
+          "name": "confonmr:architecture",
+          "value": "x86_64"
+        },
+        {
+          "name": "confonmr:route",
+          "value": "approved-fetch"
+        },
+        {
+          "name": "confonmr:blocked",
+          "value": "no-approved-signed-release,wheel-origin-hash-and-notices-unverified"
+        },
+        {
+          "name": "confonmr:source",
+          "value": "https://pypi.org/project/fonttools/4.69.1/"
+        }
+      ],
+      "type": "library",
+      "version": "4.69.1"
+    },
+    {
+      "bom-ref": "ubuntu-desktop/greenlet",
+      "name": "greenlet",
+      "properties": [
+        {
+          "name": "confonmr:target",
+          "value": "ubuntu-desktop"
+        },
+        {
+          "name": "confonmr:architecture",
+          "value": "x86_64"
+        },
+        {
+          "name": "confonmr:route",
+          "value": "approved-fetch"
+        },
+        {
+          "name": "confonmr:blocked",
+          "value": "no-approved-signed-release,wheel-origin-hash-and-notices-unverified"
+        },
+        {
+          "name": "confonmr:source",
+          "value": "https://pypi.org/project/greenlet/3.5.6/"
+        }
+      ],
+      "type": "library",
+      "version": "3.5.6"
+    },
+    {
+      "bom-ref": "ubuntu-desktop/host",
+      "name": "host",
+      "properties": [
+        {
+          "name": "confonmr:target",
+          "value": "ubuntu-desktop"
+        },
+        {
+          "name": "confonmr:architecture",
+          "value": "x86_64"
+        },
+        {
+          "name": "confonmr:route",
+          "value": "local-only"
+        },
+        {
+          "name": "confonmr:blocked",
+          "value": "no-approved-signed-release,target-system-inventory-required"
+        },
+        {
+          "name": "confonmr:source",
+          "value": "target operating system"
+        }
+      ],
+      "type": "operating-system"
+    },
+    {
+      "bom-ref": "ubuntu-desktop/kiwisolver",
+      "name": "kiwisolver",
+      "properties": [
+        {
+          "name": "confonmr:target",
+          "value": "ubuntu-desktop"
+        },
+        {
+          "name": "confonmr:architecture",
+          "value": "x86_64"
+        },
+        {
+          "name": "confonmr:route",
+          "value": "approved-fetch"
+        },
+        {
+          "name": "confonmr:blocked",
+          "value": "no-approved-signed-release,wheel-origin-hash-and-notices-unverified"
+        },
+        {
+          "name": "confonmr:source",
+          "value": "https://pypi.org/project/kiwisolver/1.5.1/"
+        }
+      ],
+      "type": "library",
+      "version": "1.5.1"
+    },
+    {
+      "bom-ref": "ubuntu-desktop/matplotlib",
+      "name": "matplotlib",
+      "properties": [
+        {
+          "name": "confonmr:target",
+          "value": "ubuntu-desktop"
+        },
+        {
+          "name": "confonmr:architecture",
+          "value": "x86_64"
+        },
+        {
+          "name": "confonmr:route",
+          "value": "approved-fetch"
+        },
+        {
+          "name": "confonmr:blocked",
+          "value": "no-approved-signed-release,wheel-origin-hash-and-notices-unverified"
+        },
+        {
+          "name": "confonmr:source",
+          "value": "https://pypi.org/project/matplotlib/3.11.2/"
+        }
+      ],
+      "type": "library",
+      "version": "3.11.2"
+    },
+    {
+      "bom-ref": "ubuntu-desktop/numpy",
+      "name": "numpy",
+      "properties": [
+        {
+          "name": "confonmr:target",
+          "value": "ubuntu-desktop"
+        },
+        {
+          "name": "confonmr:architecture",
+          "value": "x86_64"
+        },
+        {
+          "name": "confonmr:route",
+          "value": "approved-fetch"
+        },
+        {
+          "name": "confonmr:blocked",
+          "value": "no-approved-signed-release,wheel-origin-hash-and-notices-unverified"
+        },
+        {
+          "name": "confonmr:source",
+          "value": "https://pypi.org/project/numpy/2.5.5/"
+        }
+      ],
+      "type": "library",
+      "version": "2.5.5"
+    },
+    {
+      "bom-ref": "ubuntu-desktop/openpyxl",
+      "name": "openpyxl",
+      "properties": [
+        {
+          "name": "confonmr:target",
+          "value": "ubuntu-desktop"
+        },
+        {
+          "name": "confonmr:architecture",
+          "value": "x86_64"
+        },
+        {
+          "name": "confonmr:route",
+          "value": "approved-fetch"
+        },
+        {
+          "name": "confonmr:blocked",
+          "value": "no-approved-signed-release,wheel-origin-hash-and-notices-unverified"
+        },
+        {
+          "name": "confonmr:source",
+          "value": "https://pypi.org/project/openpyxl/3.1.5/"
+        }
+      ],
+      "type": "library",
+      "version": "3.1.5"
+    },
+    {
+      "bom-ref": "ubuntu-desktop/packaging",
+      "name": "packaging",
+      "properties": [
+        {
+          "name": "confonmr:target",
+          "value": "ubuntu-desktop"
+        },
+        {
+          "name": "confonmr:architecture",
+          "value": "x86_64"
+        },
+        {
+          "name": "confonmr:route",
+          "value": "approved-fetch"
+        },
+        {
+          "name": "confonmr:blocked",
+          "value": "no-approved-signed-release,wheel-origin-hash-and-notices-unverified"
+        },
+        {
+          "name": "confonmr:source",
+          "value": "https://pypi.org/project/packaging/26.4/"
+        }
+      ],
+      "type": "library",
+      "version": "26.4"
+    },
+    {
+      "bom-ref": "ubuntu-desktop/pillow",
+      "name": "pillow",
+      "properties": [
+        {
+          "name": "confonmr:target",
+          "value": "ubuntu-desktop"
+        },
+        {
+          "name": "confonmr:architecture",
+          "value": "x86_64"
+        },
+        {
+          "name": "confonmr:route",
+          "value": "approved-fetch"
+        },
+        {
+          "name": "confonmr:blocked",
+          "value": "no-approved-signed-release,wheel-origin-hash-and-notices-unverified"
+        },
+        {
+          "name": "confonmr:source",
+          "value": "https://pypi.org/project/pillow/13.0.0/"
+        }
+      ],
+      "type": "library",
+      "version": "13.0.0"
+    },
+    {
+      "bom-ref": "ubuntu-desktop/playwright",
+      "name": "playwright",
+      "properties": [
+        {
+          "name": "confonmr:target",
+          "value": "ubuntu-desktop"
+        },
+        {
+          "name": "confonmr:architecture",
+          "value": "x86_64"
+        },
+        {
+          "name": "confonmr:route",
+          "value": "approved-fetch"
+        },
+        {
+          "name": "confonmr:blocked",
+          "value": "no-approved-signed-release,wheel-origin-hash-and-notices-unverified"
+        },
+        {
+          "name": "confonmr:source",
+          "value": "https://pypi.org/project/playwright/1.66.1/"
+        }
+      ],
+      "type": "library",
+      "version": "1.66.1"
+    },
+    {
+      "bom-ref": "ubuntu-desktop/pyparsing",
+      "name": "pyparsing",
+      "properties": [
+        {
+          "name": "confonmr:target",
+          "value": "ubuntu-desktop"
+        },
+        {
+          "name": "confonmr:architecture",
+          "value": "x86_64"
+        },
+        {
+          "name": "confonmr:route",
+          "value": "approved-fetch"
+        },
+        {
+          "name": "confonmr:blocked",
+          "value": "no-approved-signed-release,wheel-origin-hash-and-notices-unverified"
+        },
+        {
+          "name": "confonmr:source",
+          "value": "https://pypi.org/project/pyparsing/3.3.4/"
+        }
+      ],
+      "type": "library",
+      "version": "3.3.4"
+    },
+    {
+      "bom-ref": "ubuntu-desktop/python",
+      "name": "python",
+      "properties": [
+        {
+          "name": "confonmr:target",
+          "value": "ubuntu-desktop"
+        },
+        {
+          "name": "confonmr:architecture",
+          "value": "x86_64"
+        },
+        {
+          "name": "confonmr:route",
+          "value": "approved-fetch"
+        },
+        {
+          "name": "confonmr:blocked",
+          "value": "no-approved-signed-release,native-runtime-archive-and-runtime-dependencies-unverified"
+        },
+        {
+          "name": "confonmr:source",
+          "value": "native historical interpreter"
+        },
+        {
+          "name": "confonmr:observed-sha256",
+          "value": "9a073c8d6862d78257f05069dbc1b426903e394403c0666d28a8ed2a33839976"
+        }
+      ],
+      "type": "application",
+      "version": "3.12.16"
+    },
+    {
+      "bom-ref": "ubuntu-desktop/python-dateutil",
+      "name": "python-dateutil",
+      "properties": [
+        {
+          "name": "confonmr:target",
+          "value": "ubuntu-desktop"
+        },
+        {
+          "name": "confonmr:architecture",
+          "value": "x86_64"
+        },
+        {
+          "name": "confonmr:route",
+          "value": "approved-fetch"
+        },
+        {
+          "name": "confonmr:blocked",
+          "value": "no-approved-signed-release,wheel-origin-hash-and-notices-unverified"
+        },
+        {
+          "name": "confonmr:source",
+          "value": "https://pypi.org/project/python-dateutil/4.0.0/"
+        }
+      ],
+      "type": "library",
+      "version": "4.0.0"
+    },
+    {
+      "bom-ref": "ubuntu-desktop/rdkit",
+      "name": "rdkit",
+      "properties": [
+        {
+          "name": "confonmr:target",
+          "value": "ubuntu-desktop"
+        },
+        {
+          "name": "confonmr:architecture",
+          "value": "x86_64"
+        },
+        {
+          "name": "confonmr:route",
+          "value": "approved-fetch"
+        },
+        {
+          "name": "confonmr:blocked",
+          "value": "no-approved-signed-release,wheel-origin-hash-and-notices-unverified"
+        },
+        {
+          "name": "confonmr:source",
+          "value": "https://pypi.org/project/rdkit/2026.9.3/"
+        }
+      ],
+      "type": "library",
+      "version": "2026.9.3"
+    },
+    {
+      "bom-ref": "ubuntu-desktop/scipy",
+      "name": "scipy",
+      "properties": [
+        {
+          "name": "confonmr:target",
+          "value": "ubuntu-desktop"
+        },
+        {
+          "name": "confonmr:architecture",
+          "value": "x86_64"
+        },
+        {
+          "name": "confonmr:route",
+          "value": "approved-fetch"
+        },
+        {
+          "name": "confonmr:blocked",
+          "value": "no-approved-signed-release,wheel-origin-hash-and-notices-unverified"
+        },
+        {
+          "name": "confonmr:source",
+          "value": "https://pypi.org/project/scipy/1.18.1/"
+        }
+      ],
+      "type": "library",
+      "version": "1.18.1"
+    },
+    {
+      "bom-ref": "ubuntu-desktop/tzdata",
+      "name": "tzdata",
+      "properties": [
+        {
+          "name": "confonmr:target",
+          "value": "ubuntu-desktop"
+        },
+        {
+          "name": "confonmr:architecture",
+          "value": "x86_64"
+        },
+        {
+          "name": "confonmr:route",
+          "value": "approved-fetch"
+        },
+        {
+          "name": "confonmr:blocked",
+          "value": "no-approved-signed-release,wheel-origin-hash-and-notices-unverified"
+        },
+        {
+          "name": "confonmr:source",
+          "value": "https://pypi.org/project/tzdata/2026.6/"
+        }
+      ],
+      "type": "library",
+      "version": "2026.6"
+    },
+    {
+      "bom-ref": "ubuntu-compute/application",
+      "name": "application",
+      "properties": [
+        {
+          "name": "confonmr:target",
+          "value": "ubuntu-compute"
+        },
+        {
+          "name": "confonmr:architecture",
+          "value": "x86_64"
+        },
+        {
+          "name": "confonmr:route",
+          "value": "bundle"
+        },
+        {
+          "name": "confonmr:blocked",
+          "value": "no-approved-signed-release,no-frozen-release-archive"
+        },
+        {
+          "name": "confonmr:source",
+          "value": "manifests/remote.json"
+        },
+        {
+          "name": "confonmr:license-evidence",
+          "value": "LICENSE + LICENSE_NOTICE.md"
+        },
+        {
+          "name": "confonmr:observed-sha256",
+          "value": "8b6ce8afddf19e7d8d0edf8cbcf92abe1159a725a67543ba3e279e6b6ccfe8ca"
+        }
+      ],
+      "type": "application",
+      "version": "5.0.0-rc2"
+    },
+    {
+      "bom-ref": "ubuntu-compute/contourpy",
+      "name": "contourpy",
+      "properties": [
+        {
+          "name": "confonmr:target",
+          "value": "ubuntu-compute"
+        },
+        {
+          "name": "confonmr:architecture",
+          "value": "x86_64"
+        },
+        {
+          "name": "confonmr:route",
+          "value": "approved-fetch"
+        },
+        {
+          "name": "confonmr:blocked",
+          "value": "no-approved-signed-release,wheel-origin-hash-and-notices-unverified"
+        },
+        {
+          "name": "confonmr:source",
+          "value": "https://pypi.org/project/contourpy/1.4.0/"
+        }
+      ],
+      "type": "library",
+      "version": "1.4.0"
+    },
+    {
+      "bom-ref": "ubuntu-compute/crest",
+      "name": "crest",
+      "properties": [
+        {
+          "name": "confonmr:target",
+          "value": "ubuntu-compute"
+        },
+        {
+          "name": "confonmr:architecture",
+          "value": "x86_64"
+        },
+        {
+          "name": "confonmr:route",
+          "value": "local-only"
+        },
+        {
+          "name": "confonmr:blocked",
+          "value": "no-approved-signed-release,source-and-redistribution-unconfirmed"
+        },
+        {
+          "name": "confonmr:source",
+          "value": "existing Linux installation"
+        },
+        {
+          "name": "confonmr:observed-sha256",
+          "value": "201db7940796c4af3652245ba7c8e1a4234767f4e19223772fbd83098d5f2142"
+        }
+      ],
+      "type": "application",
+      "version": "3.0.2"
+    },
+    {
+      "bom-ref": "ubuntu-compute/cycler",
+      "name": "cycler",
+      "properties": [
+        {
+          "name": "confonmr:target",
+          "value": "ubuntu-compute"
+        },
+        {
+          "name": "confonmr:architecture",
+          "value": "x86_64"
+        },
+        {
+          "name": "confonmr:route",
+          "value": "approved-fetch"
+        },
+        {
+          "name": "confonmr:blocked",
+          "value": "no-approved-signed-release,wheel-origin-hash-and-notices-unverified"
+        },
+        {
+          "name": "confonmr:source",
+          "value": "https://pypi.org/project/cycler/0.12.1/"
+        }
+      ],
+      "type": "library",
+      "version": "0.12.1"
+    },
+    {
+      "bom-ref": "ubuntu-compute/et-xmlfile",
+      "name": "et-xmlfile",
+      "properties": [
+        {
+          "name": "confonmr:target",
+          "value": "ubuntu-compute"
+        },
+        {
+          "name": "confonmr:architecture",
+          "value": "x86_64"
+        },
+        {
+          "name": "confonmr:route",
+          "value": "approved-fetch"
+        },
+        {
+          "name": "confonmr:blocked",
+          "value": "no-approved-signed-release,wheel-origin-hash-and-notices-unverified"
+        },
+        {
+          "name": "confonmr:source",
+          "value": "https://pypi.org/project/et-xmlfile/2.0.0/"
+        }
+      ],
+      "type": "library",
+      "version": "2.0.0"
+    },
+    {
+      "bom-ref": "ubuntu-compute/fonttools",
+      "name": "fonttools",
+      "properties": [
+        {
+          "name": "confonmr:target",
+          "value": "ubuntu-compute"
+        },
+        {
+          "name": "confonmr:architecture",
+          "value": "x86_64"
+        },
+        {
+          "name": "confonmr:route",
+          "value": "approved-fetch"
+        },
+        {
+          "name": "confonmr:blocked",
+          "value": "no-approved-signed-release,wheel-origin-hash-and-notices-unverified"
+        },
+        {
+          "name": "confonmr:source",
+          "value": "https://pypi.org/project/fonttools/4.69.1/"
+        }
+      ],
+      "type": "library",
+      "version": "4.69.1"
+    },
+    {
+      "bom-ref": "ubuntu-compute/host",
+      "name": "host",
+      "properties": [
+        {
+          "name": "confonmr:target",
+          "value": "ubuntu-compute"
+        },
+        {
+          "name": "confonmr:architecture",
+          "value": "x86_64"
+        },
+        {
+          "name": "confonmr:route",
+          "value": "local-only"
+        },
+        {
+          "name": "confonmr:blocked",
+          "value": "no-approved-signed-release,target-system-inventory-required"
+        },
+        {
+          "name": "confonmr:source",
+          "value": "target operating system"
+        }
+      ],
+      "type": "operating-system"
+    },
+    {
+      "bom-ref": "ubuntu-compute/isostat",
+      "name": "isostat",
+      "properties": [
+        {
+          "name": "confonmr:target",
+          "value": "ubuntu-compute"
+        },
+        {
+          "name": "confonmr:architecture",
+          "value": "x86_64"
+        },
+        {
+          "name": "confonmr:route",
+          "value": "local-only"
+        },
+        {
+          "name": "confonmr:blocked",
+          "value": "no-approved-signed-release,binary-origin-and-terms-review,unknown-version,no-copy-grant-confirmed"
+        },
+        {
+          "name": "confonmr:source",
+          "value": "confonmr-resources/isostat"
+        },
+        {
+          "name": "confonmr:license-evidence",
+          "value": "confonmr-resources/notices/Molclus_LICENSE.txt"
+        },
+        {
+          "name": "confonmr:observed-sha256",
+          "value": "1605925c66bcbe8ea555b2c66d1d013744547e8c7fbd95c3e4eaf2a535d2bd28"
+        }
+      ],
+      "type": "application"
+    },
+    {
+      "bom-ref": "ubuntu-compute/kiwisolver",
+      "name": "kiwisolver",
+      "properties": [
+        {
+          "name": "confonmr:target",
+          "value": "ubuntu-compute"
+        },
+        {
+          "name": "confonmr:architecture",
+          "value": "x86_64"
+        },
+        {
+          "name": "confonmr:route",
+          "value": "approved-fetch"
+        },
+        {
+          "name": "confonmr:blocked",
+          "value": "no-approved-signed-release,wheel-origin-hash-and-notices-unverified"
+        },
+        {
+          "name": "confonmr:source",
+          "value": "https://pypi.org/project/kiwisolver/1.5.1/"
+        }
+      ],
+      "type": "library",
+      "version": "1.5.1"
+    },
+    {
+      "bom-ref": "ubuntu-compute/matplotlib",
+      "name": "matplotlib",
+      "properties": [
+        {
+          "name": "confonmr:target",
+          "value": "ubuntu-compute"
+        },
+        {
+          "name": "confonmr:architecture",
+          "value": "x86_64"
+        },
+        {
+          "name": "confonmr:route",
+          "value": "approved-fetch"
+        },
+        {
+          "name": "confonmr:blocked",
+          "value": "no-approved-signed-release,wheel-origin-hash-and-notices-unverified"
+        },
+        {
+          "name": "confonmr:source",
+          "value": "https://pypi.org/project/matplotlib/3.11.2/"
+        }
+      ],
+      "type": "library",
+      "version": "3.11.2"
+    },
+    {
+      "bom-ref": "ubuntu-compute/numpy",
+      "name": "numpy",
+      "properties": [
+        {
+          "name": "confonmr:target",
+          "value": "ubuntu-compute"
+        },
+        {
+          "name": "confonmr:architecture",
+          "value": "x86_64"
+        },
+        {
+          "name": "confonmr:route",
+          "value": "approved-fetch"
+        },
+        {
+          "name": "confonmr:blocked",
+          "value": "no-approved-signed-release,wheel-origin-hash-and-notices-unverified"
+        },
+        {
+          "name": "confonmr:source",
+          "value": "https://pypi.org/project/numpy/2.5.5/"
+        }
+      ],
+      "type": "library",
+      "version": "2.5.5"
+    },
+    {
+      "bom-ref": "ubuntu-compute/obabel",
+      "name": "obabel",
+      "properties": [
+        {
+          "name": "confonmr:target",
+          "value": "ubuntu-compute"
+        },
+        {
+          "name": "confonmr:architecture",
+          "value": "x86_64"
+        },
+        {
+          "name": "confonmr:route",
+          "value": "local-only"
+        },
+        {
+          "name": "confonmr:blocked",
+          "value": "no-approved-signed-release,source-and-redistribution-unconfirmed"
+        },
+        {
+          "name": "confonmr:source",
+          "value": "existing Linux installation"
+        },
+        {
+          "name": "confonmr:observed-sha256",
+          "value": "ec1abb4cb7f31d4b7f2e7255200f793508b4b6c87e84735e849eb804e23987b2"
+        }
+      ],
+      "type": "application",
+      "version": "3.1.0"
+    },
+    {
+      "bom-ref": "ubuntu-compute/openbabel-wheel",
+      "name": "openbabel-wheel",
+      "properties": [
+        {
+          "name": "confonmr:target",
+          "value": "ubuntu-compute"
+        },
+        {
+          "name": "confonmr:architecture",
+          "value": "x86_64"
+        },
+        {
+          "name": "confonmr:route",
+          "value": "approved-fetch"
+        },
+        {
+          "name": "confonmr:blocked",
+          "value": "no-approved-signed-release,wheel-origin-hash-and-notices-unverified"
+        },
+        {
+          "name": "confonmr:source",
+          "value": "https://pypi.org/project/openbabel-wheel/3.1.1.23/"
+        }
+      ],
+      "type": "library",
+      "version": "3.1.1.23"
+    },
+    {
+      "bom-ref": "ubuntu-compute/openconf",
+      "name": "openconf",
+      "properties": [
+        {
+          "name": "confonmr:target",
+          "value": "ubuntu-compute"
+        },
+        {
+          "name": "confonmr:architecture",
+          "value": "x86_64"
+        },
+        {
+          "name": "confonmr:route",
+          "value": "local-only"
+        },
+        {
+          "name": "confonmr:blocked",
+          "value": "no-approved-signed-release,no-approved-version-or-source"
+        }
+      ],
+      "type": "library"
+    },
+    {
+      "bom-ref": "ubuntu-compute/openmpi",
+      "name": "openmpi",
+      "properties": [
+        {
+          "name": "confonmr:target",
+          "value": "ubuntu-compute"
+        },
+        {
+          "name": "confonmr:architecture",
+          "value": "x86_64"
+        },
+        {
+          "name": "confonmr:route",
+          "value": "local-only"
+        },
+        {
+          "name": "confonmr:blocked",
+          "value": "no-approved-signed-release,source-and-redistribution-unconfirmed"
+        },
+        {
+          "name": "confonmr:source",
+          "value": "existing Linux installation"
+        },
+        {
+          "name": "confonmr:observed-sha256",
+          "value": "4135e6e388e8a35924e53dee9ee9825023c3a452bb2ef8bdc1130ceafb66dc56"
+        }
+      ],
+      "type": "library",
+      "version": "4.1.8"
+    },
+    {
+      "bom-ref": "ubuntu-compute/openpyxl",
+      "name": "openpyxl",
+      "properties": [
+        {
+          "name": "confonmr:target",
+          "value": "ubuntu-compute"
+        },
+        {
+          "name": "confonmr:architecture",
+          "value": "x86_64"
+        },
+        {
+          "name": "confonmr:route",
+          "value": "approved-fetch"
+        },
+        {
+          "name": "confonmr:blocked",
+          "value": "no-approved-signed-release,wheel-origin-hash-and-notices-unverified"
+        },
+        {
+          "name": "confonmr:source",
+          "value": "https://pypi.org/project/openpyxl/3.1.5/"
+        }
+      ],
+      "type": "library",
+      "version": "3.1.5"
+    },
+    {
+      "bom-ref": "ubuntu-compute/orca",
+      "name": "orca",
+      "properties": [
+        {
+          "name": "confonmr:target",
+          "value": "ubuntu-compute"
+        },
+        {
+          "name": "confonmr:architecture",
+          "value": "x86_64"
+        },
+        {
+          "name": "confonmr:route",
+          "value": "user-import"
+        },
+        {
+          "name": "confonmr:blocked",
+          "value": "no-approved-signed-release,no-redistribution,local-authority-and-vendor-provenance-required"
+        },
+        {
+          "name": "confonmr:source",
+          "value": "authorized existing installation or user-owned local archive only"
+        },
+        {
+          "name": "confonmr:license-evidence",
+          "value": "vendor entitlement required"
+        }
+      ],
+      "type": "application",
+      "version": "7.0.0"
+    },
+    {
+      "bom-ref": "ubuntu-compute/packaging",
+      "name": "packaging",
+      "properties": [
+        {
+          "name": "confonmr:target",
+          "value": "ubuntu-compute"
+        },
+        {
+          "name": "confonmr:architecture",
+          "value": "x86_64"
+        },
+        {
+          "name": "confonmr:route",
+          "value": "approved-fetch"
+        },
+        {
+          "name": "confonmr:blocked",
+          "value": "no-approved-signed-release,wheel-origin-hash-and-notices-unverified"
+        },
+        {
+          "name": "confonmr:source",
+          "value": "https://pypi.org/project/packaging/26.4/"
+        }
+      ],
+      "type": "library",
+      "version": "26.4"
+    },
+    {
+      "bom-ref": "ubuntu-compute/pillow",
+      "name": "pillow",
+      "properties": [
+        {
+          "name": "confonmr:target",
+          "value": "ubuntu-compute"
+        },
+        {
+          "name": "confonmr:architecture",
+          "value": "x86_64"
+        },
+        {
+          "name": "confonmr:route",
+          "value": "approved-fetch"
+        },
+        {
+          "name": "confonmr:blocked",
+          "value": "no-approved-signed-release,wheel-origin-hash-and-notices-unverified"
+        },
+        {
+          "name": "confonmr:source",
+          "value": "https://pypi.org/project/pillow/13.0.0/"
+        }
+      ],
+      "type": "library",
+      "version": "13.0.0"
+    },
+    {
+      "bom-ref": "ubuntu-compute/pyparsing",
+      "name": "pyparsing",
+      "properties": [
+        {
+          "name": "confonmr:target",
+          "value": "ubuntu-compute"
+        },
+        {
+          "name": "confonmr:architecture",
+          "value": "x86_64"
+        },
+        {
+          "name": "confonmr:route",
+          "value": "approved-fetch"
+        },
+        {
+          "name": "confonmr:blocked",
+          "value": "no-approved-signed-release,wheel-origin-hash-and-notices-unverified"
+        },
+        {
+          "name": "confonmr:source",
+          "value": "https://pypi.org/project/pyparsing/3.3.4/"
+        }
+      ],
+      "type": "library",
+      "version": "3.3.4"
+    },
+    {
+      "bom-ref": "ubuntu-compute/python",
+      "name": "python",
+      "properties": [
+        {
+          "name": "confonmr:target",
+          "value": "ubuntu-compute"
+        },
+        {
+          "name": "confonmr:architecture",
+          "value": "x86_64"
+        },
+        {
+          "name": "confonmr:route",
+          "value": "approved-fetch"
+        },
+        {
+          "name": "confonmr:blocked",
+          "value": "no-approved-signed-release,native-runtime-archive-and-runtime-dependencies-unverified"
+        },
+        {
+          "name": "confonmr:source",
+          "value": "native historical interpreter"
+        },
+        {
+          "name": "confonmr:observed-sha256",
+          "value": "9a073c8d6862d78257f05069dbc1b426903e394403c0666d28a8ed2a33839976"
+        }
+      ],
+      "type": "application",
+      "version": "3.12.16"
+    },
+    {
+      "bom-ref": "ubuntu-compute/python-dateutil",
+      "name": "python-dateutil",
+      "properties": [
+        {
+          "name": "confonmr:target",
+          "value": "ubuntu-compute"
+        },
+        {
+          "name": "confonmr:architecture",
+          "value": "x86_64"
+        },
+        {
+          "name": "confonmr:route",
+          "value": "approved-fetch"
+        },
+        {
+          "name": "confonmr:blocked",
+          "value": "no-approved-signed-release,wheel-origin-hash-and-notices-unverified"
+        },
+        {
+          "name": "confonmr:source",
+          "value": "https://pypi.org/project/python-dateutil/4.0.0/"
+        }
+      ],
+      "type": "library",
+      "version": "4.0.0"
+    },
+    {
+      "bom-ref": "ubuntu-compute/rdkit",
+      "name": "rdkit",
+      "properties": [
+        {
+          "name": "confonmr:target",
+          "value": "ubuntu-compute"
+        },
+        {
+          "name": "confonmr:architecture",
+          "value": "x86_64"
+        },
+        {
+          "name": "confonmr:route",
+          "value": "approved-fetch"
+        },
+        {
+          "name": "confonmr:blocked",
+          "value": "no-approved-signed-release,wheel-origin-hash-and-notices-unverified"
+        },
+        {
+          "name": "confonmr:source",
+          "value": "https://pypi.org/project/rdkit/2026.9.3/"
+        }
+      ],
+      "type": "library",
+      "version": "2026.9.3"
+    },
+    {
+      "bom-ref": "ubuntu-compute/scipy",
+      "name": "scipy",
+      "properties": [
+        {
+          "name": "confonmr:target",
+          "value": "ubuntu-compute"
+        },
+        {
+          "name": "confonmr:architecture",
+          "value": "x86_64"
+        },
+        {
+          "name": "confonmr:route",
+          "value": "approved-fetch"
+        },
+        {
+          "name": "confonmr:blocked",
+          "value": "no-approved-signed-release,wheel-origin-hash-and-notices-unverified"
+        },
+        {
+          "name": "confonmr:source",
+          "value": "https://pypi.org/project/scipy/1.18.1/"
+        }
+      ],
+      "type": "library",
+      "version": "1.18.1"
+    },
+    {
+      "bom-ref": "ubuntu-compute/shermo",
+      "name": "shermo",
+      "properties": [
+        {
+          "name": "confonmr:target",
+          "value": "ubuntu-compute"
+        },
+        {
+          "name": "confonmr:architecture",
+          "value": "x86_64"
+        },
+        {
+          "name": "confonmr:route",
+          "value": "local-only"
+        },
+        {
+          "name": "confonmr:blocked",
+          "value": "no-approved-signed-release,binary-origin-and-terms-review"
+        },
+        {
+          "name": "confonmr:source",
+          "value": "confonmr-resources/bin/Shermo"
+        },
+        {
+          "name": "confonmr:license-evidence",
+          "value": "confonmr-resources/notices/Shermo_LICENSE.txt"
+        },
+        {
+          "name": "confonmr:observed-sha256",
+          "value": "b44856c727610120fde10865714ef2c11783a4d929ca6274cf59d122be6991d4"
+        }
+      ],
+      "type": "application",
+      "version": "2.4.1"
+    },
+    {
+      "bom-ref": "ubuntu-compute/tzdata",
+      "name": "tzdata",
+      "properties": [
+        {
+          "name": "confonmr:target",
+          "value": "ubuntu-compute"
+        },
+        {
+          "name": "confonmr:architecture",
+          "value": "x86_64"
+        },
+        {
+          "name": "confonmr:route",
+          "value": "approved-fetch"
+        },
+        {
+          "name": "confonmr:blocked",
+          "value": "no-approved-signed-release,wheel-origin-hash-and-notices-unverified"
+        },
+        {
+          "name": "confonmr:source",
+          "value": "https://pypi.org/project/tzdata/2026.6/"
+        }
+      ],
+      "type": "library",
+      "version": "2026.6"
+    },
+    {
+      "bom-ref": "ubuntu-compute/xtb",
+      "name": "xtb",
+      "properties": [
+        {
+          "name": "confonmr:target",
+          "value": "ubuntu-compute"
+        },
+        {
+          "name": "confonmr:architecture",
+          "value": "x86_64"
+        },
+        {
+          "name": "confonmr:route",
+          "value": "local-only"
+        },
+        {
+          "name": "confonmr:blocked",
+          "value": "no-approved-signed-release,binary-origin-and-terms-review"
+        },
+        {
+          "name": "confonmr:source",
+          "value": "confonmr-resources/bin/xtb"
+        },
+        {
+          "name": "confonmr:license-evidence",
+          "value": "confonmr-resources/licenses/xtb-6.6.1/"
+        },
+        {
+          "name": "confonmr:observed-sha256",
+          "value": "3a4fb07254a1097076d6eb4526330621505f5677bf4fcb6165e835a8d940c5f4"
+        }
+      ],
+      "type": "application",
+      "version": "6.6.1"
+    },
+    {
+      "bom-ref": "wsl-compute/application",
+      "name": "application",
+      "properties": [
+        {
+          "name": "confonmr:target",
+          "value": "wsl-compute"
+        },
+        {
+          "name": "confonmr:architecture",
+          "value": "x86_64"
+        },
+        {
+          "name": "confonmr:route",
+          "value": "bundle"
+        },
+        {
+          "name": "confonmr:blocked",
+          "value": "no-approved-signed-release,no-frozen-release-archive"
+        },
+        {
+          "name": "confonmr:source",
+          "value": "manifests/remote.json"
+        },
+        {
+          "name": "confonmr:license-evidence",
+          "value": "LICENSE + LICENSE_NOTICE.md"
+        },
+        {
+          "name": "confonmr:observed-sha256",
+          "value": "8b6ce8afddf19e7d8d0edf8cbcf92abe1159a725a67543ba3e279e6b6ccfe8ca"
+        }
+      ],
+      "type": "application",
+      "version": "5.0.0-rc2"
+    },
+    {
+      "bom-ref": "wsl-compute/conda-_libgcc_mutex",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "476626712f60e5ef0fe04c354727152b1ee5285d57ccd3575c7be930122bd051"
+        }
+      ],
+      "name": "conda-_libgcc_mutex",
+      "properties": [
+        {
+          "name": "confonmr:target",
+          "value": "wsl-compute"
+        },
+        {
+          "name": "confonmr:architecture",
+          "value": "x86_64"
+        },
+        {
+          "name": "confonmr:route",
+          "value": "approved-fetch"
+        },
+        {
+          "name": "confonmr:blocked",
+          "value": "no-approved-signed-release,channel-and-redistribution-review"
+        },
+        {
+          "name": "confonmr:source",
+          "value": "https://repo.anaconda.com/pkgs/main/linux-64/_libgcc_mutex-0.1-main.conda"
+        }
+      ],
+      "type": "library",
+      "version": "0.1"
+    },
+    {
+      "bom-ref": "wsl-compute/conda-_openmp_mutex",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "2f2c16a33f51ba032e8d4929b4d2e9173d81931d8d280a4a4a85a2412e8bdaf0"
+        }
+      ],
+      "name": "conda-_openmp_mutex",
+      "properties": [
+        {
+          "name": "confonmr:target",
+          "value": "wsl-compute"
+        },
+        {
+          "name": "confonmr:architecture",
+          "value": "x86_64"
+        },
+        {
+          "name": "confonmr:route",
+          "value": "approved-fetch"
+        },
+        {
+          "name": "confonmr:blocked",
+          "value": "no-approved-signed-release,channel-and-redistribution-review"
+        },
+        {
+          "name": "confonmr:source",
+          "value": "https://repo.anaconda.com/pkgs/main/linux-64/_openmp_mutex-5.1-52_gnu.conda"
+        },
+        {
+          "name": "confonmr:license-evidence",
+          "value": "BSD-3-Clause"
+        }
+      ],
+      "type": "library",
+      "version": "5.1"
+    },
+    {
+      "bom-ref": "wsl-compute/conda-bzip2",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "235f266d5f9c3c61748bb1af0eff21bc7ed2a2a356b97ff28d9c1135039b08b0"
+        }
+      ],
+      "name": "conda-bzip2",
+      "properties": [
+        {
+          "name": "confonmr:target",
+          "value": "wsl-compute"
+        },
+        {
+          "name": "confonmr:architecture",
+          "value": "x86_64"
+        },
+        {
+          "name": "confonmr:route",
+          "value": "approved-fetch"
+        },
+        {
+          "name": "confonmr:blocked",
+          "value": "no-approved-signed-release,channel-and-redistribution-review"
+        },
+        {
+          "name": "confonmr:source",
+          "value": "https://repo.anaconda.com/pkgs/main/linux-64/bzip2-1.0.8-h5eee18b_6.conda"
+        },
+        {
+          "name": "confonmr:license-evidence",
+          "value": "bzip2-1.0.8"
+        }
+      ],
+      "type": "library",
+      "version": "1.0.8"
+    },
+    {
+      "bom-ref": "wsl-compute/conda-ca-certificates",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "4ad208f1bf97793ee4ccc174bed5051228ad718b46bf37ccfebd753f0245ec2f"
+        }
+      ],
+      "name": "conda-ca-certificates",
+      "properties": [
+        {
+          "name": "confonmr:target",
+          "value": "wsl-compute"
+        },
+        {
+          "name": "confonmr:architecture",
+          "value": "x86_64"
+        },
+        {
+          "name": "confonmr:route",
+          "value": "approved-fetch"
+        },
+        {
+          "name": "confonmr:blocked",
+          "value": "no-approved-signed-release,channel-and-redistribution-review"
+        },
+        {
+          "name": "confonmr:source",
+          "value": "https://repo.anaconda.com/pkgs/main/noarch/ca-certificates-2026.12.3-h59cdc77_0.conda"
+        },
+        {
+          "name": "confonmr:license-evidence",
+          "value": "MPL-2.0"
+        }
+      ],
+      "type": "library",
+      "version": "2026.12.3"
+    },
+    {
+      "bom-ref": "wsl-compute/conda-ld_impl_linux-64",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "4a4875ab4354d4a1bf1695850efad8787d7063387ed6b5aec5ecb659869e2590"
+        }
+      ],
+      "name": "conda-ld_impl_linux-64",
+      "properties": [
+        {
+          "name": "confonmr:target",
+          "value": "wsl-compute"
+        },
+        {
+          "name": "confonmr:architecture",
+          "value": "x86_64"
+        },
+        {
+          "name": "confonmr:route",
+          "value": "approved-fetch"
+        },
+        {
+          "name": "confonmr:blocked",
+          "value": "no-approved-signed-release,channel-and-redistribution-review"
+        },
+        {
+          "name": "confonmr:source",
+          "value": "https://repo.anaconda.com/pkgs/main/linux-64/ld_impl_linux-64-2.44-h9e0c5a2_3.conda"
+        },
+        {
+          "name": "confonmr:license-evidence",
+          "value": "GPL-3.0-only"
+        }
+      ],
+      "type": "library",
+      "version": "2.44"
+    },
+    {
+      "bom-ref": "wsl-compute/conda-libexpat",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "1d29ff2965eae93da3520725b14f98e6c726b87cacbab817afe3c311c6a4f16b"
+        }
+      ],
+      "name": "conda-libexpat",
+      "properties": [
+        {
+          "name": "confonmr:target",
+          "value": "wsl-compute"
+        },
+        {
+          "name": "confonmr:architecture",
+          "value": "x86_64"
+        },
+        {
+          "name": "confonmr:route",
+          "value": "approved-fetch"
+        },
+        {
+          "name": "confonmr:blocked",
+          "value": "no-approved-signed-release,channel-and-redistribution-review"
+        },
+        {
+          "name": "confonmr:source",
+          "value": "https://repo.anaconda.com/pkgs/main/linux-64/libexpat-2.10.0-h7354ed3_0.conda"
+        },
+        {
+          "name": "confonmr:license-evidence",
+          "value": "MIT"
+        }
+      ],
+      "type": "library",
+      "version": "2.10.0"
+    },
+    {
+      "bom-ref": "wsl-compute/conda-libffi",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "d000d5d1843f472c7c8f750af2113013c74e9dcdcbe58220568d9d37df5a8607"
+        }
+      ],
+      "name": "conda-libffi",
+      "properties": [
+        {
+          "name": "confonmr:target",
+          "value": "wsl-compute"
+        },
+        {
+          "name": "confonmr:architecture",
+          "value": "x86_64"
+        },
+        {
+          "name": "confonmr:route",
+          "value": "approved-fetch"
+        },
+        {
+          "name": "confonmr:blocked",
+          "value": "no-approved-signed-release,channel-and-redistribution-review"
+        },
+        {
+          "name": "confonmr:source",
+          "value": "https://repo.anaconda.com/pkgs/main/linux-64/libffi-3.4.8-h06d3fd0_3.conda"
+        },
+        {
+          "name": "confonmr:license-evidence",
+          "value": "MIT"
+        }
+      ],
+      "type": "library",
+      "version": "3.4.8"
+    },
+    {
+      "bom-ref": "wsl-compute/conda-libgcc",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "10fbca6e0cc0da1018f82f3c92e3841e734e704dbfee5df88ae652a49d8b402f"
+        }
+      ],
+      "name": "conda-libgcc",
+      "properties": [
+        {
+          "name": "confonmr:target",
+          "value": "wsl-compute"
+        },
+        {
+          "name": "confonmr:architecture",
+          "value": "x86_64"
+        },
+        {
+          "name": "confonmr:route",
+          "value": "approved-fetch"
+        },
+        {
+          "name": "confonmr:blocked",
+          "value": "no-approved-signed-release,channel-and-redistribution-review"
+        },
+        {
+          "name": "confonmr:source",
+          "value": "https://repo.anaconda.com/pkgs/main/linux-64/libgcc-15.2.0-h69a1729_8.conda"
+        },
+        {
+          "name": "confonmr:license-evidence",
+          "value": "GPL-3.0-only WITH GCC-exception-3.1"
+        }
+      ],
+      "type": "library",
+      "version": "15.2.0"
+    },
+    {
+      "bom-ref": "wsl-compute/conda-libgcc-ng",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "3b4b734309a58b3ded42e01aecfbb91b029ad22d768a4c9f0f4f0006a3172203"
+        }
+      ],
+      "name": "conda-libgcc-ng",
+      "properties": [
+        {
+          "name": "confonmr:target",
+          "value": "wsl-compute"
+        },
+        {
+          "name": "confonmr:architecture",
+          "value": "x86_64"
+        },
+        {
+          "name": "confonmr:route",
+          "value": "approved-fetch"
+        },
+        {
+          "name": "confonmr:blocked",
+          "value": "no-approved-signed-release,channel-and-redistribution-review"
+        },
+        {
+          "name": "confonmr:source",
+          "value": "https://repo.anaconda.com/pkgs/main/linux-64/libgcc-ng-15.2.0-h166f726_8.conda"
+        },
+        {
+          "name": "confonmr:license-evidence",
+          "value": "GPL-3.0-only WITH GCC-exception-3.1"
+        }
+      ],
+      "type": "library",
+      "version": "15.2.0"
+    },
+    {
+      "bom-ref": "wsl-compute/conda-libstdcxx",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "30b7a96c0f1f527d16ec9ec7f80404f34d4b916332cca0634111ed077d7fc870"
+        }
+      ],
+      "name": "conda-libstdcxx",
+      "properties": [
+        {
+          "name": "confonmr:target",
+          "value": "wsl-compute"
+        },
+        {
+          "name": "confonmr:architecture",
+          "value": "x86_64"
+        },
+        {
+          "name": "confonmr:route",
+          "value": "approved-fetch"
+        },
+        {
+          "name": "confonmr:blocked",
+          "value": "no-approved-signed-release,channel-and-redistribution-review"
+        },
+        {
+          "name": "confonmr:source",
+          "value": "https://repo.anaconda.com/pkgs/main/linux-64/libstdcxx-15.2.0-h39759b7_8.conda"
+        },
+        {
+          "name": "confonmr:license-evidence",
+          "value": "GPL-3.0-only WITH GCC-exception-3.1"
+        }
+      ],
+      "type": "library",
+      "version": "15.2.0"
+    },
+    {
+      "bom-ref": "wsl-compute/conda-libuuid",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "2a401aafabac51b7736cfe12d2ab205d29052640ea8183253c9d0a8e7ed0d49a"
+        }
+      ],
+      "name": "conda-libuuid",
+      "properties": [
+        {
+          "name": "confonmr:target",
+          "value": "wsl-compute"
+        },
+        {
+          "name": "confonmr:architecture",
+          "value": "x86_64"
+        },
+        {
+          "name": "confonmr:route",
+          "value": "approved-fetch"
+        },
+        {
+          "name": "confonmr:blocked",
+          "value": "no-approved-signed-release,channel-and-redistribution-review"
+        },
+        {
+          "name": "confonmr:source",
+          "value": "https://repo.anaconda.com/pkgs/main/linux-64/libuuid-1.41.5-h5eee18b_0.conda"
+        },
+        {
+          "name": "confonmr:license-evidence",
+          "value": "BSD-3-Clause"
+        }
+      ],
+      "type": "library",
+      "version": "1.41.5"
+    },
+    {
+      "bom-ref": "wsl-compute/conda-libxcb",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "f9cd1564fc83261ddba7496404f18143d4f8fda52e42c040005c1b1ad3e47f56"
+        }
+      ],
+      "name": "conda-libxcb",
+      "properties": [
+        {
+          "name": "confonmr:target",
+          "value": "wsl-compute"
+        },
+        {
+          "name": "confonmr:architecture",
+          "value": "x86_64"
+        },
+        {
+          "name": "confonmr:route",
+          "value": "approved-fetch"
+        },
+        {
+          "name": "confonmr:blocked",
+          "value": "no-approved-signed-release,channel-and-redistribution-review"
+        },
+        {
+          "name": "confonmr:source",
+          "value": "https://repo.anaconda.com/pkgs/main/linux-64/libxcb-1.17.0-h9b100fa_0.conda"
+        },
+        {
+          "name": "confonmr:license-evidence",
+          "value": "MIT"
+        }
+      ],
+      "type": "library",
+      "version": "1.17.0"
+    },
+    {
+      "bom-ref": "wsl-compute/conda-libzlib",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "02b0d3bad12d15c668f06a32283907608bcfb49ca40d9d09d3bcfe6bd4765f31"
+        }
+      ],
+      "name": "conda-libzlib",
+      "properties": [
+        {
+          "name": "confonmr:target",
+          "value": "wsl-compute"
+        },
+        {
+          "name": "confonmr:architecture",
+          "value": "x86_64"
+        },
+        {
+          "name": "confonmr:route",
+          "value": "approved-fetch"
+        },
+        {
+          "name": "confonmr:blocked",
+          "value": "no-approved-signed-release,channel-and-redistribution-review"
+        },
+        {
+          "name": "confonmr:source",
+          "value": "https://repo.anaconda.com/pkgs/main/linux-64/libzlib-1.3.2-h47b2149_0.conda"
+        },
+        {
+          "name": "confonmr:license-evidence",
+          "value": "Zlib"
+        }
+      ],
+      "type": "library",
+      "version": "1.3.2"
+    },
+    {
+      "bom-ref": "wsl-compute/conda-ncurses",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "a080cfac9b51bb62dcd54823622e602cd8cd8d67406c76cbbdfc0602f9e822b8"
+        }
+      ],
+      "name": "conda-ncurses",
+      "properties": [
+        {
+          "name": "confonmr:target",
+          "value": "wsl-compute"
+        },
+        {
+          "name": "confonmr:architecture",
+          "value": "x86_64"
+        },
+        {
+          "name": "confonmr:route",
+          "value": "approved-fetch"
+        },
+        {
+          "name": "confonmr:blocked",
+          "value": "no-approved-signed-release,channel-and-redistribution-review"
+        },
+        {
+          "name": "confonmr:source",
+          "value": "https://repo.anaconda.com/pkgs/main/linux-64/ncurses-6.6-hfaaeb4e_0.conda"
+        },
+        {
+          "name": "confonmr:license-evidence",
+          "value": "MIT AND X11"
+        }
+      ],
+      "type": "library",
+      "version": "6.6"
+    },
+    {
+      "bom-ref": "wsl-compute/conda-openssl",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "b7861a8ed8de8f2807b3896edd0e131faab9be800aa9f121ef835f7f28b43f27"
+        }
+      ],
+      "name": "conda-openssl",
+      "properties": [
+        {
+          "name": "confonmr:target",
+          "value": "wsl-compute"
+        },
+        {
+          "name": "confonmr:architecture",
+          "value": "x86_64"
+        },
+        {
+          "name": "confonmr:route",
+          "value": "approved-fetch"
+        },
+        {
+          "name": "confonmr:blocked",
+          "value": "no-approved-signed-release,channel-and-redistribution-review"
+        },
+        {
+          "name": "confonmr:source",
+          "value": "https://repo.anaconda.com/pkgs/main/linux-64/openssl-3.5.10-h1b28b03_0.conda"
+        },
+        {
+          "name": "confonmr:license-evidence",
+          "value": "Apache-2.0"
+        }
+      ],
+      "type": "library",
+      "version": "3.5.10"
+    },
+    {
+      "bom-ref": "wsl-compute/conda-packaging",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "ff8f7196530fb3bec1201cbb490e08dbbdfea6af5624ce4d38f56958000c706b"
+        }
+      ],
+      "name": "conda-packaging",
+      "properties": [
+        {
+          "name": "confonmr:target",
+          "value": "wsl-compute"
+        },
+        {
+          "name": "confonmr:architecture",
+          "value": "x86_64"
+        },
+        {
+          "name": "confonmr:route",
+          "value": "approved-fetch"
+        },
+        {
+          "name": "confonmr:blocked",
+          "value": "no-approved-signed-release,channel-and-redistribution-review"
+        },
+        {
+          "name": "confonmr:source",
+          "value": "https://repo.anaconda.com/pkgs/main/linux-64/packaging-26.3-py312h06a4308_0.conda"
+        },
+        {
+          "name": "confonmr:license-evidence",
+          "value": "Apache-2.0 or BSD-2-Clause"
+        }
+      ],
+      "type": "library",
+      "version": "26.3"
+    },
+    {
+      "bom-ref": "wsl-compute/conda-pip",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "b795a5520306bf54aa8d0ae86531c6035881f31169a35066b3e0fb1eb9ca8740"
+        }
+      ],
+      "name": "conda-pip",
+      "properties": [
+        {
+          "name": "confonmr:target",
+          "value": "wsl-compute"
+        },
+        {
+          "name": "confonmr:architecture",
+          "value": "x86_64"
+        },
+        {
+          "name": "confonmr:route",
+          "value": "approved-fetch"
+        },
+        {
+          "name": "confonmr:blocked",
+          "value": "no-approved-signed-release,channel-and-redistribution-review"
+        },
+        {
+          "name": "confonmr:source",
+          "value": "https://repo.anaconda.com/pkgs/main/noarch/pip-26.2.2-pyhc872135_0.conda"
+        },
+        {
+          "name": "confonmr:license-evidence",
+          "value": "MIT"
+        }
+      ],
+      "type": "library",
+      "version": "26.2.2"
+    },
+    {
+      "bom-ref": "wsl-compute/conda-pthread-stubs",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "f9ccf45615a75712116b79a4b02fbc69e681b4e82d65a0dd11430fac3244623c"
+        }
+      ],
+      "name": "conda-pthread-stubs",
+      "properties": [
+        {
+          "name": "confonmr:target",
+          "value": "wsl-compute"
+        },
+        {
+          "name": "confonmr:architecture",
+          "value": "x86_64"
+        },
+        {
+          "name": "confonmr:route",
+          "value": "approved-fetch"
+        },
+        {
+          "name": "confonmr:blocked",
+          "value": "no-approved-signed-release,channel-and-redistribution-review"
+        },
+        {
+          "name": "confonmr:source",
+          "value": "https://repo.anaconda.com/pkgs/main/linux-64/pthread-stubs-0.3-h47b2149_2.conda"
+        },
+        {
+          "name": "confonmr:license-evidence",
+          "value": "MIT"
+        }
+      ],
+      "type": "library",
+      "version": "0.3"
+    },
+    {
+      "bom-ref": "wsl-compute/conda-readline",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "0a438fa74f2776bde137017d6c18214b5da65b557f6a59f877fa4e091582f789"
+        }
+      ],
+      "name": "conda-readline",
+      "properties": [
+        {
+          "name": "confonmr:target",
+          "value": "wsl-compute"
+        },
+        {
+          "name": "confonmr:architecture",
+          "value": "x86_64"
+        },
+        {
+          "name": "confonmr:route",
+          "value": "approved-fetch"
+        },
+        {
+          "name": "confonmr:blocked",
+          "value": "no-approved-signed-release,channel-and-redistribution-review"
+        },
+        {
+          "name": "confonmr:source",
+          "value": "https://repo.anaconda.com/pkgs/main/linux-64/readline-8.3-hc2a1206_0.conda"
+        },
+        {
+          "name": "confonmr:license-evidence",
+          "value": "GPL-3.0-only"
+        }
+      ],
+      "type": "library",
+      "version": "8.3"
+    },
+    {
+      "bom-ref": "wsl-compute/conda-setuptools",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "fe6683f45350c0b64823667054fef105459aea5a3a4587ccc9f05a0415de3a37"
+        }
+      ],
+      "name": "conda-setuptools",
+      "properties": [
+        {
+          "name": "confonmr:target",
+          "value": "wsl-compute"
+        },
+        {
+          "name": "confonmr:architecture",
+          "value": "x86_64"
+        },
+        {
+          "name": "confonmr:route",
+          "value": "approved-fetch"
+        },
+        {
+          "name": "confonmr:blocked",
+          "value": "no-approved-signed-release,channel-and-redistribution-review"
+        },
+        {
+          "name": "confonmr:source",
+          "value": "https://repo.anaconda.com/pkgs/main/linux-64/setuptools-84.2.1-py312h06a4308_0.conda"
+        },
+        {
+          "name": "confonmr:license-evidence",
+          "value": "MIT"
+        }
+      ],
+      "type": "library",
+      "version": "84.2.1"
+    },
+    {
+      "bom-ref": "wsl-compute/conda-sqlite",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "4b77e46deb119fab3e2b8c829fc791b7467d56214afe674ff62e22c2a31bf39e"
+        }
+      ],
+      "name": "conda-sqlite",
+      "properties": [
+        {
+          "name": "confonmr:target",
+          "value": "wsl-compute"
+        },
+        {
+          "name": "confonmr:architecture",
+          "value": "x86_64"
+        },
+        {
+          "name": "confonmr:route",
+          "value": "approved-fetch"
+        },
+        {
+          "name": "confonmr:blocked",
+          "value": "no-approved-signed-release,channel-and-redistribution-review"
+        },
+        {
+          "name": "confonmr:source",
+          "value": "https://repo.anaconda.com/pkgs/main/linux-64/sqlite-3.54.1-h795bf6d_0.conda"
+        },
+        {
+          "name": "confonmr:license-evidence",
+          "value": "blessing"
+        }
+      ],
+      "type": "library",
+      "version": "3.54.1"
+    },
+    {
+      "bom-ref": "wsl-compute/conda-tk",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "a3bcd301ddd0bdb2f52f9bd3274fabe3c33d43ed61e58ee657efeac01b4be157"
+        }
+      ],
+      "name": "conda-tk",
+      "properties": [
+        {
+          "name": "confonmr:target",
+          "value": "wsl-compute"
+        },
+        {
+          "name": "confonmr:architecture",
+          "value": "x86_64"
+        },
+        {
+          "name": "confonmr:route",
+          "value": "approved-fetch"
+        },
+        {
+          "name": "confonmr:blocked",
+          "value": "no-approved-signed-release,channel-and-redistribution-review"
+        },
+        {
+          "name": "confonmr:source",
+          "value": "https://repo.anaconda.com/pkgs/main/linux-64/tk-8.6.15-h54e0aa7_0.conda"
+        },
+        {
+          "name": "confonmr:license-evidence",
+          "value": "TCL"
+        }
+      ],
+      "type": "library",
+      "version": "8.6.15"
+    },
+    {
+      "bom-ref": "wsl-compute/conda-tzdata",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "52adc4b0a9cce2ffb8ad319d54b7c940ae7961f7caf7ce6851eec4b3f542c368"
+        }
+      ],
+      "name": "conda-tzdata",
+      "properties": [
+        {
+          "name": "confonmr:target",
+          "value": "wsl-compute"
+        },
+        {
+          "name": "confonmr:architecture",
+          "value": "x86_64"
+        },
+        {
+          "name": "confonmr:route",
+          "value": "approved-fetch"
+        },
+        {
+          "name": "confonmr:blocked",
+          "value": "no-approved-signed-release,channel-and-redistribution-review"
+        },
+        {
+          "name": "confonmr:source",
+          "value": "https://repo.anaconda.com/pkgs/main/noarch/tzdata-2026c-he532380_0.conda"
+        },
+        {
+          "name": "confonmr:license-evidence",
+          "value": "CC-PDDC OR BSD-3-Clause"
+        }
+      ],
+      "type": "library",
+      "version": "2026c"
+    },
+    {
+      "bom-ref": "wsl-compute/conda-wheel",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "7cf8d37913352d1e57ff48a9a2c427b404834ec6e00e28b5d08563322bd53e1b"
+        }
+      ],
+      "name": "conda-wheel",
+      "properties": [
+        {
+          "name": "confonmr:target",
+          "value": "wsl-compute"
+        },
+        {
+          "name": "confonmr:architecture",
+          "value": "x86_64"
+        },
+        {
+          "name": "confonmr:route",
+          "value": "approved-fetch"
+        },
+        {
+          "name": "confonmr:blocked",
+          "value": "no-approved-signed-release,channel-and-redistribution-review"
+        },
+        {
+          "name": "confonmr:source",
+          "value": "https://repo.anaconda.com/pkgs/main/linux-64/wheel-0.48.0-py312h06a4308_0.conda"
+        },
+        {
+          "name": "confonmr:license-evidence",
+          "value": "MIT"
+        }
+      ],
+      "type": "library",
+      "version": "0.48.0"
+    },
+    {
+      "bom-ref": "wsl-compute/conda-xorg-libx11",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "bfa0f3f6232453ef46663209af0d5f59f179f609e39ba8c36c8afaabd61473b1"
+        }
+      ],
+      "name": "conda-xorg-libx11",
+      "properties": [
+        {
+          "name": "confonmr:target",
+          "value": "wsl-compute"
+        },
+        {
+          "name": "confonmr:architecture",
+          "value": "x86_64"
+        },
+        {
+          "name": "confonmr:route",
+          "value": "approved-fetch"
+        },
+        {
+          "name": "confonmr:blocked",
+          "value": "no-approved-signed-release,channel-and-redistribution-review"
+        },
+        {
+          "name": "confonmr:source",
+          "value": "https://repo.anaconda.com/pkgs/main/linux-64/xorg-libx11-1.8.14-h65de747_0.conda"
+        },
+        {
+          "name": "confonmr:license-evidence",
+          "value": "MIT"
+        }
+      ],
+      "type": "library",
+      "version": "1.8.14"
+    },
+    {
+      "bom-ref": "wsl-compute/conda-xorg-libxau",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "68acf87da69a0237d5083798a9cc9b89d2887a84a5323aa740006b53cd5159ef"
+        }
+      ],
+      "name": "conda-xorg-libxau",
+      "properties": [
+        {
+          "name": "confonmr:target",
+          "value": "wsl-compute"
+        },
+        {
+          "name": "confonmr:architecture",
+          "value": "x86_64"
+        },
+        {
+          "name": "confonmr:route",
+          "value": "approved-fetch"
+        },
+        {
+          "name": "confonmr:blocked",
+          "value": "no-approved-signed-release,channel-and-redistribution-review"
+        },
+        {
+          "name": "confonmr:source",
+          "value": "https://repo.anaconda.com/pkgs/main/linux-64/xorg-libxau-1.0.12-h9b100fa_0.conda"
+        },
+        {
+          "name": "confonmr:license-evidence",
+          "value": "MIT"
+        }
+      ],
+      "type": "library",
+      "version": "1.0.12"
+    },
+    {
+      "bom-ref": "wsl-compute/conda-xorg-libxdmcp",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "459c8497d1c22b020404b481fa12011abeb27d8eefde37dd4ac9f5a443fd5ac7"
+        }
+      ],
+      "name": "conda-xorg-libxdmcp",
+      "properties": [
+        {
+          "name": "confonmr:target",
+          "value": "wsl-compute"
+        },
+        {
+          "name": "confonmr:architecture",
+          "value": "x86_64"
+        },
+        {
+          "name": "confonmr:route",
+          "value": "approved-fetch"
+        },
+        {
+          "name": "confonmr:blocked",
+          "value": "no-approved-signed-release,channel-and-redistribution-review"
+        },
+        {
+          "name": "confonmr:source",
+          "value": "https://repo.anaconda.com/pkgs/main/linux-64/xorg-libxdmcp-1.1.5-h9b100fa_0.conda"
+        },
+        {
+          "name": "confonmr:license-evidence",
+          "value": "MIT"
+        }
+      ],
+      "type": "library",
+      "version": "1.1.5"
+    },
+    {
+      "bom-ref": "wsl-compute/conda-xorg-xorgproto",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "1fc1b37830927279255d31775497f8abf5b872e924ed48fedab129ee6a75657a"
+        }
+      ],
+      "name": "conda-xorg-xorgproto",
+      "properties": [
+        {
+          "name": "confonmr:target",
+          "value": "wsl-compute"
+        },
+        {
+          "name": "confonmr:architecture",
+          "value": "x86_64"
+        },
+        {
+          "name": "confonmr:route",
+          "value": "approved-fetch"
+        },
+        {
+          "name": "confonmr:blocked",
+          "value": "no-approved-signed-release,channel-and-redistribution-review"
+        },
+        {
+          "name": "confonmr:source",
+          "value": "https://repo.anaconda.com/pkgs/main/linux-64/xorg-xorgproto-2025.1-h47b2149_0.conda"
+        },
+        {
+          "name": "confonmr:license-evidence",
+          "value": "MIT"
+        }
+      ],
+      "type": "library",
+      "version": "2025.1"
+    },
+    {
+      "bom-ref": "wsl-compute/conda-xz",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "d9383d80b09c9cbb3b1b689f173e84d6e75a4a61ecd4eebee6dae0adc6441793"
+        }
+      ],
+      "name": "conda-xz",
+      "properties": [
+        {
+          "name": "confonmr:target",
+          "value": "wsl-compute"
+        },
+        {
+          "name": "confonmr:architecture",
+          "value": "x86_64"
+        },
+        {
+          "name": "confonmr:route",
+          "value": "approved-fetch"
+        },
+        {
+          "name": "confonmr:blocked",
+          "value": "no-approved-signed-release,channel-and-redistribution-review"
+        },
+        {
+          "name": "confonmr:source",
+          "value": "https://repo.anaconda.com/pkgs/main/linux-64/xz-5.8.4-h140a991_0.conda"
+        },
+        {
+          "name": "confonmr:license-evidence",
+          "value": "LGPL-2.1-or-later and GPL-2.0-or-later and 0BSD"
+        }
+      ],
+      "type": "library",
+      "version": "5.8.4"
+    },
+    {
+      "bom-ref": "wsl-compute/conda-zlib",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "4bb61142e8fe22510086c1030e1ff3ad4888ebf9bf0a11e9931594e8549a9d42"
+        }
+      ],
+      "name": "conda-zlib",
+      "properties": [
+        {
+          "name": "confonmr:target",
+          "value": "wsl-compute"
+        },
+        {
+          "name": "confonmr:architecture",
+          "value": "x86_64"
+        },
+        {
+          "name": "confonmr:route",
+          "value": "approved-fetch"
+        },
+        {
+          "name": "confonmr:blocked",
+          "value": "no-approved-signed-release,channel-and-redistribution-review"
+        },
+        {
+          "name": "confonmr:source",
+          "value": "https://repo.anaconda.com/pkgs/main/linux-64/zlib-1.3.2-h47b2149_0.conda"
+        },
+        {
+          "name": "confonmr:license-evidence",
+          "value": "Zlib"
+        }
+      ],
+      "type": "library",
+      "version": "1.3.2"
+    },
+    {
+      "bom-ref": "wsl-compute/contourpy",
+      "name": "contourpy",
+      "properties": [
+        {
+          "name": "confonmr:target",
+          "value": "wsl-compute"
+        },
+        {
+          "name": "confonmr:architecture",
+          "value": "x86_64"
+        },
+        {
+          "name": "confonmr:route",
+          "value": "approved-fetch"
+        },
+        {
+          "name": "confonmr:blocked",
+          "value": "no-approved-signed-release,wheel-origin-hash-and-notices-unverified"
+        },
+        {
+          "name": "confonmr:source",
+          "value": "https://pypi.org/project/contourpy/1.4.0/"
+        },
+        {
+          "name": "confonmr:license-evidence",
+          "value": "BSD-3-Clause"
+        },
+        {
+          "name": "confonmr:observed-sha256",
+          "value": "444c1bc015e9fd06a43bff194c673b6b6659489643fc83a23d600b2f171d57c2"
+        }
+      ],
+      "type": "library",
+      "version": "1.4.0"
+    },
+    {
+      "bom-ref": "wsl-compute/crest",
+      "name": "crest",
+      "properties": [
+        {
+          "name": "confonmr:target",
+          "value": "wsl-compute"
+        },
+        {
+          "name": "confonmr:architecture",
+          "value": "x86_64"
+        },
+        {
+          "name": "confonmr:route",
+          "value": "local-only"
+        },
+        {
+          "name": "confonmr:blocked",
+          "value": "no-approved-signed-release,source-and-redistribution-unconfirmed"
+        },
+        {
+          "name": "confonmr:source",
+          "value": "existing Linux installation"
+        },
+        {
+          "name": "confonmr:observed-sha256",
+          "value": "201db7940796c4af3652245ba7c8e1a4234767f4e19223772fbd83098d5f2142"
+        }
+      ],
+      "type": "application",
+      "version": "3.0.2"
+    },
+    {
+      "bom-ref": "wsl-compute/cycler",
+      "name": "cycler",
+      "properties": [
+        {
+          "name": "confonmr:target",
+          "value": "wsl-compute"
+        },
+        {
+          "name": "confonmr:architecture",
+          "value": "x86_64"
+        },
+        {
+          "name": "confonmr:route",
+          "value": "approved-fetch"
+        },
+        {
+          "name": "confonmr:blocked",
+          "value": "no-approved-signed-release,wheel-origin-hash-and-notices-unverified"
+        },
+        {
+          "name": "confonmr:source",
+          "value": "https://pypi.org/project/cycler/0.12.1/"
+        },
+        {
+          "name": "confonmr:license-evidence",
+          "value": "see METADATA and bundled license files"
+        },
+        {
+          "name": "confonmr:observed-sha256",
+          "value": "e24481ac0f413369cd95639a5edae0ea1a7b1a26fa848c806f8b2417a6025363"
+        }
+      ],
+      "type": "library",
+      "version": "0.12.1"
+    },
+    {
+      "bom-ref": "wsl-compute/et-xmlfile",
+      "name": "et-xmlfile",
+      "properties": [
+        {
+          "name": "confonmr:target",
+          "value": "wsl-compute"
+        },
+        {
+          "name": "confonmr:architecture",
+          "value": "x86_64"
+        },
+        {
+          "name": "confonmr:route",
+          "value": "approved-fetch"
+        },
+        {
+          "name": "confonmr:blocked",
+          "value": "no-approved-signed-release,wheel-origin-hash-and-notices-unverified"
+        },
+        {
+          "name": "confonmr:source",
+          "value": "https://pypi.org/project/et-xmlfile/2.0.0/"
+        },
+        {
+          "name": "confonmr:license-evidence",
+          "value": "MIT"
+        },
+        {
+          "name": "confonmr:observed-sha256",
+          "value": "a74c4513f66599d09ffe9d8117adf659a2e85885721a6344c04b327bb14936de"
+        }
+      ],
+      "type": "library",
+      "version": "2.0.0"
+    },
+    {
+      "bom-ref": "wsl-compute/fonttools",
+      "name": "fonttools",
+      "properties": [
+        {
+          "name": "confonmr:target",
+          "value": "wsl-compute"
+        },
+        {
+          "name": "confonmr:architecture",
+          "value": "x86_64"
+        },
+        {
+          "name": "confonmr:route",
+          "value": "approved-fetch"
+        },
+        {
+          "name": "confonmr:blocked",
+          "value": "no-approved-signed-release,wheel-origin-hash-and-notices-unverified"
+        },
+        {
+          "name": "confonmr:source",
+          "value": "https://pypi.org/project/fonttools/4.69.1/"
+        },
+        {
+          "name": "confonmr:license-evidence",
+          "value": "MIT"
+        },
+        {
+          "name": "confonmr:observed-sha256",
+          "value": "81cc10cf03114bc1599165f74086138617275ea7ff8659f04a2ddc5a57966819"
+        }
+      ],
+      "type": "library",
+      "version": "4.69.1"
+    },
+    {
+      "bom-ref": "wsl-compute/host",
+      "name": "host",
+      "properties": [
+        {
+          "name": "confonmr:target",
+          "value": "wsl-compute"
+        },
+        {
+          "name": "confonmr:architecture",
+          "value": "x86_64"
+        },
+        {
+          "name": "confonmr:route",
+          "value": "local-only"
+        },
+        {
+          "name": "confonmr:blocked",
+          "value": "no-approved-signed-release,target-system-inventory-required"
+        },
+        {
+          "name": "confonmr:source",
+          "value": "target operating system"
+        }
+      ],
+      "type": "operating-system"
+    },
+    {
+      "bom-ref": "wsl-compute/isostat",
+      "name": "isostat",
+      "properties": [
+        {
+          "name": "confonmr:target",
+          "value": "wsl-compute"
+        },
+        {
+          "name": "confonmr:architecture",
+          "value": "x86_64"
+        },
+        {
+          "name": "confonmr:route",
+          "value": "local-only"
+        },
+        {
+          "name": "confonmr:blocked",
+          "value": "no-approved-signed-release,binary-origin-and-terms-review,unknown-version,no-copy-grant-confirmed"
+        },
+        {
+          "name": "confonmr:source",
+          "value": "confonmr-resources/isostat"
+        },
+        {
+          "name": "confonmr:license-evidence",
+          "value": "confonmr-resources/notices/Molclus_LICENSE.txt"
+        },
+        {
+          "name": "confonmr:observed-sha256",
+          "value": "1605925c66bcbe8ea555b2c66d1d013744547e8c7fbd95c3e4eaf2a535d2bd28"
+        }
+      ],
+      "type": "application"
+    },
+    {
+      "bom-ref": "wsl-compute/kiwisolver",
+      "name": "kiwisolver",
+      "properties": [
+        {
+          "name": "confonmr:target",
+          "value": "wsl-compute"
+        },
+        {
+          "name": "confonmr:architecture",
+          "value": "x86_64"
+        },
+        {
+          "name": "confonmr:route",
+          "value": "approved-fetch"
+        },
+        {
+          "name": "confonmr:blocked",
+          "value": "no-approved-signed-release,wheel-origin-hash-and-notices-unverified"
+        },
+        {
+          "name": "confonmr:source",
+          "value": "https://pypi.org/project/kiwisolver/1.5.1/"
+        },
+        {
+          "name": "confonmr:license-evidence",
+          "value": "see METADATA and bundled license files"
+        },
+        {
+          "name": "confonmr:observed-sha256",
+          "value": "956603a7153a99fd9e04a8df52ae79a95aa8cf694527dc44dd65919d18a4012c"
+        }
+      ],
+      "type": "library",
+      "version": "1.5.1"
+    },
+    {
+      "bom-ref": "wsl-compute/libc6",
+      "name": "libc6",
+      "properties": [
+        {
+          "name": "confonmr:target",
+          "value": "wsl-compute"
+        },
+        {
+          "name": "confonmr:architecture",
+          "value": "x86_64"
+        },
+        {
+          "name": "confonmr:route",
+          "value": "local-only"
+        },
+        {
+          "name": "confonmr:blocked",
+          "value": "no-approved-signed-release,runtime-resolution-unverified"
+        },
+        {
+          "name": "confonmr:source",
+          "value": "WSL installed system libraries"
+        }
+      ],
+      "type": "library",
+      "version": "2.35-0ubuntu3.18"
+    },
+    {
+      "bom-ref": "wsl-compute/libgcc-s1",
+      "name": "libgcc-s1",
+      "properties": [
+        {
+          "name": "confonmr:target",
+          "value": "wsl-compute"
+        },
+        {
+          "name": "confonmr:architecture",
+          "value": "x86_64"
+        },
+        {
+          "name": "confonmr:route",
+          "value": "local-only"
+        },
+        {
+          "name": "confonmr:blocked",
+          "value": "no-approved-signed-release,runtime-resolution-unverified"
+        },
+        {
+          "name": "confonmr:source",
+          "value": "WSL installed system libraries"
+        }
+      ],
+      "type": "library",
+      "version": "12.3.0-1ubuntu1~22.04.3"
+    },
+    {
+      "bom-ref": "wsl-compute/matplotlib",
+      "name": "matplotlib",
+      "properties": [
+        {
+          "name": "confonmr:target",
+          "value": "wsl-compute"
+        },
+        {
+          "name": "confonmr:architecture",
+          "value": "x86_64"
+        },
+        {
+          "name": "confonmr:route",
+          "value": "approved-fetch"
+        },
+        {
+          "name": "confonmr:blocked",
+          "value": "no-approved-signed-release,wheel-origin-hash-and-notices-unverified"
+        },
+        {
+          "name": "confonmr:source",
+          "value": "https://pypi.org/project/matplotlib/3.11.2/"
+        },
+        {
+          "name": "confonmr:license-evidence",
+          "value": "see METADATA and bundled license files"
+        },
+        {
+          "name": "confonmr:observed-sha256",
+          "value": "be424d6670cbf30f8e161d7c5edb6d77113d259899c9c004f4cfb161abe555ca"
+        }
+      ],
+      "type": "library",
+      "version": "3.11.2"
+    },
+    {
+      "bom-ref": "wsl-compute/numpy",
+      "name": "numpy",
+      "properties": [
+        {
+          "name": "confonmr:target",
+          "value": "wsl-compute"
+        },
+        {
+          "name": "confonmr:architecture",
+          "value": "x86_64"
+        },
+        {
+          "name": "confonmr:route",
+          "value": "approved-fetch"
+        },
+        {
+          "name": "confonmr:blocked",
+          "value": "no-approved-signed-release,wheel-origin-hash-and-notices-unverified"
+        },
+        {
+          "name": "confonmr:source",
+          "value": "https://pypi.org/project/numpy/2.5.5/"
+        },
+        {
+          "name": "confonmr:license-evidence",
+          "value": "BSD-3-Clause AND 0BSD AND MIT AND Zlib AND CC0-1.0"
+        },
+        {
+          "name": "confonmr:observed-sha256",
+          "value": "ca1942eec92b241b9546fd746864367cdbc22fa9275c920e9aee59c18fd65113"
+        }
+      ],
+      "type": "library",
+      "version": "2.5.5"
+    },
+    {
+      "bom-ref": "wsl-compute/obabel",
+      "name": "obabel",
+      "properties": [
+        {
+          "name": "confonmr:target",
+          "value": "wsl-compute"
+        },
+        {
+          "name": "confonmr:architecture",
+          "value": "x86_64"
+        },
+        {
+          "name": "confonmr:route",
+          "value": "local-only"
+        },
+        {
+          "name": "confonmr:blocked",
+          "value": "no-approved-signed-release,source-and-redistribution-unconfirmed"
+        },
+        {
+          "name": "confonmr:source",
+          "value": "existing Linux installation"
+        },
+        {
+          "name": "confonmr:observed-sha256",
+          "value": "b33cda80cedadb5c9c1ff9c35ec3c5d816bf9c959c488eac7046243886256ab8"
+        }
+      ],
+      "type": "application",
+      "version": "3.1.0"
+    },
+    {
+      "bom-ref": "wsl-compute/openbabel-wheel",
+      "name": "openbabel-wheel",
+      "properties": [
+        {
+          "name": "confonmr:target",
+          "value": "wsl-compute"
+        },
+        {
+          "name": "confonmr:architecture",
+          "value": "x86_64"
+        },
+        {
+          "name": "confonmr:route",
+          "value": "approved-fetch"
+        },
+        {
+          "name": "confonmr:blocked",
+          "value": "no-approved-signed-release,wheel-origin-hash-and-notices-unverified"
+        },
+        {
+          "name": "confonmr:source",
+          "value": "https://pypi.org/project/openbabel-wheel/3.1.1.23/"
+        },
+        {
+          "name": "confonmr:license-evidence",
+          "value": "see METADATA and bundled license files"
+        },
+        {
+          "name": "confonmr:observed-sha256",
+          "value": "99c37930fd0cf52c1c4cdf9169d6c91736c3692f5a92d39177e51d5bbc13547e"
+        }
+      ],
+      "type": "library",
+      "version": "3.1.1.23"
+    },
+    {
+      "bom-ref": "wsl-compute/openconf",
+      "name": "openconf",
+      "properties": [
+        {
+          "name": "confonmr:target",
+          "value": "wsl-compute"
+        },
+        {
+          "name": "confonmr:architecture",
+          "value": "x86_64"
+        },
+        {
+          "name": "confonmr:route",
+          "value": "local-only"
+        },
+        {
+          "name": "confonmr:blocked",
+          "value": "no-approved-signed-release,no-approved-version-or-source"
+        }
+      ],
+      "type": "library"
+    },
+    {
+      "bom-ref": "wsl-compute/openmpi",
+      "name": "openmpi",
+      "properties": [
+        {
+          "name": "confonmr:target",
+          "value": "wsl-compute"
+        },
+        {
+          "name": "confonmr:architecture",
+          "value": "x86_64"
+        },
+        {
+          "name": "confonmr:route",
+          "value": "local-only"
+        },
+        {
+          "name": "confonmr:blocked",
+          "value": "no-approved-signed-release,source-and-redistribution-unconfirmed"
+        },
+        {
+          "name": "confonmr:source",
+          "value": "existing Linux installation"
+        },
+        {
+          "name": "confonmr:observed-sha256",
+          "value": "564d15ea633156c59cac4505a5b2b601e6b15d6d4a571d52ed74d3158dd3ed4c"
+        }
+      ],
+      "type": "library",
+      "version": "4.1.8"
+    },
+    {
+      "bom-ref": "wsl-compute/openpyxl",
+      "name": "openpyxl",
+      "properties": [
+        {
+          "name": "confonmr:target",
+          "value": "wsl-compute"
+        },
+        {
+          "name": "confonmr:architecture",
+          "value": "x86_64"
+        },
+        {
+          "name": "confonmr:route",
+          "value": "approved-fetch"
+        },
+        {
+          "name": "confonmr:blocked",
+          "value": "no-approved-signed-release,wheel-origin-hash-and-notices-unverified"
+        },
+        {
+          "name": "confonmr:source",
+          "value": "https://pypi.org/project/openpyxl/3.1.5/"
+        },
+        {
+          "name": "confonmr:license-evidence",
+          "value": "MIT"
+        },
+        {
+          "name": "confonmr:observed-sha256",
+          "value": "e50f7a414fcffd7326055f5693b15ee183f1849a927b458115aec2e5a578f4b5"
+        }
+      ],
+      "type": "library",
+      "version": "3.1.5"
+    },
+    {
+      "bom-ref": "wsl-compute/orca",
+      "name": "orca",
+      "properties": [
+        {
+          "name": "confonmr:target",
+          "value": "wsl-compute"
+        },
+        {
+          "name": "confonmr:architecture",
+          "value": "x86_64"
+        },
+        {
+          "name": "confonmr:route",
+          "value": "user-import"
+        },
+        {
+          "name": "confonmr:blocked",
+          "value": "no-approved-signed-release,no-redistribution,local-authority-and-vendor-provenance-required"
+        },
+        {
+          "name": "confonmr:source",
+          "value": "authorized existing installation or user-owned local archive only"
+        },
+        {
+          "name": "confonmr:license-evidence",
+          "value": "vendor entitlement required"
+        }
+      ],
+      "type": "application",
+      "version": "7.0.0"
+    },
+    {
+      "bom-ref": "wsl-compute/packaging",
+      "name": "packaging",
+      "properties": [
+        {
+          "name": "confonmr:target",
+          "value": "wsl-compute"
+        },
+        {
+          "name": "confonmr:architecture",
+          "value": "x86_64"
+        },
+        {
+          "name": "confonmr:route",
+          "value": "approved-fetch"
+        },
+        {
+          "name": "confonmr:blocked",
+          "value": "no-approved-signed-release,wheel-origin-hash-and-notices-unverified"
+        },
+        {
+          "name": "confonmr:source",
+          "value": "https://pypi.org/project/packaging/26.3/"
+        },
+        {
+          "name": "confonmr:license-evidence",
+          "value": "Apache-2.0 OR BSD-2-Clause"
+        },
+        {
+          "name": "confonmr:observed-sha256",
+          "value": "e6060f618bde0b10195043e63a27c90e0df5b3ea8a748353281d10aef53feb21"
+        }
+      ],
+      "type": "library",
+      "version": "26.3"
+    },
+    {
+      "bom-ref": "wsl-compute/pillow",
+      "name": "pillow",
+      "properties": [
+        {
+          "name": "confonmr:target",
+          "value": "wsl-compute"
+        },
+        {
+          "name": "confonmr:architecture",
+          "value": "x86_64"
+        },
+        {
+          "name": "confonmr:route",
+          "value": "approved-fetch"
+        },
+        {
+          "name": "confonmr:blocked",
+          "value": "no-approved-signed-release,wheel-origin-hash-and-notices-unverified"
+        },
+        {
+          "name": "confonmr:source",
+          "value": "https://pypi.org/project/pillow/13.0.0/"
+        },
+        {
+          "name": "confonmr:license-evidence",
+          "value": "MIT-CMU"
+        },
+        {
+          "name": "confonmr:observed-sha256",
+          "value": "7feae6de6e311f2fe75c3ca2bf4106136c2cbfa23adcfbfe17ef998b92b692fd"
+        }
+      ],
+      "type": "library",
+      "version": "13.0.0"
+    },
+    {
+      "bom-ref": "wsl-compute/pyparsing",
+      "name": "pyparsing",
+      "properties": [
+        {
+          "name": "confonmr:target",
+          "value": "wsl-compute"
+        },
+        {
+          "name": "confonmr:architecture",
+          "value": "x86_64"
+        },
+        {
+          "name": "confonmr:route",
+          "value": "approved-fetch"
+        },
+        {
+          "name": "confonmr:blocked",
+          "value": "no-approved-signed-release,wheel-origin-hash-and-notices-unverified"
+        },
+        {
+          "name": "confonmr:source",
+          "value": "https://pypi.org/project/pyparsing/3.3.4/"
+        },
+        {
+          "name": "confonmr:license-evidence",
+          "value": "MIT"
+        },
+        {
+          "name": "confonmr:observed-sha256",
+          "value": "8de7899e1d383c38695bc4fa59594ee8e4744f142f1ec4c9fbe465725eff4db1"
+        }
+      ],
+      "type": "library",
+      "version": "3.3.4"
+    },
+    {
+      "bom-ref": "wsl-compute/python",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "c43124455dbdfe7b4581d988b5a7f9ca1535e5e9576c913ca65285dc836fc9cf"
+        }
+      ],
+      "name": "python",
+      "properties": [
+        {
+          "name": "confonmr:target",
+          "value": "wsl-compute"
+        },
+        {
+          "name": "confonmr:architecture",
+          "value": "x86_64"
+        },
+        {
+          "name": "confonmr:route",
+          "value": "approved-fetch"
+        },
+        {
+          "name": "confonmr:blocked",
+          "value": "no-approved-signed-release,channel-and-redistribution-review"
+        },
+        {
+          "name": "confonmr:source",
+          "value": "https://repo.anaconda.com/pkgs/main/linux-64/python-3.12.16-hcd0331c_0.conda"
+        },
+        {
+          "name": "confonmr:license-evidence",
+          "value": "PSF-2.0"
+        },
+        {
+          "name": "confonmr:observed-sha256",
+          "value": "9fe81c76ee369f58c142aba722e6faab19c579a84de4cb9809117dbf4ea430fe"
+        }
+      ],
+      "type": "application",
+      "version": "3.12.16"
+    },
+    {
+      "bom-ref": "wsl-compute/python-dateutil",
+      "name": "python-dateutil",
+      "properties": [
+        {
+          "name": "confonmr:target",
+          "value": "wsl-compute"
+        },
+        {
+          "name": "confonmr:architecture",
+          "value": "x86_64"
+        },
+        {
+          "name": "confonmr:route",
+          "value": "approved-fetch"
+        },
+        {
+          "name": "confonmr:blocked",
+          "value": "no-approved-signed-release,wheel-origin-hash-and-notices-unverified"
+        },
+        {
+          "name": "confonmr:source",
+          "value": "https://pypi.org/project/python-dateutil/4.0.0/"
+        },
+        {
+          "name": "confonmr:license-evidence",
+          "value": "BSD-3-Clause"
+        },
+        {
+          "name": "confonmr:observed-sha256",
+          "value": "3c488d67cc636e0294277ce5213c15445a5d76b77e05a683d0c55af035da6a2c"
+        }
+      ],
+      "type": "library",
+      "version": "4.0.0"
+    },
+    {
+      "bom-ref": "wsl-compute/rdkit",
+      "name": "rdkit",
+      "properties": [
+        {
+          "name": "confonmr:target",
+          "value": "wsl-compute"
+        },
+        {
+          "name": "confonmr:architecture",
+          "value": "x86_64"
+        },
+        {
+          "name": "confonmr:route",
+          "value": "approved-fetch"
+        },
+        {
+          "name": "confonmr:blocked",
+          "value": "no-approved-signed-release,wheel-origin-hash-and-notices-unverified"
+        },
+        {
+          "name": "confonmr:source",
+          "value": "https://pypi.org/project/rdkit/2026.9.3/"
+        },
+        {
+          "name": "confonmr:license-evidence",
+          "value": "BSD-3-Clause"
+        },
+        {
+          "name": "confonmr:observed-sha256",
+          "value": "73b63ad079c5376dd507904f196c12fd3436944f2ae74309205bfc5c7db4c591"
+        }
+      ],
+      "type": "library",
+      "version": "2026.9.3"
+    },
+    {
+      "bom-ref": "wsl-compute/scipy",
+      "name": "scipy",
+      "properties": [
+        {
+          "name": "confonmr:target",
+          "value": "wsl-compute"
+        },
+        {
+          "name": "confonmr:architecture",
+          "value": "x86_64"
+        },
+        {
+          "name": "confonmr:route",
+          "value": "approved-fetch"
+        },
+        {
+          "name": "confonmr:blocked",
+          "value": "no-approved-signed-release,wheel-origin-hash-and-notices-unverified"
+        },
+        {
+          "name": "confonmr:source",
+          "value": "https://pypi.org/project/scipy/1.18.1/"
+        },
+        {
+          "name": "confonmr:license-evidence",
+          "value": "see METADATA and bundled license files"
+        },
+        {
+          "name": "confonmr:observed-sha256",
+          "value": "445a8a24b10ae6a3a8db26ad95b149788c5661c6612e8d380e321e64526bd662"
+        }
+      ],
+      "type": "library",
+      "version": "1.18.1"
+    },
+    {
+      "bom-ref": "wsl-compute/shermo",
+      "name": "shermo",
+      "properties": [
+        {
+          "name": "confonmr:target",
+          "value": "wsl-compute"
+        },
+        {
+          "name": "confonmr:architecture",
+          "value": "x86_64"
+        },
+        {
+          "name": "confonmr:route",
+          "value": "local-only"
+        },
+        {
+          "name": "confonmr:blocked",
+          "value": "no-approved-signed-release,binary-origin-and-terms-review"
+        },
+        {
+          "name": "confonmr:source",
+          "value": "confonmr-resources/bin/Shermo"
+        },
+        {
+          "name": "confonmr:license-evidence",
+          "value": "confonmr-resources/notices/Shermo_LICENSE.txt"
+        },
+        {
+          "name": "confonmr:observed-sha256",
+          "value": "b44856c727610120fde10865714ef2c11783a4d929ca6274cf59d122be6991d4"
+        }
+      ],
+      "type": "application",
+      "version": "2.4.1"
+    },
+    {
+      "bom-ref": "wsl-compute/tzdata",
+      "name": "tzdata",
+      "properties": [
+        {
+          "name": "confonmr:target",
+          "value": "wsl-compute"
+        },
+        {
+          "name": "confonmr:architecture",
+          "value": "x86_64"
+        },
+        {
+          "name": "confonmr:route",
+          "value": "approved-fetch"
+        },
+        {
+          "name": "confonmr:blocked",
+          "value": "no-approved-signed-release,wheel-origin-hash-and-notices-unverified"
+        },
+        {
+          "name": "confonmr:source",
+          "value": "https://pypi.org/project/tzdata/2026.6/"
+        },
+        {
+          "name": "confonmr:license-evidence",
+          "value": "Apache-2.0"
+        },
+        {
+          "name": "confonmr:observed-sha256",
+          "value": "6d1df09678fabc2305a32595e735ecaefc48d0098c9127cfb97f0239a7a3df97"
+        }
+      ],
+      "type": "library",
+      "version": "2026.6"
+    },
+    {
+      "bom-ref": "wsl-compute/xtb",
+      "name": "xtb",
+      "properties": [
+        {
+          "name": "confonmr:target",
+          "value": "wsl-compute"
+        },
+        {
+          "name": "confonmr:architecture",
+          "value": "x86_64"
+        },
+        {
+          "name": "confonmr:route",
+          "value": "local-only"
+        },
+        {
+          "name": "confonmr:blocked",
+          "value": "no-approved-signed-release,binary-origin-and-terms-review"
+        },
+        {
+          "name": "confonmr:source",
+          "value": "confonmr-resources/bin/xtb"
+        },
+        {
+          "name": "confonmr:license-evidence",
+          "value": "confonmr-resources/licenses/xtb-6.6.1/"
+        },
+        {
+          "name": "confonmr:observed-sha256",
+          "value": "3a4fb07254a1097076d6eb4526330621505f5677bf4fcb6165e835a8d940c5f4"
+        }
+      ],
+      "type": "application",
+      "version": "6.6.1"
+    }
+  ],
+  "dependencies": [
+    {
+      "dependsOn": [
+        "windows-desktop/python"
+      ],
+      "ref": "windows-desktop/application"
+    },
+    {
+      "dependsOn": [
+        "windows-desktop/host",
+        "windows-desktop/playwright"
+      ],
+      "ref": "windows-desktop/chromium"
+    },
+    {
+      "dependsOn": [
+        "windows-desktop/conda-vc",
+        "windows-desktop/conda-vs2015_runtime"
+      ],
+      "ref": "windows-desktop/conda-bzip2"
+    },
+    {
+      "dependsOn": [
+        "windows-desktop/host"
+      ],
+      "ref": "windows-desktop/conda-ca-certificates"
+    },
+    {
+      "dependsOn": [
+        "windows-desktop/conda-ucrt",
+        "windows-desktop/conda-vc",
+        "windows-desktop/conda-vc14_runtime"
+      ],
+      "ref": "windows-desktop/conda-libexpat"
+    },
+    {
+      "dependsOn": [
+        "windows-desktop/conda-ucrt",
+        "windows-desktop/conda-vc",
+        "windows-desktop/conda-vc14_runtime"
+      ],
+      "ref": "windows-desktop/conda-libffi"
+    },
+    {
+      "dependsOn": [
+        "windows-desktop/conda-ucrt",
+        "windows-desktop/conda-vc",
+        "windows-desktop/conda-vc14_runtime"
+      ],
+      "ref": "windows-desktop/conda-libzlib"
+    },
+    {
+      "dependsOn": [
+        "windows-desktop/conda-ca-certificates",
+        "windows-desktop/conda-ucrt",
+        "windows-desktop/conda-vc",
+        "windows-desktop/conda-vc14_runtime"
+      ],
+      "ref": "windows-desktop/conda-openssl"
+    },
+    {
+      "dependsOn": [
+        "windows-desktop/python"
+      ],
+      "ref": "windows-desktop/conda-packaging"
+    },
+    {
+      "dependsOn": [
+        "windows-desktop/conda-setuptools",
+        "windows-desktop/conda-wheel",
+        "windows-desktop/python"
+      ],
+      "ref": "windows-desktop/conda-pip"
+    },
+    {
+      "dependsOn": [
+        "windows-desktop/python"
+      ],
+      "ref": "windows-desktop/conda-setuptools"
+    },
+    {
+      "dependsOn": [
+        "windows-desktop/conda-ucrt",
+        "windows-desktop/conda-vc",
+        "windows-desktop/conda-vc14_runtime"
+      ],
+      "ref": "windows-desktop/conda-sqlite"
+    },
+    {
+      "dependsOn": [
+        "windows-desktop/conda-ucrt",
+        "windows-desktop/conda-vc",
+        "windows-desktop/conda-vc14_runtime",
+        "windows-desktop/conda-zlib"
+      ],
+      "ref": "windows-desktop/conda-tk"
+    },
+    {
+      "dependsOn": [],
+      "ref": "windows-desktop/conda-tzdata"
+    },
+    {
+      "dependsOn": [],
+      "ref": "windows-desktop/conda-ucrt"
+    },
+    {
+      "dependsOn": [
+        "windows-desktop/conda-vc14_runtime"
+      ],
+      "ref": "windows-desktop/conda-vc"
+    },
+    {
+      "dependsOn": [
+        "windows-desktop/conda-ucrt"
+      ],
+      "ref": "windows-desktop/conda-vc14_runtime"
+    },
+    {
+      "dependsOn": [
+        "windows-desktop/conda-vc14_runtime"
+      ],
+      "ref": "windows-desktop/conda-vs2015_runtime"
+    },
+    {
+      "dependsOn": [
+        "windows-desktop/conda-packaging",
+        "windows-desktop/python"
+      ],
+      "ref": "windows-desktop/conda-wheel"
+    },
+    {
+      "dependsOn": [
+        "windows-desktop/conda-ucrt",
+        "windows-desktop/conda-vc",
+        "windows-desktop/conda-vc14_runtime"
+      ],
+      "ref": "windows-desktop/conda-xz"
+    },
+    {
+      "dependsOn": [
+        "windows-desktop/conda-libzlib",
+        "windows-desktop/conda-ucrt",
+        "windows-desktop/conda-vc",
+        "windows-desktop/conda-vc14_runtime"
+      ],
+      "ref": "windows-desktop/conda-zlib"
+    },
+    {
+      "dependsOn": [
+        "windows-desktop/numpy",
+        "windows-desktop/python"
+      ],
+      "ref": "windows-desktop/contourpy"
+    },
+    {
+      "dependsOn": [
+        "windows-desktop/python"
+      ],
+      "ref": "windows-desktop/cycler"
+    },
+    {
+      "dependsOn": [
+        "windows-desktop/python"
+      ],
+      "ref": "windows-desktop/et-xmlfile"
+    },
+    {
+      "dependsOn": [
+        "windows-desktop/python"
+      ],
+      "ref": "windows-desktop/fonttools"
+    },
+    {
+      "dependsOn": [
+        "windows-desktop/python"
+      ],
+      "ref": "windows-desktop/greenlet"
+    },
+    {
+      "dependsOn": [],
+      "ref": "windows-desktop/host"
+    },
+    {
+      "dependsOn": [
+        "windows-desktop/python"
+      ],
+      "ref": "windows-desktop/kiwisolver"
+    },
+    {
+      "dependsOn": [
+        "windows-desktop/contourpy",
+        "windows-desktop/cycler",
+        "windows-desktop/fonttools",
+        "windows-desktop/kiwisolver",
+        "windows-desktop/numpy",
+        "windows-desktop/packaging",
+        "windows-desktop/pillow",
+        "windows-desktop/pyparsing",
+        "windows-desktop/python",
+        "windows-desktop/python-dateutil"
+      ],
+      "ref": "windows-desktop/matplotlib"
+    },
+    {
+      "dependsOn": [
+        "windows-desktop/python"
+      ],
+      "ref": "windows-desktop/numpy"
+    },
+    {
+      "dependsOn": [
+        "windows-desktop/et-xmlfile",
+        "windows-desktop/python"
+      ],
+      "ref": "windows-desktop/openpyxl"
+    },
+    {
+      "dependsOn": [
+        "windows-desktop/python"
+      ],
+      "ref": "windows-desktop/packaging"
+    },
+    {
+      "dependsOn": [
+        "windows-desktop/python"
+      ],
+      "ref": "windows-desktop/pillow"
+    },
+    {
+      "dependsOn": [
+        "windows-desktop/greenlet",
+        "windows-desktop/python"
+      ],
+      "ref": "windows-desktop/playwright"
+    },
+    {
+      "dependsOn": [
+        "windows-desktop/python"
+      ],
+      "ref": "windows-desktop/pyparsing"
+    },
+    {
+      "dependsOn": [
+        "windows-desktop/conda-bzip2",
+        "windows-desktop/conda-libexpat",
+        "windows-desktop/conda-libffi",
+        "windows-desktop/conda-libzlib",
+        "windows-desktop/conda-openssl",
+        "windows-desktop/conda-pip",
+        "windows-desktop/conda-sqlite",
+        "windows-desktop/conda-tk",
+        "windows-desktop/conda-tzdata",
+        "windows-desktop/conda-ucrt",
+        "windows-desktop/conda-vc",
+        "windows-desktop/conda-vc14_runtime",
+        "windows-desktop/conda-xz"
+      ],
+      "ref": "windows-desktop/python"
+    },
+    {
+      "dependsOn": [
+        "windows-desktop/python",
+        "windows-desktop/tzdata"
+      ],
+      "ref": "windows-desktop/python-dateutil"
+    },
+    {
+      "dependsOn": [
+        "windows-desktop/numpy",
+        "windows-desktop/pillow",
+        "windows-desktop/python"
+      ],
+      "ref": "windows-desktop/rdkit"
+    },
+    {
+      "dependsOn": [
+        "windows-desktop/numpy",
+        "windows-desktop/python"
+      ],
+      "ref": "windows-desktop/scipy"
+    },
+    {
+      "dependsOn": [
+        "windows-desktop/python"
+      ],
+      "ref": "windows-desktop/tzdata"
+    },
+    {
+      "dependsOn": [
+        "ubuntu-desktop/python"
+      ],
+      "ref": "ubuntu-desktop/application"
+    },
+    {
+      "dependsOn": [
+        "ubuntu-desktop/host",
+        "ubuntu-desktop/playwright"
+      ],
+      "ref": "ubuntu-desktop/chromium"
+    },
+    {
+      "dependsOn": [
+        "ubuntu-desktop/numpy",
+        "ubuntu-desktop/python"
+      ],
+      "ref": "ubuntu-desktop/contourpy"
+    },
+    {
+      "dependsOn": [
+        "ubuntu-desktop/python"
+      ],
+      "ref": "ubuntu-desktop/cycler"
+    },
+    {
+      "dependsOn": [
+        "ubuntu-desktop/python"
+      ],
+      "ref": "ubuntu-desktop/et-xmlfile"
+    },
+    {
+      "dependsOn": [
+        "ubuntu-desktop/python"
+      ],
+      "ref": "ubuntu-desktop/fonttools"
+    },
+    {
+      "dependsOn": [
+        "ubuntu-desktop/python"
+      ],
+      "ref": "ubuntu-desktop/greenlet"
+    },
+    {
+      "dependsOn": [],
+      "ref": "ubuntu-desktop/host"
+    },
+    {
+      "dependsOn": [
+        "ubuntu-desktop/python"
+      ],
+      "ref": "ubuntu-desktop/kiwisolver"
+    },
+    {
+      "dependsOn": [
+        "ubuntu-desktop/contourpy",
+        "ubuntu-desktop/cycler",
+        "ubuntu-desktop/fonttools",
+        "ubuntu-desktop/kiwisolver",
+        "ubuntu-desktop/numpy",
+        "ubuntu-desktop/packaging",
+        "ubuntu-desktop/pillow",
+        "ubuntu-desktop/pyparsing",
+        "ubuntu-desktop/python",
+        "ubuntu-desktop/python-dateutil"
+      ],
+      "ref": "ubuntu-desktop/matplotlib"
+    },
+    {
+      "dependsOn": [
+        "ubuntu-desktop/python"
+      ],
+      "ref": "ubuntu-desktop/numpy"
+    },
+    {
+      "dependsOn": [
+        "ubuntu-desktop/et-xmlfile",
+        "ubuntu-desktop/python"
+      ],
+      "ref": "ubuntu-desktop/openpyxl"
+    },
+    {
+      "dependsOn": [
+        "ubuntu-desktop/python"
+      ],
+      "ref": "ubuntu-desktop/packaging"
+    },
+    {
+      "dependsOn": [
+        "ubuntu-desktop/python"
+      ],
+      "ref": "ubuntu-desktop/pillow"
+    },
+    {
+      "dependsOn": [
+        "ubuntu-desktop/greenlet",
+        "ubuntu-desktop/python"
+      ],
+      "ref": "ubuntu-desktop/playwright"
+    },
+    {
+      "dependsOn": [
+        "ubuntu-desktop/python"
+      ],
+      "ref": "ubuntu-desktop/pyparsing"
+    },
+    {
+      "dependsOn": [
+        "ubuntu-desktop/host"
+      ],
+      "ref": "ubuntu-desktop/python"
+    },
+    {
+      "dependsOn": [
+        "ubuntu-desktop/python",
+        "ubuntu-desktop/tzdata"
+      ],
+      "ref": "ubuntu-desktop/python-dateutil"
+    },
+    {
+      "dependsOn": [
+        "ubuntu-desktop/numpy",
+        "ubuntu-desktop/pillow",
+        "ubuntu-desktop/python"
+      ],
+      "ref": "ubuntu-desktop/rdkit"
+    },
+    {
+      "dependsOn": [
+        "ubuntu-desktop/numpy",
+        "ubuntu-desktop/python"
+      ],
+      "ref": "ubuntu-desktop/scipy"
+    },
+    {
+      "dependsOn": [
+        "ubuntu-desktop/python"
+      ],
+      "ref": "ubuntu-desktop/tzdata"
+    },
+    {
+      "dependsOn": [
+        "ubuntu-compute/python"
+      ],
+      "ref": "ubuntu-compute/application"
+    },
+    {
+      "dependsOn": [
+        "ubuntu-compute/numpy",
+        "ubuntu-compute/python"
+      ],
+      "ref": "ubuntu-compute/contourpy"
+    },
+    {
+      "dependsOn": [
+        "ubuntu-compute/host"
+      ],
+      "ref": "ubuntu-compute/crest"
+    },
+    {
+      "dependsOn": [
+        "ubuntu-compute/python"
+      ],
+      "ref": "ubuntu-compute/cycler"
+    },
+    {
+      "dependsOn": [
+        "ubuntu-compute/python"
+      ],
+      "ref": "ubuntu-compute/et-xmlfile"
+    },
+    {
+      "dependsOn": [
+        "ubuntu-compute/python"
+      ],
+      "ref": "ubuntu-compute/fonttools"
+    },
+    {
+      "dependsOn": [],
+      "ref": "ubuntu-compute/host"
+    },
+    {
+      "dependsOn": [
+        "ubuntu-compute/host"
+      ],
+      "ref": "ubuntu-compute/isostat"
+    },
+    {
+      "dependsOn": [
+        "ubuntu-compute/python"
+      ],
+      "ref": "ubuntu-compute/kiwisolver"
+    },
+    {
+      "dependsOn": [
+        "ubuntu-compute/contourpy",
+        "ubuntu-compute/cycler",
+        "ubuntu-compute/fonttools",
+        "ubuntu-compute/kiwisolver",
+        "ubuntu-compute/numpy",
+        "ubuntu-compute/packaging",
+        "ubuntu-compute/pillow",
+        "ubuntu-compute/pyparsing",
+        "ubuntu-compute/python",
+        "ubuntu-compute/python-dateutil"
+      ],
+      "ref": "ubuntu-compute/matplotlib"
+    },
+    {
+      "dependsOn": [
+        "ubuntu-compute/python"
+      ],
+      "ref": "ubuntu-compute/numpy"
+    },
+    {
+      "dependsOn": [
+        "ubuntu-compute/host",
+        "ubuntu-compute/openbabel-wheel"
+      ],
+      "ref": "ubuntu-compute/obabel"
+    },
+    {
+      "dependsOn": [
+        "ubuntu-compute/python"
+      ],
+      "ref": "ubuntu-compute/openbabel-wheel"
+    },
+    {
+      "dependsOn": [
+        "ubuntu-compute/rdkit"
+      ],
+      "ref": "ubuntu-compute/openconf"
+    },
+    {
+      "dependsOn": [
+        "ubuntu-compute/host"
+      ],
+      "ref": "ubuntu-compute/openmpi"
+    },
+    {
+      "dependsOn": [
+        "ubuntu-compute/et-xmlfile",
+        "ubuntu-compute/python"
+      ],
+      "ref": "ubuntu-compute/openpyxl"
+    },
+    {
+      "dependsOn": [
+        "ubuntu-compute/host",
+        "ubuntu-compute/openmpi"
+      ],
+      "ref": "ubuntu-compute/orca"
+    },
+    {
+      "dependsOn": [
+        "ubuntu-compute/python"
+      ],
+      "ref": "ubuntu-compute/packaging"
+    },
+    {
+      "dependsOn": [
+        "ubuntu-compute/python"
+      ],
+      "ref": "ubuntu-compute/pillow"
+    },
+    {
+      "dependsOn": [
+        "ubuntu-compute/python"
+      ],
+      "ref": "ubuntu-compute/pyparsing"
+    },
+    {
+      "dependsOn": [
+        "ubuntu-compute/host"
+      ],
+      "ref": "ubuntu-compute/python"
+    },
+    {
+      "dependsOn": [
+        "ubuntu-compute/python",
+        "ubuntu-compute/tzdata"
+      ],
+      "ref": "ubuntu-compute/python-dateutil"
+    },
+    {
+      "dependsOn": [
+        "ubuntu-compute/numpy",
+        "ubuntu-compute/pillow",
+        "ubuntu-compute/python"
+      ],
+      "ref": "ubuntu-compute/rdkit"
+    },
+    {
+      "dependsOn": [
+        "ubuntu-compute/numpy",
+        "ubuntu-compute/python"
+      ],
+      "ref": "ubuntu-compute/scipy"
+    },
+    {
+      "dependsOn": [
+        "ubuntu-compute/host"
+      ],
+      "ref": "ubuntu-compute/shermo"
+    },
+    {
+      "dependsOn": [
+        "ubuntu-compute/python"
+      ],
+      "ref": "ubuntu-compute/tzdata"
+    },
+    {
+      "dependsOn": [
+        "ubuntu-compute/host"
+      ],
+      "ref": "ubuntu-compute/xtb"
+    },
+    {
+      "dependsOn": [
+        "wsl-compute/python"
+      ],
+      "ref": "wsl-compute/application"
+    },
+    {
+      "dependsOn": [],
+      "ref": "wsl-compute/conda-_libgcc_mutex"
+    },
+    {
+      "dependsOn": [],
+      "ref": "wsl-compute/conda-_openmp_mutex"
+    },
+    {
+      "dependsOn": [
+        "wsl-compute/conda-libgcc-ng"
+      ],
+      "ref": "wsl-compute/conda-bzip2"
+    },
+    {
+      "dependsOn": [
+        "wsl-compute/host"
+      ],
+      "ref": "wsl-compute/conda-ca-certificates"
+    },
+    {
+      "dependsOn": [
+        "wsl-compute/host"
+      ],
+      "ref": "wsl-compute/conda-ld_impl_linux-64"
+    },
+    {
+      "dependsOn": [
+        "wsl-compute/conda-libgcc",
+        "wsl-compute/host"
+      ],
+      "ref": "wsl-compute/conda-libexpat"
+    },
+    {
+      "dependsOn": [
+        "wsl-compute/conda-libgcc",
+        "wsl-compute/conda-libstdcxx",
+        "wsl-compute/host"
+      ],
+      "ref": "wsl-compute/conda-libffi"
+    },
+    {
+      "dependsOn": [
+        "wsl-compute/conda-_openmp_mutex",
+        "wsl-compute/host"
+      ],
+      "ref": "wsl-compute/conda-libgcc"
+    },
+    {
+      "dependsOn": [
+        "wsl-compute/conda-_libgcc_mutex",
+        "wsl-compute/conda-libgcc"
+      ],
+      "ref": "wsl-compute/conda-libgcc-ng"
+    },
+    {
+      "dependsOn": [
+        "wsl-compute/conda-libgcc",
+        "wsl-compute/host"
+      ],
+      "ref": "wsl-compute/conda-libstdcxx"
+    },
+    {
+      "dependsOn": [
+        "wsl-compute/conda-libgcc-ng"
+      ],
+      "ref": "wsl-compute/conda-libuuid"
+    },
+    {
+      "dependsOn": [
+        "wsl-compute/conda-libgcc-ng",
+        "wsl-compute/conda-pthread-stubs",
+        "wsl-compute/conda-xorg-libxau",
+        "wsl-compute/conda-xorg-libxdmcp"
+      ],
+      "ref": "wsl-compute/conda-libxcb"
+    },
+    {
+      "dependsOn": [
+        "wsl-compute/conda-libgcc",
+        "wsl-compute/host"
+      ],
+      "ref": "wsl-compute/conda-libzlib"
+    },
+    {
+      "dependsOn": [
+        "wsl-compute/conda-libgcc",
+        "wsl-compute/conda-libstdcxx",
+        "wsl-compute/host"
+      ],
+      "ref": "wsl-compute/conda-ncurses"
+    },
+    {
+      "dependsOn": [
+        "wsl-compute/conda-ca-certificates",
+        "wsl-compute/conda-libgcc",
+        "wsl-compute/host"
+      ],
+      "ref": "wsl-compute/conda-openssl"
+    },
+    {
+      "dependsOn": [
+        "wsl-compute/python"
+      ],
+      "ref": "wsl-compute/conda-packaging"
+    },
+    {
+      "dependsOn": [
+        "wsl-compute/conda-setuptools",
+        "wsl-compute/conda-wheel",
+        "wsl-compute/python"
+      ],
+      "ref": "wsl-compute/conda-pip"
+    },
+    {
+      "dependsOn": [
+        "wsl-compute/conda-libgcc",
+        "wsl-compute/host"
+      ],
+      "ref": "wsl-compute/conda-pthread-stubs"
+    },
+    {
+      "dependsOn": [
+        "wsl-compute/conda-libgcc-ng",
+        "wsl-compute/conda-ncurses",
+        "wsl-compute/host"
+      ],
+      "ref": "wsl-compute/conda-readline"
+    },
+    {
+      "dependsOn": [
+        "wsl-compute/python"
+      ],
+      "ref": "wsl-compute/conda-setuptools"
+    },
+    {
+      "dependsOn": [
+        "wsl-compute/conda-libgcc",
+        "wsl-compute/conda-libzlib",
+        "wsl-compute/conda-ncurses",
+        "wsl-compute/conda-readline",
+        "wsl-compute/conda-zlib",
+        "wsl-compute/host"
+      ],
+      "ref": "wsl-compute/conda-sqlite"
+    },
+    {
+      "dependsOn": [
+        "wsl-compute/conda-libgcc-ng",
+        "wsl-compute/conda-xorg-libx11",
+        "wsl-compute/conda-zlib",
+        "wsl-compute/host"
+      ],
+      "ref": "wsl-compute/conda-tk"
+    },
+    {
+      "dependsOn": [],
+      "ref": "wsl-compute/conda-tzdata"
+    },
+    {
+      "dependsOn": [
+        "wsl-compute/conda-packaging",
+        "wsl-compute/python"
+      ],
+      "ref": "wsl-compute/conda-wheel"
+    },
+    {
+      "dependsOn": [
+        "wsl-compute/conda-libgcc",
+        "wsl-compute/conda-libxcb",
+        "wsl-compute/conda-xorg-xorgproto",
+        "wsl-compute/host"
+      ],
+      "ref": "wsl-compute/conda-xorg-libx11"
+    },
+    {
+      "dependsOn": [
+        "wsl-compute/conda-libgcc-ng"
+      ],
+      "ref": "wsl-compute/conda-xorg-libxau"
+    },
+    {
+      "dependsOn": [
+        "wsl-compute/conda-libgcc-ng"
+      ],
+      "ref": "wsl-compute/conda-xorg-libxdmcp"
+    },
+    {
+      "dependsOn": [
+        "wsl-compute/conda-libgcc",
+        "wsl-compute/host"
+      ],
+      "ref": "wsl-compute/conda-xorg-xorgproto"
+    },
+    {
+      "dependsOn": [
+        "wsl-compute/conda-libgcc",
+        "wsl-compute/host"
+      ],
+      "ref": "wsl-compute/conda-xz"
+    },
+    {
+      "dependsOn": [
+        "wsl-compute/conda-libgcc",
+        "wsl-compute/conda-libzlib",
+        "wsl-compute/host"
+      ],
+      "ref": "wsl-compute/conda-zlib"
+    },
+    {
+      "dependsOn": [
+        "wsl-compute/numpy",
+        "wsl-compute/python"
+      ],
+      "ref": "wsl-compute/contourpy"
+    },
+    {
+      "dependsOn": [
+        "wsl-compute/host"
+      ],
+      "ref": "wsl-compute/crest"
+    },
+    {
+      "dependsOn": [
+        "wsl-compute/python"
+      ],
+      "ref": "wsl-compute/cycler"
+    },
+    {
+      "dependsOn": [
+        "wsl-compute/python"
+      ],
+      "ref": "wsl-compute/et-xmlfile"
+    },
+    {
+      "dependsOn": [
+        "wsl-compute/python"
+      ],
+      "ref": "wsl-compute/fonttools"
+    },
+    {
+      "dependsOn": [],
+      "ref": "wsl-compute/host"
+    },
+    {
+      "dependsOn": [
+        "wsl-compute/host",
+        "wsl-compute/libc6",
+        "wsl-compute/libgcc-s1"
+      ],
+      "ref": "wsl-compute/isostat"
+    },
+    {
+      "dependsOn": [
+        "wsl-compute/python"
+      ],
+      "ref": "wsl-compute/kiwisolver"
+    },
+    {
+      "dependsOn": [
+        "wsl-compute/host"
+      ],
+      "ref": "wsl-compute/libc6"
+    },
+    {
+      "dependsOn": [
+        "wsl-compute/host"
+      ],
+      "ref": "wsl-compute/libgcc-s1"
+    },
+    {
+      "dependsOn": [
+        "wsl-compute/contourpy",
+        "wsl-compute/cycler",
+        "wsl-compute/fonttools",
+        "wsl-compute/kiwisolver",
+        "wsl-compute/numpy",
+        "wsl-compute/packaging",
+        "wsl-compute/pillow",
+        "wsl-compute/pyparsing",
+        "wsl-compute/python",
+        "wsl-compute/python-dateutil"
+      ],
+      "ref": "wsl-compute/matplotlib"
+    },
+    {
+      "dependsOn": [
+        "wsl-compute/python"
+      ],
+      "ref": "wsl-compute/numpy"
+    },
+    {
+      "dependsOn": [
+        "wsl-compute/host",
+        "wsl-compute/libc6",
+        "wsl-compute/libgcc-s1",
+        "wsl-compute/openbabel-wheel"
+      ],
+      "ref": "wsl-compute/obabel"
+    },
+    {
+      "dependsOn": [
+        "wsl-compute/python"
+      ],
+      "ref": "wsl-compute/openbabel-wheel"
+    },
+    {
+      "dependsOn": [
+        "wsl-compute/rdkit"
+      ],
+      "ref": "wsl-compute/openconf"
+    },
+    {
+      "dependsOn": [
+        "wsl-compute/host",
+        "wsl-compute/libc6"
+      ],
+      "ref": "wsl-compute/openmpi"
+    },
+    {
+      "dependsOn": [
+        "wsl-compute/et-xmlfile",
+        "wsl-compute/python"
+      ],
+      "ref": "wsl-compute/openpyxl"
+    },
+    {
+      "dependsOn": [
+        "wsl-compute/host",
+        "wsl-compute/openmpi"
+      ],
+      "ref": "wsl-compute/orca"
+    },
+    {
+      "dependsOn": [
+        "wsl-compute/python"
+      ],
+      "ref": "wsl-compute/packaging"
+    },
+    {
+      "dependsOn": [
+        "wsl-compute/python"
+      ],
+      "ref": "wsl-compute/pillow"
+    },
+    {
+      "dependsOn": [
+        "wsl-compute/python"
+      ],
+      "ref": "wsl-compute/pyparsing"
+    },
+    {
+      "dependsOn": [
+        "wsl-compute/conda-bzip2",
+        "wsl-compute/conda-ld_impl_linux-64",
+        "wsl-compute/conda-libexpat",
+        "wsl-compute/conda-libffi",
+        "wsl-compute/conda-libgcc",
+        "wsl-compute/conda-libuuid",
+        "wsl-compute/conda-libzlib",
+        "wsl-compute/conda-ncurses",
+        "wsl-compute/conda-openssl",
+        "wsl-compute/conda-pip",
+        "wsl-compute/conda-readline",
+        "wsl-compute/conda-sqlite",
+        "wsl-compute/conda-tk",
+        "wsl-compute/conda-tzdata",
+        "wsl-compute/conda-xz"
+      ],
+      "ref": "wsl-compute/python"
+    },
+    {
+      "dependsOn": [
+        "wsl-compute/python",
+        "wsl-compute/tzdata"
+      ],
+      "ref": "wsl-compute/python-dateutil"
+    },
+    {
+      "dependsOn": [
+        "wsl-compute/numpy",
+        "wsl-compute/pillow",
+        "wsl-compute/python"
+      ],
+      "ref": "wsl-compute/rdkit"
+    },
+    {
+      "dependsOn": [
+        "wsl-compute/numpy",
+        "wsl-compute/python"
+      ],
+      "ref": "wsl-compute/scipy"
+    },
+    {
+      "dependsOn": [
+        "wsl-compute/host",
+        "wsl-compute/libc6",
+        "wsl-compute/libgcc-s1"
+      ],
+      "ref": "wsl-compute/shermo"
+    },
+    {
+      "dependsOn": [
+        "wsl-compute/python"
+      ],
+      "ref": "wsl-compute/tzdata"
+    },
+    {
+      "dependsOn": [
+        "wsl-compute/host"
+      ],
+      "ref": "wsl-compute/xtb"
+    }
+  ],
+  "specVersion": "1.5",
+  "version": 1
+}

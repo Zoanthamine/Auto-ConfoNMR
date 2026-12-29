@@ -172,18 +172,24 @@ def format_snapshot(data):
 
 def queue_text(project):
     from project_staging import require_pbs_project
+    from pbs_qstat import JobState, classify_job, valid_job_id
     require_pbs_project(project)
     warnings=[];history=read_json(Path(project)/'提交记录.json',warnings)
     submission=read_json(Path(project)/'SUBMISSION.json',warnings)
     job=history[-1].get('job_id') if isinstance(history,list) and history else (submission or {}).get('job_id')
     if not job:return '尚无提交记录；未查询或提交计算。'
     if submission and submission.get('job_id')!=job:return '提交记录与SUBMISSION作业号不一致，请核查。'
+    if not valid_job_id(job):
+        return '作业编号不完整，暂无法核实队列状态。'
     try:
-        r=subprocess.run(['qstat','-f',str(job)],stdout=subprocess.PIPE,stderr=subprocess.STDOUT,universal_newlines=True,timeout=15)
-    except (OSError,subprocess.TimeoutExpired) as exc:return '队列查询暂不可用：'+str(exc)
-    if r.returncode:
-        if re.search(r'Unknown Job|Unknown job|Invalid Job',r.stdout):return '作业 {} 已不在调度器记录中；请结合PBS结束日志核实退出状态。'.format(job)
-        return '队列查询失败：'+r.stdout.strip()
+        r = subprocess.run(['qstat', '-f', job], capture_output=True, text=True, timeout=15)
+    except (OSError, subprocess.SubprocessError, UnicodeError) as exc:
+        return '队列查询暂不可用：' + str(exc)
+    state = classify_job(job, r.returncode, r.stdout, r.stderr)
+    if state == JobState.UNKNOWN:
+        return '队列作业 {} 状态无法核实，请检查站点和调度器。'.format(job)
+    if state == JobState.MISSING:
+        return '作业 {} 已不在调度器记录中；请结合PBS结束日志核实退出状态。'.format(job)
     keep=[line.strip() for line in r.stdout.splitlines() if any(k in line for k in ('job_state =','resources_used.walltime =','resources_used.cput =','exit_status ='))]
     return '队列作业：'+str(job)+'\n'+'\n'.join(keep)
 

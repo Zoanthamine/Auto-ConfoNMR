@@ -1,0 +1,1777 @@
+{
+  "architecture": "x86_64",
+  "capabilities": {
+    "population": [
+      "application",
+      "conda-_libgcc_mutex",
+      "conda-_openmp_mutex",
+      "conda-bzip2",
+      "conda-ca-certificates",
+      "conda-ld_impl_linux-64",
+      "conda-libexpat",
+      "conda-libffi",
+      "conda-libgcc",
+      "conda-libgcc-ng",
+      "conda-libstdcxx",
+      "conda-libuuid",
+      "conda-libxcb",
+      "conda-libzlib",
+      "conda-ncurses",
+      "conda-openssl",
+      "conda-packaging",
+      "conda-pip",
+      "conda-pthread-stubs",
+      "conda-readline",
+      "conda-setuptools",
+      "conda-sqlite",
+      "conda-tk",
+      "conda-tzdata",
+      "conda-wheel",
+      "conda-xorg-libx11",
+      "conda-xorg-libxau",
+      "conda-xorg-libxdmcp",
+      "conda-xorg-xorgproto",
+      "conda-xz",
+      "conda-zlib",
+      "host",
+      "numpy",
+      "pillow",
+      "python",
+      "rdkit",
+      "scipy"
+    ],
+    "sdf-quick": [
+      "application",
+      "conda-_libgcc_mutex",
+      "conda-_openmp_mutex",
+      "conda-bzip2",
+      "conda-ca-certificates",
+      "conda-ld_impl_linux-64",
+      "conda-libexpat",
+      "conda-libffi",
+      "conda-libgcc",
+      "conda-libgcc-ng",
+      "conda-libstdcxx",
+      "conda-libuuid",
+      "conda-libxcb",
+      "conda-libzlib",
+      "conda-ncurses",
+      "conda-openssl",
+      "conda-packaging",
+      "conda-pip",
+      "conda-pthread-stubs",
+      "conda-readline",
+      "conda-setuptools",
+      "conda-sqlite",
+      "conda-tk",
+      "conda-tzdata",
+      "conda-wheel",
+      "conda-xorg-libx11",
+      "conda-xorg-libxau",
+      "conda-xorg-libxdmcp",
+      "conda-xorg-xorgproto",
+      "conda-xz",
+      "conda-zlib",
+      "crest",
+      "host",
+      "isostat",
+      "libc6",
+      "libgcc-s1",
+      "numpy",
+      "obabel",
+      "openbabel-wheel",
+      "pillow",
+      "python",
+      "rdkit"
+    ],
+    "sdf-refine": [
+      "application",
+      "conda-_libgcc_mutex",
+      "conda-_openmp_mutex",
+      "conda-bzip2",
+      "conda-ca-certificates",
+      "conda-ld_impl_linux-64",
+      "conda-libexpat",
+      "conda-libffi",
+      "conda-libgcc",
+      "conda-libgcc-ng",
+      "conda-libstdcxx",
+      "conda-libuuid",
+      "conda-libxcb",
+      "conda-libzlib",
+      "conda-ncurses",
+      "conda-openssl",
+      "conda-packaging",
+      "conda-pip",
+      "conda-pthread-stubs",
+      "conda-readline",
+      "conda-setuptools",
+      "conda-sqlite",
+      "conda-tk",
+      "conda-tzdata",
+      "conda-wheel",
+      "conda-xorg-libx11",
+      "conda-xorg-libxau",
+      "conda-xorg-libxdmcp",
+      "conda-xorg-xorgproto",
+      "conda-xz",
+      "conda-zlib",
+      "crest",
+      "et-xmlfile",
+      "host",
+      "isostat",
+      "libc6",
+      "libgcc-s1",
+      "numpy",
+      "obabel",
+      "openbabel-wheel",
+      "openmpi",
+      "openpyxl",
+      "orca",
+      "pillow",
+      "python",
+      "rdkit",
+      "shermo"
+    ],
+    "xyz-ecd": [
+      "application",
+      "conda-_libgcc_mutex",
+      "conda-_openmp_mutex",
+      "conda-bzip2",
+      "conda-ca-certificates",
+      "conda-ld_impl_linux-64",
+      "conda-libexpat",
+      "conda-libffi",
+      "conda-libgcc",
+      "conda-libgcc-ng",
+      "conda-libstdcxx",
+      "conda-libuuid",
+      "conda-libxcb",
+      "conda-libzlib",
+      "conda-ncurses",
+      "conda-openssl",
+      "conda-packaging",
+      "conda-pip",
+      "conda-pthread-stubs",
+      "conda-readline",
+      "conda-setuptools",
+      "conda-sqlite",
+      "conda-tk",
+      "conda-tzdata",
+      "conda-wheel",
+      "conda-xorg-libx11",
+      "conda-xorg-libxau",
+      "conda-xorg-libxdmcp",
+      "conda-xorg-xorgproto",
+      "conda-xz",
+      "conda-zlib",
+      "contourpy",
+      "cycler",
+      "et-xmlfile",
+      "fonttools",
+      "host",
+      "isostat",
+      "kiwisolver",
+      "libc6",
+      "libgcc-s1",
+      "matplotlib",
+      "numpy",
+      "openmpi",
+      "openpyxl",
+      "orca",
+      "packaging",
+      "pillow",
+      "pyparsing",
+      "python",
+      "python-dateutil",
+      "rdkit",
+      "shermo",
+      "tzdata"
+    ],
+    "xyz-free-energy": [
+      "application",
+      "conda-_libgcc_mutex",
+      "conda-_openmp_mutex",
+      "conda-bzip2",
+      "conda-ca-certificates",
+      "conda-ld_impl_linux-64",
+      "conda-libexpat",
+      "conda-libffi",
+      "conda-libgcc",
+      "conda-libgcc-ng",
+      "conda-libstdcxx",
+      "conda-libuuid",
+      "conda-libxcb",
+      "conda-libzlib",
+      "conda-ncurses",
+      "conda-openssl",
+      "conda-packaging",
+      "conda-pip",
+      "conda-pthread-stubs",
+      "conda-readline",
+      "conda-setuptools",
+      "conda-sqlite",
+      "conda-tk",
+      "conda-tzdata",
+      "conda-wheel",
+      "conda-xorg-libx11",
+      "conda-xorg-libxau",
+      "conda-xorg-libxdmcp",
+      "conda-xorg-xorgproto",
+      "conda-xz",
+      "conda-zlib",
+      "host",
+      "isostat",
+      "libc6",
+      "libgcc-s1",
+      "numpy",
+      "openmpi",
+      "orca",
+      "pillow",
+      "python",
+      "rdkit",
+      "shermo"
+    ],
+    "xyz-j": [
+      "application",
+      "conda-_libgcc_mutex",
+      "conda-_openmp_mutex",
+      "conda-bzip2",
+      "conda-ca-certificates",
+      "conda-ld_impl_linux-64",
+      "conda-libexpat",
+      "conda-libffi",
+      "conda-libgcc",
+      "conda-libgcc-ng",
+      "conda-libstdcxx",
+      "conda-libuuid",
+      "conda-libxcb",
+      "conda-libzlib",
+      "conda-ncurses",
+      "conda-openssl",
+      "conda-packaging",
+      "conda-pip",
+      "conda-pthread-stubs",
+      "conda-readline",
+      "conda-setuptools",
+      "conda-sqlite",
+      "conda-tk",
+      "conda-tzdata",
+      "conda-wheel",
+      "conda-xorg-libx11",
+      "conda-xorg-libxau",
+      "conda-xorg-libxdmcp",
+      "conda-xorg-xorgproto",
+      "conda-xz",
+      "conda-zlib",
+      "et-xmlfile",
+      "host",
+      "isostat",
+      "libc6",
+      "libgcc-s1",
+      "numpy",
+      "openmpi",
+      "openpyxl",
+      "orca",
+      "pillow",
+      "python",
+      "rdkit",
+      "shermo"
+    ],
+    "xyz-noe-spectrum": [
+      "application",
+      "conda-_libgcc_mutex",
+      "conda-_openmp_mutex",
+      "conda-bzip2",
+      "conda-ca-certificates",
+      "conda-ld_impl_linux-64",
+      "conda-libexpat",
+      "conda-libffi",
+      "conda-libgcc",
+      "conda-libgcc-ng",
+      "conda-libstdcxx",
+      "conda-libuuid",
+      "conda-libxcb",
+      "conda-libzlib",
+      "conda-ncurses",
+      "conda-openssl",
+      "conda-packaging",
+      "conda-pip",
+      "conda-pthread-stubs",
+      "conda-readline",
+      "conda-setuptools",
+      "conda-sqlite",
+      "conda-tk",
+      "conda-tzdata",
+      "conda-wheel",
+      "conda-xorg-libx11",
+      "conda-xorg-libxau",
+      "conda-xorg-libxdmcp",
+      "conda-xorg-xorgproto",
+      "conda-xz",
+      "conda-zlib",
+      "et-xmlfile",
+      "host",
+      "isostat",
+      "libc6",
+      "libgcc-s1",
+      "numpy",
+      "openmpi",
+      "openpyxl",
+      "orca",
+      "pillow",
+      "python",
+      "rdkit",
+      "shermo"
+    ],
+    "xyz-refine": [
+      "application",
+      "conda-_libgcc_mutex",
+      "conda-_openmp_mutex",
+      "conda-bzip2",
+      "conda-ca-certificates",
+      "conda-ld_impl_linux-64",
+      "conda-libexpat",
+      "conda-libffi",
+      "conda-libgcc",
+      "conda-libgcc-ng",
+      "conda-libstdcxx",
+      "conda-libuuid",
+      "conda-libxcb",
+      "conda-libzlib",
+      "conda-ncurses",
+      "conda-openssl",
+      "conda-packaging",
+      "conda-pip",
+      "conda-pthread-stubs",
+      "conda-readline",
+      "conda-setuptools",
+      "conda-sqlite",
+      "conda-tk",
+      "conda-tzdata",
+      "conda-wheel",
+      "conda-xorg-libx11",
+      "conda-xorg-libxau",
+      "conda-xorg-libxdmcp",
+      "conda-xorg-xorgproto",
+      "conda-xz",
+      "conda-zlib",
+      "et-xmlfile",
+      "host",
+      "isostat",
+      "libc6",
+      "libgcc-s1",
+      "numpy",
+      "openmpi",
+      "openpyxl",
+      "orca",
+      "pillow",
+      "python",
+      "rdkit",
+      "shermo"
+    ]
+  },
+  "components": {
+    "application": {
+      "artifact": null,
+      "blockers": [
+        "no-approved-signed-release",
+        "no-frozen-release-archive"
+      ],
+      "dependencies": [
+        "python"
+      ],
+      "distribution": "bundle",
+      "license": "LICENSE + LICENSE_NOTICE.md",
+      "observed": {
+        "bytes": 2109722,
+        "sha256": "8b6ce8afddf19e7d8d0edf8cbcf92abe1159a725a67543ba3e279e6b6ccfe8ca"
+      },
+      "rollback": null,
+      "source": "manifests/remote.json",
+      "verification": "file-index.json tree digest and import closure",
+      "version": "5.0.0-rc2"
+    },
+    "conda-_libgcc_mutex": {
+      "artifact": {
+        "bytes": 3473,
+        "sha256": "476626712f60e5ef0fe04c354727152b1ee5285d57ccd3575c7be930122bd051"
+      },
+      "blockers": [
+        "no-approved-signed-release",
+        "channel-and-redistribution-review"
+      ],
+      "dependencies": [],
+      "distribution": "approved-fetch",
+      "license": null,
+      "observed": null,
+      "rollback": null,
+      "source": "https://repo.anaconda.com/pkgs/main/linux-64/_libgcc_mutex-0.1-main.conda",
+      "verification": "exact cached archive SHA-256, size and package metadata",
+      "version": "0.1"
+    },
+    "conda-_openmp_mutex": {
+      "artifact": {
+        "bytes": 6672,
+        "sha256": "2f2c16a33f51ba032e8d4929b4d2e9173d81931d8d280a4a4a85a2412e8bdaf0"
+      },
+      "blockers": [
+        "no-approved-signed-release",
+        "channel-and-redistribution-review"
+      ],
+      "dependencies": [],
+      "distribution": "approved-fetch",
+      "license": "BSD-3-Clause",
+      "observed": null,
+      "rollback": null,
+      "source": "https://repo.anaconda.com/pkgs/main/linux-64/_openmp_mutex-5.1-52_gnu.conda",
+      "verification": "exact cached archive SHA-256, size and package metadata",
+      "version": "5.1"
+    },
+    "conda-bzip2": {
+      "artifact": {
+        "bytes": 268384,
+        "sha256": "235f266d5f9c3c61748bb1af0eff21bc7ed2a2a356b97ff28d9c1135039b08b0"
+      },
+      "blockers": [
+        "no-approved-signed-release",
+        "channel-and-redistribution-review"
+      ],
+      "dependencies": [
+        "conda-libgcc-ng"
+      ],
+      "distribution": "approved-fetch",
+      "license": "bzip2-1.0.8",
+      "observed": null,
+      "rollback": null,
+      "source": "https://repo.anaconda.com/pkgs/main/linux-64/bzip2-1.0.8-h5eee18b_6.conda",
+      "verification": "exact cached archive SHA-256, size and package metadata",
+      "version": "1.0.8"
+    },
+    "conda-ca-certificates": {
+      "artifact": {
+        "bytes": 112792,
+        "sha256": "4ad208f1bf97793ee4ccc174bed5051228ad718b46bf37ccfebd753f0245ec2f"
+      },
+      "blockers": [
+        "no-approved-signed-release",
+        "channel-and-redistribution-review"
+      ],
+      "dependencies": [
+        "host"
+      ],
+      "distribution": "approved-fetch",
+      "license": "MPL-2.0",
+      "observed": null,
+      "rollback": null,
+      "source": "https://repo.anaconda.com/pkgs/main/noarch/ca-certificates-2026.12.3-h59cdc77_0.conda",
+      "verification": "exact cached archive SHA-256, size and package metadata",
+      "version": "2026.12.3"
+    },
+    "conda-ld_impl_linux-64": {
+      "artifact": {
+        "bytes": 742162,
+        "sha256": "4a4875ab4354d4a1bf1695850efad8787d7063387ed6b5aec5ecb659869e2590"
+      },
+      "blockers": [
+        "no-approved-signed-release",
+        "channel-and-redistribution-review"
+      ],
+      "dependencies": [
+        "host"
+      ],
+      "distribution": "approved-fetch",
+      "license": "GPL-3.0-only",
+      "observed": null,
+      "rollback": null,
+      "source": "https://repo.anaconda.com/pkgs/main/linux-64/ld_impl_linux-64-2.44-h9e0c5a2_3.conda",
+      "verification": "exact cached archive SHA-256, size and package metadata",
+      "version": "2.44"
+    },
+    "conda-libexpat": {
+      "artifact": {
+        "bytes": 135103,
+        "sha256": "1d29ff2965eae93da3520725b14f98e6c726b87cacbab817afe3c311c6a4f16b"
+      },
+      "blockers": [
+        "no-approved-signed-release",
+        "channel-and-redistribution-review"
+      ],
+      "dependencies": [
+        "conda-libgcc",
+        "host"
+      ],
+      "distribution": "approved-fetch",
+      "license": "MIT",
+      "observed": null,
+      "rollback": null,
+      "source": "https://repo.anaconda.com/pkgs/main/linux-64/libexpat-2.10.0-h7354ed3_0.conda",
+      "verification": "exact cached archive SHA-256, size and package metadata",
+      "version": "2.10.0"
+    },
+    "conda-libffi": {
+      "artifact": {
+        "bytes": 140210,
+        "sha256": "d000d5d1843f472c7c8f750af2113013c74e9dcdcbe58220568d9d37df5a8607"
+      },
+      "blockers": [
+        "no-approved-signed-release",
+        "channel-and-redistribution-review"
+      ],
+      "dependencies": [
+        "conda-libgcc",
+        "conda-libstdcxx",
+        "host"
+      ],
+      "distribution": "approved-fetch",
+      "license": "MIT",
+      "observed": null,
+      "rollback": null,
+      "source": "https://repo.anaconda.com/pkgs/main/linux-64/libffi-3.4.8-h06d3fd0_3.conda",
+      "verification": "exact cached archive SHA-256, size and package metadata",
+      "version": "3.4.8"
+    },
+    "conda-libgcc": {
+      "artifact": {
+        "bytes": 822224,
+        "sha256": "10fbca6e0cc0da1018f82f3c92e3841e734e704dbfee5df88ae652a49d8b402f"
+      },
+      "blockers": [
+        "no-approved-signed-release",
+        "channel-and-redistribution-review"
+      ],
+      "dependencies": [
+        "conda-_openmp_mutex",
+        "host"
+      ],
+      "distribution": "approved-fetch",
+      "license": "GPL-3.0-only WITH GCC-exception-3.1",
+      "observed": null,
+      "rollback": null,
+      "source": "https://repo.anaconda.com/pkgs/main/linux-64/libgcc-15.2.0-h69a1729_8.conda",
+      "verification": "exact cached archive SHA-256, size and package metadata",
+      "version": "15.2.0"
+    },
+    "conda-libgcc-ng": {
+      "artifact": {
+        "bytes": 28452,
+        "sha256": "3b4b734309a58b3ded42e01aecfbb91b029ad22d768a4c9f0f4f0006a3172203"
+      },
+      "blockers": [
+        "no-approved-signed-release",
+        "channel-and-redistribution-review"
+      ],
+      "dependencies": [
+        "conda-_libgcc_mutex",
+        "conda-libgcc"
+      ],
+      "distribution": "approved-fetch",
+      "license": "GPL-3.0-only WITH GCC-exception-3.1",
+      "observed": null,
+      "rollback": null,
+      "source": "https://repo.anaconda.com/pkgs/main/linux-64/libgcc-ng-15.2.0-h166f726_8.conda",
+      "verification": "exact cached archive SHA-256, size and package metadata",
+      "version": "15.2.0"
+    },
+    "conda-libstdcxx": {
+      "artifact": {
+        "bytes": 3902423,
+        "sha256": "30b7a96c0f1f527d16ec9ec7f80404f34d4b916332cca0634111ed077d7fc870"
+      },
+      "blockers": [
+        "no-approved-signed-release",
+        "channel-and-redistribution-review"
+      ],
+      "dependencies": [
+        "conda-libgcc",
+        "host"
+      ],
+      "distribution": "approved-fetch",
+      "license": "GPL-3.0-only WITH GCC-exception-3.1",
+      "observed": null,
+      "rollback": null,
+      "source": "https://repo.anaconda.com/pkgs/main/linux-64/libstdcxx-15.2.0-h39759b7_8.conda",
+      "verification": "exact cached archive SHA-256, size and package metadata",
+      "version": "15.2.0"
+    },
+    "conda-libuuid": {
+      "artifact": {
+        "bytes": 28110,
+        "sha256": "2a401aafabac51b7736cfe12d2ab205d29052640ea8183253c9d0a8e7ed0d49a"
+      },
+      "blockers": [
+        "no-approved-signed-release",
+        "channel-and-redistribution-review"
+      ],
+      "dependencies": [
+        "conda-libgcc-ng"
+      ],
+      "distribution": "approved-fetch",
+      "license": "BSD-3-Clause",
+      "observed": null,
+      "rollback": null,
+      "source": "https://repo.anaconda.com/pkgs/main/linux-64/libuuid-1.41.5-h5eee18b_0.conda",
+      "verification": "exact cached archive SHA-256, size and package metadata",
+      "version": "1.41.5"
+    },
+    "conda-libxcb": {
+      "artifact": {
+        "bytes": 440690,
+        "sha256": "f9cd1564fc83261ddba7496404f18143d4f8fda52e42c040005c1b1ad3e47f56"
+      },
+      "blockers": [
+        "no-approved-signed-release",
+        "channel-and-redistribution-review"
+      ],
+      "dependencies": [
+        "conda-libgcc-ng",
+        "conda-pthread-stubs",
+        "conda-xorg-libxau",
+        "conda-xorg-libxdmcp"
+      ],
+      "distribution": "approved-fetch",
+      "license": "MIT",
+      "observed": null,
+      "rollback": null,
+      "source": "https://repo.anaconda.com/pkgs/main/linux-64/libxcb-1.17.0-h9b100fa_0.conda",
+      "verification": "exact cached archive SHA-256, size and package metadata",
+      "version": "1.17.0"
+    },
+    "conda-libzlib": {
+      "artifact": {
+        "bytes": 61662,
+        "sha256": "02b0d3bad12d15c668f06a32283907608bcfb49ca40d9d09d3bcfe6bd4765f31"
+      },
+      "blockers": [
+        "no-approved-signed-release",
+        "channel-and-redistribution-review"
+      ],
+      "dependencies": [
+        "conda-libgcc",
+        "host"
+      ],
+      "distribution": "approved-fetch",
+      "license": "Zlib",
+      "observed": null,
+      "rollback": null,
+      "source": "https://repo.anaconda.com/pkgs/main/linux-64/libzlib-1.3.2-h47b2149_0.conda",
+      "verification": "exact cached archive SHA-256, size and package metadata",
+      "version": "1.3.2"
+    },
+    "conda-ncurses": {
+      "artifact": {
+        "bytes": 914805,
+        "sha256": "a080cfac9b51bb62dcd54823622e602cd8cd8d67406c76cbbdfc0602f9e822b8"
+      },
+      "blockers": [
+        "no-approved-signed-release",
+        "channel-and-redistribution-review"
+      ],
+      "dependencies": [
+        "conda-libgcc",
+        "conda-libstdcxx",
+        "host"
+      ],
+      "distribution": "approved-fetch",
+      "license": "MIT AND X11",
+      "observed": null,
+      "rollback": null,
+      "source": "https://repo.anaconda.com/pkgs/main/linux-64/ncurses-6.6-hfaaeb4e_0.conda",
+      "verification": "exact cached archive SHA-256, size and package metadata",
+      "version": "6.6"
+    },
+    "conda-openssl": {
+      "artifact": {
+        "bytes": 5942274,
+        "sha256": "b7861a8ed8de8f2807b3896edd0e131faab9be800aa9f121ef835f7f28b43f27"
+      },
+      "blockers": [
+        "no-approved-signed-release",
+        "channel-and-redistribution-review"
+      ],
+      "dependencies": [
+        "conda-ca-certificates",
+        "conda-libgcc",
+        "host"
+      ],
+      "distribution": "approved-fetch",
+      "license": "Apache-2.0",
+      "observed": null,
+      "rollback": null,
+      "source": "https://repo.anaconda.com/pkgs/main/linux-64/openssl-3.5.10-h1b28b03_0.conda",
+      "verification": "exact cached archive SHA-256, size and package metadata",
+      "version": "3.5.10"
+    },
+    "conda-packaging": {
+      "artifact": {
+        "bytes": 381974,
+        "sha256": "ff8f7196530fb3bec1201cbb490e08dbbdfea6af5624ce4d38f56958000c706b"
+      },
+      "blockers": [
+        "no-approved-signed-release",
+        "channel-and-redistribution-review"
+      ],
+      "dependencies": [
+        "python"
+      ],
+      "distribution": "approved-fetch",
+      "license": "Apache-2.0 or BSD-2-Clause",
+      "observed": null,
+      "rollback": null,
+      "source": "https://repo.anaconda.com/pkgs/main/linux-64/packaging-26.3-py312h06a4308_0.conda",
+      "verification": "exact cached archive SHA-256, size and package metadata",
+      "version": "26.3"
+    },
+    "conda-pip": {
+      "artifact": {
+        "bytes": 1197394,
+        "sha256": "b795a5520306bf54aa8d0ae86531c6035881f31169a35066b3e0fb1eb9ca8740"
+      },
+      "blockers": [
+        "no-approved-signed-release",
+        "channel-and-redistribution-review"
+      ],
+      "dependencies": [
+        "conda-setuptools",
+        "conda-wheel",
+        "python"
+      ],
+      "distribution": "approved-fetch",
+      "license": "MIT",
+      "observed": null,
+      "rollback": null,
+      "source": "https://repo.anaconda.com/pkgs/main/noarch/pip-26.2.2-pyhc872135_0.conda",
+      "verification": "exact cached archive SHA-256, size and package metadata",
+      "version": "26.2.2"
+    },
+    "conda-pthread-stubs": {
+      "artifact": {
+        "bytes": 7522,
+        "sha256": "f9ccf45615a75712116b79a4b02fbc69e681b4e82d65a0dd11430fac3244623c"
+      },
+      "blockers": [
+        "no-approved-signed-release",
+        "channel-and-redistribution-review"
+      ],
+      "dependencies": [
+        "conda-libgcc",
+        "host"
+      ],
+      "distribution": "approved-fetch",
+      "license": "MIT",
+      "observed": null,
+      "rollback": null,
+      "source": "https://repo.anaconda.com/pkgs/main/linux-64/pthread-stubs-0.3-h47b2149_2.conda",
+      "verification": "exact cached archive SHA-256, size and package metadata",
+      "version": "0.3"
+    },
+    "conda-readline": {
+      "artifact": {
+        "bytes": 481826,
+        "sha256": "0a438fa74f2776bde137017d6c18214b5da65b557f6a59f877fa4e091582f789"
+      },
+      "blockers": [
+        "no-approved-signed-release",
+        "channel-and-redistribution-review"
+      ],
+      "dependencies": [
+        "conda-libgcc-ng",
+        "conda-ncurses",
+        "host"
+      ],
+      "distribution": "approved-fetch",
+      "license": "GPL-3.0-only",
+      "observed": null,
+      "rollback": null,
+      "source": "https://repo.anaconda.com/pkgs/main/linux-64/readline-8.3-hc2a1206_0.conda",
+      "verification": "exact cached archive SHA-256, size and package metadata",
+      "version": "8.3"
+    },
+    "conda-setuptools": {
+      "artifact": {
+        "bytes": 1361818,
+        "sha256": "fe6683f45350c0b64823667054fef105459aea5a3a4587ccc9f05a0415de3a37"
+      },
+      "blockers": [
+        "no-approved-signed-release",
+        "channel-and-redistribution-review"
+      ],
+      "dependencies": [
+        "python"
+      ],
+      "distribution": "approved-fetch",
+      "license": "MIT",
+      "observed": null,
+      "rollback": null,
+      "source": "https://repo.anaconda.com/pkgs/main/linux-64/setuptools-84.2.1-py312h06a4308_0.conda",
+      "verification": "exact cached archive SHA-256, size and package metadata",
+      "version": "84.2.1"
+    },
+    "conda-sqlite": {
+      "artifact": {
+        "bytes": 1330079,
+        "sha256": "4b77e46deb119fab3e2b8c829fc791b7467d56214afe674ff62e22c2a31bf39e"
+      },
+      "blockers": [
+        "no-approved-signed-release",
+        "channel-and-redistribution-review"
+      ],
+      "dependencies": [
+        "conda-libgcc",
+        "conda-libzlib",
+        "conda-ncurses",
+        "conda-readline",
+        "conda-zlib",
+        "host"
+      ],
+      "distribution": "approved-fetch",
+      "license": "blessing",
+      "observed": null,
+      "rollback": null,
+      "source": "https://repo.anaconda.com/pkgs/main/linux-64/sqlite-3.54.1-h795bf6d_0.conda",
+      "verification": "exact cached archive SHA-256, size and package metadata",
+      "version": "3.54.1"
+    },
+    "conda-tk": {
+      "artifact": {
+        "bytes": 3610181,
+        "sha256": "a3bcd301ddd0bdb2f52f9bd3274fabe3c33d43ed61e58ee657efeac01b4be157"
+      },
+      "blockers": [
+        "no-approved-signed-release",
+        "channel-and-redistribution-review"
+      ],
+      "dependencies": [
+        "conda-libgcc-ng",
+        "conda-xorg-libx11",
+        "conda-zlib",
+        "host"
+      ],
+      "distribution": "approved-fetch",
+      "license": "TCL",
+      "observed": null,
+      "rollback": null,
+      "source": "https://repo.anaconda.com/pkgs/main/linux-64/tk-8.6.15-h54e0aa7_0.conda",
+      "verification": "exact cached archive SHA-256, size and package metadata",
+      "version": "8.6.15"
+    },
+    "conda-tzdata": {
+      "artifact": {
+        "bytes": 119652,
+        "sha256": "52adc4b0a9cce2ffb8ad319d54b7c940ae7961f7caf7ce6851eec4b3f542c368"
+      },
+      "blockers": [
+        "no-approved-signed-release",
+        "channel-and-redistribution-review"
+      ],
+      "dependencies": [],
+      "distribution": "approved-fetch",
+      "license": "CC-PDDC OR BSD-3-Clause",
+      "observed": null,
+      "rollback": null,
+      "source": "https://repo.anaconda.com/pkgs/main/noarch/tzdata-2026c-he532380_0.conda",
+      "verification": "exact cached archive SHA-256, size and package metadata",
+      "version": "2026c"
+    },
+    "conda-wheel": {
+      "artifact": {
+        "bytes": 76958,
+        "sha256": "7cf8d37913352d1e57ff48a9a2c427b404834ec6e00e28b5d08563322bd53e1b"
+      },
+      "blockers": [
+        "no-approved-signed-release",
+        "channel-and-redistribution-review"
+      ],
+      "dependencies": [
+        "conda-packaging",
+        "python"
+      ],
+      "distribution": "approved-fetch",
+      "license": "MIT",
+      "observed": null,
+      "rollback": null,
+      "source": "https://repo.anaconda.com/pkgs/main/linux-64/wheel-0.48.0-py312h06a4308_0.conda",
+      "verification": "exact cached archive SHA-256, size and package metadata",
+      "version": "0.48.0"
+    },
+    "conda-xorg-libx11": {
+      "artifact": {
+        "bytes": 839520,
+        "sha256": "bfa0f3f6232453ef46663209af0d5f59f179f609e39ba8c36c8afaabd61473b1"
+      },
+      "blockers": [
+        "no-approved-signed-release",
+        "channel-and-redistribution-review"
+      ],
+      "dependencies": [
+        "conda-libgcc",
+        "conda-libxcb",
+        "conda-xorg-xorgproto",
+        "host"
+      ],
+      "distribution": "approved-fetch",
+      "license": "MIT",
+      "observed": null,
+      "rollback": null,
+      "source": "https://repo.anaconda.com/pkgs/main/linux-64/xorg-libx11-1.8.14-h65de747_0.conda",
+      "verification": "exact cached archive SHA-256, size and package metadata",
+      "version": "1.8.14"
+    },
+    "conda-xorg-libxau": {
+      "artifact": {
+        "bytes": 13582,
+        "sha256": "68acf87da69a0237d5083798a9cc9b89d2887a84a5323aa740006b53cd5159ef"
+      },
+      "blockers": [
+        "no-approved-signed-release",
+        "channel-and-redistribution-review"
+      ],
+      "dependencies": [
+        "conda-libgcc-ng"
+      ],
+      "distribution": "approved-fetch",
+      "license": "MIT",
+      "observed": null,
+      "rollback": null,
+      "source": "https://repo.anaconda.com/pkgs/main/linux-64/xorg-libxau-1.0.12-h9b100fa_0.conda",
+      "verification": "exact cached archive SHA-256, size and package metadata",
+      "version": "1.0.12"
+    },
+    "conda-xorg-libxdmcp": {
+      "artifact": {
+        "bytes": 19260,
+        "sha256": "459c8497d1c22b020404b481fa12011abeb27d8eefde37dd4ac9f5a443fd5ac7"
+      },
+      "blockers": [
+        "no-approved-signed-release",
+        "channel-and-redistribution-review"
+      ],
+      "dependencies": [
+        "conda-libgcc-ng"
+      ],
+      "distribution": "approved-fetch",
+      "license": "MIT",
+      "observed": null,
+      "rollback": null,
+      "source": "https://repo.anaconda.com/pkgs/main/linux-64/xorg-libxdmcp-1.1.5-h9b100fa_0.conda",
+      "verification": "exact cached archive SHA-256, size and package metadata",
+      "version": "1.1.5"
+    },
+    "conda-xorg-xorgproto": {
+      "artifact": {
+        "bytes": 567811,
+        "sha256": "1fc1b37830927279255d31775497f8abf5b872e924ed48fedab129ee6a75657a"
+      },
+      "blockers": [
+        "no-approved-signed-release",
+        "channel-and-redistribution-review"
+      ],
+      "dependencies": [
+        "conda-libgcc",
+        "host"
+      ],
+      "distribution": "approved-fetch",
+      "license": "MIT",
+      "observed": null,
+      "rollback": null,
+      "source": "https://repo.anaconda.com/pkgs/main/linux-64/xorg-xorgproto-2025.1-h47b2149_0.conda",
+      "verification": "exact cached archive SHA-256, size and package metadata",
+      "version": "2025.1"
+    },
+    "conda-xz": {
+      "artifact": {
+        "bytes": 667254,
+        "sha256": "d9383d80b09c9cbb3b1b689f173e84d6e75a4a61ecd4eebee6dae0adc6441793"
+      },
+      "blockers": [
+        "no-approved-signed-release",
+        "channel-and-redistribution-review"
+      ],
+      "dependencies": [
+        "conda-libgcc",
+        "host"
+      ],
+      "distribution": "approved-fetch",
+      "license": "LGPL-2.1-or-later and GPL-2.0-or-later and 0BSD",
+      "observed": null,
+      "rollback": null,
+      "source": "https://repo.anaconda.com/pkgs/main/linux-64/xz-5.8.4-h140a991_0.conda",
+      "verification": "exact cached archive SHA-256, size and package metadata",
+      "version": "5.8.4"
+    },
+    "conda-zlib": {
+      "artifact": {
+        "bytes": 94060,
+        "sha256": "4bb61142e8fe22510086c1030e1ff3ad4888ebf9bf0a11e9931594e8549a9d42"
+      },
+      "blockers": [
+        "no-approved-signed-release",
+        "channel-and-redistribution-review"
+      ],
+      "dependencies": [
+        "conda-libgcc",
+        "conda-libzlib",
+        "host"
+      ],
+      "distribution": "approved-fetch",
+      "license": "Zlib",
+      "observed": null,
+      "rollback": null,
+      "source": "https://repo.anaconda.com/pkgs/main/linux-64/zlib-1.3.2-h47b2149_0.conda",
+      "verification": "exact cached archive SHA-256, size and package metadata",
+      "version": "1.3.2"
+    },
+    "contourpy": {
+      "artifact": null,
+      "blockers": [
+        "no-approved-signed-release",
+        "wheel-origin-hash-and-notices-unverified"
+      ],
+      "dependencies": [
+        "numpy",
+        "python"
+      ],
+      "distribution": "approved-fetch",
+      "license": "BSD-3-Clause",
+      "observed": {
+        "bytes": 1126259,
+        "files": 24,
+        "sha256": "444c1bc015e9fd06a43bff194c673b6b6659489643fc83a23d600b2f171d57c2"
+      },
+      "rollback": null,
+      "source": "https://pypi.org/project/contourpy/1.4.0/",
+      "tags": [
+        "cp312-cp312-manylinux_2_27_x86_64",
+        "cp312-cp312-manylinux_2_28_x86_64"
+      ],
+      "verification": "pin wheel bytes, tag, notices, native libraries and import bindings",
+      "version": "1.4.0"
+    },
+    "crest": {
+      "artifact": null,
+      "blockers": [
+        "no-approved-signed-release",
+        "source-and-redistribution-unconfirmed"
+      ],
+      "dependencies": [
+        "host"
+      ],
+      "distribution": "local-only",
+      "license": null,
+      "needed_libraries": [],
+      "observed": {
+        "bytes": 58561984,
+        "format": "ELF-x86_64",
+        "sha256": "201db7940796c4af3652245ba7c8e1a4234767f4e19223772fbd83098d5f2142"
+      },
+      "rollback": null,
+      "source": "existing Linux installation",
+      "verification": "CREST binary, version and linked libraries",
+      "version": "3.0.2"
+    },
+    "cycler": {
+      "artifact": null,
+      "blockers": [
+        "no-approved-signed-release",
+        "wheel-origin-hash-and-notices-unverified"
+      ],
+      "dependencies": [
+        "python"
+      ],
+      "distribution": "approved-fetch",
+      "license": "see METADATA and bundled license files",
+      "observed": {
+        "bytes": 22088,
+        "files": 7,
+        "sha256": "e24481ac0f413369cd95639a5edae0ea1a7b1a26fa848c806f8b2417a6025363"
+      },
+      "rollback": null,
+      "source": "https://pypi.org/project/cycler/0.12.1/",
+      "tags": [
+        "py3-none-any"
+      ],
+      "verification": "pin wheel bytes, tag, notices, native libraries and import bindings",
+      "version": "0.12.1"
+    },
+    "et-xmlfile": {
+      "artifact": null,
+      "blockers": [
+        "no-approved-signed-release",
+        "wheel-origin-hash-and-notices-unverified"
+      ],
+      "dependencies": [
+        "python"
+      ],
+      "distribution": "approved-fetch",
+      "license": "MIT",
+      "observed": {
+        "bytes": 58366,
+        "files": 10,
+        "sha256": "a74c4513f66599d09ffe9d8117adf659a2e85885721a6344c04b327bb14936de"
+      },
+      "rollback": null,
+      "source": "https://pypi.org/project/et-xmlfile/2.0.0/",
+      "tags": [
+        "py3-none-any"
+      ],
+      "verification": "pin wheel bytes, tag, notices, native libraries and import bindings",
+      "version": "2.0.0"
+    },
+    "fonttools": {
+      "artifact": null,
+      "blockers": [
+        "no-approved-signed-release",
+        "wheel-origin-hash-and-notices-unverified"
+      ],
+      "dependencies": [
+        "python"
+      ],
+      "distribution": "approved-fetch",
+      "license": "MIT",
+      "observed": {
+        "bytes": 28698544,
+        "files": 383,
+        "sha256": "81cc10cf03114bc1599165f74086138617275ea7ff8659f04a2ddc5a57966819"
+      },
+      "rollback": null,
+      "source": "https://pypi.org/project/fonttools/4.69.1/",
+      "tags": [
+        "cp312-cp312-manylinux_2_17_x86_64",
+        "cp312-cp312-manylinux2014_x86_64"
+      ],
+      "verification": "pin wheel bytes, tag, notices, native libraries and import bindings",
+      "version": "4.69.1"
+    },
+    "host": {
+      "artifact": null,
+      "blockers": [
+        "no-approved-signed-release",
+        "target-system-inventory-required"
+      ],
+      "dependencies": [],
+      "distribution": "local-only",
+      "license": null,
+      "observed": null,
+      "rollback": null,
+      "source": "target operating system",
+      "verification": "system library versions, architecture, CPU and filesystem features",
+      "version": null
+    },
+    "isostat": {
+      "artifact": null,
+      "blockers": [
+        "no-approved-signed-release",
+        "binary-origin-and-terms-review",
+        "unknown-version",
+        "no-copy-grant-confirmed"
+      ],
+      "dependencies": [
+        "host",
+        "libc6",
+        "libgcc-s1"
+      ],
+      "distribution": "local-only",
+      "license": "confonmr-resources/notices/Molclus_LICENSE.txt",
+      "needed_libraries": [
+        "ld-linux-x86-64.so.2",
+        "libc.so.6",
+        "libdl.so.2",
+        "libgcc_s.so.1",
+        "libm.so.6",
+        "libpthread.so.0"
+      ],
+      "notices_and_data": [
+        "notices/Molclus_LICENSE.txt"
+      ],
+      "observed": {
+        "bytes": 2818965,
+        "format": "ELF-x86_64",
+        "sha256": "1605925c66bcbe8ea555b2c66d1d013744547e8c7fbd95c3e4eaf2a535d2bd28"
+      },
+      "rollback": null,
+      "source": "confonmr-resources/isostat",
+      "verification": "version, source, copy rights, execute bit and libraries",
+      "version": null
+    },
+    "kiwisolver": {
+      "artifact": null,
+      "blockers": [
+        "no-approved-signed-release",
+        "wheel-origin-hash-and-notices-unverified"
+      ],
+      "dependencies": [
+        "python"
+      ],
+      "distribution": "approved-fetch",
+      "license": "see METADATA and bundled license files",
+      "observed": {
+        "bytes": 5759071,
+        "files": 10,
+        "sha256": "956603a7153a99fd9e04a8df52ae79a95aa8cf694527dc44dd65919d18a4012c"
+      },
+      "rollback": null,
+      "source": "https://pypi.org/project/kiwisolver/1.5.1/",
+      "tags": [
+        "cp312-cp312-manylinux_2_17_x86_64",
+        "cp312-cp312-manylinux2014_x86_64"
+      ],
+      "verification": "pin wheel bytes, tag, notices, native libraries and import bindings",
+      "version": "1.5.1"
+    },
+    "libc6": {
+      "artifact": null,
+      "blockers": [
+        "no-approved-signed-release",
+        "runtime-resolution-unverified"
+      ],
+      "dependencies": [
+        "host"
+      ],
+      "distribution": "local-only",
+      "libraries": [
+        "ld-linux-x86-64.so.2",
+        "libc.so.6",
+        "libm.so.6",
+        "libpthread.so.0",
+        "libdl.so.2"
+      ],
+      "license": null,
+      "observed": null,
+      "rollback": null,
+      "source": "WSL installed system libraries",
+      "verification": "compare actual loader resolution with observed candidates",
+      "version": "2.35-0ubuntu3.18"
+    },
+    "libgcc-s1": {
+      "artifact": null,
+      "blockers": [
+        "no-approved-signed-release",
+        "runtime-resolution-unverified"
+      ],
+      "dependencies": [
+        "host"
+      ],
+      "distribution": "local-only",
+      "libraries": [
+        "libgcc_s.so.1"
+      ],
+      "license": null,
+      "observed": null,
+      "rollback": null,
+      "source": "WSL installed system libraries",
+      "verification": "compare actual loader resolution with observed candidates",
+      "version": "12.3.0-1ubuntu1~22.04.3"
+    },
+    "matplotlib": {
+      "artifact": null,
+      "blockers": [
+        "no-approved-signed-release",
+        "wheel-origin-hash-and-notices-unverified"
+      ],
+      "dependencies": [
+        "contourpy",
+        "cycler",
+        "fonttools",
+        "kiwisolver",
+        "numpy",
+        "packaging",
+        "pillow",
+        "pyparsing",
+        "python",
+        "python-dateutil"
+      ],
+      "distribution": "approved-fetch",
+      "license": "see METADATA and bundled license files",
+      "observed": {
+        "bytes": 24959383,
+        "files": 602,
+        "sha256": "be424d6670cbf30f8e161d7c5edb6d77113d259899c9c004f4cfb161abe555ca"
+      },
+      "rollback": null,
+      "source": "https://pypi.org/project/matplotlib/3.11.2/",
+      "tags": [
+        "cp312-cp312-manylinux_2_17_x86_64",
+        "cp312-cp312-manylinux2014_x86_64"
+      ],
+      "verification": "pin wheel bytes, tag, notices, native libraries and import bindings",
+      "version": "3.11.2"
+    },
+    "numpy": {
+      "artifact": null,
+      "blockers": [
+        "no-approved-signed-release",
+        "wheel-origin-hash-and-notices-unverified"
+      ],
+      "dependencies": [
+        "python"
+      ],
+      "distribution": "approved-fetch",
+      "license": "BSD-3-Clause AND 0BSD AND MIT AND Zlib AND CC0-1.0",
+      "observed": {
+        "bytes": 52684526,
+        "files": 925,
+        "sha256": "ca1942eec92b241b9546fd746864367cdbc22fa9275c920e9aee59c18fd65113"
+      },
+      "rollback": null,
+      "source": "https://pypi.org/project/numpy/2.5.5/",
+      "tags": [
+        "cp312-cp312-manylinux_2_27_x86_64",
+        "cp312-cp312-manylinux_2_28_x86_64"
+      ],
+      "verification": "pin wheel bytes, tag, notices, native libraries and import bindings",
+      "version": "2.5.5"
+    },
+    "obabel": {
+      "artifact": null,
+      "blockers": [
+        "no-approved-signed-release",
+        "source-and-redistribution-unconfirmed"
+      ],
+      "dependencies": [
+        "host",
+        "libc6",
+        "libgcc-s1",
+        "openbabel-wheel"
+      ],
+      "distribution": "local-only",
+      "license": null,
+      "needed_libraries": [
+        "libc.so.6",
+        "libdl.so.2",
+        "libgcc_s.so.1",
+        "libm.so.6",
+        "libopenbabel.so.7",
+        "libpthread.so.0",
+        "libstdc++.so.6",
+        "libz.so.1"
+      ],
+      "observed": {
+        "binary": {
+          "bytes": 37512,
+          "format": "ELF-x86_64",
+          "sha256": "2b7d42119630bc6c4671ebde8dea5a0370148c3bc03ab54b172a9d54f2deacf1"
+        },
+        "bytes": 208,
+        "format": "script",
+        "sha256": "b33cda80cedadb5c9c1ff9c35ec3c5d816bf9c959c488eac7046243886256ab8"
+      },
+      "plugins": [
+        "mdlformat.so",
+        "mol2format.so",
+        "xyzformat.so"
+      ],
+      "rollback": null,
+      "source": "existing Linux installation",
+      "verification": "CLI version, actual ELF, SDF/MOL2/XYZ format plugins and data",
+      "version": "3.1.0"
+    },
+    "openbabel-wheel": {
+      "artifact": null,
+      "blockers": [
+        "no-approved-signed-release",
+        "wheel-origin-hash-and-notices-unverified"
+      ],
+      "dependencies": [
+        "python"
+      ],
+      "distribution": "approved-fetch",
+      "license": "see METADATA and bundled license files",
+      "observed": {
+        "bytes": 47832548,
+        "files": 347,
+        "sha256": "99c37930fd0cf52c1c4cdf9169d6c91736c3692f5a92d39177e51d5bbc13547e"
+      },
+      "rollback": null,
+      "source": "https://pypi.org/project/openbabel-wheel/3.1.1.23/",
+      "tags": [
+        "cp312-cp312-manylinux_2_17_x86_64",
+        "cp312-cp312-manylinux2014_x86_64"
+      ],
+      "verification": "pin wheel bytes, tag, notices, native libraries and import bindings",
+      "version": "3.1.1.23"
+    },
+    "openconf": {
+      "artifact": null,
+      "blockers": [
+        "no-approved-signed-release",
+        "no-approved-version-or-source"
+      ],
+      "dependencies": [
+        "rdkit"
+      ],
+      "distribution": "local-only",
+      "license": null,
+      "observed": null,
+      "rollback": null,
+      "source": null,
+      "verification": "optional module identity and RDKit FreeSASA support",
+      "version": null
+    },
+    "openmpi": {
+      "artifact": null,
+      "blockers": [
+        "no-approved-signed-release",
+        "source-and-redistribution-unconfirmed"
+      ],
+      "dependencies": [
+        "host",
+        "libc6"
+      ],
+      "distribution": "local-only",
+      "license": null,
+      "needed_libraries": [
+        "libc.so.6",
+        "libopen-pal.so.40",
+        "libopen-rte.so.40"
+      ],
+      "observed": {
+        "bytes": 18272,
+        "format": "ELF-x86_64",
+        "sha256": "564d15ea633156c59cac4505a5b2b601e6b15d6d4a571d52ed74d3158dd3ed4c"
+      },
+      "rollback": null,
+      "source": "existing Linux installation",
+      "verification": "mpirun, worker links, libmpi paths and communication under separate approval",
+      "version": "4.1.8"
+    },
+    "openpyxl": {
+      "artifact": null,
+      "blockers": [
+        "no-approved-signed-release",
+        "wheel-origin-hash-and-notices-unverified"
+      ],
+      "dependencies": [
+        "et-xmlfile",
+        "python"
+      ],
+      "distribution": "approved-fetch",
+      "license": "MIT",
+      "observed": {
+        "bytes": 847318,
+        "files": 196,
+        "sha256": "e50f7a414fcffd7326055f5693b15ee183f1849a927b458115aec2e5a578f4b5"
+      },
+      "rollback": null,
+      "source": "https://pypi.org/project/openpyxl/3.1.5/",
+      "tags": [
+        "py2-none-any",
+        "py3-none-any"
+      ],
+      "verification": "pin wheel bytes, tag, notices, native libraries and import bindings",
+      "version": "3.1.5"
+    },
+    "orca": {
+      "artifact": null,
+      "blockers": [
+        "no-approved-signed-release",
+        "no-redistribution",
+        "local-authority-and-vendor-provenance-required"
+      ],
+      "dependencies": [
+        "host",
+        "openmpi"
+      ],
+      "distribution": "user-import",
+      "license": "vendor entitlement required",
+      "observed": null,
+      "rollback": null,
+      "source": "authorized existing installation or user-owned local archive only",
+      "verification": "owner permission, Linux AVX2 build, matching launcher and worker links",
+      "version": "7.0.0"
+    },
+    "packaging": {
+      "artifact": null,
+      "blockers": [
+        "no-approved-signed-release",
+        "wheel-origin-hash-and-notices-unverified"
+      ],
+      "dependencies": [
+        "python"
+      ],
+      "distribution": "approved-fetch",
+      "license": "Apache-2.0 OR BSD-2-Clause",
+      "observed": {
+        "bytes": 496840,
+        "files": 28,
+        "sha256": "e6060f618bde0b10195043e63a27c90e0df5b3ea8a748353281d10aef53feb21"
+      },
+      "rollback": null,
+      "source": "https://pypi.org/project/packaging/26.3/",
+      "tags": [
+        "py3-none-any"
+      ],
+      "verification": "pin wheel bytes, tag, notices, native libraries and import bindings",
+      "version": "26.3"
+    },
+    "pillow": {
+      "artifact": null,
+      "blockers": [
+        "no-approved-signed-release",
+        "wheel-origin-hash-and-notices-unverified"
+      ],
+      "dependencies": [
+        "python"
+      ],
+      "distribution": "approved-fetch",
+      "license": "MIT-CMU",
+      "observed": {
+        "bytes": 20398070,
+        "files": 139,
+        "sha256": "7feae6de6e311f2fe75c3ca2bf4106136c2cbfa23adcfbfe17ef998b92b692fd"
+      },
+      "rollback": null,
+      "source": "https://pypi.org/project/pillow/13.0.0/",
+      "tags": [
+        "cp312-cp312-manylinux_2_27_x86_64",
+        "cp312-cp312-manylinux_2_28_x86_64"
+      ],
+      "verification": "pin wheel bytes, tag, notices, native libraries and import bindings",
+      "version": "13.0.0"
+    },
+    "pyparsing": {
+      "artifact": null,
+      "blockers": [
+        "no-approved-signed-release",
+        "wheel-origin-hash-and-notices-unverified"
+      ],
+      "dependencies": [
+        "python"
+      ],
+      "distribution": "approved-fetch",
+      "license": "MIT",
+      "observed": {
+        "bytes": 473136,
+        "files": 23,
+        "sha256": "8de7899e1d383c38695bc4fa59594ee8e4744f142f1ec4c9fbe465725eff4db1"
+      },
+      "rollback": null,
+      "source": "https://pypi.org/project/pyparsing/3.3.4/",
+      "tags": [
+        "py3-none-any"
+      ],
+      "verification": "pin wheel bytes, tag, notices, native libraries and import bindings",
+      "version": "3.3.4"
+    },
+    "python": {
+      "artifact": {
+        "bytes": 31767354,
+        "sha256": "c43124455dbdfe7b4581d988b5a7f9ca1535e5e9576c913ca65285dc836fc9cf"
+      },
+      "blockers": [
+        "no-approved-signed-release",
+        "channel-and-redistribution-review"
+      ],
+      "dependencies": [
+        "conda-bzip2",
+        "conda-ld_impl_linux-64",
+        "conda-libexpat",
+        "conda-libffi",
+        "conda-libgcc",
+        "conda-libuuid",
+        "conda-libzlib",
+        "conda-ncurses",
+        "conda-openssl",
+        "conda-pip",
+        "conda-readline",
+        "conda-sqlite",
+        "conda-tk",
+        "conda-tzdata",
+        "conda-xz"
+      ],
+      "distribution": "approved-fetch",
+      "license": "PSF-2.0",
+      "observed": {
+        "bytes": 31502640,
+        "format": "ELF-x86_64",
+        "sha256": "9fe81c76ee369f58c142aba722e6faab19c579a84de4cb9809117dbf4ea430fe"
+      },
+      "rollback": null,
+      "source": "https://repo.anaconda.com/pkgs/main/linux-64/python-3.12.16-hcd0331c_0.conda",
+      "verification": "exact cached archive SHA-256, size and package metadata",
+      "version": "3.12.16"
+    },
+    "python-dateutil": {
+      "artifact": null,
+      "blockers": [
+        "no-approved-signed-release",
+        "wheel-origin-hash-and-notices-unverified"
+      ],
+      "dependencies": [
+        "python",
+        "tzdata"
+      ],
+      "distribution": "approved-fetch",
+      "license": "BSD-3-Clause",
+      "observed": {
+        "bytes": 322197,
+        "files": 26,
+        "sha256": "3c488d67cc636e0294277ce5213c15445a5d76b77e05a683d0c55af035da6a2c"
+      },
+      "rollback": null,
+      "source": "https://pypi.org/project/python-dateutil/4.0.0/",
+      "tags": [
+        "py3-none-any"
+      ],
+      "verification": "pin wheel bytes, tag, notices, native libraries and import bindings",
+      "version": "4.0.0"
+    },
+    "rdkit": {
+      "artifact": null,
+      "blockers": [
+        "no-approved-signed-release",
+        "wheel-origin-hash-and-notices-unverified"
+      ],
+      "dependencies": [
+        "numpy",
+        "pillow",
+        "python"
+      ],
+      "distribution": "approved-fetch",
+      "license": "BSD-3-Clause",
+      "observed": {
+        "bytes": 77296033,
+        "files": 947,
+        "sha256": "73b63ad079c5376dd507904f196c12fd3436944f2ae74309205bfc5c7db4c591"
+      },
+      "rollback": null,
+      "source": "https://pypi.org/project/rdkit/2026.9.3/",
+      "tags": [
+        "cp312-cp312-manylinux_2_28_x86_64"
+      ],
+      "verification": "pin wheel bytes, tag, notices, native libraries and import bindings",
+      "version": "2026.9.3"
+    },
+    "scipy": {
+      "artifact": null,
+      "blockers": [
+        "no-approved-signed-release",
+        "wheel-origin-hash-and-notices-unverified"
+      ],
+      "dependencies": [
+        "numpy",
+        "python"
+      ],
+      "distribution": "approved-fetch",
+      "license": "see METADATA and bundled license files",
+      "observed": {
+        "bytes": 111800814,
+        "files": 1433,
+        "sha256": "445a8a24b10ae6a3a8db26ad95b149788c5661c6612e8d380e321e64526bd662"
+      },
+      "rollback": null,
+      "source": "https://pypi.org/project/scipy/1.18.1/",
+      "tags": [
+        "cp312-cp312-manylinux_2_27_x86_64",
+        "cp312-cp312-manylinux_2_28_x86_64"
+      ],
+      "verification": "pin wheel bytes, tag, notices, native libraries and import bindings",
+      "version": "1.18.1"
+    },
+    "shermo": {
+      "artifact": null,
+      "blockers": [
+        "no-approved-signed-release",
+        "binary-origin-and-terms-review"
+      ],
+      "dependencies": [
+        "host",
+        "libc6",
+        "libgcc-s1"
+      ],
+      "distribution": "local-only",
+      "license": "confonmr-resources/notices/Shermo_LICENSE.txt",
+      "needed_libraries": [
+        "libc.so.6",
+        "libdl.so.2",
+        "libgcc_s.so.1",
+        "libm.so.6",
+        "libpthread.so.0"
+      ],
+      "notices_and_data": [
+        "notices/Shermo_LICENSE.txt"
+      ],
+      "observed": {
+        "bytes": 1511931,
+        "format": "ELF-x86_64",
+        "sha256": "b44856c727610120fde10865714ef2c11783a4d929ca6274cf59d122be6991d4"
+      },
+      "rollback": null,
+      "source": "confonmr-resources/bin/Shermo",
+      "verification": "origin, terms, citation, settings and libraries",
+      "version": "2.4.1"
+    },
+    "tzdata": {
+      "artifact": null,
+      "blockers": [
+        "no-approved-signed-release",
+        "wheel-origin-hash-and-notices-unverified"
+      ],
+      "dependencies": [
+        "python"
+      ],
+      "distribution": "approved-fetch",
+      "license": "Apache-2.0",
+      "observed": {
+        "bytes": 527743,
+        "files": 633,
+        "sha256": "6d1df09678fabc2305a32595e735ecaefc48d0098c9127cfb97f0239a7a3df97"
+      },
+      "rollback": null,
+      "source": "https://pypi.org/project/tzdata/2026.6/",
+      "tags": [
+        "py2-none-any",
+        "py3-none-any"
+      ],
+      "verification": "pin wheel bytes, tag, notices, native libraries and import bindings",
+      "version": "2026.6"
+    },
+    "xtb": {
+      "artifact": null,
+      "blockers": [
+        "no-approved-signed-release",
+        "binary-origin-and-terms-review"
+      ],
+      "dependencies": [
+        "host"
+      ],
+      "distribution": "local-only",
+      "license": "confonmr-resources/licenses/xtb-6.6.1/",
+      "needed_libraries": [],
+      "notices_and_data": [
+        "licenses/xtb-6.6.1/COPYING",
+        "licenses/xtb-6.6.1/COPYING.LESSER",
+        "licenses/xtb-6.6.1/share/licenses/mctc-lib/jsonfortran/LICENSE",
+        "licenses/xtb-license.txt",
+        "share/licenses/mctc-lib/jsonfortran/LICENSE",
+        "share/xtb/.param_gfnff.xtb",
+        "share/xtb/param_gfn0-xtb.txt",
+        "share/xtb/param_gfn1-si-xtb.txt",
+        "share/xtb/param_gfn1-xtb.txt",
+        "share/xtb/param_gfn2-xtb.txt",
+        "share/xtb/param_ipea-xtb.txt",
+        "sources/xtb-6.6.1-source.tar.xz",
+        "sources/xtb-dependencies/dftd4-v3.4.0.tar.gz",
+        "sources/xtb-dependencies/mstore-v0.2.0.tar.gz",
+        "sources/xtb-dependencies/multicharge-v0.2.0.tar.gz",
+        "sources/xtb-dependencies/s-dftd3-v0.6.0.tar.gz",
+        "sources/xtb-dependencies/test-drive-v0.3.0.tar.gz",
+        "sources/xtb-dependencies/toml-f-v0.2.3.tar.gz"
+      ],
+      "observed": {
+        "bytes": 55484128,
+        "format": "ELF-x86_64",
+        "sha256": "3a4fb07254a1097076d6eb4526330621505f5677bf4fcb6165e835a8d940c5f4"
+      },
+      "rollback": null,
+      "source": "confonmr-resources/bin/xtb",
+      "verification": "sources, notices, ELF, GFN2 parameters and XTBPATH",
+      "version": "6.6.1"
+    }
+  },
+  "download_enabled": false,
+  "platform": "wsl",
+  "rollback": "retain previous verified installation",
+  "schema": 1,
+  "status": "blocked-candidate",
+  "target": "wsl-compute"
+}

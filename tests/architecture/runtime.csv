@@ -25,6 +25,7 @@ nmr_assignment.py,yes,yes
 nmrflow.py,yes,yes
 noe.py,yes,yes
 orca7.py,yes,yes
+pbs_qstat.py,yes,yes
 polyol.py,yes,yes
 population_sensitivity.py,yes,yes
 portable_archive.py,yes,yes

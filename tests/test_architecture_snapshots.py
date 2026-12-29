@@ -37,7 +37,10 @@ workflow = project / "workflow"
 assert Path.cwd() != project and sys.flags.isolated and sys.flags.no_site
 sys.path.insert(0, str(workflow))
 import nmrflow
+import pbs_qstat
 import project_console
+assert nmrflow.classify_job is project_console.classify_job is pbs_qstat.classify_job
+assert pbs_qstat.classify_job("1.test", 1, "", "Invalid Job Id") is pbs_qstat.JobState.UNKNOWN
 import report_publication
 import sampling
 assert nmrflow.ROOT == workflow and project_console.ROOT == workflow
@@ -64,6 +67,7 @@ def replay(case, *, pbs):
         expected |= {"cluster_runtime.sh", "config/cluster.json"}
     case.assertEqual({p.relative_to(workflow).as_posix() for p in workflow.rglob("*") if p.is_file()},
                      expected)
+    case.assertEqual((workflow / "pbs_qstat.py").read_bytes(), (layer_guard.ROOT / "pbs_qstat.py").read_bytes())
     before = snapshot(project)
     with tempfile.TemporaryDirectory() as cwd, patch.object(subprocess, "Popen", PYTHON_PROCESS):
         # No project, source root, user site, site-packages, .pth or PATH fallback.
@@ -86,6 +90,8 @@ class ManifestTests(unittest.TestCase):
             names = runtime_paths(pbs=pbs)
             self.assertEqual(names, {r["path"] for r in rows if r["pbs" if pbs else "local"] == "yes"})
             layer_guard.runtime_closure(info, names)
+            with self.assertRaisesRegex(ValueError, "pbs_qstat.py"):
+                layer_guard.runtime_closure(info, names - {"pbs_qstat.py"})
 
     def test_scripts_reference_frozen_modules(self):
         def scripts(text):

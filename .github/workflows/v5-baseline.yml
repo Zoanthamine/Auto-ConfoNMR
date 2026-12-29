@@ -42,6 +42,12 @@ jobs:
         run: python -m unittest discover -s tests -p "test_portable*.py" -v
       - name: Check site selection and task requirements without chemistry
         run: python -m unittest discover -s tests -p "test_site*.py" -v
+      - name: Replay isolated site cards and verify diagnostic exports
+        run: |
+          python -I -S -B -X utf8 tests/replay_sites.py
+          python -m unittest discover -s tests -p "test_release_summary.py" -v
+      - name: Verify candidate locks, resource hashes and refusal paths
+        run: python -m unittest discover -s tests -p "test_supply*.py" -v
       - name: Check effective plans, resource limits and confirmation
         run: python -m unittest discover -s tests -p "test_plan*.py" -v
       - name: Check project freezing and offline PBS site verification

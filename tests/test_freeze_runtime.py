@@ -26,7 +26,7 @@ class RuntimeTests(unittest.TestCase):
 
     def test_preserve_runtime_imports_templates_and_models(self):
         names = runtime_paths(pbs=False)
-        self.assertTrue({"nmrflow.py", "project_console.py", "project_views.py", "VERSION",
+        self.assertTrue({"nmrflow.py", "pbs_qstat.py", "project_console.py", "project_views.py", "VERSION",
                          "spectrum_scaling.json", "stereocheck_v03_model.json",
                          "profiles/v5_orca7/stereocheck_v02_model.json"} <= names)
         # Include lazy imports used by postprocessing and resumed jobs.
@@ -73,6 +73,13 @@ class RuntimeTests(unittest.TestCase):
                 self.assertFalse(extras.intersection(files))
                 self.assertTrue(all(content == name.encode() for name, content in files.items()))
                 self.assertEqual((target / "config").is_dir(), pbs)
+
+    def test_missing_pbs_parser_blocks_both_snapshots_before_copy(self):
+        (self.source / "pbs_qstat.py").unlink()
+        for pbs in (False, True):
+            with self.subTest(pbs=pbs), self.assertRaisesRegex(ValueError, "pbs_qstat.py"):
+                copy_runtime(self.source, self.workflow, pbs=pbs)
+            self.assertFalse(self.workflow.exists())
 
     def test_missing_member_fails_before_copy(self):
         (self.source / "resources/shermo_settings.ini").unlink()

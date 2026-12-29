@@ -17,6 +17,7 @@ import shlex
 import tempfile
 from cluster_config import EXTERNAL_WORKBOOKS, load_site, install_resources, runtime_text, missing_resources
 from init_project import candidate_id, initialize
+from pbs_qstat import JobState, classify_job, job_record_exists, listed_jobs, read_job_record, valid_job_id
 from project_staging import destination, local_project_at, require_pbs_project, staged_project
 from runtime_files import _read_member, copy_runtime
 
@@ -666,30 +667,50 @@ def preview_inputs(project,cfg,workflow,*,plan=None):
 def queue_guard(project):
     """Fail closed on scheduler outages and reject an active recorded submission."""
     require_pbs_project(project)
-    result=subprocess.run(['qstat','-u',getpass.getuser()],capture_output=True,text=True)
-    if result.returncode:raise ValueError('调度服务无法核实，暂不提交，防止重复作业：'+result.stderr.strip())
-    project=Path(project)
-    jobs=set()
-    record=project/'提交记录.json'
-    if record.exists():
-        jobs.update(row['job_id'] for row in json.loads(record.read_text(encoding='utf-8')))
-    submission=project/'SUBMISSION.json'
-    if submission.is_file():
-        job=json.loads(submission.read_text(encoding='utf-8')).get('job_id')
-        if job:jobs.add(job)
-    ledger=project/'workflow/submissions.tsv'
-    if ledger.is_file():
+    result = subprocess.run(['qstat', '-u', getpass.getuser()], capture_output=True, text=True, timeout=15)
+    active = listed_jobs(result.returncode, result.stdout, result.stderr)
+    if active is None:
+        error = result.stderr.strip() if isinstance(result.stderr, str) else ''
+        raise ValueError('调度服务无法核实，暂不提交，防止重复作业：' + (error or '列表回复异常'))
+    project = Path(project)
+    jobs = set()
+
+    def remember(job):
+        if not valid_job_id(job):
+            raise ValueError('无法确认旧作业状态，暂不提交：' + str(job))
+        jobs.add(job)
+
+    record = project / '提交记录.json'
+    if job_record_exists(record):
+        rows = read_job_record(record)
+        if not isinstance(rows, list):
+            raise ValueError('提交记录格式异常，请先核对：' + str(record))
+        for row in rows:
+            remember(row.get('job_id') if isinstance(row, dict) else None)
+    submission = project / 'SUBMISSION.json'
+    if job_record_exists(submission):
+        row = read_job_record(submission)
+        remember(row.get('job_id') if isinstance(row, dict) else None)
+    ledger = project / 'workflow/submissions.tsv'
+    if job_record_exists(ledger):
         for line in ledger.read_text(encoding='utf-8').splitlines():
-            fields=line.split('\t')
-            if len(fields)!=3:raise ValueError('底层提交台账格式异常，请先核对：'+str(ledger))
-            jobs.add(fields[1])
+            fields = line.split('\t')
+            if len(fields) != 3:
+                raise ValueError('底层提交台账格式异常，请先核对：' + str(ledger))
+            remember(fields[1])
     for job in sorted(jobs):
-        q=subprocess.run(['qstat','-f',job],capture_output=True,text=True)
-        if q.returncode==0:
-            m=re.search(r'job_state\s*=\s*(\w+)',q.stdout)
-            if not m or m[1] not in ('C','F'):raise ValueError('已有作业活动中，拒绝重复提交：'+job)
-        elif not re.search(r'Unknown Job|Unknown job|Invalid Job',q.stderr+q.stdout,re.I):
-            raise ValueError('无法确认旧作业状态，暂不提交：'+job)
+        # A listing may abbreviate the host. Never use a subsequent missing
+        # reply to override activity for the same short/qualified server name.
+        name = job.lower()
+        if any(name == other or name.startswith(other + '.') or other.startswith(name + '.')
+               for other in map(str.lower, active)):
+            raise ValueError('已有作业活动中，拒绝重复提交：' + job)
+        q = subprocess.run(['qstat', '-f', job], capture_output=True, text=True, timeout=15)
+        state = classify_job(job, q.returncode, q.stdout, q.stderr)
+        if state == JobState.ACTIVE:
+            raise ValueError('已有作业活动中，拒绝重复提交：' + job)
+        if state not in (JobState.TERMINAL, JobState.MISSING):
+            raise ValueError('无法确认旧作业状态，暂不提交：' + job)
 
 
 def submit(project, batch_size=4, *, append_methods=(), dp5=None):

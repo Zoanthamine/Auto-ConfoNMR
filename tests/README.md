@@ -64,11 +64,20 @@ The PBS suite needs neither a site configuration nor a scheduler.
   GNU coreutils. Use a temporary filesystem that permits execution and a
   temporary directory path without spaces or commas. Windows skips the Bash
   tests for single batches, split batches and recovery after rejection.
-- Two **expected failures** describe a known ambiguity when qstat reports both
-  an unknown job and a connection failure. The desired behavior is to block
-  resubmission and keep the runtime state unknown. Repair each parser in a
-  separate production change and remove its decorator when the assertion
-  holds. An unexpected success fails the suite.
+- Both mixed-error regressions must pass as ordinary tests. Submission,
+  progress and lock recovery share the parser in both types of new snapshots.
+  A short job number or a missing-job diagnostic without the full matching
+  ID leaves the job unresolved. Exit zero with a listing diagnostic, an
+  unsupported table layout or a 15-second query timeout blocks synchronization.
+  Unreadable or incomplete owners block automatic and unforced unlock.
+- The single-job parser accepts one C/F terminal state or a standalone,
+  matching unknown/invalid job diagnostic on a failed query. A header, when
+  present, must precede attributes and match the requested ID. Attributes
+  use one indentation level of zero to four spaces. A tab may wrap a value.
+  Eight spaces are accepted only for variable assignments after a list comma.
+  Tests exercise conflicting states and folded diagnostics alongside
+  UNAUTHORIZED_USER=0, error.log and recovery after a rejected batch.
+  Unsupported or ambiguous replies require manual verification.
 
 The portable Studio suite builds synthetic structures and a disposable site.
 It verifies the saved project through the Python entry point, the Studio API,

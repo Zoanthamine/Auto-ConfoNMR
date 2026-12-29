@@ -45,6 +45,7 @@ nmrflow,nmrflow,application,1,ann_pra annpra_nmr calibration_profiles conformer_
 noe,noe,domain,1,experiment_batch isomer_align module_options nmrflow postprocess project_views
 orca7,orca7,domain,1,nmrflow
 orca_smoke,orca_smoke,adapter,,
+pbs_qstat,pbs_qstat,domain,,
 personal_site,personal_site,adapter,,
 plan_protocol,plan_protocol,application,,
 polyol,polyol,domain,1,postprocess
@@ -57,6 +58,7 @@ project_options,project_options,domain,1,calibration_profiles module_options nmr
 project_staging,project_staging,adapter,1,project_views
 project_views,project_views,entry,1,experiment_batch module_options progress_status protocol_options
 protocol_options,protocol_options,domain,1,module_options nmr_assignment nmrflow orca7 sampling solvent_options
+release_summary,release_summary,adapter,,
 replay_population,replay_population,entry,,
 replay_rc2,replay_rc2,entry,,
 report_curves,report_curves,domain,1,ecd ecd_compare experiment_batch module_options nmrflow spectrum
@@ -69,6 +71,7 @@ resource_budget,resource_budget,domain,,
 runtime_files,runtime_files,adapter,,
 sampling,sampling,adapter,1,nmr_assignment nmrflow protocol_options solvent_options
 sc03_core,sc03_core,domain,,
+site_card,site_card,domain,,
 site_doctor,site_doctor,adapter,,
 site_probes,site_probes,adapter,,
 solvent_options,solvent_options,domain,1,orca7

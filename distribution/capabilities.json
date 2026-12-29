@@ -1,0 +1,354 @@
+{
+  "model": {
+    "conditional": {},
+    "query": {
+      "modules": {},
+      "project_report": false,
+      "task": "model",
+      "with_sdf": false
+    },
+    "requirements": {
+      "packages": [
+        "rdkit"
+      ],
+      "templates": [],
+      "tools": []
+    },
+    "requires": [
+      "application",
+      "python",
+      "rdkit",
+      "playwright",
+      "chromium"
+    ]
+  },
+  "population": {
+    "requires": [
+      "application",
+      "python",
+      "numpy",
+      "scipy",
+      "rdkit"
+    ],
+    "source": "population_sensitivity.py"
+  },
+  "sdf-quick": {
+    "conditional": {
+      "openconf": "optional sampling pool only when configured",
+      "xtb": "site selects external xTB; require share/xtb/param_gfn2-xtb.txt"
+    },
+    "query": {
+      "modules": {},
+      "project_report": true,
+      "task": "quick",
+      "with_sdf": false
+    },
+    "requirements": {
+      "alignment": true,
+      "packages": [
+        "numpy",
+        "rdkit"
+      ],
+      "templates": [],
+      "tools": [
+        "crest",
+        "obabel",
+        "isostat"
+      ]
+    },
+    "requires": [
+      "application",
+      "python",
+      "numpy",
+      "rdkit",
+      "crest",
+      "obabel",
+      "isostat"
+    ]
+  },
+  "sdf-refine": {
+    "conditional": {
+      "openconf": "optional sampling pool only when configured",
+      "xtb": "site selects external xTB; require share/xtb/param_gfn2-xtb.txt"
+    },
+    "query": {
+      "modules": {},
+      "project_report": true,
+      "task": "refine",
+      "with_sdf": false
+    },
+    "requirements": {
+      "alignment": true,
+      "packages": [
+        "numpy",
+        "rdkit",
+        "openpyxl"
+      ],
+      "templates": [
+        "03_orca_opt_tem1.inp",
+        "03_orca_opt_tem2.inp",
+        "04_orca_freq_tem.inp",
+        "05_tem.inp",
+        "shermo_settings.ini"
+      ],
+      "tools": [
+        "crest",
+        "obabel",
+        "orca",
+        "openmpi",
+        "shermo",
+        "isostat"
+      ]
+    },
+    "requires": [
+      "application",
+      "python",
+      "numpy",
+      "rdkit",
+      "openpyxl",
+      "crest",
+      "obabel",
+      "orca",
+      "openmpi",
+      "shermo",
+      "isostat"
+    ]
+  },
+  "tests": {
+    "requires": [
+      "python",
+      "numpy",
+      "rdkit",
+      "openpyxl",
+      "matplotlib",
+      "scipy",
+      "playwright",
+      "chromium-headless-shell",
+      "ssh-keygen"
+    ],
+    "source": ".github/workflows/v5-baseline.yml + tests/test_supply.py"
+  },
+  "xyz-ecd": {
+    "conditional": {},
+    "query": {
+      "modules": {
+        "ecd": true,
+        "ecd_methods": [
+          "01",
+          "02",
+          "03"
+        ]
+      },
+      "project_report": true,
+      "task": "refine-xyz",
+      "with_sdf": true
+    },
+    "requirements": {
+      "alignment": true,
+      "packages": [
+        "numpy",
+        "rdkit",
+        "openpyxl",
+        "matplotlib"
+      ],
+      "templates": [
+        "03_orca_opt_tem1.inp",
+        "03_orca_opt_tem2.inp",
+        "04_orca_freq_tem.inp",
+        "05_tem.inp",
+        "shermo_settings.ini",
+        "07_orca_tem01_ecd.inp",
+        "07_orca_tem02_ecd.inp",
+        "07_orca_tem03_ecd.inp"
+      ],
+      "tools": [
+        "orca",
+        "openmpi",
+        "shermo",
+        "isostat"
+      ]
+    },
+    "requires": [
+      "application",
+      "python",
+      "numpy",
+      "rdkit",
+      "openpyxl",
+      "matplotlib",
+      "orca",
+      "openmpi",
+      "shermo",
+      "isostat"
+    ]
+  },
+  "xyz-free-energy": {
+    "conditional": {},
+    "query": {
+      "modules": {
+        "base": "conformers"
+      },
+      "project_report": true,
+      "task": "refine-xyz",
+      "with_sdf": true
+    },
+    "requirements": {
+      "alignment": true,
+      "packages": [
+        "numpy",
+        "rdkit"
+      ],
+      "templates": [
+        "03_orca_opt_tem1.inp",
+        "03_orca_opt_tem2.inp",
+        "04_orca_freq_tem.inp",
+        "05_tem.inp",
+        "shermo_settings.ini"
+      ],
+      "tools": [
+        "orca",
+        "openmpi",
+        "shermo",
+        "isostat"
+      ]
+    },
+    "requires": [
+      "application",
+      "python",
+      "numpy",
+      "rdkit",
+      "orca",
+      "openmpi",
+      "shermo",
+      "isostat"
+    ]
+  },
+  "xyz-j": {
+    "conditional": {},
+    "query": {
+      "modules": {
+        "base": "conformers",
+        "coupling": true
+      },
+      "project_report": true,
+      "task": "refine-xyz",
+      "with_sdf": true
+    },
+    "requirements": {
+      "alignment": true,
+      "packages": [
+        "numpy",
+        "rdkit",
+        "openpyxl"
+      ],
+      "templates": [
+        "03_orca_opt_tem1.inp",
+        "03_orca_opt_tem2.inp",
+        "04_orca_freq_tem.inp",
+        "05_tem.inp",
+        "shermo_settings.ini"
+      ],
+      "tools": [
+        "orca",
+        "openmpi",
+        "shermo",
+        "isostat"
+      ]
+    },
+    "requires": [
+      "application",
+      "python",
+      "numpy",
+      "rdkit",
+      "openpyxl",
+      "orca",
+      "openmpi",
+      "shermo",
+      "isostat"
+    ]
+  },
+  "xyz-noe-spectrum": {
+    "conditional": {},
+    "query": {
+      "modules": {
+        "noe": true,
+        "spectra": true
+      },
+      "project_report": true,
+      "task": "refine-xyz",
+      "with_sdf": true
+    },
+    "requirements": {
+      "alignment": true,
+      "packages": [
+        "numpy",
+        "rdkit",
+        "openpyxl"
+      ],
+      "templates": [
+        "03_orca_opt_tem1.inp",
+        "03_orca_opt_tem2.inp",
+        "04_orca_freq_tem.inp",
+        "05_tem.inp",
+        "shermo_settings.ini"
+      ],
+      "tools": [
+        "orca",
+        "openmpi",
+        "shermo",
+        "isostat"
+      ]
+    },
+    "requires": [
+      "application",
+      "python",
+      "numpy",
+      "rdkit",
+      "openpyxl",
+      "orca",
+      "openmpi",
+      "shermo",
+      "isostat"
+    ]
+  },
+  "xyz-refine": {
+    "conditional": {},
+    "query": {
+      "modules": {},
+      "project_report": true,
+      "task": "refine-xyz",
+      "with_sdf": true
+    },
+    "requirements": {
+      "alignment": true,
+      "packages": [
+        "numpy",
+        "rdkit",
+        "openpyxl"
+      ],
+      "templates": [
+        "03_orca_opt_tem1.inp",
+        "03_orca_opt_tem2.inp",
+        "04_orca_freq_tem.inp",
+        "05_tem.inp",
+        "shermo_settings.ini"
+      ],
+      "tools": [
+        "orca",
+        "openmpi",
+        "shermo",
+        "isostat"
+      ]
+    },
+    "requires": [
+      "application",
+      "python",
+      "numpy",
+      "rdkit",
+      "openpyxl",
+      "orca",
+      "openmpi",
+      "shermo",
+      "isostat"
+    ]
+  }
+}

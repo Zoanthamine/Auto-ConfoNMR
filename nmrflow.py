@@ -22,6 +22,7 @@ from contextlib import ExitStack, contextmanager
 from contextvars import ContextVar
 from typing import Callable, NamedTuple
 import annpra_nmr
+from pbs_qstat import JobState, classify_job, read_job_record, valid_job_id
 from protocol_options import cluster_options, coupling_mode, method_map, validate_choices
 from task_requirements import quick_conformers, requirements
 import orca7
@@ -178,13 +179,13 @@ def _process_alive(pid):
 
 
 def _pbs_job_state(pbs_job_id):
-    """'running' / 'finished' when the scheduler answers, None when it cannot be asked.
+    """'running' / 'finished' for a reliable reply, None for an inconclusive query.
 
     A crashed PBS job leaves its atomic gate behind, and the next submission would
     be refused forever. Only a definite scheduler answer unblocks the project;
     "cannot connect" must never be read as "job finished".
     """
-    if not pbs_job_id:
+    if not valid_job_id(pbs_job_id):
         return None
     qstat = shutil.which('qstat')
     if not qstat:
@@ -199,25 +200,21 @@ def _pbs_job_state(pbs_job_id):
         env['PBS_SERVER'] = job_str.split('.', 1)[1].split('.', 1)[0]
     try:
         done = subprocess.run([qstat, '-f', job_str], capture_output=True, text=True, timeout=15, env=env)
-    except (OSError, subprocess.SubprocessError):
+    except (OSError, subprocess.SubprocessError, UnicodeError):
         return None
-    text = (done.stdout or '') + (done.stderr or '')
-    state_match = re.search(r'job_state\s*=\s*(\w+)', text)
-    if state_match:
-        return 'finished' if state_match.group(1).upper() in ('C', 'F') else 'running'
-    if re.search(r'Unknown Job|Invalid Job', text, re.I):
+    state = classify_job(job_str, done.returncode, done.stdout, done.stderr)
+    if state in (JobState.TERMINAL, JobState.MISSING):
         return 'finished'
-    if re.search(r'cannot connect|Connection refused|Unauthorized', text, re.I):
-        return None
-    return 'running' if done.returncode == 0 else None
+    return 'running' if state == JobState.ACTIVE else None
 
 
 def _guard_owner(path):
     try:
-        owner=json.loads(Path(path).read_text(encoding='utf-8'))
-    except (OSError,ValueError):
+        owner=read_job_record(Path(path))
+    except (OSError,ValueError,RecursionError):
         return None
-    return owner if isinstance(owner,dict) else None
+    name = Path(path).parent.name
+    return owner if isinstance(owner,dict) and owner.get('guard_name', name) == name else None
 
 
 def guard_is_stale(owner):
@@ -226,7 +223,11 @@ def guard_is_stale(owner):
     Unreadable owners stay authoritative: an unscheduled process may still be
     writing its record, so the gate is released only by evidence.
     """
-    if not owner or not isinstance(owner.get('pid'),int):
+    if (not isinstance(owner, dict) or type(owner.get('pid')) is not int
+            or not 0 < owner['pid'] <= 2**31 - 1
+            or any(not isinstance(owner.get(k), str) or not owner[k].strip()
+                   or owner[k].strip() != owner[k] for k in ('host', 'token'))
+            or (owner.get('pbs_job_id') is not None and not valid_job_id(owner['pbs_job_id']))):
         return False
     if owner.get('host')==socket.gethostname():
         return _process_alive(owner['pid']) is False
@@ -340,12 +341,12 @@ def unlock_project(output, force=False, guard_name='.workflow.guard'):
     if not guard.exists():
         print('No workflow gate to release: '+str(guard))
         return
-    owner=_guard_owner(guard/'owner.json') if guard.is_dir() else None
-    if owner and not guard_is_stale(owner) and not force:
-        raise ValueError('Workflow gate is still owned by a live run: '
-                         +json.dumps(owner,ensure_ascii=False)
-                         +'; rerun with --force only after confirming that run is gone')
-    if guard.is_dir():
+    if not force:
+        # Use the same evidence, atomic claim and ownership recheck as automatic recovery.
+        if not guard.is_dir() or reclaim_stale_guard(guard) is None:
+            raise ValueError('Workflow gate is still owned or ownership is unclear: ' + str(guard)
+                             + '; rerun with --force only after confirming that run is gone')
+    elif guard.is_dir():
         shutil.rmtree(guard)
     else:
         guard.unlink()

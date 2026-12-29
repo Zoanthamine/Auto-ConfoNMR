@@ -1,0 +1,116 @@
+{
+  "README.md": {
+    "bytes": 1135,
+    "sha256": "04cfd6f9db1a0699620045a7fee74b26f3685b13565a542e8c20c004a45b0a25"
+  },
+  "SHA256SUMS.txt": {
+    "bytes": 2440,
+    "sha256": "85b8610af17c69d794078c97df921f1fc4ec7aeb1c6e41b6093185c69453501b"
+  },
+  "SOURCES.json": {
+    "bytes": 6154,
+    "sha256": "5631ab4531db108fff25f315cf4aa18a94fa6e785566bed3f6728ffb167b3828"
+  },
+  "bin/Shermo": {
+    "bytes": 1511931,
+    "format": "ELF-x86_64",
+    "sha256": "b44856c727610120fde10865714ef2c11783a4d929ca6274cf59d122be6991d4"
+  },
+  "bin/xtb": {
+    "bytes": 55484128,
+    "format": "ELF-x86_64",
+    "sha256": "3a4fb07254a1097076d6eb4526330621505f5677bf4fcb6165e835a8d940c5f4"
+  },
+  "isostat": {
+    "bytes": 2818965,
+    "format": "ELF-x86_64",
+    "sha256": "1605925c66bcbe8ea555b2c66d1d013744547e8c7fbd95c3e4eaf2a535d2bd28"
+  },
+  "licenses/xtb-6.6.1/COPYING": {
+    "bytes": 35149,
+    "sha256": "3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986"
+  },
+  "licenses/xtb-6.6.1/COPYING.LESSER": {
+    "bytes": 7652,
+    "sha256": "e3a994d82e644b03a792a930f574002658412f62407f5fee083f2555c5f23118"
+  },
+  "licenses/xtb-6.6.1/share/licenses/mctc-lib/jsonfortran/LICENSE": {
+    "bytes": 2849,
+    "sha256": "93ea4d9f66cf7f4598292a8f4e3f9797f10465bd37fc4d49d07c6c03c2f63d88"
+  },
+  "licenses/xtb-license.txt": {
+    "bytes": 35149,
+    "sha256": "3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986"
+  },
+  "notices/Molclus_LICENSE.txt": {
+    "bytes": 764,
+    "sha256": "d1fa92d805a4ee14e46e0f9208186ef66964292052e9170fba7ba9f177a704e6"
+  },
+  "notices/Shermo_LICENSE.txt": {
+    "bytes": 971,
+    "sha256": "1e0fc30a5f381f5944bdf4b929add94c8e5983396ee4fabef60942c0149121ac"
+  },
+  "share/licenses/mctc-lib/jsonfortran/LICENSE": {
+    "bytes": 2849,
+    "sha256": "93ea4d9f66cf7f4598292a8f4e3f9797f10465bd37fc4d49d07c6c03c2f63d88"
+  },
+  "share/xtb/.param_gfnff.xtb": {
+    "bytes": 10664,
+    "sha256": "5cf2d1259dd3c65aa9594ea32a0c9a21bb819b6e16b81521888c5a3a1ec513e8"
+  },
+  "share/xtb/param_gfn0-xtb.txt": {
+    "bytes": 39220,
+    "sha256": "278461cabbf89b14379aedc78ef3e141c8cef1f911f3a3c72530aec7a52b6d34"
+  },
+  "share/xtb/param_gfn1-si-xtb.txt": {
+    "bytes": 28007,
+    "sha256": "f878fd7f8eea16f326aff283fbc7ca23800045992c0f86536e18ad91816cf7ca"
+  },
+  "share/xtb/param_gfn1-xtb.txt": {
+    "bytes": 27800,
+    "sha256": "81a9d7afdee31f5d8fd67a4d8ec966179317c7b100261c9c82d724bafb460399"
+  },
+  "share/xtb/param_gfn2-xtb.txt": {
+    "bytes": 35849,
+    "sha256": "f6f05c6c5264cb2f75c54f8ac6838044541c1e493b16f1a4d4ee4fa64de5f545"
+  },
+  "share/xtb/param_ipea-xtb.txt": {
+    "bytes": 27805,
+    "sha256": "08a39b7854b915501d8ba87b7d3330f28932f293479a0dc52b502f039c19f122"
+  },
+  "sources/xtb-6.6.1-source.tar.xz": {
+    "bytes": 5888468,
+    "sha256": "de0b8d4515f3c878456d9f0f83d4922a55f2b4cbb9c56fe68df559ecd284ff86",
+    "source": "https://github.com/grimme-lab/xtb/releases/download/v6.6.1/xtb-6.6.1-source.tar.xz"
+  },
+  "sources/xtb-dependencies/dftd4-v3.4.0.tar.gz": {
+    "bytes": 226380,
+    "sha256": "f3b0a16a952817ae48e819626e13676fba3b61c8beea47b0f8ada2fbb679fb7b",
+    "source": "https://codeload.github.com/dftd4/dftd4/tar.gz/v3.4.0"
+  },
+  "sources/xtb-dependencies/mstore-v0.2.0.tar.gz": {
+    "bytes": 240180,
+    "sha256": "95edba88afbc8013f57f4c818a97c0500cc40b158bed11234c061b2b6d7e480d",
+    "source": "https://codeload.github.com/grimme-lab/mstore/tar.gz/v0.2.0"
+  },
+  "sources/xtb-dependencies/multicharge-v0.2.0.tar.gz": {
+    "bytes": 38484,
+    "sha256": "953e2ace2f4035b1fa8ecf680f90b5ce6ad5caae17c8d8ccbc2578b92b69d3e7",
+    "source": "https://codeload.github.com/grimme-lab/multicharge/tar.gz/v0.2.0"
+  },
+  "sources/xtb-dependencies/s-dftd3-v0.6.0.tar.gz": {
+    "bytes": 439438,
+    "sha256": "4bef311f8e5a2c32141eddeea65615c3c8480f917cd884488ede059fb0962a50",
+    "source": "https://codeload.github.com/dftd3/simple-dftd3/tar.gz/v0.6.0"
+  },
+  "sources/xtb-dependencies/test-drive-v0.3.0.tar.gz": {
+    "bytes": 23149,
+    "sha256": "ae54b9e63dce723a3ac3ef32a637ed24119cb344b34792a90d3e9ec7440b6174",
+    "source": "https://codeload.github.com/fortran-lang/test-drive/tar.gz/v0.3.0"
+  },
+  "sources/xtb-dependencies/toml-f-v0.2.3.tar.gz": {
+    "bytes": 94058,
+    "sha256": "679e36daf1be40e187e3488e6aa44e33e27dd426ba1947f816563d20d063e02a",
+    "source": "https://codeload.github.com/toml-f/toml-f/tar.gz/v0.2.3"
+  }
+}
