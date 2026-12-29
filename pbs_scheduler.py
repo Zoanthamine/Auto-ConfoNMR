@@ -184,9 +184,13 @@ def dispatch(project, script, approved, write_log):
         if after.requests != records.requests or after.history != before.history:
             raise ValueError("提交记录在受理时发生变化，待核实")
         if result.returncode:
-            if (result.returncode == 78 and result.stderr.endswith("PBS: confirmed rejection\n")
-                    and after.tsv == before.tsv):
-                receipts.event(batch, "rejected", "站点明确拒绝，详见 submit_" + stamp + ".log")
+            reason = None
+            if result.returncode == 77 and result.stderr.endswith("PBS: preflight failed before qsub\n"):
+                reason = "本地预检未通过，未调用 qsub"
+            elif result.returncode == 78 and result.stderr.endswith("PBS: confirmed rejection\n"):
+                reason = "站点明确拒绝"
+            if reason and after.tsv == before.tsv:
+                receipts.event(batch, "rejected", reason + "，详见 submit_" + stamp + ".log")
                 receipts.persist(project, records.requests)
             raise ValueError("检查或提交未成功；先查看运行日志/submit文件，不盲目再次提交")
         matches = re.findall(r"^Submitted (\S+)\.(?: Monitor with qstat -f \1)?$", result.stdout, re.M)
@@ -304,8 +308,8 @@ def send_one(config, python, check_script, subset):
         os.fsync(output.fileno())
     receipts.sync_directory(marker.parent)
     if subprocess.run([python, check_script, "check", config]).returncode:
-        print("PBS: confirmed rejection", file=sys.stderr)
-        return 78
+        print("PBS: preflight failed before qsub", file=sys.stderr)
+        return 77
     variables = "JOB_CONFIG=" + config
     if subset:
         tag = hashlib.sha256(subset.encode()).hexdigest()[:8]

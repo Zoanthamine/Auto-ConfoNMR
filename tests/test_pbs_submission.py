@@ -221,6 +221,8 @@ if name == "site-python" and Path(args[0]).name != "nmrflow.py":
 log = Path.home() / (name + ".jsonl")
 with log.open("a", encoding="utf-8") as stream:
     print(json.dumps([args, os.getcwd(), os.getenv("OMP_NUM_THREADS")]), file=stream)
+if name == "site-python" and args[1] == "check" and os.getenv("FAIL_CHECK"):
+    sys.exit("fixture: invalid calculation settings")
 if name == "qsub":
     number = len(log.read_text(encoding="utf-8").splitlines())
     if str(number) == os.getenv("FAIL_QSUB_AT"):
@@ -314,7 +316,18 @@ class SubmissionTest(unittest.TestCase):
         command = ["bash", self.project / "01_submit.sh", "--batch-size", "2"]
         ledger = self.workflow / "submissions.tsv"
         record = self.project / "提交记录.json"
+        receipts = [sys.executable, "-BS", self.workflow / "project_console.py", "receipts", self.project]
+        # A failed local check must not claim to have heard from the scheduler.
+        stopped = self.invoke(*command, expected_exit=1, FAIL_CHECK="1")
+        self.assertIn("fixture: invalid calculation settings", stopped.stderr)
+        self.assertFalse((self.root / "qsub.jsonl").exists())
+        self.assertFalse(ledger.exists())
+        before_send = self.invoke(*receipts).stdout
+        self.assertIn("本地预检未通过，未调用 qsub", before_send)
+        self.assertNotIn("站点明确拒绝", before_send)
+
         failed = self.invoke(*command, expected_exit=1, FAIL_QSUB_AT="2")
+        self.assertIn("站点明确拒绝", self.invoke(*receipts).stdout)
         self.assertIn("fixture: qsub rejected batch", failed.stderr)
         self.assertIn("检查或提交未成功", failed.stderr)
         first = ledger.read_bytes()
@@ -329,7 +342,7 @@ class SubmissionTest(unittest.TestCase):
         before = submission_snapshot(self.project)
         checks = self.calls("site-python")
         listing, query = ["-u", "pbs-user"], ["-f", "1.pbs.test"]
-        expected_queries = [listing]
+        expected_queries = [listing, listing]
         for env, reason in (
             ({"FIXTURE_JOB_STATE": "R"}, "已有作业活动中，拒绝重复提交"),
             ({"MIXED_QSTAT": "1"}, "无法确认旧作业状态，暂不提交"),
