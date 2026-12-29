@@ -10,6 +10,7 @@ from unittest.mock import patch
 from playwright.sync_api import expect, sync_playwright
 
 import nmrflow
+import studio_setup
 import test_studio_projects as projects
 from test_studio_control import start
 from wsl_protocol import ChannelError
@@ -146,9 +147,11 @@ class TaskBrowser(projects.Fixture):
             page.click("#submitRun")
             expect(page.locator("#runId")).to_have_text(self.engine.run)
         self.assertEqual(self.engine.admissions, 1)
-        self.page.reload()
+        studio_setup.connect(self.page, self.server, "alice")
+        with self.page.expect_response("**/api/sites"):
+            self.page.reload()
+        expect(self.page.locator("#controls")).to_be_enabled()
         expect(self.page.locator("#submitRun")).to_be_disabled()
-        self.connect(self.page, self.server)
         self.page.click("#openTasks")
         self.page.click("#runList button")
         expect(self.page.locator("#runId")).to_have_text(self.engine.run)
