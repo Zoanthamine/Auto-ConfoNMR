@@ -10,6 +10,7 @@ import re
 import effective_plan
 import local_project
 import nmrflow
+import verified_ensemble
 from portable_archive import validate_relative_path
 from resource_budget import GIB, plan_budget
 from runtime_files import _read_member
@@ -25,6 +26,23 @@ def _read(project, files, name):
 
 
 def _candidates(project, files, plan, job):
+    if plan["source"]["kind"] == "verified_ensemble":
+        name = verified_ensemble.MANIFEST
+        ensemble = dict(text=_read(project, files, name).decode(), sha256=plan["source"]["sha256"])
+        data = verified_ensemble.extra_files(ensemble)
+        for item in job["candidates"]:
+            cid = item["id"]
+            for suffix in ("pdb", "sdf"):
+                key = f"inputs/{cid}.{suffix}"
+                validate_relative_path(key)
+                data[key] = _read(project, files, key).decode()
+        for key, text in data.items():
+            if (plan["input_sha256"][key] != files[key] or _read(project, files, key) != text.encode()):
+                raise ValueError("Different frozen ensemble input")
+        source = verified_ensemble.verify(ensemble, data, job)
+        if fingerprint(source) != fingerprint(plan["source"]):
+            raise ValueError("Frozen ensemble source mismatch")
+        return sorted(item["id"] for item in source["candidates"])
     source = []
     seen = set()
     for item in job["candidates"]:

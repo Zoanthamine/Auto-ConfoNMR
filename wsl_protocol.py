@@ -1,6 +1,7 @@
 """Version 1. One bounded UTF-8 document per process, with no command field."""
 from dataclasses import asdict, dataclass
 import hashlib
+from itertools import chain
 import json
 import math
 from pathlib import PurePosixPath
@@ -91,14 +92,21 @@ class Target:
             raise ChannelError("invalid_request") from exc
 
 
-def packet(files):
+def packet(files, *, ensemble=None):
     """The bytes hashed here must survive both JSON and P05's text boundary."""
     require(isinstance(files, dict) and archive.MANIFEST in files and len(files) <= MAX_FILES,
             "invalid_input")
     seen, hashes, total = set(), {}, 0
+    extra = {}
     try:
-        for name, text in files.items():
-            require(isinstance(name, str) and archive.is_studio_data(name)
+        # P01 files cannot supply XYZ. Derive those bytes independently on both
+        # hosts and include them in the same limits and P04/P05 hash checks.
+        if ensemble is not None:
+            from verified_ensemble import extra_files
+            extra = extra_files(ensemble)
+            require(len(files) + len(extra) <= MAX_FILES)
+        for name, text in chain(files.items(), extra.items()):
+            require(isinstance(name, str) and (name not in files or archive.is_studio_data(name))
                     and name.casefold() not in seen and isinstance(text, str)
                     and not text.startswith("\ufeff"))
             archive.validate_relative_path(name)
@@ -106,17 +114,26 @@ def packet(files):
             raw = text.encode()
             total += len(raw)
             require(total <= archive.MAX_TOTAL_BYTES)
-            if name.startswith("inputs/"):
+            if name in files and name.startswith("inputs/"):
                 require(len(raw) <= archive.MAX_STRUCTURE_BYTES)
             hashes[name] = hashlib.sha256(raw).hexdigest()
-    except ValueError as exc:
+    except (ValueError, TypeError, KeyError, RecursionError) as exc:
         raise ChannelError("invalid_input") from exc
-    return dict(files=dict(files), sha256=hashes)
+    data = dict(files=dict(files), sha256=hashes)
+    if ensemble is not None:
+        data["ensemble"] = dict(ensemble)
+    return data
 
 
 def unpack(data):
-    fields(data, ("files", "sha256"))
-    require(packet(data["files"])["sha256"] == data["sha256"], "invalid_input")
+    require(isinstance(data, dict))
+    if "ensemble" in data:
+        fields(data, ("files", "sha256", "ensemble"))
+        fields(data["ensemble"], ("text", "sha256"))
+    else:
+        fields(data, ("files", "sha256"))
+    hashes = packet(data["files"], ensemble=data.get("ensemble"))["sha256"]
+    require(hashes == data["sha256"], "invalid_input")
     return data["files"]
 
 
@@ -209,6 +226,11 @@ def _check_result(message, result, work_root):
         _sealed(plan, "plan_id", "version")
         require(plan["input_sha256"] == hashes and isinstance(plan["changes"], list)
                 and isinstance(plan["config"], dict))
+        data = body["data"]
+        if "ensemble" in data:
+            from verified_ensemble import verify
+            expected_source = verify(data["ensemble"], data["files"], plan["config"])
+            require(fingerprint(plan["source"]) == fingerprint(expected_source))
         expected = plan_budget(body["limits"], body["request"])
         require(fingerprint(plan["budget"]) == fingerprint(expected))
         return

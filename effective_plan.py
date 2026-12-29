@@ -6,6 +6,7 @@ import re
 
 import nmrflow
 import orca7
+import verified_ensemble
 from plan_protocol import plan_protocol, scientific_settings
 from resource_budget import plan_budget
 from site_probes import fingerprint
@@ -37,12 +38,13 @@ def _structure(name, text, cfg):
 
 
 def _templates(cfg):
-    needed = requirements(cfg["modules"], sampling=True, authoritative=True, project_report=True)
+    needed = requirements(cfg["modules"], sampling="input_energy_model" not in cfg,
+                          authoritative=True, project_report=True)
     return {name: nmrflow.digest(ROOT / "resources" / name) for name in needed["templates"]}
 
 
 def preview_plan(files, *, site_fingerprint, limits, request, edits=None, recommend_polyol=False,
-                 append_methods=(), report_preferences=None):
+                 append_methods=(), report_preferences=None, ensemble=None):
     """Plan from a fresh portable_archive snapshot and trusted local observations.
 
     Report preferences and all planning metadata stay outside the V5 job.
@@ -50,12 +52,12 @@ def preview_plan(files, *, site_fingerprint, limits, request, edits=None, recomm
     """
     draft = resolve_plan(files, limits=limits, request=request, edits=edits,
                          recommend_polyol=recommend_polyol, append_methods=append_methods,
-                         report_preferences=report_preferences)
+                         report_preferences=report_preferences, ensemble=ensemble)
     return bind_site(draft, site_fingerprint)
 
 
 def resolve_plan(files, *, limits, request, edits=None, recommend_polyol=False,
-                 append_methods=(), report_preferences=None):
+                 append_methods=(), report_preferences=None, ensemble=None):
     """Resolve effective modules first, so the host can probe exactly their dependencies."""
     if report_preferences is not None and not isinstance(report_preferences, dict):
         raise ValueError("Expected report preferences as a mapping")
@@ -76,10 +78,25 @@ def resolve_plan(files, *, limits, request, edits=None, recommend_polyol=False,
         dict(id=c["id"], input=c["input"],
              structure_sha256=_structure(c["input"], files[c["input"]], cfg))
         for c in candidates])
+    settings = scientific_settings(cfg)
+    if ensemble is not None:
+        cfg["candidates"] = [dict(id=c["id"], input=f'inputs/{c["id"]}.xyz') for c in candidates]
+        cfg["input_energy_model"] = "gfn2"
+        source = verified_ensemble.verify(ensemble, files, cfg)
+        files.update(verified_ensemble.extra_files(ensemble))
+        protocol["sampling"] = {}
+        # Keep native config fields for V5 identity, but inactive sampling knobs
+        # must not change the scientific comparison or the effective stages.
+        settings = {k: v for k, v in settings.items() if not k.startswith("sampling")
+                    and k not in ("openconf", "fallback_tier")}
+        protocol["changes"] = [c for c in protocol["changes"]
+                               if not c["field"].startswith(("sampling", "openconf", "fallback_tier"))]
+        protocol["changes"].append(dict(field="source", before="new_sampling",
+                                        after="verified_ensemble", kind="science"))
     templates = _templates(cfg)
     registry = fingerprint(orca7.REG)
     calibration = fingerprint(orca7.parameters(cfg))
-    science = dict(source=source, settings=scientific_settings(cfg), templates=templates,
+    science = dict(source=source, settings=settings, templates=templates,
                    registry=registry, calibration=calibration)
     return dict(version=PLAN_VERSION, source=source,
                 input_sha256={k: hashlib.sha256(v.encode("utf-8")).hexdigest() for k, v in files.items()},

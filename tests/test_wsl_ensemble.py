@@ -3,6 +3,7 @@ import json
 from pathlib import PurePosixPath
 from subprocess import CompletedProcess
 from unittest.mock import patch
+from uuid import uuid4
 
 import portable_archive
 import wsl_channel as client
@@ -37,7 +38,7 @@ class EnsembleChannelTests(LocalCase):
             roles=dict(work="dev", scratch="dev"),
             volumes=dict(dev=dict(required_bytes=500, free_bytes=501)))))
         self.requests = []
-        self.damage = lambda result: None
+        self.damage = None
 
     def receive(self, args, *, data, timeout):
         message = wire.decode(data)
@@ -49,12 +50,12 @@ class EnsembleChannelTests(LocalCase):
             if receipt is not None:
                 # The receiver's temporary directory may be on Windows.
                 receipt["root"] = str(PurePosixPath("/work") / message["body"]["project"])
-            self.damage(result)
-            for name, key in (("plan", "plan_id"), ("receipt", "freeze_id")):
-                if name in result:
-                    record = result[name]
-                    del record[key]
-                    record[key] = fingerprint(record)
+            if self.damage:
+                self.damage(result)
+            if receipt or self.damage:
+                record, key = (receipt, "freeze_id") if receipt else (result["plan"], "plan_id")
+                del record[key]
+                record[key] = fingerprint(record)
         return CompletedProcess(args, 0, wire.encode(reply), b"")
 
     def test_derived_files_are_verified_at_both_ends(self):
@@ -84,10 +85,21 @@ class EnsembleChannelTests(LocalCase):
         for key in ("ensemble", "sha256"):
             with self.assertRaises(wire.ChannelError):
                 wire.unpack(dict(data, **{key: None}))
+        body = dict(storage=COST, data=data, limits=LIMITS, request=REQUEST)
+        message = wire.request(TARGET, "preview", body, uuid4().hex)
         data["sha256"].pop("inputs/A.xyz")
-        with self.assertRaises(wire.ChannelError):
-            wire.unpack(data)
+        reply = wire.decode(entry.respond(wire.encode(message)))
+        self.assertEqual(reply["error"], "invalid_input")
         self.identity.assert_not_called()
+
+    def test_source_counts_against_limits_and_cannot_extend_p01(self):
+        with self.assertRaises(wire.ChannelError):
+            wire.packet({**self.files, "inputs/A.xyz": "replacement"}, ensemble=self.ensemble)
+        size = sum(len(text.encode()) for text in self.files.values())
+        with patch.object(portable_archive, "MAX_TOTAL_BYTES", size):
+            wire.packet(self.files)
+            with self.assertRaises(wire.ChannelError):
+                wire.packet(self.files, ensemble=self.ensemble)
 
     def test_no_downgrade_or_resealed_sampling_reply(self):
         preview = self.channel.preview(self.manifest, **self.options)
@@ -95,9 +107,11 @@ class EnsembleChannelTests(LocalCase):
             self.channel.create(self.manifest, project="derived", plan_id=preview["plan"]["plan_id"],
                                 limits=LIMITS, request=REQUEST, accept_changes=True)
         self.assertFalse((self.root / "derived").exists())
-        self.damage = lambda result: result["plan"]["source"].update(kind="new_sampling")
-        with self.assertRaisesRegex(wire.ChannelError, "invalid_response"):
-            self.channel.preview(self.manifest, **self.options)
+        for damage in (lambda r: r["plan"]["source"].update(kind="new_sampling"),
+                       lambda r: r["plan"]["config"]["candidates"][0].update(input="inputs/A.sdf")):
+            self.damage = damage
+            with self.assertRaisesRegex(wire.ChannelError, "invalid_response"):
+                self.channel.preview(self.manifest, **self.options)
 
     def test_incomplete_receipt_is_unknown_after_create(self):
         plan = self.channel.preview(self.manifest, **self.options)["plan"]

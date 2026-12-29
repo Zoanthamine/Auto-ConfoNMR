@@ -125,6 +125,12 @@ def _load_rdkit_ref_mol(source, mol2, geom, charge=None):
     else:
         require(authoritative is None, 'Authoritative SDF must contain one valid structure matching the XYZ atom count and element order: '+str(authoritative))
         return None
+    return _reference_info(mol, path, geom, charge, authoritative)
+
+
+def _reference_info(mol, path, geom, charge, authoritative):
+    """Validate an already parsed molecule, including an in-memory SDF from planning."""
+    from rdkit import Chem
     formal_charge = int(Chem.GetFormalCharge(mol))
     if authoritative is not None:
         require(charge is None or formal_charge == charge,

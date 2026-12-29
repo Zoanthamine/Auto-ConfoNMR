@@ -472,7 +472,12 @@ def complete_candidate(run, identity):
 
 
 def xyz_read(path):
-    lines = Path(path).read_text(encoding='utf-8').splitlines()
+    return xyz_blocks(Path(path).read_text(encoding='utf-8'))
+
+
+def xyz_blocks(text):
+    """Parse the same ordered XYZ records during planning and execution."""
+    lines = text.splitlines()
     result = []
     i = 0
     while i < len(lines):

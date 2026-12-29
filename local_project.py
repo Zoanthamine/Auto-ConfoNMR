@@ -20,6 +20,7 @@ import project_console as pc
 from project_staging import LOCAL_RECEIPT, destination, staged_project
 from runtime_files import _checked, _read_member, copy_runtime, runtime_paths
 import site_doctor
+import verified_ensemble
 from site_probes import file_info, fingerprint
 from task_requirements import quick_conformers, requirements
 
@@ -41,7 +42,9 @@ def _probe(site, cfg):
         selection = {k: modules[k] for k in ("base", "coupling", "spectra", "noe", "ecd")}
         if selection["ecd"]:
             selection["ecd_methods"] = modules["ecd_methods"]
-    report = site_doctor.diagnose(site, task, modules=selection, project_report=True)
+    xyz = "input_energy_model" in cfg
+    report = site_doctor.diagnose(site, task + "-xyz" if xyz else task, modules=selection,
+                                  project_report=True, **({"with_sdf": True} if xyz else {}))
     if report["status"] not in ("ready", "unverified"):
         issues = [k for k, v in report["items"].items() if v["status"] != "ok"]
         raise ValueError("Blocked site: " + ", ".join(issues))
@@ -63,9 +66,10 @@ def preview(files, *, site, **options):
 
 def _tools(site, cfg):
     """Re-read selected executables independently, before any repeat probe."""
-    needed = requirements(cfg["modules"], sampling=True, authoritative=True, project_report=True)
+    needed = requirements(cfg["modules"], sampling="input_energy_model" not in cfg,
+                          authoritative=True, project_report=True)
     names = set(needed["tools"])
-    if "xtb" in site["software"]:
+    if "crest" in names and "xtb" in site["software"]:
         names.add("xtb")
     missing = names - site["software"].keys()
     if missing:
@@ -181,6 +185,8 @@ def create(project, files, *, plan_id, site, accept_changes=False, accept_concur
     files = dict(files)
     plan, report = _prepare(files, site, options)
     effective_plan.check_confirmation(plan_id, plan, accept_changes, accept_concurrency)
+    if options.get("ensemble") is not None:
+        files.update(verified_ensemble.extra_files(options["ensemble"]))
     software, tools = _tools(site, plan["config"])
     for name, tool in tools.items():
         if name in report["items"] and report["items"][name]["sha256"] != tool["sha256"]:
@@ -245,6 +251,8 @@ def main(argv=None):
         if action != "check":
             command.add_argument("--export", type=Path, required=True, help="Studio ZIP or manifest")
             command.add_argument("--options", type=Path, required=True, help="Local P04 planning options JSON")
+            command.add_argument("--ensemble", type=Path, help="Complete GFN2 source for a new refinement")
+            command.add_argument("--ensemble-sha256", help="Independently approved source digest")
         if action == "create":
             command.add_argument("--plan-id", required=True)
             command.add_argument("--accept-changes", action="store_true")
@@ -266,6 +274,10 @@ def main(argv=None):
             allowed = {"limits", "request", "edits", "append_methods", "recommend_polyol", "report_preferences"}
             if not isinstance(options, dict) or not {"limits", "request"} <= options.keys() <= allowed:
                 raise ValueError("Missing or unknown local planning options")
+            if (args.ensemble is None) != (args.ensemble_sha256 is None):
+                raise ValueError("Specify both --ensemble and --ensemble-sha256")
+            if args.ensemble is not None:
+                options["ensemble"] = verified_ensemble.load(args.ensemble, args.ensemble_sha256)
             if args.action == "preview":
                 result = preview(files, site=site, **options)
             else:

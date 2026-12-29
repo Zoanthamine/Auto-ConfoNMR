@@ -2,7 +2,6 @@
 import json
 from unittest.mock import patch
 
-import effective_plan
 import ledger_project
 import local_project as local
 from portable_archive import read_zip

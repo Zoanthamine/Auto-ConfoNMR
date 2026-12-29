@@ -95,14 +95,14 @@ def _exchange(prefix, target, message, work_root=None):
         raise
 
 
-def _snapshot(manifest):
+def _snapshot(manifest, *, ensemble=None):
     path = Path(manifest)
     require(path.is_absolute() and path.name == portable_archive.MANIFEST
             and ".." not in path.parts, "invalid_input")
     try:
         for folder in path.parents:
             portable_archive._regular(folder, directory=True)
-        return packet(portable_archive.read_directory(path, strict_transfer=True))
+        return packet(portable_archive.read_directory(path, strict_transfer=True), ensemble=ensemble)
     except (ValueError, OSError) as exc:
         raise ChannelError("invalid_input") from exc
 
@@ -147,11 +147,11 @@ class Channel:
         message["body"]["root_id"] = fingerprint(root)
         return _exchange(prefix, t, message, root)["payload"]
 
-    def _call(self, action, manifest=None, **options):
+    def _call(self, action, manifest=None, *, ensemble=None, **options):
         t = self.target
         body = deepcopy(dict(storage=self.storage, **options))
         if manifest is not None:
-            body["data"] = _snapshot(manifest)
+            body["data"] = _snapshot(manifest, ensemble=deepcopy(ensemble))
         message = request(t, action, body, uuid4().hex)
         prefix, root, windows = self._connect(body["storage"])
         mount = _mount(prefix, Path(manifest).parent) if manifest is not None else None
@@ -164,11 +164,11 @@ class Channel:
     def probe(self):
         return self._call("probe")
 
-    def preview(self, manifest, *, limits, request):
-        return self._call("preview", manifest, limits=limits, request=request)
+    def preview(self, manifest, *, limits, request, ensemble=None):
+        return self._call("preview", manifest, limits=limits, request=request, ensemble=ensemble)
 
     def create(self, manifest, *, project, plan_id, limits, request, accept_changes=False,
-               accept_concurrency=False):
+               accept_concurrency=False, ensemble=None):
         return self._call("create", manifest, project=project, plan_id=plan_id, limits=limits,
                           request=request, accept_changes=accept_changes,
-                          accept_concurrency=accept_concurrency)
+                          accept_concurrency=accept_concurrency, ensemble=ensemble)

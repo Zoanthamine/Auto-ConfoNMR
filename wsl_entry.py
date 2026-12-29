@@ -104,6 +104,8 @@ def _dispatch(message):
     data = body["data"]  # parse recomputed all hashes before looking up the site.
     result["sha256"] = data["sha256"]
     options = dict(site=site, limits=body["limits"], request=body["request"])
+    if "ensemble" in data:
+        options["ensemble"] = data["ensemble"]
     try:
         if action == "preview":
             result["plan"] = local_project.preview(data["files"], **options)

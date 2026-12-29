@@ -248,10 +248,18 @@ def local_overview(cfg, plan, warnings=()):
         f"任务 {cfg['task_preset']} · 权重 {m['conformer_weight']} · 电荷 {cfg['charge']} · 多重度 {cfg['multiplicity']}",
         f"每候选 {cfg['cores']} 核、{cfg['memory_gb']} GiB · 已确认并发 {budget['concurrent']} · 资源上限 {budget['max_concurrent']}",
         f"温度 {cfg['shermo']['T']} K · NOE {m['noe']} · 导出前 {cfg['module_analysis']['top_n']} 个构象",
-        '', '## 构象采样', '',
-        f"{cfg['sampling_engine']} · 分档 {cfg['sampling_tier']} · 溶剂 {cfg['solvent']} · 采样溶剂模型 {cfg['sampling_solvation']}",
-        f"OpenConf {cfg['openconf']['enabled']} · 聚类 {cfg['clustering_profile']}",
     ]
+    if plan['source']['kind'] == 'verified_ensemble':
+        lines.extend(['', '## 已核验的完整构象集', '',
+                      '沿用 GFN2 电子能（Hartree），跳过 CREST 与 OpenConf。新工程独立精修。',
+                      '来源 SHA-256 ' + plan['source']['sha256']])
+        lines.extend(f"- {c['id']} · {c['frames']} 帧 · {c['input']}" for c in plan['source']['candidates'])
+    else:
+        lines.extend([
+            '', '## 构象采样', '',
+            f"{cfg['sampling_engine']} · 分档 {cfg['sampling_tier']} · 溶剂 {cfg['solvent']} · 采样溶剂模型 {cfg['sampling_solvation']}",
+            f"OpenConf {cfg['openconf']['enabled']} · 聚类 {cfg['clustering_profile']}",
+        ])
     if 'crest_gff' in plan['sampling']:
         frames = cfg['sampling_gfn2_max_frames']
         if frames is None:
