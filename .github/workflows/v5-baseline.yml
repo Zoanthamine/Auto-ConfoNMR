@@ -40,6 +40,8 @@ jobs:
         run: python tests/pbs_ci.py
       - name: Verify CI rejects discovery gaps, accidental skips and incorrect calls
         run: python -m unittest discover -s tests -p "test_ci_contract.py" -v
+      - name: Check simulated commands, protocol rules and distribution isolation offline
+        run: python -B -X utf8 tests/run_simulation.py commands > simulation-local.json
       - name: Exercise read-only project settings and publication races
         run: python -m unittest discover -s tests -p "test_project_reader.py" -v
       - name: Check user installation, interruptions and recovery

@@ -6,6 +6,16 @@ from pathlib import Path
 import stat
 
 
+def require_runtime_path(value):
+    """Disposable simulator roots are never valid PBS installation inputs."""
+    path = Path(value).expanduser()
+    for candidate in (path, path.resolve(strict=False)):
+        parts = [s.casefold() for s in candidate.parts]
+        if (any(s.startswith(("confonmr-sim-", "site-lab-")) for s in parts)
+                or ("tests", "simlab") in zip(parts, parts[1:])):
+            raise ValueError("模拟测试目录不能用于正式集群配置")
+
+
 # Keep lazy report dependencies and additive method resources available on
 # resume. Site-specific programs and generated settings have separate sources.
 _MODULES = """

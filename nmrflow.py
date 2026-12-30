@@ -1788,6 +1788,14 @@ def execute(action,cfg,output,config_dir,candidate_id=None,candidate_ids=None,*,
         # Job data never conveys a local worker's permission.
         require(bool(os.environ.get('PBS_JOBID')), 'Computations require a PBS allocation')
         nodefile = Path(os.environ.get('PBS_NODEFILE','/nonexistent-pbs-nodefile'))
+        from runtime_files import require_runtime_path
+        job_id = os.environ['PBS_JOBID'].strip().casefold().rstrip('.')
+        require(not re.search(r'\.(?:pbs|other|backup|wrong)\.test(?:[.@]|$)|\.invalid$', job_id)
+                and not os.environ.get('SIMULATION_ID')
+                and cfg.get('source') not in ('synthetic', 'simulation', 'replay'),
+                'Simulation records cannot prove a PBS allocation')
+        for runtime_path in (config_dir, output, nodefile):
+            require_runtime_path(runtime_path)
         require(nodefile.is_file(), 'PBS_NODEFILE is required to verify the actual single-node allocation')
         slots = [line.strip() for line in nodefile.read_text().splitlines() if line.strip()]
         require(slots and len(set(slots)) == 1 and cfg['cores'] <= len(slots),

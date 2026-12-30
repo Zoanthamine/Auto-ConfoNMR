@@ -6,7 +6,7 @@ from pathlib import Path
 import re
 import shlex
 import sys
-from runtime_files import _read_member
+from runtime_files import _read_member, require_runtime_path
 
 ROOT = Path(__file__).resolve().parent
 EXTERNAL_RESOURCES = ('isostat',)
@@ -24,6 +24,7 @@ def missing_resources(site,workbooks=True):
 def load_site(path=None):
     """Read explicit local settings; never silently use the author's cluster."""
     path = Path(path or ROOT/'config/cluster.json')
+    require_runtime_path(path)
     if not path.is_file():
         raise ValueError('缺少集群配置：复制 config/cluster.example.json 为 config/cluster.json，按迁移说明填写。')
     site = json.loads(path.read_text(encoding='utf-8-sig'))
@@ -45,6 +46,11 @@ def load_site(path=None):
     for key in ['modules', 'path_prepend', 'ld_library_path_prepend']:
         if not isinstance(site[key], list) or not all(isinstance(v, str) and '\n' not in v for v in site[key]):
             raise ValueError('应为不含换行的字符串列表：'+key)
+    for value in (site['python'], site['projects_root'], site['scratch_root'], site['resource_bundle'],
+                  *site['software'].values(), *site['path_prepend'], *site['ld_library_path_prepend'],
+                  *site['modules']):
+        for entry in value.split(os.pathsep):
+            require_runtime_path(entry)
     scheduler = site['scheduler']
     if set(scheduler) != {'type', 'queue', 'walltime', 'node_resource', 'extra_qsub_args'} or scheduler['type'] != 'pbs':
         raise ValueError('本版提供PBS提交器；Slurm/LSF需要独立适配，不能直接填写为pbs')
