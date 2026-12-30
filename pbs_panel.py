@@ -30,6 +30,7 @@ iframe{width:100%;border:1px solid #dae6e9;border-radius:9px;height:175px}aside{
 _ACTIONS = {
     "connect": ("验证模拟站点", "Verify simulation site"),
     "preview": ("预览资源与上传范围", "Review allocation and files"),
+    "prepare": ("确认补齐缺件", "Confirm missing components"),
     "freeze": ("确认上传并冻结", "Approve upload and freeze"),
     "submit": ("确认提交", "Confirm submission"),
     "retry": ("仅补算列出的候选", "Retry listed candidates only"),
@@ -42,7 +43,7 @@ _ACTIONS = {
     "local": ("查看离线报告", "Open offline report"),
     "restricted": ("仅限站内查看", "On-site only"),
 }
-_STEPS = (("connect", "preview", "offline"), ("freeze",), ("submit", "retry"),
+_STEPS = (("connect", "preview", "offline", "prepare"), ("freeze",), ("submit", "retry"),
           ("refresh", "reconcile", "cancel"), ("publish", "resume", "restricted", "local"))
 
 
@@ -79,6 +80,15 @@ def panel(s, *, english=False, report=None, failure=False):
     if s.get("pins"):
         html.append('<details><summary>' + t("主机身份", "Host identity") +
                     f' · {e(s["source"])}</summary><code>SHA256 {e(s["pins"][0])}</code></details>')
+    if step in ("freeze", "prepare"):
+        html.append("<p>" + t("已核验可复用　", "Verified for reuse　") + e(", ".join(s["reuse"])) + "</p>")
+    if step == "prepare":
+        plan = s["preparation"]
+        html.append('<div class="warn">' + t("仅从站内镜像补齐到个人目录。确认后重新核验环境，项目仍未上传。",
+                    "Use the site mirror in private storage. Recheck the environment before any project upload.")
+                    + "<br>" + e(", ".join(c["name"] for c in plan["changes"])) + "<br>"
+                    + t("下载量 / 峰值空间　", "Download / peak space　")
+                    + f'{plan["download_bytes"]:,} / {plan["peak_bytes"]:,} B</div>')
     if s["batches"]:
         html.append('<div class="grid">')
         for key, label in zip(("accepted", "unknown", "unsent"),

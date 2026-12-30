@@ -120,8 +120,15 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header('Content-Disposition', f'attachment; filename="{attachment}"')
             if binary and content_type == 'application/zip':
                 self.send_header('X-Content-SHA256', hashlib.sha256(data).hexdigest())
-        self.end_headers()
-        self.wfile.write(data)
+        try:
+            self.end_headers()
+            self.wfile.write(data)
+        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+            # Switching pages can abandon an in-flight status request. Never
+            # retry it or suppress the loss of a write acknowledgement.
+            if self.command != "GET":
+                raise
+            self.close_connection = True
 
     def _trusted_request(self, check_origin=False):
         hosts = self.headers.get_all('Host', [])

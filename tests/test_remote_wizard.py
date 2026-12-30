@@ -1,38 +1,105 @@
 """B38. Real offline Chromium with the isolated desktop host."""
+from dataclasses import replace
+from hashlib import sha256
 import json
 import os
 from pathlib import Path
+import shutil
+import tempfile
 import unittest
+from unittest.mock import patch
 
-from run_pbs_wizard import Desktop, Simulation, sync_playwright
+from playwright.sync_api import expect
+
+import desktop_host
+from run_pbs_wizard import Desktop, Simulation
+from simlab.project_flow import bundle
 
 
 class RemoteWizardTests(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls):
-        driver = sync_playwright().start()
-        cls.addClassCleanup(driver.stop)
-        cls.browser = driver.chromium.launch(headless=True)
-        cls.addClassCleanup(cls.browser.close)
+    def test_unbound_desktop_only_reviews_pbs(self):
+        home = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        self.enterContext(patch.dict(os.environ, {"HOME": str(home), "USERPROFILE": str(home)}))
+        local = self.enterContext(patch("local_desktop.bind", side_effect=AssertionError("local setup")))
+        with desktop_host.session(home / "exports", headless=True) as (bench, windows, _):
+            bench.click('[data-target="pbs"]')
+            bench.click("#openEnvironment")
+            expect(bench.locator("#environmentHint")).to_contain_text("独立窗口")
+            wizard, = windows
+            expect(wizard.locator("#recommendation")).to_contain_text("此处不启动连接或提交")
+            expect(wizard.locator("#controls")).to_be_hidden()
+            expect(wizard.locator("#localAssist")).to_be_hidden()
+            self.assertFalse(wizard.locator('[data-action="connect"]').count())
+            local.assert_not_called()
+            if os.getenv("PBS_VIEW_EVIDENCE"):
+                wizard.screenshot(path=Path(os.environ["PBS_VIEW_EVIDENCE"]) / "unbound.png", full_page=True)
 
     def start(self, **options):
-        self.sim = self.enterContext(Simulation(**options))
-        context = self.browser.new_context(offline=True, service_workers="block",
-                                           viewport={"width": 1120, "height": 880})
-        self.addCleanup(context.close)
         self.out = None
         if os.getenv("PBS_VIEW_EVIDENCE"):
             self.out = Path(os.environ["PBS_VIEW_EVIDENCE"]) / self._testMethodName
             self.out.mkdir(parents=True)
-            context.tracing.start(screenshots=True, snapshots=True)
-            self.addCleanup(context.tracing.stop, path=self.out / "trace.zip")
-        self.page = context.new_page()
-        self.page.set_default_timeout(6000)
-        self.desktop = Desktop(self.page, self.sim)
+
+        def bind(page, guard):
+            self.page, self.guard = page, guard
+            page.set_viewport_size({"width": 1120, "height": 880})
+            page.set_default_timeout(6000)
+            if self.out:
+                page.context.tracing.start(screenshots=True, snapshots=True)
+                self.addCleanup(page.context.tracing.stop, path=self.out / "trace.zip")
+            self.desktop = Desktop(page, self.sim)
+
+        exports = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        self.local = self.enterContext(patch("local_desktop.bind", side_effect=AssertionError("local setup")))
+        self.blocked = []
+        self.bench, windows, _ = self.enterContext(desktop_host.session(
+            exports, remote_panel=bind, headless=True, on_blocked=self.blocked.append))
+        bench = self.bench
+        bench.set_default_timeout(12000)
+        self.enterContext(patch.dict(os.environ, {"PATH": ""}))
+        for name in ("wsl.exe", "orca"):
+            self.assertIsNone(shutil.which(name))
+        with bench.expect_response("**/api/import-export") as result:
+            bench.set_input_files("#importExportFile", dict(name="example.zip", mimeType="application/zip",
+                                                            buffer=bundle()))
+        self.assertTrue(result.value.json()["ok"])
+        expect(bench.locator("#variants .card")).to_have_count(5)
+        if bench.locator("#setupChoices").is_hidden():
+            bench.click("#openSetup")
+        bench.click('[data-target="pbs"]')
+        with bench.expect_download() as download:
+            bench.click("#exportZipBtn")
+        payload = download.value.path().read_bytes()
+        self.bundle_hash = sha256(payload).hexdigest()
+        self.sim = self.enterContext(Simulation(payload=payload, **options))
+        bench.click("#openEnvironment")
+        expect(bench.locator("#environmentHint")).to_contain_text("独立窗口")
+        self.assertEqual(windows, [self.page])
+        self.assertIsNot(self.page.context, bench.context)
+        self.assertEqual(self.page.evaluate("typeof window.requestEnvironment"), "undefined")
+        if self.out:
+            bench.screenshot(path=self.out / "workbench.png")
         self.frames = []
         self.capture("start")
         self.click("connect")
-        self.click("preview")
+        view = self.click("preview")
+        self.assertTrue(view["reuse"])
+        if options.get("missing"):
+            self.assertEqual(view["step"], "prepare")
+            change, = view["preparation"]["changes"]
+            self.assertEqual((change["name"], change["direction"]), ("crest", "site-local"))
+            self.assertFalse(self.sim.site.versions or self.sim.op.sent or self.sim.queue)
+            self.assertIn("个人目录", self.page.locator("main").inner_text())
+            self.click("language")
+            self.assertIn("private storage", self.page.locator("main").inner_text())
+            self.click("language")
+            view = self.click("prepare")
+            self.assertIn("private-crest", view["reuse"])
+            self.assertEqual(len(self.sim.site.versions), 1)
+        else:
+            self.assertFalse(self.sim.site.versions)
+        self.assertEqual(view["step"], "freeze")
+        self.assertEqual(self.sim.op.sent, 0)
         self.assertFalse(self.sim.op.project.exists())
         self.assertIsNone(self.sim.queue)
         self.click("freeze")
@@ -49,6 +116,7 @@ class RemoteWizardTests(unittest.TestCase):
 
     def click(self, action, index=0):
         self.page.locator(f'[data-action="{action}"]').nth(index).click()
+        self.guard()
         self.desktop.receive()
         self.capture(action)
         return self.sim.wizard.view()
@@ -59,12 +127,73 @@ class RemoteWizardTests(unittest.TestCase):
         self.assertEqual(counts["qsub"], 3)
         self.assertEqual([r["candidates"] for r in self.sim.queue.accepted()], [["A","B"], ["C","D"], ["E"]])
         self.assertNotIn("lab.invalid", json.dumps(self.sim.wizard.support()))
+        self.local.assert_not_called()
+        self.assertFalse(self.blocked)
+        admissions = [dict(job_id=r["job_id"], candidates=r["candidates"]) for r in self.sim.queue.accepted()]
+        attachments = []
+        if self.desktop.report:
+            self.assertEqual(self.desktop.report["version"], self.sim.lab.release.version)
+            for key, entry in self.desktop.report["files"].items():
+                attachment = self.sim.lab.download(key)
+                self.assertEqual(entry, dict(name=attachment.name, type=attachment.media,
+                                             sha256=sha256(attachment.content).hexdigest(),
+                                             size=len(attachment.content)))
+                attachments.append(entry)
+            self.assertEqual([r["name"] for r in attachments], ["model_shift_results.csv"])
+        self.bench.select_option("#studioTarget", "model")
+        with self.assertRaises(PermissionError):
+            self.guard()
         if self.out:
             summary = dict(frames=self.frames, flow=self.sim.events, calls=counts,
                            requests=self.desktop.requests, errors=self.desktop.failures,
-                           bytes=self.sim.lab.bytes, nodes=len(self.sim.nodes))
+                           bytes=self.sim.lab.bytes, nodes=len(self.sim.nodes), inputs=self.bundle_hash,
+                           admissions=admissions, reports=self.sim.lab.status(), attachments=attachments,
+                           transfers=self.sim.lab.events, installed=len(self.sim.site.versions))
             (self.out / "result.json").write_text(json.dumps(summary, indent=2), encoding="utf8")
         return counts
+
+    def test_missing_then_normal(self):
+        self.start(missing=True)
+        self.assertEqual(self.click("submit")["step"], "refresh")
+        self.assertEqual(self.click("refresh")["step"], "publish")
+        self.assertEqual(len(self.sim.nodes), 3)
+        view = self.click("publish")
+        self.assertEqual(view["step"], "local")
+        self.assertEqual(view["local_version"], view["remote_version"])
+        self.assertEqual(view["received"], self.sim.lab.bytes)
+        self.sim.lab.online = False
+        self.click("local")
+        self.assertIn("Simulation", self.page.frame_locator("iframe").locator("h1").inner_text())
+        self.assertEqual(self.finish()["qdel"], 0)
+
+    def test_revocation_before_private_install(self):
+        with Simulation(missing=True) as sim:
+            sim.step("connect")
+            self.assertEqual(sim.step("preview")["step"], "prepare")
+            peer = sim.site.channel.peer
+            sim.site.channel.peer = replace(peer, grants=peer.grants - {"prepare"})
+            with self.assertRaises(PermissionError):
+                sim.step("prepare")
+            self.assertFalse(sim.site.versions or sim.op.sent or sim.queue)
+            self.assertFalse(list(sim.site.private_store.folder.iterdir()))
+
+    def test_revocation_during_retrieval(self):
+        self.start(interrupt=True)
+        self.click("submit")
+        self.click("refresh")
+        self.assertEqual(self.click("publish")["step"], "resume")
+        before = self.sim.lab.bytes
+        peer = self.sim.site.channel.peer
+        self.sim.site.channel.peer = replace(peer, grants=peer.grants - {"transfer"})
+        with self.assertRaises(PermissionError):
+            self.click("resume")
+        self.desktop.stopped = True
+        self.desktop.render()
+        self.capture("denied")
+        self.assertEqual(self.sim.lab.bytes, before)
+        self.assertIsNone(self.sim.lab.ticket)
+        self.assertFalse(self.page.locator("iframe").count())
+        self.assertEqual(self.finish()["qdel"], 0)
 
     def test_recovery(self):
         self.start(lost=True, interrupt=True)

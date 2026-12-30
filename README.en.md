@@ -14,9 +14,11 @@ Predict solution spectra for one structure or compare candidate structures again
 
 [Studio](#web-studio) · [Methods](#choosing-an-nmr-method) · [Install](#installation) · [Create a project](#creating-a-project) · [Submit](#submission-and-recovery) · [Experimental data](#experimental-data) · [Read the report](#diagnostic-report) · [StereoCheck](#stereocheck-v03) · [Conformers](#conformer-search-and-populations) · [Benchmarks](#shielding-benchmark) · [Calibration](#calibration-and-scoring) · [Licenses](#references-and-licenses)
 
+[Compute core guide and two offline exercises (Chinese)](docs/compute-core-guide.zh-CN.md) · [Development scope, pending checks and reviewers](docs/development-scope.md)
+
 > **Choose an entry point.** Ordinary Web Studio supports modeling, export and report previews. It cannot start calculations. The trusted desktop defaults to no new submissions, no delivery writes and no registered ensemble sources. Existing PBS sites retain manual project creation and submission. Keep each project's workflow snapshot. V4 Slurm and local execution commands do not apply here.
 
-**Local validation.** The 2-butanol case at `ff119142` passed three checks on both native Ubuntu 26.04.1 LTS in VMware and Windows 11 with WSL2 Ubuntu 22.04.5 LTS. T41 ran from structure to prediction report. T42 verified report reissue and delivery recovery without recalculation. After a WSL transfer interruption only the missing file was fetched. T44 refined a [complete GFN2 ensemble](docs/verified-ensemble.md) without resampling. Both runs were prediction-only, with no experimental ranking. One of the 56 weighted shifts in native T44 differed by 0.0001 ppm. This observation applies only to that case.
+**Historical calculation example.** The 2-butanol case at `ff119142` passed three checks on both native Ubuntu 26.04.1 LTS in VMware and Windows 11 with WSL2 Ubuntu 22.04.5 LTS. T41 ran from structure to prediction report. T42 verified report reissue and delivery recovery without recalculation. After a WSL transfer interruption only the missing file was fetched. T44 refined a [complete GFN2 ensemble](docs/verified-ensemble.md) without resampling. Both runs were prediction-only, with no experimental ranking. One of the 56 weighted shifts in native T44 differed by 0.0001 ppm. This observation applies only to that case.
 
 The results cover those versions, inputs and environments. A lightweight site check can still report `unverified`. The [remote PBS wizard](docs/pbs-wizard.md) has passed isolated simulations only. Connection, submission, cancellation and transfer still need separate authorization and testing on a real site.
 
@@ -52,6 +54,20 @@ V4.7 used Gaussian 16 for DP4+ shielding and a separate ωB97X-D/6-31G(d) calcul
 Earlier project trials did not show consistent discrimination from ANN-PRA or DP5. ANN-PRA lacks network weights trained and validated for these ORCA features. The DP5 local error model has not been validated for these settings either. Both are disabled. [StereoCheck v0.3](#stereocheck-v03) reports an anomaly score. It does not estimate ANN-PRA or DP5 probabilities.
 
 ## Installation
+
+### Internal desktop installation and rollback
+
+This repository provides source code. Unsigned `INTERNAL-TEST` installers are restricted to authorized, isolated development. Production trials, software downloads and public packaging remain disabled. If you have an internal installer, compare its full SHA-256 with an independently trusted record. The next section covers running ordinary Web Studio from source.
+
+| Platform | Entry point and limits |
+| --- | --- |
+| [Windows 11 x64](packaging/windows/README.md) | Run the EXE as the current user. Modelling needs no system Python or WSL. For computation, select WSL2 Ubuntu 22.04 separately |
+| [Ubuntu 22.04 x86-64](packaging/ubuntu/README.md) | Open the deb with the graphical package manager, then confirm the personal installation from the menu. Development replay uses isolated directories under WSL2 on the same machine. Native clean installation remains unverified |
+| [Computation and reports](tests/first-report.md) | Synthetic tools exercise screening, upgrade and direct refinement. Live sites, real paired samples and new calculations require separate permission |
+
+[Setup and maintenance](packaging/README.md) defaults to modelling only. Confirm desktop installation, compute setup, trial runs, project creation, submission and delivery separately. Screening needs no ORCA. To [upgrade a quick screen](docs/verified-ensemble.md), select the completed local screening project's `job.json` in its original location or a verified complete GFN2 JSON file. Refinement needs an existing licensed installation or an authorized user-supplied ORCA archive and matching MPI. The application never downloads or distributes ORCA.
+
+Check running jobs, close the workbench and retain original projects, workflow snapshots and the previous trusted installer before upgrading. For rollback, reopen the previous installer, confirm the switch, then verify the compute environment and ledger separately. Reopen the current installer for repair or removal. See [pending checks](docs/development-scope.md) for clean machines, new accounts, real restarts, power loss and a second device.
 
 ### Local interface and offline tests
 

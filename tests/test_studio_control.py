@@ -40,6 +40,22 @@ def start(case, **options):
 
 
 class ListenerTests(unittest.TestCase):
+    def test_disconnect_during_get_ends_response_without_retry(self):
+        from unittest.mock import Mock
+        for method, error in [("GET", ConnectionAbortedError), ("GET", BrokenPipeError),
+                              ("GET", ConnectionResetError), ("POST", ConnectionAbortedError),
+                              ("GET", OSError)]:
+            with self.subTest(method=method, error=error):
+                handler = Mock(command=method, close_connection=False)
+                handler.wfile.write.side_effect = error()
+                if method == "GET" and error != OSError:
+                    studio.Handler._send(handler, 200, "{}", "application/json")
+                    self.assertIs(handler.close_connection, True)
+                else:
+                    with self.assertRaises(error):
+                        studio.Handler._send(handler, 200, "{}", "application/json")
+                handler.wfile.write.assert_called_once_with(b"{}")
+
     def test_old_modelling_keeps_optional_origin_and_explicit_extra_origin(self):
         extra = "https://model.example"
         old = start(self, allow_remote=True, allow_origins=[extra])

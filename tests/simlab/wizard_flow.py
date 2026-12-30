@@ -3,21 +3,34 @@ from contextlib import ExitStack
 from pathlib import Path
 import tempfile
 
+from pbs_project import Upload
 from pbs_wizard import Wizard
 from .delivery_flow import DeliveryLab
 from .job_port import open_jobs
-from .project_flow import upload
-from .site_wizard import SiteWizard
+from .project_flow import private_site, upload
+from .site_wizard import PrivateStore, SiteWizard, inventory
 
 
 class Simulation(ExitStack):
-    def __init__(self, *, lost=False, interrupt=False, scope="derived"):
+    def __init__(self, *, lost=False, interrupt=False, scope="derived", missing=False, payload=None):
         super().__init__()
         self.root = Path(self.enter_context(tempfile.TemporaryDirectory())).resolve()
-        self.op = upload(self.root)
+        self.op = upload(self.root) if payload is None else Upload(private_site(self.root), payload)
         self.site = SiteWizard(project=self.op.project.name)
+        prepare = None
+        if missing:
+            from test_pbs_site_wizard import package
+            self.site.tools = inventory("missing-dependency")
+            self.site.compute = inventory("missing-dependency")
+            self.site.private_store = PrivateStore()
+            self.callback(self.site.private_store.temp.cleanup)
+            pkg, data = package("crest")
+
+            def prepare(mode, confirmation=None):
+                return self.site.prepare(mode, confirmation=confirmation, packages={"crest": pkg},
+                                         payloads={"crest": data})
         self.lost, self.interrupt = lost, interrupt
-        self.wizard = Wizard(self.site, self.op, self.jobs_for, self.report_for, scope=scope)
+        self.wizard = Wizard(self.site, self.op, self.jobs_for, self.report_for, scope=scope, prepare=prepare)
         self.nodes = []
         self.node_failed = False
         self.queue = self.lab = None

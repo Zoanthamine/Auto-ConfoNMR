@@ -1,4 +1,4 @@
-name: V5 offline and PBS baseline
+name: Offline desktop, computation and PBS baseline
 
 on:
   pull_request:
@@ -15,7 +15,7 @@ jobs:
       matrix:
         os: [ubuntu-latest, windows-latest]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 15
+    timeout-minutes: 45
     env:
       PYTHONUTF8: "1"
       PYTHONIOENCODING: utf-8
@@ -45,6 +45,15 @@ jobs:
         run: python -IB -X utf8 tests/ci_private_directory.py
       - name: Install Python test dependencies
         run: python -m pip install -r requirements.txt scipy
+      - name: Install the isolated browser for Studio tests
+        run: |
+          python -m pip install "playwright>=1.49,<2"
+          python -m playwright install --only-shell chromium
+      - name: Check layer graph, locked file lists and test discovery
+        run: |
+          python -B -X utf8 tests/layer_guard.py --json
+          python -B -X utf8 tests/test_supply_lock.py
+          python -B -X utf8 tests/ci_scope.py
       - name: Check import direction, time-limited exceptions and isolated snapshots
         run: python -m unittest discover -s tests -p "test_architecture*.py" -v
       - name: Check adapter substitutions, ledger continuity and candidate controls
@@ -85,11 +94,6 @@ jobs:
         run: python -m unittest discover -s tests -p "test_execution_scope.py" -v
       - name: Check the isolated desktop host and legacy readers
         run: python -m unittest discover -s tests -p "test_desktop*.py" -v
-      # test_local_gui is the first browser suite discovered by the local glob.
-      - name: Install the isolated browser for Studio tests
-        run: |
-          python -m pip install "playwright>=1.49,<2"
-          python -m playwright install --only-shell chromium
       - name: Check local setup, offline repair, diagnostics and explicit desktop grants
         run: python -m unittest discover -s tests -p "test_local*.py" -v
       - name: Check desktop setup, sessions and receipt rendering
@@ -128,3 +132,33 @@ jobs:
         run: python -m unittest discover -s tests -p "test_studio_tasks.py" -v
       - name: Verify Studio publication and mirror recovery
         run: python -m unittest discover -s tests -p "test_studio_delivery.py" -v
+      - name: Verify component cache
+        run: python -m unittest discover -s tests -p "test_component_cache.py" -v
+      - name: Verify quick upgrade
+        run: python -m unittest discover -s tests -p "test_quick_upgrade.py" -v
+      - name: Verify compute guide
+        run: python -m unittest discover -s tests -p "test_compute_guide.py" -v
+      - name: Verify sample replay
+        run: python -m unittest discover -s tests -p "test_sample_replay.py" -v
+      - name: Verify studio input review
+        run: python -m unittest discover -s tests -p "test_studio_input_review.py" -v
+      - name: Verify studio inventory
+        run: python -m unittest discover -s tests -p "test_studio_inventory.py" -v
+      - name: Verify studio offline
+        run: python -m unittest discover -s tests -p "test_studio_offline.py" -v
+      - name: Verify studio package
+        run: python -m unittest discover -s tests -p "test_studio_package.py" -v
+      - name: Verify studio page
+        run: python -m unittest discover -s tests -p "test_studio_page.py" -v
+      - name: Verify studio reconciliation
+        run: python -m unittest discover -s tests -p "test_studio_reconciliation.py" -v
+      - name: Verify studio report context
+        run: python -m unittest discover -s tests -p "test_studio_report_context.py" -v
+      - name: Verify studio sample flow
+        run: python -m unittest discover -s tests -p "test_studio_sample_flow.py" -v
+      - name: Verify studio selection
+        run: python -m unittest discover -s tests -p "test_studio_selection.py" -v
+      - name: Verify studio viewport
+        run: python -m unittest discover -s tests -p "test_studio_viewport.py" -v
+      - name: Verify studio zip
+        run: python -m unittest discover -s tests -p "test_studio_zip.py" -v

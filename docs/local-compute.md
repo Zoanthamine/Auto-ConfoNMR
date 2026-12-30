@@ -4,15 +4,19 @@
 
 ## 使用边界
 
-桌面在用户选择计算模式后展示变更。仅建模不启动安装。选择采样时检查 CREST 3 和 Open Babel。已有完整 XYZ 的派生路径可省略两者。所有计算模式保留冻结工作流使用的 isostat。外部 xTB 只在有采样需求且明确选择时附带，安装器不会替换采样方法。精修包提供 Shermo、模板、工作簿和分析依赖，ORCA 和 MPI 的许可及核验由独立流程负责。
+桌面在用户选择计算模式后展示变更。仅建模不启动安装。选择采样时检查 CREST 3 和 Open Babel。已有完整 XYZ 的派生路径可省略两者。所有计算模式保留冻结工作流使用的 isostat。外部 xTB 只在有采样需求且明确选择时附带，安装器不会替换采样方法。精修提供 Shermo、模板、工作簿和分析依赖。已核准的私有 MPI 组件按模式准备，已有合格安装优先复用。ORCA 始终由用户自备。授权、配对、动态库和通信由[精修入口](local-refine.md)另行核验。
 
 | 模式 | 采样 | 精修依赖 | 特别说明 |
 | --- | --- | --- | --- |
 | model | 无 | 无 | 不部署计算端 |
 | sdf-quick | CREST、Open Babel 及插件 | 无 | 可另选外部 xTB 及参数 |
 | xyz-quick | 无 | 无 | 仍需原工作流核验现有来源 |
-| sdf-refine | CREST、Open Babel 及插件 | 有 | 可另选外部 xTB 及参数 |
-| xyz-refine | 无 | 有 | 无需采样工具 |
+| sdf-core-refine | CREST、Open Babel 及插件 | 有 | 无需 ECD 绘图库的 SDF 精修 |
+| xyz-core-refine | 无 | 有 | 无需 ECD 绘图库的完整 GFN2 精修 |
+| sdf-refine | CREST、Open Babel 及插件 | 有 | 含绘图库，可另选外部 xTB 及参数 |
+| xyz-refine | 无 | 有 | 含绘图库，无需采样工具 |
+
+表中是[计算端模式](../local_compute.py)。向导中的「快筛后补精修」与「已有 XYZ 精修」按相同方式选择 `xyz-core-refine` 或 `xyz-refine`。旧完整模式的安装回执仍按原组件集核对。`xyz-quick` 属于计算端模式，向导不会把任意 XYZ 当作已核验来源。桌面包携带相同的 Linux 计算归档，Ubuntu 与 WSL2 在各自环境复检。历史依赖观察值与包内运行时有别，参见[依赖与分发](supply-chain.md)。
 
 本机使用时保留原始许可和引用说明。Molclus 引用见 `tools/notices/Molclus_LICENSE.txt`，isostat 版本未得到独立证明，标识以文件摘要为准。Shermo 2.4.1 使用条件、论文引用见 `tools/notices/Shermo_LICENSE.txt`。xTB 6.6.1 携带 `tools/share/xtb`、许可证及对应源码。CREST 3.0.2、Open Babel CLI 3.1.0 和 openbabel-wheel 3.1.1.23 分别登记，后者保留 wheel 的许可文本。引用各软件及方法时还应核对 [参考文献](REFERENCES.md)。无权使用某组件时请勿确认该项，建模和导出可独立进行。
 

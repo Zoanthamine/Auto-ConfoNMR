@@ -48,7 +48,7 @@ python -B -I -S -X utf8 tests/replay_sites.py
 
 ## S01 历史样本来源
 
-[回归索引](../tests/site_history.csv) 使用 `phase8/66ceb493/来源/原编号`。旧提交 `66ceb493f672801f8548abfff0af9d40da2d9996`，配套资料位于本地评审档案 `NMR-lab/phase8-PBS-revision/`。重放仅读固定摘要的索引，无需访问旧树。
+[回归索引](../tests/site_history.csv) 使用 `phase8/66ceb493/来源/原编号`。旧提交 `66ceb493f672801f8548abfff0af9d40da2d9996`。重放仅读固定摘要的索引，无需访问旧树。
 
 | 来源 | 历史资料 | 数量 | 记录内容 |
 | --- | --- | ---: | --- |

@@ -117,14 +117,14 @@ def route_desktop(route, server, on_blocked=None):
 
 
 @contextmanager
-def session(exports, *, projects=None, observe=None, on_blocked=None):
+def session(exports, *, projects=None, observe=None, on_blocked=None, remote_panel=None, headless=False):
     from playwright.sync_api import sync_playwright
     import web_studio
     import studio_setup
     owner = identity()
     with sync_playwright() as driver:
         # A new user-data directory is allocated and reclaimed by Playwright.
-        browser = driver.chromium.launch(headless=False, args=["--disable-background-networking",
+        browser = driver.chromium.launch(headless=headless, args=["--disable-background-networking",
             "--disable-component-update", "--disable-sync", "--no-first-run", "--disable-gpu",
             "--disable-backgrounding-occluded-windows", "--disable-features=CalculateNativeWinOcclusion"])
         servers, wizards = [], []
@@ -157,6 +157,26 @@ def session(exports, *, projects=None, observe=None, on_blocked=None):
                     old.shutdown()
                     thread.join()
                     old.server_close()
+                if target == "pbs" and remote_panel is not None:
+                    # Only a trusted Python host can supply the panel. It has
+                    # no local-control service, browser binding or network.
+                    ctx = browser.new_context(offline=True, service_workers="block")
+                    try:
+                        wizard = ctx.new_page()
+                        def guard():
+                            if (wizard.is_closed() or wizard.url != "about:blank" or page.is_closed()
+                                    or not approved(source, page, workbench.url, owner, target)
+                                    or page.input_value("#studioTarget") != "pbs"):
+                                raise PermissionError("Expired desktop session")
+                        guard()
+                        remote_panel(wizard, guard)
+                        guard()
+                        current_target = target
+                        wizards.append(wizard)
+                    except Exception:
+                        ctx.close()
+                        raise
+                    return True
                 server = start(True)
                 ctx = context(server)
                 wizard = ctx.new_page()

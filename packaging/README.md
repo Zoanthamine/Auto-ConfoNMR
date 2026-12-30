@@ -1,8 +1,40 @@
-# 内部桌面安装载体
+# 内部桌面安装与维护 · Internal desktop setup
 
-两个构建入口接受同版 `tests/build_candidate.py` 输出和独立核对的 SHA-256。只在构建机使用工具链。安装程序与离线包均未经正式签名，不得对外分发。先核对完整载体的独立摘要。Windows 用户运行 EXE，Ubuntu 通过图形软件管理器打开 deb 后从应用菜单启动。在个人目录确认安装，再选择是否打开工作台。只建模时不启动 WSL 或计算工具。桌面、环境、试算、项目、提交和报告分别确认。
+[Windows 11 x64](windows/README.md) · [Ubuntu 22.04 x86-64](ubuntu/README.md) · [支持与未验范围 · Support and pending checks](../docs/development-scope.md)
 
-重新运行同版载体会检查私有副本，发现缺失或损坏时列出修复量。重开已安装载体可选择打开或卸载。新版本使用独立目录。若要回退，请重新打开原可信载体并确认切换。保留旧版本和计算环境，切换前关闭工作台并核实作业。卸载只移除当前载体管理的应用和链接，保留记录、其他版本、共享依赖和用户目录。Ubuntu 还可从软件管理器移除系统提供的安装源和菜单。
+## 中文
+
+### 初次安装
+
+仅在获准的隔离测试环境使用 `INTERNAL-TEST`。这些载体没有生产签名。先核对独立可信渠道记录的文件名、版本、平台与完整载体 SHA-256。摘要不符、来源不明或权限不足时停止，保留原安装和项目。
+
+1. **Windows** 以当前用户运行 EXE。系统在个人临时目录解包并验证内容，无需系统 Python。**Ubuntu** 用图形软件管理器打开 deb，按系统提示核对依赖与安装权限，然后从菜单选择「Auto-ConfoNMR 安装与维护」。系统安装源与个人副本独立管理。
+2. 检查个人目录、快捷方式、变更文件数量和临时空间，阅读许可与第三方说明后确认。安装完成可立即打开工作台，也可稍后从用户目录的 `Auto-ConfoNMR.lnk` 或 `Auto-ConfoNMR.desktop` 启动。
+3. 默认仅建模。添加 SDF，核对原子编号，导出再打开便携 ZIP。只建模无需 WSL 或计算工具。需要本机计算时另开[环境管理](../docs/local-setup.md)，确认目标、组件、许可和资源。安装不会自动试算、建项、提交或交付报告。
+
+### 升级、恢复和移除
+
+- **切换版本**。先停止本窗口的新提交与交付，按原请求核实作业状态。任务未明时暂不切换。关闭工作台，保留原工程、工作流快照、旧版载体与旧计算环境。核对新载体后启动，确认预览。不同版本使用独立目录。
+- **回退**。在相同检查后重开原可信载体，确认切回旧版并核对快捷方式。Ubuntu 按系统策略先恢复对应的安装源。计算环境需通过[独立恢复流程](../docs/local-continuity.md)复检版本、站点、台账和权限。禁止把新文件覆盖到旧工程。
+- **修复**。中断或缺件时重开匹配的完整载体，按预览补齐。空间不足先释放对应卷空间。发生同名快捷方式冲突时先核对归属。原请求失去响应时只查原记录，避免重复提交。
+- **卸载**。从同版维护入口选择「否」进入移除预览，核对目标后再确认。仅移除当前受管应用和链接，保留其他版本、项目、报告、台账、许可、ORCA、WSL 与系统依赖。Ubuntu 可另从软件管理器移除系统安装源和菜单。计算环境的「预览卸载登记」只撤销激活登记。
+
+## English
+
+### First installation
+
+Use `INTERNAL-TEST` only for authorized, isolated testing. These installers have no production signature. Compare the file name, version, platform and full installer SHA-256 with an independently trusted record. Stop on any mismatch, unknown origin or insufficient permissions. Keep the previous installation and projects intact.
+
+1. **Windows** users run the EXE as the current user. The installer unpacks and checks the contents in a personal temporary directory. It requires no system Python. **Ubuntu** users open the deb in a graphical package manager, review the requested dependencies and permissions, then choose the Auto-ConfoNMR setup and maintenance menu entry. The system package and personal copy are managed separately.
+2. Review the personal directory, shortcut, changed file count, temporary storage and license notices before confirming. Open the workbench immediately or later with `Auto-ConfoNMR.lnk` or `Auto-ConfoNMR.desktop` in the home directory.
+3. Start in modelling mode. Add an SDF, check atom numbering, export a portable ZIP and reopen it. Modelling needs no WSL or computation tools. For local computation, open [environment management](../docs/local-setup.md) separately, then confirm the target, components, licensing and resources. Installation grants no trial run, project creation, submission or delivery.
+
+### Upgrade, recovery and removal
+
+- **Switch versions.** Stop new submissions and deliveries in this window. Look up original requests before switching. Wait for unclear job states to be resolved. Close the workbench. Keep the projects, original workflow snapshots, previous installer and compute environment. Verify the new installer, open it and confirm the preview. Versions use separate directories.
+- **Roll back.** Repeat those checks, reopen the previous trusted installer, confirm the switch and verify the shortcut. On Ubuntu, restore the corresponding system package first under local policy. [Recover the compute environment separately](../docs/local-continuity.md) and recheck the version, site, ledger and permissions. Preserve each frozen project's files.
+- **Repair.** After interruption or missing files, reopen the matching complete installer. Check the repair preview. Free space on the affected volume when needed. Verify the owner of any conflicting shortcut. If a response was lost, look up the original request before attempting any further action.
+- **Remove.** In the matching maintenance entry choose **No** to preview removal, then verify the target and confirm. Removal covers only the current managed application and shortcut. It keeps other versions, projects, reports, ledger, licenses, ORCA, WSL and system dependencies. On Ubuntu, remove the system package and menu separately in the package manager if needed. Deregistering a compute environment only removes its active registration.
 
 ## 组件交接
 

@@ -2,11 +2,12 @@
 from copy import deepcopy
 from threading import Lock
 
+from pbs_environment import fingerprint
 from task_requirements import quick_conformers
 
 
 class Wizard:
-    def __init__(self, site, upload, jobs_for, report_for, *, scope="derived", batch_size=2):
+    def __init__(self, site, upload, jobs_for, report_for, *, scope="derived", batch_size=2, prepare=None):
         target = upload.target
         if (site.site, site.owner, site.project) != (target.site, target.owner, upload.project.name):
             raise PermissionError("Different project or owner")
@@ -14,6 +15,7 @@ class Wizard:
             raise ValueError("Review the transfer scope and batch size")
         self._site, self._upload = site, upload
         self._jobs_for, self._report_for = jobs_for, report_for
+        self._prepare = prepare
         self._scope, self._size = scope, batch_size
         self._jobs = self._report = self._plan = self._impact = None
         self._lock = Lock()
@@ -38,6 +40,7 @@ class Wizard:
         elif self._jobs:
             self._observe(self._jobs.status())
         else:
+            state.pop("preparation", None)
             state.update(step="preview")
 
     def _preview(self):
@@ -48,12 +51,24 @@ class Wizard:
         budget = inputs["budget"]
         plan = self._site.preview(mode=mode, batches=len(groups), cores=budget["cores"],
                                   memory_gb=budget["memory_gb"], maxcore=budget["orca_maxcore_mb"])
-        if plan["missing"] or plan["argv"] != inputs["argv"]:
+        if plan["argv"] != inputs["argv"]:
             raise PermissionError("Check the reviewed allocation and software")
+        if plan["missing"]:
+            if not self._prepare:
+                raise PermissionError("Review missing software with the site")
+            repair = self._prepare(mode)
+            if (repair["environment"] != plan["environment"] or repair["blocked"]
+                    or repair["reuse"] != plan["order"] or repair["permission"] != "private-only"
+                    or [item["name"] for item in repair["changes"]] != plan["missing"]
+                    or any(item["direction"] != "site-local" for item in repair["changes"])):
+                raise PermissionError("Review private installation requirements")
+            self._state.update(step="prepare", mode=mode, reuse=plan["order"], preparation=repair)
+            return
+        self._state.pop("preparation", None)
         self._resources = {k: plan[k] for k in ("cores", "memory_gb", "maxcore", "queue", "nodes",
                            "walltime", "batches", "core_hours", "concurrent", "cost", "environment")}
         self._state.update(step="freeze", groups=groups, inputs=inputs, resources=self._resources,
-                           mode=mode, environment=plan["environment"])
+                           mode=mode, environment=plan["environment"], reuse=plan["order"])
 
     def _freeze(self):
         request = self._state["inputs"]["request"]
@@ -131,6 +146,9 @@ class Wizard:
             elif action in ("connect", "offline"):
                 self._connection()
             elif action == "preview":
+                self._preview()
+            elif action == "prepare":
+                self._prepare(state["mode"], confirmation=fingerprint(state["preparation"]))
                 self._preview()
             elif action == "freeze":
                 self._freeze()
