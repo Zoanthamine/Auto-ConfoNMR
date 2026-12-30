@@ -38,6 +38,65 @@ class Window(unittest.TestCase):
             site="fixture", mode="sdf-refine", request=dict(cores=4,memory_bytes=4 << 30,concurrent=1),
             storage={}, diagnosis=self.plan["probe"])
 
+    def test_upgrade_rollback_reopens_only_the_verified_previous_site(self):
+        token = self.token
+        quick = dict(self.port.spec, mode="sdf-quick")
+        version = "version-" + "1"*64
+        before = dict(site="old", mode="sdf-quick", diagnosis={}, ledger="pool",
+                      python="/compute/"+version+"/runtime/bin/python3.12")
+        after = dict(before, mode="sdf-refine", site="new",
+                     python=before["python"].replace(version, "version-"+"2"*64))
+        self.assist.handle(token, dict(action="inspect"))
+        self.port.spec = quick
+        self.assist.configure(token, self.port, before, local_desktop.OFF, save=True)
+        self.port.spec = dict(quick, mode="sdf-refine")
+        self.assist.configure(token, self.port, after, dict(submit=True, publish=True), save=True)
+        plan = dict(confirmation="c"*64, previous=dict(quick, version=version))
+        self.port.invoke.side_effect = [plan, dict(state="rollback", active=version)]
+        action = self.assist.handle(token, dict(action="rollback"))
+        self.assist.handle(token, dict(action="confirm", key=action["key"], confirmed=True))
+        reopened = local_desktop.Assistant(self.server.control, "alice", lambda:"alice")
+        reopened.kit, reopened.state = self.assist.kit, self.state
+        self.port.active_python.return_value = "/unrecorded/runtime/bin/python3.12"
+        with self.assertRaisesRegex(ValueError, "site_changed"):
+            reopened.handle(token, dict(action="reopen"))
+        self.port.verify.assert_not_called()
+        self.port.active_python.return_value = before["python"]
+        result = reopened.handle(token, dict(action="reopen"))
+        self.port.verify.assert_called_once_with(before)
+        self.assertEqual(result["site"], "old")
+        self.assertEqual(result["grants"], dict(submit=False, publish=False))
+        self.port.active_python.return_value = after["python"]
+        self.port.verify.side_effect = ValueError("site_changed")
+        with self.assertRaisesRegex(ValueError, "site_changed"):
+            reopened.handle(token, dict(action="reopen"))
+        self.port.verify.assert_called_with(after)
+        self.assertEqual(self.port.verify.call_count, 2)
+
+    def test_old_desktop_requires_matching_pin_pool_destination_and_recheck(self):
+        token, port = self.token, self.port
+        current = dict(site="new", ledger="pool", mode="sdf-refine", diagnosis={}, python="/v2/python")
+        old = dict(current, site="old", python="/v1/python")
+        for change in ("ledger", "destination", "matching"):
+            with self.subTest(change=change):
+                self.assist.state = self.state/change
+                self.state.mkdir(exist_ok=True)
+                port.destination = None
+                port.spec = dict(port.spec, pin="a"*64)
+                self.assist.configure(token, port, old, local_desktop.OFF, save=True)
+                port.spec = dict(port.spec, pin="b"*64)
+                if change == "destination":
+                    port.destination = {"distro":"different"}
+                record = dict(current, ledger="other") if change == "ledger" else current
+                self.assist.configure(token, port, record, local_desktop.OFF, save=True)
+                if change == "matching":
+                    self.assertEqual(self.assist.reopen(token)["site"], "old")
+                    port.verify.assert_called_once_with(old)
+                else:
+                    with self.assertRaisesRegex(ValueError, "changed"):
+                        self.assist.reopen(token)
+                    port.verify.assert_not_called()
+
     def test_no_writes_without_same_session_and_unused_consent(self):
         def call(op, **kw):
             return self.assist.handle(self.token,dict(action=op,**kw))

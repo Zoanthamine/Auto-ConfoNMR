@@ -34,6 +34,35 @@ HINT = {
 OFF = dict(submit=False, publish=False)
 
 
+def _station(path):
+    require(checked(path).st_size <= 2 * 131072, "changed")
+    data = json.loads(path.read_bytes(), object_pairs_hook=personal_site._unique_fields)
+    digest = data.pop("digest")
+    require(fingerprint(data) == digest, "changed")
+    return data
+
+
+def _same_pool(current, other):
+    return (current["destination"] == other["destination"]
+            and current["record"]["ledger"] == other["record"]["ledger"])
+
+
+def _save_station(path, data):
+    # Keep one previous activation alongside the latest one. An interrupted rollback
+    # cannot leave a separate desktop pointer out of sync with the Linux journal.
+    if os.path.lexists(path):
+        current = _station(path)
+        previous = current.pop("previous", None)
+        for other in (current, previous):
+            if (other and _same_pool(data, other)
+                    and data["record"]["python"] != other["record"]["python"]):
+                data["previous"] = other
+                break
+    saved = dict(data, digest=fingerprint(data))
+    require(len(json.dumps(saved)) <= 2 * 131072, "changed")
+    personal_site.write_record(path, saved)
+
+
 class Assistant:
     def __init__(self, control, owner, identify):
         self.control, self.owner, self.identify = control, owner, identify
@@ -65,7 +94,7 @@ class Assistant:
         if save:
             private_directory(self.state, create=True)
             data = dict(spec=target.spec, destination=target.destination, record=record)
-            personal_site.write_record(self.state/"station.json", dict(data, digest=fingerprint(data)))
+            _save_station(self.state/"station.json", data)
         self.epoch += 1
         epoch = self.epoch
 
@@ -95,13 +124,26 @@ class Assistant:
 
     def reopen(self, token, *, history=False):
         private_directory(self.state)
-        path = self.state/"station.json"
-        require(checked(path).st_size <= 131072, "changed")
-        data = json.loads(path.read_bytes(), object_pairs_hook=personal_site._unique_fields)
-        digest = data.pop("digest")
-        require(fingerprint(data) == digest and self.kit and data["spec"]["pin"] == self.kit["pin"], "changed")
-        target = local_port.Target(self.kit, data["destination"], self.state, data["spec"]["mode"],
-                                   data["spec"]["external_xtb"])
+        data = _station(self.state/"station.json")
+        require(self.kit, "missing_kit")
+        previous = data.get("previous")
+        if data["spec"]["pin"] != self.kit["pin"]:
+            # A rollback across releases must be opened by the matching old desktop.
+            require(previous and _same_pool(data, previous)
+                    and previous["spec"]["pin"] == self.kit["pin"], "changed")
+            data, previous = previous, None
+
+        def port(row):
+            return local_port.Target(self.kit, row["destination"], self.state, row["spec"]["mode"],
+                                     row["spec"]["external_xtb"])
+
+        target = port(data)
+        if previous and previous["spec"]["pin"] == self.kit["pin"]:
+            active = target.active_python()
+            if active != data["record"]["python"]:
+                require(_same_pool(data, previous) and previous["record"]["python"] == active, "site_changed")
+                data = previous
+                target = port(data)
         record = data["record"]
         if history:
             target.invoke("history", record=record)

@@ -81,6 +81,15 @@ class Target:
             return self.peer.volumes(self.state, storage)
         return {}
 
+    def active_python(self):
+        """Select a saved record only. Verification still precedes every mount."""
+        if self.peer:
+            return self.peer.active_python(self.spec["pin"])
+        compute = local_compute.Compute(self.base/"compute", None, **self.spec)
+        _, active = compute._state()
+        require(active and active["pin"] == self.spec["pin"], "site_changed")
+        return str(compute.root/active["version"]/local_compute.PYTHON)
+
     def stage(self):
         kit = self.kit
         archive = kit["archive"]

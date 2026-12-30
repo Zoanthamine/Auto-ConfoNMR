@@ -154,12 +154,30 @@ def _exclusive(directory):
         yield
 
 
-def _read(path, limit):
+def _cloud_identity(info):
+    # The common template alone cannot distinguish an unrelated user-data file.
+    require(info.st_ino != 0, "cloud_conflict")
+    key = (info.st_dev, info.st_ino, getattr(info, "st_birthtime_ns", 0))
+    return hashlib.sha256(json.dumps(key).encode()).hexdigest()
+
+
+def _read(path, limit, *, cloud_id=None):
     info = checked(path)
     require(info.st_size <= limit, "unsafe_path")
     with path.open("rb") as source:
-        require(os.path.samestat(info, os.fstat(source.fileno())), "unsafe_path")
+        opened = os.fstat(source.fileno())
+        require(os.path.samestat(info, opened), "unsafe_path")
+        if cloud_id is not None:
+            require(_cloud_identity(opened) == cloud_id, "cloud_conflict")
         return source.read(limit + 1)
+
+
+def _verify_cloud(path, item):
+    try:
+        checked(path.parent, folder=True)
+        require(_read(path, 4096, cloud_id=item.get("cloud_id")) == CLOUD, "cloud_conflict")
+    except FileNotFoundError as exc:
+        raise Blocked("cloud_conflict") from exc
 
 
 def _guard(call):
@@ -191,7 +209,12 @@ class WindowsSetup:
         try:
             raw = _read(self.record, 4096)
             item = json.loads(raw)
-            require(item.keys() == {"name", "account", "boot", "phase", "registration"}
+            fields = {"name", "account", "boot", "phase", "registration"}
+            if "cloud_id" in item:
+                fields.add("cloud_id")
+                require(item["phase"] in ("register", "registering", "initialize")
+                        and native.DIGEST.fullmatch(item["cloud_id"]), "invalid_journal")
+            require(item.keys() == fields
                     and raw == json.dumps(item, sort_keys=True).encode()
                     and native.NEW.fullmatch(item["name"])
                     and item["boot"].isdigit()
@@ -318,25 +341,31 @@ class WindowsSetup:
             if item["phase"] in ("initialize", "registering", "complete"):
                 row = _find(facts["options"], name, item["registration"] or None)
                 if item["phase"] != "complete":
-                    checked(cloud.parent, folder=True)
-                    require(_read(cloud, 4096) == CLOUD, "cloud_conflict")
+                    _verify_cloud(cloud, item)
                     self._save(item, "initialize", registration=row["registration"])
                 target = probe(row, first=item["phase"] != "complete")
+                # Completed instances keep the original v1 record for rollback.
+                item.pop("cloud_id", None)
                 self._save(item, "complete", registration=row["registration"])
                 return _reply("ready", state="ready", target=target)
             require(name.casefold() not in {r["name"].casefold() for r in facts["options"]},
                     "cloud_conflict")
-            self._save(item, "register")
-            cloud.parent.mkdir(mode=0o700, exist_ok=True)
-            checked(cloud.parent, folder=True)
-            try:
-                with cloud.open("xb") as target:
-                    target.write(CLOUD)
-                    target.flush()
-                    os.fsync(target.fileno())
-            except FileExistsError as exc:
-                raise Blocked("cloud_conflict") from exc
-            require(_read(cloud, 4096) == CLOUD, "cloud_conflict")
+            if "cloud_id" not in item:
+                self._save(item, "register")
+                cloud.parent.mkdir(mode=0o700, exist_ok=True)
+                checked(cloud.parent, folder=True)
+                try:
+                    with cloud.open("xb") as target:
+                        # Persist ownership before writing. After a restart, only
+                        # this exact file can be reused on fresh confirmation.
+                        identity = _cloud_identity(os.fstat(target.fileno()))
+                        self._save(item, "register", cloud_id=identity)
+                        target.write(CLOUD)
+                        target.flush()
+                        os.fsync(target.fileno())
+                except FileExistsError as exc:
+                    raise Blocked("cloud_conflict") from exc
+            _verify_cloud(cloud, item)
             self._save(item, "registering")
             require(native.register(name) == 0, "register_unknown")
             row = _find(native.inventory(), name)

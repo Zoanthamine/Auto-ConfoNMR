@@ -208,7 +208,7 @@ class WindowsTarget:
                        private=segment == "Auto-ConfoNMR")
         return parent + "/compute"
 
-    def _command(self, pin, script):
+    def _activation(self, pin):
         require(isinstance(pin, str) and DIGEST.fullmatch(pin), "missing_pin")
         prefix = self._prefix()
         root = self._root(prefix)
@@ -225,6 +225,16 @@ class WindowsTarget:
         record = root + "/journal/" + active["version"] + ".json"
         require(_decode(_checked_file(prefix, record, uid, 4096)) == active, "invalid_journal")
         _directory(prefix, folder, uid)
+        return prefix, root, active
+
+    def active_python(self, pin):
+        _, root, active = self._activation(pin)
+        return root + "/" + active["version"] + "/" + PYTHON
+
+    def _command(self, pin, script):
+        prefix, root, active = self._activation(pin)
+        uid = self._target["uid"]
+        folder = root + "/" + active["version"]
         _verify_files(prefix, folder, uid, pin, script, components(active["mode"], active["external_xtb"]))
         require(_decode(_checked_file(prefix, root + "/active.json", uid, 4096)) == active,
                 "activation_changed")

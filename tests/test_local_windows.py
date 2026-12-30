@@ -101,6 +101,7 @@ class Preparation(unittest.TestCase):
         with patch.object(setup, "probe", return_value={"uid": 1000}) as probe:
             self.assertEqual(self.prepare()["state"], "ready")
             probe.assert_called_once_with(row, first=True)
+            self.assertNotIn("cloud_id", json.loads(self.desktop.record.read_bytes()))
             self.assertEqual(self.prepare()["state"], "ready")
             probe.assert_called_with(row, first=False)
         self.assertEqual(self.register.call_count, 1)
@@ -134,6 +135,96 @@ class Preparation(unittest.TestCase):
         self.system.return_value = 0
         self.assertEqual(self.prepare()["code"], "register")
         self.assertFalse(self.register.called)
+
+    def interrupt_registration(self, *, committed=False):
+        save = self.desktop._save
+
+        def interrupt(item, phase, **changes):
+            if phase != "registering" or committed:
+                save(item, phase, **changes)
+            if phase == "registering":
+                raise InterruptedError("simulated shutdown")
+
+        with patch.object(self.desktop, "_save", side_effect=interrupt):
+            self.assertEqual(self.prepare()["state"], "blocked")
+        self.register.assert_not_called()
+        name = json.loads(self.desktop.record.read_bytes())["name"]
+        path = self.cloud(name)
+        self.assertEqual(path.read_bytes(), setup.CLOUD)
+        self.desktop = setup.WindowsSetup(self.root)
+        return path
+
+    def test_reconfirm_after_cloud_written_before_registration_intent(self):
+        old_review = self.desktop.inspect()
+        path = self.interrupt_registration()
+        before = path.stat()
+        review = self.desktop.resume()
+        self.assertEqual(review["pending"], "register")
+        self.assertEqual(self.desktop.prepare("new")["code"], "cancelled")
+        self.assertEqual(self.desktop.prepare("new", confirmed=True, expected=old_review)["code"],
+                         "changed")
+        self.register.assert_not_called()
+        result = self.desktop.prepare("new", confirmed=True, expected=review)
+        self.assertEqual(result["code"], "initialize")
+        self.register.assert_called_once_with(path.stem)
+        self.assertEqual(path.stat().st_ino, before.st_ino)
+        self.assertEqual(path.stat().st_mtime_ns, before.st_mtime_ns)
+        self.assertEqual(self.desktop.resume()["pending"], "initialize")
+        self.assertFalse(self.system.called or self.guest.called)
+
+    def test_invalid_or_missing_staged_cloud_is_not_recreated(self):
+        path = self.interrupt_registration()
+        moved = path.rename(self.home / "preserved")
+        self.assertEqual(self.prepare()["code"], "cloud_conflict")
+        self.assertFalse(path.exists())
+        moved.rename(path)
+        item = json.loads(self.desktop.record.read_bytes())
+        item["cloud_id"] = "invalid"
+        self.desktop.record.write_text(json.dumps(item, sort_keys=True), encoding="utf-8")
+        self.assertEqual(self.prepare()["code"], "invalid_journal")
+        self.assertEqual(path.read_bytes(), setup.CLOUD)
+        self.assertFalse(self.register.called or self.system.called or self.guest.called)
+
+    def test_first_boot_accepts_legacy_record_and_keeps_completed_v1_format(self):
+        self.assertEqual(self.prepare()["code"], "initialize")
+        item = json.loads(self.desktop.record.read_bytes())
+        item.pop("cloud_id", None)
+        self.desktop.record.write_text(json.dumps(item, sort_keys=True), encoding="utf-8")
+        self.desktop = setup.WindowsSetup(self.root)
+        with patch.object(setup, "probe", return_value={"uid": 1000}):
+            self.assertEqual(self.prepare()["code"], "ready")
+        self.assertEqual(json.loads(self.desktop.record.read_bytes()), dict(item, phase="complete"))
+        self.register.assert_called_once_with(item["name"])
+
+    def test_no_resend_after_registration_intent_even_before_call(self):
+        self.interrupt_registration(committed=True)
+        self.assertEqual(self.desktop.resume()["code"], "register_unknown")
+        self.assertEqual(self.prepare()["code"], "register_unknown")
+        self.assertFalse(self.register.called or self.system.called or self.guest.called)
+
+    def test_unowned_identical_cloud_is_not_adopted_on_retry(self):
+        name = "ConfoNMR-26.04-" + "f"*16
+        path = self.cloud(name)
+        path.parent.mkdir()
+        path.write_bytes(setup.CLOUD)
+        with patch.object(setup.secrets, "token_hex", return_value="f"*16):
+            self.assertEqual(self.prepare()["code"], "cloud_conflict")
+        self.desktop = setup.WindowsSetup(self.root)
+        self.assertEqual(self.prepare()["code"], "cloud_conflict")
+        self.assertEqual(path.read_bytes(), setup.CLOUD)
+        self.assertFalse(self.register.called or self.system.called or self.guest.called)
+
+    def test_recovery_rejects_altered_or_replaced_cloud(self):
+        path = self.interrupt_registration()
+        path.write_bytes(b"altered")
+        self.assertEqual(self.prepare()["code"], "cloud_conflict")
+        self.assertEqual(path.read_bytes(), b"altered")
+        replacement = self.home / "replacement"
+        replacement.write_bytes(setup.CLOUD)
+        replacement.replace(path)
+        self.assertEqual(self.prepare()["code"], "cloud_conflict")
+        self.assertEqual(path.read_bytes(), setup.CLOUD)
+        self.assertFalse(self.register.called or self.system.called or self.guest.called)
 
     def test_lost_registration_response_no_resend(self):
         self.register.side_effect = native.Blocked("timeout")

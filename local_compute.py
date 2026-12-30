@@ -378,12 +378,24 @@ class Compute:
         present = sorted({v["component"] for v in files.values()})
         if "openmpi" in present:
             terms.append("Open MPI 4.1.8 private local trial")
+        reserve = 16 * 1024**2
         body = dict(scope=scope, action=action, previous=current, mode=self.mode,
                     external_xtb=self.external_xtb, pin=self.pin, components=present,
                     versions={name: profile["versions"][name] for name in present},
                     terms=terms, download_bytes=0, expanded_bytes=size,
-                    peak_extra_bytes=0 if action == "reuse" else size + 4096 * len(files) + 16 * 1024**2,
+                    peak_extra_bytes=0 if action == "reuse" else size + 4096 * len(files) + reserve,
                     admin_actions=[], reboot=False, production_release=False, compute_authority=False)
+        if action != "reuse":
+            # The original plan digest names the immutable copy. A lower cost
+            # requires a new confirmation, but never a new version directory.
+            original = _sha(_encode(body))
+            version = "version-" + original
+            if os.path.lexists(self.root / version):
+                _require(os.path.lexists(self.journal / (version + ".json")), "Unknown compute version directory")
+                _require(self._matches(self._record(version)), "Different pending compute activation")
+                _profile(self.root / version, self.pin, self.selected)
+                _verify(self.root / version, files)
+                body.update(resume_from=original, peak_extra_bytes=reserve)
         return dict(body, confirmation=_sha(_encode(body)))
 
     def _copy(self, version):
@@ -418,25 +430,27 @@ class Compute:
             _require(self.preview() == plan, "Compute installation changed during confirmation")
             if plan["action"] == "reuse":
                 return self.inspect()
-            if plan["previous"]:
-                _idle()
+            # Removing activation preserves the ledger and its outstanding work.
+            _idle()
             _require(shutil.disk_usage(self.root).free >= plan["peak_extra_bytes"],
                      "Insufficient storage for private compute runtime")
-            version = "version-" + confirmation
-            row = dict(version=version, pin=self.pin, confirmation=confirmation,
+            original = plan.get("resume_from", confirmation)
+            version = "version-" + original
+            row = dict(version=version, pin=self.pin, confirmation=original,
                        mode=self.mode, external_xtb=self.external_xtb)
             log = self.journal / (version + ".json")
             if os.path.lexists(log):
                 _require(self._record(version) == row, "Different pending compute activation")
             else:
-                _require(not os.path.lexists(self.root / version), "Unknown compute version directory")
+                _require("resume_from" not in plan and not os.path.lexists(self.root / version),
+                         "Unknown compute version directory")
                 _atomic(log, row)
-            if not os.path.lexists(self.root / version):
+            if "resume_from" not in plan:
                 self._copy(version)
             report = self._inspect(row)
             _require(self._state() == (plan["scope"], plan["previous"]), "Changed compute target")
+            _idle()
             if plan["previous"]:
-                _idle()
                 _atomic(self.root / "previous.json", plan["previous"])
             _atomic(self.active, row)
             _require(self._state()[1] == row, "Unconfirmed compute activation")

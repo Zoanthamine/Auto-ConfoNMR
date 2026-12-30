@@ -132,16 +132,16 @@
     "sha256": "b0c0e22248cb944b744341b2802ae1cfbf26761b7d9710459cc626b8b65dd6be"
   },
   "local_compute.py": {
-    "bytes": 21410,
-    "sha256": "6cd42ce0abe6d3ce7d1d8b7fd5656633c7c196f8f32c0ebfd058394fc092ecac"
+    "bytes": 22312,
+    "sha256": "eaa26c10bd3b0942e76b26e479ea6bb558123f2fac3508257db6d0d22d4c5e8d"
   },
   "local_compute_checks.py": {
     "bytes": 6248,
     "sha256": "416aba229d27f9930076316f2fce202337bae3f4e2aede23676382bda61254ff"
   },
   "local_desktop.py": {
-    "bytes": 13852,
-    "sha256": "d0caa09dac360c5379cd3ed577d3b21090a243ae716a46708c935ce6514097b5"
+    "bytes": 15451,
+    "sha256": "40f3dd687aa98a4508241efda906cc80e41d500b95947343a82c4d709244fc34"
   },
   "local_ledger.py": {
     "bytes": 15475,
@@ -152,8 +152,8 @@
     "sha256": "6d9425a9a1367e04a966796173f3034c1666efd8825cfb04e46324db2fe134c9"
   },
   "local_port.py": {
-    "bytes": 9840,
-    "sha256": "3cedbef1e39444cf6c828fe542e0e6d2b0ddff668d54890ed26f1aeb52d83160"
+    "bytes": 10303,
+    "sha256": "42349cbbce282879f3807a1225e84c36753c8b9d721609fc3ed100bd506b1aa0"
   },
   "local_project.py": {
     "bytes": 8165,
@@ -180,12 +180,12 @@
     "sha256": "1f1006ef0c4f316455b057526b085d17732ba62b0ec622485d6e8700717f4a52"
   },
   "local_windows.py": {
-    "bytes": 18228,
-    "sha256": "ba2efbd5495eab5895fadbba88ecc318ecf94c16bb248d04ee7e37f7fe66c6b9"
+    "bytes": 19613,
+    "sha256": "ef96f1b8263a773f402adcd30f010864a2c681bc375b17905549d8a138770127"
   },
   "local_windows_channel.py": {
-    "bytes": 14934,
-    "sha256": "3289be6ff18fa64d32e6bee201137c963447b8b6d4338a55091831ceccc4eb96"
+    "bytes": 15282,
+    "sha256": "71e9170bad31f2b2332e0ad2b3aadd532c9cef5a78d6e382389c2a9451a308e9"
   },
   "local_windows_native.py": {
     "bytes": 14298,

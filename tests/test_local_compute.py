@@ -183,6 +183,101 @@ class InstallationTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.install.inspect()
 
+    def test_resume_verified_copy_after_activation_interruption_with_low_space(self):
+        import local_port
+        home = self.bundle.parent
+        kit = dict(pin=self.pin, archive=home / "offline.tar.gz")
+        with patch("local_provision.linux_home", return_value=home):
+            target = local_port.Target(kit, None, home / "state", "sdf-quick", False)
+            target.base.mkdir(mode=0o700, parents=True)
+            self.bundle.rename(target.base / ("cache-" + self.pin))
+            root = target.base / "compute"
+            original = target.stage()
+            write = app._atomic
+
+            def interrupt(path, value):
+                if path == root / "active.json":
+                    raise OSError("power")
+                write(path, value)
+
+            with patch.object(app, "_atomic", side_effect=interrupt), self.assertRaisesRegex(OSError, "power"):
+                target.install(original)
+            self.assertFalse((root / "active.json").exists())
+            version = "version-" + original["confirmation"]
+            receipt = (root / "journal" / (version + ".json")).read_bytes()
+            reopened = local_port.Target(kit, None, home / "state", "sdf-quick", False)
+            with patch("shutil.disk_usage") as disk, patch.object(app.Compute, "_copy") as copy:
+                disk.return_value.free = original["peak_extra_bytes"] - 1
+                resumed = reopened.stage()
+                self.assertLessEqual(resumed["peak_extra_bytes"], disk.return_value.free)
+                self.assertGreater(resumed["peak_extra_bytes"], 0)
+                self.assertEqual(resumed["confirmation"], app._sha(app._encode(
+                    {k:v for k,v in resumed.items() if k != "confirmation"})))
+                with self.assertRaises(ValueError):
+                    reopened.install(original)
+                disk.return_value.free = 0
+                with self.assertRaisesRegex(ValueError, "storage"):
+                    reopened.install(resumed)
+                disk.return_value.free = resumed["peak_extra_bytes"]
+                report = reopened.install(resumed)
+                copy.assert_not_called()
+            self.assertEqual(report["root"], str(root / version))
+            self.assertEqual((root / "active.json").read_bytes(), receipt)
+            self.assertEqual(reopened.stage()["action"], "reuse")
+
+    def test_resume_requires_matching_journal_and_unchanged_tree(self):
+        self.apply()
+        upgrade = app.Compute(self.root, self.bundle, self.pin, mode="sdf-refine")
+        view = upgrade.preview()
+        with patch.object(app, "_probe", side_effect=RuntimeError("interrupted")), self.assertRaises(RuntimeError):
+            self.apply(upgrade)
+        resumed = upgrade.preview()
+        self.assertLess(resumed["peak_extra_bytes"], view["peak_extra_bytes"])
+        version = "version-" + view["confirmation"]
+        log = upgrade.journal / (version + ".json")
+        row = app._pointer(log)
+        app._atomic(log, dict(row, mode="sdf-quick"))
+        with self.assertRaises(ValueError):
+            upgrade.apply(resumed["confirmation"], confirmed=True)
+        app._atomic(log, row)
+        (self.root / version / app.PYTHON).write_bytes(b"changed")
+        with self.assertRaises(ValueError):
+            upgrade.apply(resumed["confirmation"], confirmed=True)
+        self.assertEqual(self.install.inspect()["mode"], "sdf-quick")
+
+    def test_uninstalled_runtime_rechecks_retained_ledger(self):
+        import ledger_store
+        import local_maintenance
+        first = self.apply()
+        removal = local_maintenance.plan(self.install, "uninstall")
+        local_maintenance.apply(self.install, "uninstall", removal["confirmation"], confirmed=True)
+        old = (self.root / "removed.json").read_bytes()
+        store = ledger_store.Store(initialize=dict(affinity_cores=4, available_bytes=8 << 30, reserve_bytes=1 << 30))
+        with store.transaction("fixture") as db:
+            db.execute("INSERT INTO projects VALUES('p','root','snapshot')")
+            db.execute("INSERT INTO runs VALUES('r','p','key','compute','[]')")
+            db.execute("INSERT INTO attempts(attempt_id,run_id,project,candidate,state) "
+                       "VALUES('a','r','p','A','queued')")
+        for state, uncertain in (("queued", 0), ("exited", 1)):
+            with store.transaction("fixture") as db:
+                db.execute("UPDATE attempts SET state=?, uncertain=?", (state, uncertain))
+            before = store.path.read_bytes()
+            with self.assertRaisesRegex(ValueError, "active_work"):
+                self.apply()
+            self.assertFalse(self.install.active.exists())
+            self.assertEqual((self.root / "removed.json").read_bytes(), old)
+            self.assertEqual(store.path.read_bytes(), before)
+        with store.transaction("fixture") as db:
+            db.execute("UPDATE attempts SET uncertain=0")
+        self.assertEqual(self.apply(), first)
+
+    def test_first_activation_rechecks_ledger_after_probe(self):
+        with patch.object(app, "_idle", side_effect=[None, ValueError("active_work")]), \
+                self.assertRaisesRegex(ValueError, "active_work"):
+            self.apply()
+        self.assertFalse(self.install.active.exists())
+        self.assertEqual(self.apply()["mode"], "sdf-quick")
+
     def test_foreign_targets_links_and_wrong_owner(self):
         with patch("os.getuid", return_value=0), self.assertRaises(ValueError):
             self.install.preview()
