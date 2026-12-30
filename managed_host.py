@@ -23,13 +23,21 @@ def _environment():
             if not key.startswith(("PBS_", "NMR_", "PYTHON"))}
 
 
-def launch(ledger, run_id, *, site, output_bytes, scratch_bytes, attempt_ids=None):
+def launch(ledger, run_id, *, site, output_bytes, scratch_bytes, attempt_ids=None, trusted_worker=None):
     """Start watchers only. The Linux ledger is the durable readback interface."""
     if sys.platform != "linux":
         raise ValueError("Native Linux supervision required")
     import fcntl
     from personal_site import validate_site
     site = validate_site(site)
+    interpreter, entry = sys.executable, str(Path(__file__).resolve())
+    env = _environment()
+    if trusted_worker is not None:
+        interpreter, entry = trusted_worker()
+        if interpreter != site["python"] or not Path(entry).is_absolute():
+            raise Conflict("Changed private compute target")
+        env = dict(PATH="/usr/bin:/bin", HOME=str(Path.home()), LC_ALL="C.UTF-8",
+                   OMP_NUM_THREADS="1", OPENBLAS_NUM_THREADS="1", MKL_NUM_THREADS="1")
     estimates = dict(output_bytes=output_bytes, scratch_bytes=scratch_bytes)
     if any(type(n) is not int or n <= 0 for n in estimates.values()):
         raise ValueError("Expected positive per-candidate storage estimates")
@@ -53,9 +61,9 @@ def launch(ledger, run_id, *, site, output_bytes, scratch_bytes, attempt_ids=Non
                 fcntl.flock(log, fcntl.LOCK_EX | fcntl.LOCK_NB)
             except BlockingIOError:
                 continue
-            worker = subprocess.Popen([sys.executable, "-IB", str(Path(__file__).resolve())],
+            worker = subprocess.Popen([interpreter, "-IB", entry],
                                       stdin=subprocess.PIPE, stdout=log, stderr=subprocess.STDOUT,
-                                      cwd=ledger._store.root, env=_environment(),
+                                      cwd=ledger._store.root, env=env,
                                       start_new_session=True, umask=0o077)
         workers.append(worker)
         with worker.stdin as stream:

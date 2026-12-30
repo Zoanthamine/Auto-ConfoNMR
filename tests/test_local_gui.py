@@ -1,0 +1,166 @@
+"""Exercise the real desktop bridge and consent screens with inert system ports."""
+from pathlib import Path
+import tempfile
+import unittest
+from unittest.mock import Mock, patch
+
+from playwright.sync_api import expect, sync_playwright
+import local_desktop
+import studio_setup
+from studio_projects import Projects
+from test_studio_control import start
+import test_studio_projects
+import test_studio_runs
+
+
+class Window(unittest.TestCase):
+    def setUp(self):
+        self.state = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()/"private"
+        self.server = start(self, local_control=True)
+        self.assist = local_desktop.Assistant(self.server.control, "alice", lambda:"alice")
+        self.assist.state = self.state
+        self.assist.setup = None
+        self.assist.kit = dict(pin="a"*64, sha256="b"*64, bytes=1200, expanded=4000)
+        self.token = self.server.control.issue("alice")
+        self.port = self.enterContext(patch("local_port.Target")).return_value
+        self.port.spec = dict(mode="sdf-refine", pin="a"*64, external_xtb=False)
+        self.port.destination = self.port.peer = None
+        self.port.stage.return_value = dict(action="install", confirmation="c"*64)
+        self.port.install.return_value = dict(components=["python"], mode="sdf-refine")
+        self.port.volumes.return_value = {}
+        self.port.mount.side_effect = lambda control,owner,token,record,grants,verify: control.mount_local(
+            owner, token, Projects(self.state, {}), {}, **grants, verify=verify)
+        self.plan = dict(site=dict(id="fixture", software=dict(orca="/fixture/orca"),scratch_root="/scratch",
+                                   work_root="/fixture/projects"),
+                         storage={}, probe=dict(task="refine",status="unverified", items={}, checked="now"))
+        self.port.verify.return_value = self.plan
+        self.port.invoke.side_effect = lambda action,**kw: self.plan if action == "plan" else dict(
+            site="fixture", mode="sdf-refine", request=dict(cores=4,memory_bytes=4 << 30,concurrent=1),
+            storage={}, diagnosis=self.plan["probe"])
+
+    def test_no_writes_without_same_session_and_unused_consent(self):
+        def call(op, **kw):
+            return self.assist.handle(self.token,dict(action=op,**kw))
+        first = call("stage", mode="sdf-refine",xtb=False)
+        call("cancel")
+        with self.assertRaises(ValueError):
+            call("confirm", key=first["key"], confirmed=True)
+        self.port.stage.assert_not_called()
+        first = call("stage", mode="sdf-refine",xtb=False)
+        install = call("confirm", key=first["key"], confirmed=True)
+        self.port.install.assert_not_called()
+        with self.assertRaises(ValueError):
+            call("confirm", key=first["key"], confirmed=True)
+        self.port.install.assert_not_called()
+        self.server.control.revoke(self.token)
+        with self.assertRaises(PermissionError):
+            call("confirm", key=install["key"], confirmed=True)
+        self.port.install.assert_not_called()
+
+    def test_privileged_binding_only_in_wizard_license_and_revoke_on_navigation(self):
+        driver = self.enterContext(sync_playwright())
+        browser = driver.chromium.launch()
+        try:
+            page = browser.new_page()
+            page.set_default_timeout(6000)
+            errors = []
+            page.on("pageerror",lambda err: errors.append(str(err)))
+            with patch("local_desktop.Assistant",return_value=self.assist):
+                local_desktop.bind(page,self.server,"alice",lambda:"alice")
+            self.enterContext(patch("studio_environment.discover",return_value=dict(
+                platform="ubuntu",target="local",rows=[])))
+            self.enterContext(patch("local_refine.plan_refine")).return_value.summary.return_value = dict(
+                orca="7.0.0", mpi="4.1.8", target="native", accepted="linux.tar.xz", chemistry=False)
+            license_port = self.enterContext(patch("local_refine.apply_refine", return_value={"communication":"ok"}))
+            studio_setup.connect(page, self.server, "alice")
+            page.click("#localAssist summary")
+            def click(name):
+                page.click('[data-local="'+name+'"]')
+                expect(page.locator("[data-local=inspect]")).to_be_enabled()
+            def approve():
+                self.assertTrue(page.is_visible("#localReview"),page.inner_text("#localStatus"))
+                expect(page.locator("[data-local=confirm]")).to_be_disabled()
+                page.check("#localConsent")
+                click("confirm")
+            click("inspect")
+            page.select_option("#localMode","sdf-refine")
+            click("stage")
+            approve()
+            self.port.install.assert_not_called()
+            approve()
+            self.port.install.assert_called_once()
+            click("reuse")
+            expect(page.locator("#localSummary")).to_contain_text("4.1.8")
+            license_port.assert_not_called()
+            approve()
+            license_port.assert_called_once()
+            click("plan")
+            self.port.mount.assert_not_called()
+            approve()
+            self.assertTrue(self.port.mount.called, page.inner_text("#localStatus"))
+            panel = self.server.control._runs["alice"]
+            self.assertFalse(panel.submit or panel.publish)
+            click("water")
+            expect(page.locator("#localSummary")).to_contain_text("4096.0 MiB")
+            click("cancel")
+            self.assertEqual([c.args[0] for c in self.port.invoke.call_args_list],["plan","apply"])
+            page.check("#grantSubmit")
+            click("authorize")
+            approve()
+            panel = self.server.control._runs["alice"]
+            self.assertTrue(panel.submit)
+            self.assertFalse(panel.publish)
+            page.reload()
+            expect(page.locator("#environment")).to_be_visible()
+            expect(page.locator("#status")).to_contain_text("没有已登记")
+            self.assertFalse(panel.submit)
+            self.assertFalse(errors)
+        finally:
+            browser.close()
+
+
+class RunGate(test_studio_projects.Fixture):
+    def test_recheck_edited_project_not_just_the_default_request(self):
+        service = local_desktop.Assistant(self.control, "alice", lambda:"alice")
+        port = Mock()
+        record = dict(site="desk", mode="sdf-quick", diagnosis={})
+        service.configure(self.token, port, record, dict(submit=True, publish=False))
+        verify = port.mount.call_args.args[-1]
+        port.verify.return_value = dict(limits=dict(affinity_cores=6, available_bytes=18<<30, reserve_bytes=2<<30),
+                                        storage=dict(work=1,output=2,scratch=3))
+        request = dict(v5=dict(cores=8,orca_maxcore_mb=1024), memory_bytes=24<<30, concurrent=1)
+        project = dict(site="desk", plan=dict(budget=request, source=dict(candidates=["a","b"])))
+        self.assertFalse(verify(self.token, "admit", project))
+        request["v5"]["cores"]=4
+        request["memory_bytes"]=12<<30
+        self.assertTrue(verify(self.token, "admit", project))
+        port.volumes.assert_called_once_with(dict(work=2,output=4,scratch=6))
+        self.assertFalse(verify(self.token, "publish", project))
+
+    def test_preflight_rejects_before_intent_then_one_admission_and_read_only_restart(self):
+        control = self.control
+        body = test_studio_projects.sample()
+        response = self.call("projects/plan", body)
+        project = self.call("projects/create",test_studio_projects.approve(response,body), status=201)
+        engine = Mock()
+        engine.call.side_effect = lambda *a,**kw: test_studio_runs.Runs.dispatch(self,*a,**kw)
+        self.run = "e"*32
+        check = Mock(return_value=False)
+        control.mount_local("alice",self.token,control._projects["alice"],{"desk":lambda _:engine},
+                            submit=True,publish=False,verify=check)
+        plan = self.call("runs/project/"+project["project_id"])
+        self.intent = {k:plan[k] for k in ("project_id","freeze_id","key","candidates")}
+        self.intent["confirm"] = True
+        self.call("runs",self.intent,status=409)
+        engine.call.assert_not_called()
+        self.assertFalse(self.call("runs")["runs"])
+        check.return_value=True
+        self.call("runs",self.intent,status=202)
+        self.call("runs",self.intent,status=202)
+        self.assertEqual([c.args[0] for c in engine.call.call_args_list],["admit","query"])
+        control.revoke(self.token)
+        self.token=control.issue("alice")
+        self.assertFalse(self.call("runs")["submit"])
+        self.call("runs",self.intent,status=409)
+        self.assertEqual(self.call("runs/key/"+self.intent["key"])["run_id"],self.run)
+        self.assertEqual(engine.call.call_count,3)

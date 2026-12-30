@@ -125,9 +125,11 @@ def orca_paths(software):
 
 
 def orca_environment(software):
-    return dict(os.environ, LC_ALL='C', **orca_paths(software),
+    inherited = {key: os.environ[key] for key in ("HOME", "USER", "LOGNAME", "TMPDIR")
+                 if key in os.environ}
+    return dict(inherited, LC_ALL='C', **orca_paths(software),
                 OMP_NUM_THREADS='1', OPENBLAS_NUM_THREADS='1', MKL_NUM_THREADS='1',
-                OMPI_MCA_btl='self,vader,tcp')
+                OPAL_PREFIX=str(Path(software['openmpi'])), OMPI_MCA_btl='self,vader,tcp')
 
 
 def mpi_info(launcher, expected, env, timeout):

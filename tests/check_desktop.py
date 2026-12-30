@@ -2,6 +2,7 @@
 import hashlib
 import json
 import os
+import re
 from pathlib import Path
 import sys
 import tempfile
@@ -83,6 +84,12 @@ def exercise(root, samples, output):
             expect(wizard.locator("#environment")).to_be_visible()
             expect(wizard.locator("#status")).to_contain_text("没有已登记")
             wizard.screenshot(path=output / f"wizard-{i}.png")
+            assert page.evaluate("typeof window.localSetup") == "undefined"
+            wizard.click("#localAssist summary")
+            wizard.click("[data-local='inspect']")
+            expect(wizard.locator("#localData")).to_be_visible(timeout=60000)
+            expect(wizard.locator("#localReview")).to_be_hidden()
+            wizard.locator("#localAssist").screenshot(path=output / f"local-{i}.png")
             wizard.reload()
             expect(wizard.locator("#environment")).to_be_visible()
             for target in ("pbs", "local"):
@@ -146,6 +153,7 @@ if __name__ == "__main__":
         finally:
             os.chdir(previous)
     leftovers = [p.relative_to(work) for p in Path(work).rglob("*") if p.is_file()]
-    assert all(os.name == "nt" and p.parts[:2] == ("AppData", "LocalLow") and p.suffix == ".log"
+    assert all(os.name == "nt" and re.fullmatch(
+               r"AppData/LocalLow/SogouPY/(?:LOG/APP/SGTool_\d+\.log|logs/SGTool/\d+/log\.txt)",p.as_posix())
                for p in leftovers), "Private test data left in profile"
     print("external input method logs retained", len(leftovers))

@@ -86,7 +86,10 @@ class LocalControl:
     def revoke(self, token):
         """The desktop discards its previous grant on navigation or close."""
         with self._lock:
-            self._sessions.pop(token, None)
+            pair = self._sessions.pop(token, None)
+            panel = self._runs.get(pair[0]) if pair else None
+            if getattr(panel, "verify", None) is not None:
+                panel.submit = panel.publish = False
 
     def enable_projects(self, owner, projects):
         """Opt in only for a host-selected principal and set of trusted sites."""
@@ -106,6 +109,24 @@ class LocalControl:
                 raise ValueError("Cannot enable job history")
             self._runs[owner] = Runs(self._projects[owner], engines, submit, publish,
                                      lambda report: self._register(owner, "report", report))
+
+    def desktop_guard(self, owner, token):
+        with self._lock:
+            pair = self._sessions.get(token)
+            if self._closed or not pair or pair[0] != owner or monotonic() >= pair[1]:
+                raise PermissionError("expired")
+
+    def mount_local(self, owner, token, projects, engines, *, submit, publish, verify):
+        """Only the trusted desktop can replace the current window's local site."""
+        from studio_runs import Runs
+        panel = Runs(projects, engines, submit, publish,
+                     lambda report: self._register(owner, "report", report), verify=verify)
+        with self._lock:
+            pair = self._sessions.get(token)
+            if self._closed or not pair or pair[0] != owner or monotonic() >= pair[1]:
+                raise PermissionError("expired")
+            self._projects[owner] = projects
+            self._runs[owner] = panel
 
     def enable_receipts(self, owner, reader, request, *, groups=None):
         """Alternative to job control. A read-only port has no mutation handler."""
@@ -152,6 +173,8 @@ class LocalControl:
         def guard():
             with self._lock:
                 if self._sessions.get(token) != session or monotonic() >= session[1]:
+                    raise PermissionError
+                if projects not in (self._projects.get(session[0]), self._runs.get(session[0])):
                     raise PermissionError
         try:
             raw = None

@@ -117,6 +117,11 @@ class Channel:
         self.start = start
 
     def _connect(self, storage=None):
+        if getattr(self, "check_registration", None):
+            try:
+                self.check_registration()
+            except (OSError, ValueError, RuntimeError) as exc:
+                raise ChannelError("unavailable") from exc
         t = self.target
         require(t.distro in _names(), "distribution_missing")
         if not self.start:

@@ -80,7 +80,8 @@ def _subject(action, entry, data, submit):
 
 
 class Runs:
-    def __init__(self, projects, engines, submit, publish, register):
+    def __init__(self, projects, engines, submit, publish, register, *, verify=None):
+        self.verify = verify
         self.projects = projects
         self.root = projects.root
         self.engines = dict(engines)
@@ -226,6 +227,10 @@ class Runs:
                 factory = self.engines.get(record["site"])
                 submit = self._can_submit(record)
                 submitting = action == "admit"
+                if self.verify and (action in ("retry", "publish", "transfer") or (submitting and not item)):
+                    if not self.verify(token, action, record):
+                        return _CONFLICT
+                    guard()
                 if submitting:
                     require(factory and submit, "conflict")
                     if item:
@@ -269,7 +274,8 @@ class Runs:
                     if getattr(exc, "code", None) in ("conflict", "publication_rejected", "stale_release"):
                         return _CONFLICT
                     item["online"] = False
-                    self._save(path, item)
+                    if not getattr(self.projects, "history_only", False):
+                        self._save(path, item)
                     if old and action == "query" and not submitting:
                         return 200, _public(item, False)
                     return _UNAVAILABLE

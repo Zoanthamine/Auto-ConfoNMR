@@ -194,6 +194,8 @@ class Projects:
                 preference = prefix + "preference.json"
                 if raw is None:
                     return self._read(path, prefix, preference)
+                if getattr(self, "history_only", False):
+                    return _conflict("history_only")
                 body = _decode(raw, path, self.storage)
                 if path == "/api/sites/clear":
                     guard()

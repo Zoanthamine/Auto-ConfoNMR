@@ -1,0 +1,133 @@
+  const localButtons = [...$('localAssist').querySelectorAll('[data-local]')];
+  const localButton = id => localButtons.find(b=>b.dataset.local===id);
+  function resetLocal() {
+    $('localAssist').hidden=true;
+    $('localAssist').open=false;
+    for(const name of ['Host','Options','Installed','Grants','Data','Review']) $('local'+name).hidden=true;
+    for(const id of ['localStatus','localSummary','localDistro']) $(id).replaceChildren();
+    $('localData').querySelector('pre').textContent='';
+    for(const el of $('localAssist').querySelectorAll('input')) el.checked=false;
+    for(const b of localButtons) b.disabled=b.dataset.local==='confirm';
+    $('localMode').selectedIndex=0;
+    $('localXtb').disabled=false;
+  }
+  $('localMode').onchange=()=>{
+    const xtb=$('localXtb');
+    xtb.disabled=$('localMode').value.startsWith('xyz');
+    if(xtb.disabled) xtb.checked=false;
+  };
+  $('localConsent').onchange=()=>localButton('confirm').disabled=!$('localConsent').checked;
+  function localResult(r){
+    const review=r.state==='review', d=r.details || r, box=$('localSummary');
+    const mb=n=> (n/1048576).toFixed(1)+' MiB';
+    const facts=(label,value)=>{
+      const card=add(box,'div','');
+      add(card,'b',label);
+      add(card,'span',value);
+    };
+    box.replaceChildren();
+    $('localReview').hidden=!review;
+    $('localConsent').checked=false;
+    current.localKey=review?r.key:null;
+    const prompts={
+      ensemble:t('核对候选和文件摘要，仅为本次会话登记已有构象来源。','Review candidates and digest. Register this source for this session only.'),
+      prepare:t('仅进行所选 Windows 操作。新装可能下载 Ubuntu、申请系统权限并要求重启。已有实例可能启动。','Only the selected Windows step. Setup may download Ubuntu, request elevation or require a restart. Existing guests may start.'),
+      stage:t('在所选目标解压并核验本地缓存，不启动作业。','Stage and verify the local kit on this target. No jobs.'),
+      install:t('我已查看组件和许可，允许按清单安装、修复或切换私有版本，保留旧版本。','I reviewed the terms and approve this private version. Keep old versions.'),
+      license:t('我拥有使用许可，允许核验并在需要时导入 ORCA 原包，执行四进程通信检查。','I am licensed to use ORCA. Verify or import the package and test four MPI ranks.'),
+      configure:t('创建私有目录，保存个人站点，仅在无台账时初始化 v3。不提交作业。','Save the private site. Initialize v3 only when absent. No submission.'),
+      water:t('仅运行一次水分子自检，按 1、2、4 进程进行。','Run only the water test at 1, 2 and 4 ranks.'),
+      authorize:t('授权下列当前窗口权限。任务操作需另行确认。','Grant the displayed permissions to this window. Confirm each task separately.'),
+      uninstall:t('仅移除当前激活登记，保留版本、缓存、工程、报告、台账、原包、许可和发行版。','Remove activation only. Keep versions, cache, projects, reports, ledger, archives, licenses and distributions.'),
+      rollback:t('切换至已复检的旧版本，保留新版本及所有数据。','Activate the verified previous version. Keep all data.')
+    };
+    const labels={inspect:t('建模可用 · 计算待实测','Model ready · Compute unverified'),review:t('等待确认','Awaiting confirmation'),
+      configured:t('已配置 · 计算待实测','Configured · Computation unverified'),unverified:t('已核验组件，仍需诊断','Components checked. Diagnose next.'),
+      verified_water_only:t('仅水分子自检通过','Water test only passed'),rollback:t('已回退，请重新核对版本','Rolled back. Recheck versions.'),
+      uninstall:t('已卸载激活登记，数据保留','Activation removed. Data kept.')};
+    $('localStatus').textContent=[labels[r.state]||r.state,r.code,r.reason||r.host?.reason].filter(Boolean).join(' · ');
+    $('localStatus').className=r.state==='blocked'?'error':'notice';
+    $('localWhat').textContent=prompts[r.action]||'';
+    if(r.host){
+      const sel=$('localDistro');
+      sel.replaceChildren();
+      for(const opt of r.host.options||[]) sel.add(new Option(opt.name+' · WSL '+opt.version,opt.name));
+      if(r.host.can_install) sel.add(new Option(t('独立 Ubuntu 26.04','Separate Ubuntu 26.04'),'new'));
+      $('localHost').hidden=!sel.length;
+      $('localOptions').hidden=r.host.state!=='ready'||!r.kit;
+      if(!r.kit) facts(t('计算包','Compute kit'),t('请使用含 compute.tar.gz 的离线包','Open a kit containing compute.tar.gz'));
+    }
+    if(r.state==='ready'||r.state==='confirm'||r.state==='restart'){
+      $('localOptions').hidden=r.state!=='ready';
+      $('localHost').hidden=true;
+      $('localInstalled').hidden=$('localGrants').hidden=true;
+    }
+    if(r.mode && ['unverified','configured'].includes(r.state)){
+      localButton('ensemble').hidden=!r.mode.startsWith('xyz-');
+      $('localInstalled').hidden=false;
+      $('localRefine').hidden=localButton('water').hidden=!r.mode.endsWith('refine');
+      $('localGrants').hidden=!r.mounted;
+    }
+    if(['rollback','uninstall','history'].includes(r.state)) $('localInstalled').hidden=$('localGrants').hidden=true;
+    if(d.file) facts(d.file,d.candidates.join(' · ')+' · '+d.sha256);
+    if(d.distro) facts('WSL',d.distro+' · '+d.reason);
+    if(d.target) facts(t('目标','Target'),d.target.distro||d.target);
+    if(d.destination) facts(t('位置','Location'),d.destination.distro||d.destination);
+    if(d.mode) facts(t('模式','Mode'),d.mode);
+    if(d.operation||d.action) facts(t('操作','Operation'),d.operation||d.action);
+    if(d.components) facts(t('组件','Components'),d.components.join(' · '));
+    if(d.terms) facts(t('许可与用途','Terms and uses'),d.terms.join(' · '));
+    if(d.bytes) facts(t('本地包','Local archive'),mb(d.bytes));
+    if(d.expanded||d.peak_extra_bytes) facts(t('额外空间','Extra space'),mb(d.expanded||d.peak_extra_bytes));
+    if(d.accepted) facts('ORCA · MPI '+d.mpi,d.accepted);
+    if(d.site) facts(t('站点','Site'),d.site.id||d.site);
+    if(d.site?.work_root) facts(t('工作区','Work area'),d.site.work_root);
+    if(d.site?.scratch_root||d.scratch) facts(t('临时目录','Scratch'),d.site?.scratch_root||d.scratch);
+    if(d.output) facts(t('输出','Output'),d.output);
+    if(d.pool) facts(t('台账','Ledger'),d.pool.state+' · '+d.pool.active+t(' 活动',' active'));
+    if(d.request) facts(t('每组预算','Group budget'),d.request.cores+' CPU · '+mb(d.request.memory_bytes)+' · ×'+d.request.concurrent);
+    if(d.limits) facts(t('系统保留','Reserve'),mb(d.limits.reserve_bytes));
+    for(const v of [...Object.values(d.volumes||{}),...Object.values(d.host_volumes?.volumes||{})])
+      facts(t('所需 / 可用','Required / free'),mb(v.required_bytes)+' / '+mb(v.free_bytes));
+    if(r.action==='water') facts(d.host.distro||d.host,d.orca+' · '+mb(d.memory_bytes)+' · '+d.timeout_seconds+t(' 秒 / 档',' s per run'));
+    if(d.grants) facts(t('窗口权限','Window permissions'),JSON.stringify(d.grants));
+    const probe=d.probe||d.diagnosis;
+    if(probe){
+      facts(probe.status,probe.checked);
+      const fixes={directory:t('检查目录权限和空间后复检','Check permissions and space'),
+        refine:t('复核 ORCA 与配套 MPI，仍可快筛','Review ORCA and MPI. Sampling remains available.'),
+        kit:t('核对离线包，按当前模式修复并复检','Check the offline kit, repair this mode and recheck')};
+      for(const [k,v] of Object.entries(probe.items)) facts(k,v==='ok'?t('可用','Available'):
+        [v,probe.task,fixes[probe.remedies?.[k]]].join(' · '));
+      if(probe.task.startsWith('quick')) facts('ORCA · MPI',t('不涉及','Not required'));
+    }
+    $('localData').hidden=false;
+    const {key,...safe}=d;
+    $('localData').querySelector('pre').textContent=json(safe);
+  }
+  for(const button of localButtons) button.onclick=async()=>{
+    const owner=current, action=button.dataset.local;
+    if(!owner?.token||owner.localBusy||owner.busy) return;
+    owner.localBusy=true;
+    for(const b of localButtons) b.disabled=true;
+    $('localStatus').textContent=t('正在处理，请勿重复操作…','Working. Do not repeat this step…');
+    try{
+      const result=await window.localSetup(owner.token,{action,key:owner.localKey,confirmed:action==='confirm'&&$('localConsent').checked,
+        distro:$('localDistro').value,mode:$('localMode').value,xtb:$('localXtb').checked,
+        submit:$('grantSubmit').checked,publish:$('grantPublish').checked});
+      if(owner!==current) return;
+      localResult(result);
+      if(result.mounted){
+        $('grantSubmit').checked=$('grantPublish').checked=false;
+        $('site').replaceChildren();
+        display(null);
+        await refreshEnvironment();
+        if(owner===current) await loadSites(owner);
+      }
+    }catch{
+      if(owner===current) localResult({state:'blocked',reason:t('结果未知，请先复检，勿重复提交。','Unknown result. Recheck before continuing.')});
+    }finally{
+      owner.localBusy=false;
+      if(owner===current) for(const b of localButtons) b.disabled=b.dataset.local==='confirm';
+    }
+  };

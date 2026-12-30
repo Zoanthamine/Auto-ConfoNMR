@@ -71,6 +71,7 @@ def _tools(site, cfg):
     needed = requirements(cfg["modules"], sampling="input_energy_model" not in cfg,
                           authoritative=True, project_report=True)
     names = set(needed["tools"])
+    names.add("isostat")  # Also frozen and verified when the supplied ensemble skips sampling.
     if "crest" in names and "xtb" in site["software"]:
         names.add("xtb")
     missing = names - site["software"].keys()

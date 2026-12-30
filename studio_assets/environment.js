@@ -1,4 +1,5 @@
   function clearSession() {
+    resetLocal();
     current = {token:null};
     $('controls').disabled = true;
     $('openTasks').disabled = true;
@@ -50,6 +51,7 @@
       t('仅创建工程快照，不预留资源，不提交作业。','Create a frozen snapshot. No resource reservation or job submission.');
     $('jobsHelp').hidden = reviewOnly;
     const remote = env?.target === 'pbs';
+    $('localAssist').hidden = remote || !current.desktop || typeof window.localSetup !== 'function';
     const statusLabels = {available:t('可用','Available'),review:t('待复核','Review'),
       missing:t('缺失','Missing'),incompatible:t('不兼容','Incompatible')};
     const titles = {

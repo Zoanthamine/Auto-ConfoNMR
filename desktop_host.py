@@ -35,7 +35,8 @@ def save_export(download, folder):
     if folder.resolve(strict=True) != folder:
         raise ValueError("Expected an ordinary personal export directory")
     suffix = Path(download.suggested_filename).suffix.lower()
-    if suffix not in {".zip", ".sdf", ".csv", ".json", ".mol", ".pdb", ".xyz", ".txt"}:
+    if suffix not in {".zip", ".sdf", ".csv", ".json", ".mol", ".pdb", ".xyz", ".txt",
+                      ".html", ".xlsx", ".pdf", ".png", ".svg"}:
         suffix = ".bin"
     destination = folder / ("ConfoNMR-" + uuid4().hex[:12] + suffix)
     with source.open("rb") as src, destination.open("xb") as dst:
@@ -99,6 +100,13 @@ def session(exports, *, projects=None, observe=None):
                         raise PermissionError("Expired desktop session")
                     if projects is not None and target == "local":
                         server.control.enable_projects(owner, projects)
+                    elif target == "local":
+                        import local_desktop
+                        local_desktop.bind(wizard, server, owner, identity)
+                    def export_report(popup, download):
+                        if popup.url == server.url + "/viewer" and identity() == owner:
+                            save_export(download, exports)
+                    ctx.on("page", lambda popup: popup.on("download", lambda d: export_report(popup, d)))
                     studio_setup.connect(wizard, server, owner, target, identify=identity)
                     current_target = target
                     wizards.append(wizard)

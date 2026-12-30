@@ -106,5 +106,6 @@
       $('summary').scrollIntoView({block:'nearest'});
     });
   };
+{{local-setup.js}}
 {{environment.js}}
 })();

@@ -1,0 +1,47 @@
+<details id="localAssist" hidden>
+<summary><b data-en="Set up local computation">本机计算设置</b> · <span data-en="Optional · No changes until confirmed">可跳过，逐步确认后才更改</span></summary>
+<p class="muted" data-en="Modeling is ready. Check the host first, or reopen a saved site without job permissions.">建模已就绪。先检查本机，或复检上次保存的站点。重开不会授权作业。</p>
+<div class="row">
+<button data-local="inspect" data-en="Check host">检查本机</button>
+<button data-local="reopen" data-en="Recheck saved site">重开已保存站点</button>
+<button data-local="history" data-en="Offline history">只读离线历史</button>
+<button data-local="recover" data-en="Reconnect to query or cancel">重连查询与取消</button>
+</div>
+<p id="localStatus" role="status" aria-live="polite"></p>
+<div id="localHost" hidden>
+<label><span data-en="WSL 2 distribution">WSL 2 发行版</span><select id="localDistro"></select></label>
+<button data-local="prepare" data-en="Review Windows step">复核 Windows 操作</button>
+</div>
+<div id="localOptions" hidden>
+<label><span data-en="Required capability">所需能力</span><select id="localMode">
+<option value="sdf-quick" data-en="Sample SDF · No ORCA">SDF 快筛 · 无需 ORCA</option>
+<option value="sdf-refine" data-en="Sample and refine">SDF 采样与精修</option>
+<option value="xyz-refine" data-en="Refine existing XYZ">已有 XYZ 精修</option></select></label>
+<label><input type="checkbox" id="localXtb"> <span data-en="External xTB for sampling">采样需外部 xTB</span></label>
+<button data-local="stage" data-en="Review offline setup or repair">复核离线安装或修复</button>
+</div>
+<div id="localInstalled" hidden>
+<div id="localRefine" hidden>
+<p data-en="Refinement only. Use your own licensed Linux archive. You may skip and return to sampling.">仅精修需要自备许可的 Linux 原包。可跳过并返回快筛。</p>
+<button data-local="reuse" data-en="Check existing ORCA and MPI">检查已有 ORCA 与 MPI</button>
+<button data-local="choose" data-en="Choose original archive">选择原包</button></div>
+<button data-local="plan" data-en="Diagnose and preview site">诊断并预览站点</button>
+<button data-local="rollback" data-en="Preview rollback">预览回退</button>
+<button data-local="uninstall" data-en="Remove registration">预览卸载登记</button>
+</div>
+<div id="localGrants" hidden>
+<button data-local="ensemble" data-en="Register a verified XYZ set for this session">本次登记完整 XYZ 来源</button>
+<p data-en="This window only. Each submission and report still needs its own confirmation.">仅当前窗口有效。提交和报告仍需在任务页分别确认。</p>
+<label><input id="grantSubmit" type="checkbox"> <span data-en="Allow submission and retry">允许提交与重试</span></label>
+<label><input id="grantPublish" type="checkbox"> <span data-en="Allow report writing and mirroring">允许写报告与镜像</span></label>
+<button data-local="authorize" data-en="Review permissions">复核权限</button>
+<button data-local="water" data-en="Review optional water test">复核水分子自检（可跳过）</button>
+</div>
+<div id="localSummary"></div>
+<details id="localData" hidden><summary data-en="Details and fingerprints">完整参数与指纹</summary><pre></pre></details>
+<div id="localReview" hidden>
+<label><input type="checkbox" id="localConsent"> <span id="localWhat"></span></label>
+<button data-local="confirm" disabled data-en="Confirm this step">仅确认本步</button>
+<button data-local="cancel" data-en="Cancel">取消</button>
+</div>
+</details>

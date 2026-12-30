@@ -35,7 +35,7 @@ def profiles(state, config):
     return Projects(state, sites)
 
 
-def engines(projects, policy):
+def engines(projects, policy, *, trusted_worker=None):
     """Storage estimates are part of a separate trusted host policy, never the bundle."""
     from studio_engine import Engine
     data = json.loads(policy.read_text(encoding="utf-8-sig"), object_pairs_hook=personal_site._unique_fields)
@@ -51,7 +51,12 @@ def engines(projects, policy):
             raise ValueError("Expected a managed site")
         if site.backend == "local" and sys.platform != "linux":
             raise ValueError("Native execution requires Linux")
-        port = site.jobs()
+        if site.backend == "local" and trusted_worker is not None:
+            from managed_host import launch
+            from managed_linux import native
+            port = native(site.load, launch=partial(launch, trusted_worker=trusted_worker))
+        else:
+            port = site.jobs()
         result[name] = lambda record, s=site, c=costs, p=port: Engine(
             s, record["project_id"], record["freeze_id"], port=p, **c)
     return result
@@ -81,8 +86,13 @@ def connect(page, server, owner, target="local", *, identify=None):
         if page.url != url or (identify is not None and identify() != owner):
             return
         grant = server.control.issue(owner, environment=partial(discover, target=target))
-        page.evaluate("([url, token]) => { if (location.href === url && self === top)"
-                      " return window.openProjectWizard(token, true) }", [url, grant])
+        try:
+            page.evaluate("([url, token]) => { if (location.href === url && self === top)"
+                          " return window.openProjectWizard(token, true) }", [url, grant])
+        except Exception:
+            release()
+            if not page.is_closed():
+                raise
 
     page.on("close", release)
     page.on("framenavigated", lambda frame: release() if frame == page.main_frame else None)

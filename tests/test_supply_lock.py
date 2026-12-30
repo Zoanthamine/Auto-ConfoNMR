@@ -22,16 +22,19 @@ effective_plan ledger_capacity ledger_dispatch ledger_project ledger_store local
 managed_host managed_jobs managed_recovery managed_reports managed_resources managed_unit managed_v5
 managed_views orca_smoke personal_site plan_protocol resource_budget site_doctor site_probes
 managed_contract managed_service managed_linux verified_ensemble wsl_control wsl_delivery wsl_protocol
+local_compute local_compute_checks local_provision local_maintenance local_target local_refine local_refine_mpi local_refine_archive
 """
 DESKTOP = """
 studio_engine site_service site_adapters native_task_reader release_summary site_card studio_control studio_delivery studio_projects
 studio_reports studio_runs studio_setup studio_tasks studio_viewer studio_wizard task_host
 task_page task_query web_studio wsl_channel wsl_jobs wsl_mirror wsl_storage
 desktop_host desktop_bootstrap studio_pages studio_environment studio_requests studio_task_view report_delivery
+local_desktop local_port local_windows local_windows_channel local_windows_native
 """
 PAGES = """
 assignments.js destination.js locale.js model-options.js model-payload.js model-state.js
 environment.css environment.html environment.js
+local-setup.css local-setup.html local-setup.js
 portable.js report-preview.js requests.js tasks.css tasks.html tasks.js wizard-requests.js
 wizard-state.js wizard.css wizard.html wizard.js workbench.css workbench.html workbench.js
 """

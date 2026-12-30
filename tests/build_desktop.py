@@ -171,7 +171,31 @@ def runtime(root, deps, browsers, font_root=None):
     print(len(profile["runtime"]), digest(root / "runtime.json"))
 
 
-def assemble(root, pin):
+def attach_compute(root, archive, pin):
+    """Pair the approved application with one local, independently pinned compute kit."""
+    import tarfile
+    from local_windows_channel import _bundle
+    if not pin or not re.fullmatch("[0-9a-f]{64}", pin):
+        raise ValueError("Expected the reviewed compute manifest digest")
+    target = root / "compute.tar.gz"
+    copy(archive, target)
+    sha = digest(target)
+    with target.open("rb") as stream:
+        size = _bundle(stream, sha, pin)
+    with tarfile.open(target, "r|gz") as stream:
+        member = next(iter(stream))
+        if member.name != "compute.json":
+            raise ValueError("Compute manifest must be first")
+        profile = json.load(stream.extractfile(member))
+    files = json.loads((ROOT/"distribution/manifests/remote.json").read_bytes())["files"]
+    if (profile["version"] != (ROOT/"VERSION").read_text().strip()
+            or {n[4:] for n in profile["files"] if n.startswith("app/")} != set(files)
+            or any(profile["files"]["app/"+n]["sha256"] != digest(ROOT/n) for n in files)):
+        raise ValueError("Compute peer and desktop are from different sources")
+    return dict(pin=pin, sha256=sha, bytes=target.stat().st_size, expanded=size)
+
+
+def assemble(root, pin, archive=None, compute_pin=None, previous_pin=None):
     sys.path.insert(0, str(ROOT))
     import installer
     if not pin or digest(root / "runtime.json") != pin:
@@ -189,6 +213,12 @@ def assemble(root, pin):
     data = dict(schema=1, platform=SYSTEM, version=(app / "VERSION").read_text().strip(),
                 python=profile["python"], runtime_sha256=pin, application=installer.DESKTOP_PIN,
                 members={name: row["sha256"] for name, row in files.items()})
+    if archive or compute_pin:
+        data["compute"] = attach_compute(root, archive, compute_pin)
+        if previous_pin:
+            if not re.fullmatch("[0-9a-f]{64}", previous_pin):
+                raise ValueError("Unrecognized rollback pin")
+            data["compute"]["previous_pin"] = previous_pin
     (root / "desktop.json").write_text(json.dumps(data, sort_keys=True), "utf8")
     if WIN:
         launcher = root / "Auto-ConfoNMR.cmd"
@@ -217,8 +247,11 @@ if __name__ == "__main__":
     parser.add_argument("--browsers", type=Path)
     parser.add_argument("--font-root", type=Path)
     parser.add_argument("--pin")
+    parser.add_argument("--compute", type=Path)
+    parser.add_argument("--compute-pin")
+    parser.add_argument("--previous-compute-pin")
     a = parser.parse_args()
     if a.stage == "runtime":
         runtime(a.root.resolve(), a.deps, a.browsers, a.font_root)
     else:
-        assemble(a.root.resolve(), a.pin)
+        assemble(a.root.resolve(), a.pin, a.compute, a.compute_pin, a.previous_compute_pin)

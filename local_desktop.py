@@ -1,0 +1,275 @@
+"""Window-bound preparation and grants. No endpoint in the workbench or report."""
+import json
+import hashlib
+import os
+from pathlib import Path
+import re
+import secrets
+from time import monotonic
+
+import local_compute
+import local_port
+import local_provision
+import local_refine
+import local_refine_mpi
+from local_windows import WindowsSetup, REASONS
+from local_windows_native import checked, private_directory, require
+import personal_site
+from site_probes import fingerprint
+
+
+HINT = {
+    "missing_kit":"请重新打开含匹配 compute.tar.gz 的已核准离线包。",
+    "ledger_recovery":"原台账无法确认是完整的 v3，请保留原库并先恢复或升级。",
+    "active_work":"存在活动或状态不明的作业，请在任务历史核实状态。",
+    "site_changed":"安装、工具、模板或个人设置已变化，请重新诊断并核准新计划。",
+    "low_space":"请检查计算盘可用空间，包括解压、回退和运行空间。",
+    "low_memory_or_cpu":"当前 CPU 或内存不足，请释放资源并复检。",
+    "budget_changed":"可用资源已变化，请重新预览。原科学参数未改变。",
+    "expired":"本次确认已失效，请重新打开向导并复核。",
+    "no_previous":"找不到已核实的旧版本，请重开原离线包。",
+    "dialog":"无法打开文件选择器，请使用图形桌面。",
+    "cancelled":"已取消，可以稍后继续。",
+}
+OFF = dict(submit=False, publish=False)
+
+
+class Assistant:
+    def __init__(self, control, owner, identify):
+        self.control, self.owner, self.identify = control, owner, identify
+        self.state = Path.home()/"Auto-ConfoNMR-local"
+        self.setup = WindowsSetup(self.state) if os.name == "nt" else None
+        self.kit = local_port.package()
+        self.destination = self.target = self.record = self.pending = None
+        self.epoch = 0
+        self.token = None
+
+    def guard(self, token):
+        require(self.identify() == self.owner, "changed")
+        self.control.desktop_guard(self.owner, token)
+
+    def review(self, token, action, details, callback):
+        key = secrets.token_hex(32)
+        self.pending = (token, key, monotonic()+600, callback)
+        return dict(state="review", action=action, details=details, key=key)
+
+    def inspect(self):
+        status = (self.setup.resume() if self.setup else
+                  dict(state="ready", reason="Ubuntu Linux", options=[]))
+        return dict(state="inspect", host=status, model="ready", verification="unverified",
+                    kit={k:v for k,v in self.kit.items() if k != "archive"} if self.kit else None,
+                    saved=(self.state/"station.json").is_file())
+
+    def configure(self, token, target, record, grants, *, save=False):
+        self.guard(token)
+        if save:
+            private_directory(self.state, create=True)
+            data = dict(spec=target.spec, destination=target.destination, record=record)
+            personal_site.write_record(self.state/"station.json", dict(data, digest=fingerprint(data)))
+        self.epoch += 1
+        epoch = self.epoch
+
+        def verify(session, action, project):
+            try:
+                self.guard(session)
+                permit = grants["submit" if action in ("admit", "retry") else "publish"]
+                if not (permit and session == token and epoch == self.epoch and project["site"] == record["site"]):
+                    return False
+                current = target.verify(record)
+                if action in ("admit", "retry"):
+                    budget = project["plan"]["budget"]
+                    local_provision.check_resources(current["limits"], dict(
+                        cores=budget["v5"]["cores"], memory_bytes=budget["memory_bytes"],
+                        orca_maxcore_mb=budget["v5"]["orca_maxcore_mb"], concurrent=budget["concurrent"]))
+                    count = len(project["plan"]["source"]["candidates"]) if action == "admit" else 1
+                    target.volumes({k:count*n for k,n in current["storage"].items()})
+                self.guard(session)
+                return epoch == self.epoch
+            except Exception:
+                return False
+
+        target.mount(self.control, self.owner, token, record, grants, verify)
+        self.target, self.record, self.destination = target, record, target.destination
+        return dict(state="configured", site=record["site"], mode=record["mode"],
+                    diagnosis=record["diagnosis"], grants=grants, mounted=True)
+
+    def reopen(self, token, *, history=False):
+        private_directory(self.state)
+        path = self.state/"station.json"
+        require(checked(path).st_size <= 131072, "changed")
+        data = json.loads(path.read_bytes(), object_pairs_hook=personal_site._unique_fields)
+        digest = data.pop("digest")
+        require(fingerprint(data) == digest and self.kit and data["spec"]["pin"] == self.kit["pin"], "changed")
+        target = local_port.Target(self.kit, data["destination"], self.state, data["spec"]["mode"],
+                                   data["spec"]["external_xtb"])
+        record = data["record"]
+        if history:
+            target.invoke("history", record=record)
+            self.epoch += 1
+            target.mount(self.control, self.owner, token, record, OFF, lambda *_:False, history=True)
+            return dict(state="history", mounted=True, grants=OFF)
+        target.verify(record)
+        return self.configure(token, target, record, OFF)
+
+    def handle(self, token, request):
+        self.guard(token)
+        if self.token != token:
+            self.epoch += 1
+            self.token = token
+            self.destination = self.target = self.record = self.pending = None
+        pending, self.pending = self.pending, None
+        op = request["action"]
+        if op == "confirm":
+            require(pending and pending[0] == token and pending[1] == request.get("key")
+                    and monotonic() < pending[2] and request.get("confirmed") is True, "expired")
+            result = pending[3]()
+            self.guard(token)
+            return result
+        if op in ("inspect", "cancel"):
+            return self.inspect()
+        if op == "reopen":
+            return self.reopen(token)
+        if op == "recover":
+            return self.reopen(token, history=True)
+        if op == "history":
+            from studio_projects import Projects
+            self.epoch += 1
+            projects = Projects(private_directory(self.state), {})
+            projects.history_only = True
+            self.control.mount_local(self.owner, token, projects, {}, **OFF, verify=lambda *_:False)
+            return dict(state="history", mounted=True, grants=OFF)
+        if op == "prepare" and self.setup:
+            name = request["distro"]
+            facts = self.setup.inspect()
+            require(facts["state"] in ("select","confirm") and (
+                (name == "new" and facts["can_install"]) or
+                any(x["name"] == name for x in facts["options"])), "invalid_selection")
+
+            def prepare():
+                result = self.setup.prepare(name, confirmed=True, expected=facts)
+                self.destination = result.get("target")
+                self.target = self.record = None
+                self.epoch += 1
+                return result
+
+            return self.review(token, op, dict(distro=name, phase=facts.get("pending"),
+                                               reason=facts["reason"]), prepare)
+        if op == "stage":
+            target = local_port.Target(self.kit, self.destination, self.state, request["mode"], request["xtb"])
+
+            def stage():
+                plan = target.stage()
+                self.guard(token)
+
+                def install():
+                    self.epoch += 1
+                    runtime = target.install(plan)
+                    self.target, self.record = target, None
+                    return dict(state="unverified", components=runtime["components"], mode=runtime["mode"])
+
+                return self.review(token, "install", plan, install)
+
+            return self.review(token, op, dict(target=self.destination or "Linux", **target.spec,
+                archive="compute.tar.gz", bytes=self.kit["bytes"], expanded=self.kit["expanded"],
+                sha256=self.kit["sha256"], components=local_compute.components(request["mode"], request["xtb"])), stage)
+        target, record = self.target, self.record
+        require(target is not None, "missing_kit")
+        if op in ("reuse", "choose"):
+            require(target.spec["mode"].endswith("refine"), "target")
+            source = local_port.choose_archive() if op == "choose" else None
+            plan = local_refine.plan_refine(source, target=target.destination)
+            detail = plan.summary()
+            detail["destination"] = target.destination or "Linux"
+            if target.peer:
+                from local_refine_archive import UNPACK_LIMIT
+                costs = dict(work=UNPACK_LIMIT+detail["bytes"], scratch=1 << 30, output=1 << 30)
+                detail["host_volumes"] = target.volumes(costs)
+
+            def install_refine():
+                if target.peer:
+                    require(target.volumes(costs)["roles"] == detail["host_volumes"]["roles"], "changed")
+                self.epoch += 1
+                receiver = (lambda: target.peer.open_refine(pin=target.spec["pin"])) if target.peer else None
+                result = local_refine.apply_refine(plan, confirmed=True, licensed=True, open_receiver=receiver)
+                return dict(state="unverified", communication=result["communication"])
+
+            return self.review(token, "license", detail, install_refine)
+        if op in ("rollback", "uninstall"):
+            plan = target.invoke("maintain", operation=op)
+
+            def maintain():
+                self.epoch += 1
+                result = target.invoke("maintain", operation=op, confirmation=plan["confirmation"], confirmed=True)
+                self.target = self.record = None
+                return result
+
+            return self.review(token, op, plan, maintain)
+        if op == "plan":
+            plan = target.invoke("plan")
+            volumes = target.volumes(plan["storage"])
+            details = dict(plan, host_volumes=volumes,
+                           output=str(self.state/"reports") if target.peer else plan["site"]["work_root"])
+            if plan["probe"]["status"] == "blocked":
+                return dict(state="blocked", code="site_changed", details=details, reason=HINT["site_changed"])
+
+            def configure():
+                current = target.volumes(plan["storage"])
+                require(current.get("roles") == volumes.get("roles"), "changed")
+                result = target.invoke("apply", plan=plan, confirmed=True)
+                return self.configure(token, target, result, OFF, save=True)
+
+            return self.review(token, "configure", details, configure)
+        require(record is not None, "site_changed")
+        plan = target.verify(record)
+        if op == "ensemble":
+            import verified_ensemble
+            from portable_archive import MAX_ZIP_BYTES
+            require(record["mode"].startswith("xyz-"), "target")
+            path = local_port.choose_archive(ensemble=True)
+            require(checked(path).st_size <= MAX_ZIP_BYTES, "archive_size")
+            with path.open("rb") as stream:
+                digest = hashlib.file_digest(stream, "sha256").hexdigest()
+            content = verified_ensemble.load(path, digest)
+            ids = [item["id"] for item in json.loads(content["text"])["candidates"]]
+
+            def register():
+                verified_ensemble.load(path, digest)
+                target.ensembles = {"gfn2-"+digest[:12]:dict(path=str(path), sha256=digest)}
+                return self.configure(token, target, record, OFF)
+
+            return self.review(token, op, dict(file=path.name, sha256=digest, candidates=ids), register)
+        if op == "water":
+            require(record["mode"].endswith("refine"), "missing_orca")
+            detail = dict(host=target.destination or "Linux", orca=plan["site"]["software"]["orca"],
+                ranks=[1,2,4], scratch=plan["site"]["scratch_root"], **local_provision.WATER,
+                timeout_seconds=120, energy_span_below_Eh=1e-7)
+            return self.review(token, op, detail, lambda: target.invoke("water", record=record, confirmed=True))
+        require(op == "authorize", "target")
+        grants = {k:request[k] for k in OFF}
+        require(all(type(v) is bool for v in grants.values()), "target")
+
+        def authorize():
+            target.verify(record)
+            return self.configure(token, target, record, grants)
+
+        return self.review(token, op, dict(site=record["site"], mode=record["mode"],
+                           grants=grants, request=record["request"], storage=record["storage"]), authorize)
+
+
+def bind(page, server, owner, identify):
+    assistant = Assistant(server.control, owner, identify)
+    url = server.url+"/wizard"
+
+    def invoke(source, token, request):
+        try:
+            require(source["page"] is page and source["frame"] is page.main_frame
+                    and page.url == page.main_frame.url == url and type(request) is dict, "expired")
+            return assistant.handle(token, request)
+        except Exception as exc:
+            code = getattr(exc, "code", str(exc))
+            if not isinstance(code, str) or not re.fullmatch("[a-z_]{2,64}", code):
+                code = "check_failed"
+            hints = {**REASONS, **local_refine_mpi.REASONS, **HINT}
+            return dict(state="blocked", code=code, reason=hints.get(code, "请检查目标、权限及离线包后复检，仍可建模和快筛。"))
+
+    page.expose_binding("localSetup", invoke)

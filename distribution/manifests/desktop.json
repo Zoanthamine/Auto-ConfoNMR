@@ -32,8 +32,21 @@
     "ledger_dispatch.py",
     "ledger_project.py",
     "ledger_store.py",
+    "local_compute.py",
+    "local_compute_checks.py",
+    "local_desktop.py",
     "local_ledger.py",
+    "local_maintenance.py",
+    "local_port.py",
     "local_project.py",
+    "local_provision.py",
+    "local_refine.py",
+    "local_refine_archive.py",
+    "local_refine_mpi.py",
+    "local_target.py",
+    "local_windows.py",
+    "local_windows_channel.py",
+    "local_windows_native.py",
     "managed_contract.py",
     "managed_host.py",
     "managed_jobs.py",
@@ -118,6 +131,9 @@
     "studio_assets/environment.css",
     "studio_assets/environment.html",
     "studio_assets/environment.js",
+    "studio_assets/local-setup.css",
+    "studio_assets/local-setup.html",
+    "studio_assets/local-setup.js",
     "studio_assets/locale.js",
     "studio_assets/model-options.js",
     "studio_assets/model-payload.js",
@@ -174,7 +190,7 @@
   "role": "desktop",
   "schema": 1,
   "tree": {
-    "bytes": 2596316,
-    "sha256": "70fc48b45a45bc794600606e4ff52addddd21fc5156724e067e8aa299a8a8aa3"
+    "bytes": 2767372,
+    "sha256": "05d591089483d9e0449a6659c22c44550b08f5e77111eaf0e72d4797676eb98f"
   }
 }

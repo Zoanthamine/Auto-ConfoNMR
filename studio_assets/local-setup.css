@@ -1,0 +1,12 @@
+#localAssist{margin:1rem 0;padding:1rem;border:1px solid #94b6b0;border-radius:12px;background:#fff}
+#localAssist summary{cursor:pointer;color:#164f4b}
+#localAssist [hidden]{display:none!important}
+#localAssist button{margin:.35rem .3rem .35rem 0}
+#localAssist label{display:inline-flex;gap:.5rem;align-items:center;margin:.25rem;flex-wrap:wrap}
+#localAssist input{width:auto}
+#localSummary{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,210px),1fr));gap:.45rem}
+#localSummary div{padding:.6rem;background:#eff6f4;border-radius:6px;overflow-wrap:anywhere}
+#localSummary b{display:block;font-size:.8rem;color:#39645b}
+#localAssist pre{max-height:22rem;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere}
+#localReview{padding:.8rem;background:#fff5d9;margin-top:.8rem;border-radius:8px}
+#localStatus{overflow-wrap:anywhere}
