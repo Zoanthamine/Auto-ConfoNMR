@@ -251,9 +251,11 @@ class Projects:
         return 200, record
 
     @staticmethod
-    def _confirm(review, body, plan, target, peaks):
+    def _confirm(review, body, plan, target, input_review, peaks):
         """Compare the target's fresh preview before consuming the one-shot confirmation."""
         differences = list(_diff(review["plan"], plan))
+        if review["input_review"] != input_review:
+            differences.append(dict(field="input_review", before=None, after=None))
         if review["target"] != target:
             differences.append(dict(field="site_identity", before=None, after=None))
         if differences:
@@ -298,7 +300,10 @@ class Projects:
                 except ValueError:
                     return _conflict("ensemble_changed") if creating else (400, {"error": "invalid_ensemble"})
             archive = base64.b64decode(body["zip_base64"], validate=True)
-            files, peaks = self.storage.inputs(archive, strict_transfer=alias is not None)
+            files, input_review = self.storage.inputs(archive, strict_transfer=alias is not None)
+            peaks = sum(input_review["nuclei"].values())
+            # Hash the normalized input that will be frozen, not the ZIP container.
+            expected = {name: sha256(text.encode("utf8")).hexdigest() for name, text in files.items()}
             guard()
             with site.projects.snapshot(files) as snapshot:
                 plan = snapshot.preview(**options)
@@ -307,14 +312,22 @@ class Projects:
                 if (origin["kind"] != ("verified_ensemble" if alias else "new_sampling")
                         or alias and origin["sha256"] != options["ensemble"]["sha256"]):
                     raise ValueError("Different ensemble in preview")
+                hashes = plan["input_sha256"]
+                if ([c["id"] for c in origin["candidates"]] != [c["id"] for c in input_review["candidates"]]
+                        or not isinstance(hashes, dict) or not expected.items() <= hashes.items()
+                        or any((name in expected) != (name in hashes)
+                               for name in ("experiment.csv", "assignments.csv"))):
+                    raise ValueError("Different inputs in preview")
                 if not creating:
                     key = secrets.token_hex(16)
                     if len(self.reviews) >= 64:
                         del self.reviews[next(iter(self.reviews))]
                     self.reviews[key] = dict(session=token, site=body["site"], ensemble=alias, plan=deepcopy(plan),
+                                             input_review=deepcopy(input_review),
                                              registration=site, target=snapshot.identity,
                                              deadline=self.clock() + TTL, used=False)
-                    return 200, dict(review_id=key, site=body["site"], plan=plan, peaks=peaks, ttl=TTL)
+                    return 200, dict(review_id=key, site=body["site"], plan=plan, peaks=peaks,
+                                     input_review=input_review, ttl=TTL)
 
                 def current():
                     guard()
@@ -329,7 +342,7 @@ class Projects:
                     current()
 
                 current()
-                conflict = self._confirm(review, body, plan, snapshot.identity, peaks)
+                conflict = self._confirm(review, body, plan, snapshot.identity, input_review, peaks)
                 if conflict:
                     return conflict
 
@@ -349,7 +362,7 @@ class Projects:
             return _conflict("recheck_required", _request_changes(review, body["request"]))
 
         record = dict(site=body["site"], project_id=project, plan=plan, peaks=peaks,
-                      freeze_id=receipt["freeze_id"])
+                      input_review=input_review, freeze_id=receipt["freeze_id"])
         try:
             self.storage.write(prefix + project + ".json",
                                dict(record=record, digest=self.storage.fingerprint([prefix, record])))

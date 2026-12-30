@@ -1,6 +1,7 @@
 """Modelling, export and legacy project use cases. No HTTP listener or control permissions."""
 
 import base64
+import hashlib
 import io
 import json
 import re
@@ -460,19 +461,9 @@ def _form_settings(data):
                 effective_solvent=canonical_solvent(data['solvent']))
 
 
-def api_import_export(payload):
-    """Load a complete portable project or explicitly import settings alone."""
+def _portable_zip(payload):
     from portable_archive import MAX_ZIP_BYTES, read_zip
 
-    if 'json_text' in payload:
-        if payload.get('config_only') is not True or 'zip_base64' in payload:
-            raise ValueError('单独的 studio_export.json 只能显式载入配置，完整恢复请使用 ZIP')
-        data = read_manifest(payload['json_text'])
-        keys = ('format', 'version', 'calibration', *STUDIO_EXPORT_OPTIONS)
-        data = {key: data[key] for key in keys if key in data}
-        return {'ok': True, 'config_only': True, 'has_structures': False,
-                **_form_settings(data),
-                'manifest': data, 'candidates': [], 'assignment_rows': []}
     encoded = payload.get('zip_base64')
     if not isinstance(encoded, str) or not encoded or payload.get('config_only'):
         raise ValueError('完整恢复需要便携迁移 ZIP，不能降级为配置导入')
@@ -482,7 +473,77 @@ def api_import_export(payload):
         raw = base64.b64decode(encoded, validate=True)
     except ValueError as exc:
         raise ValueError('无效的 ZIP 编码数据') from exc
-    files = read_zip(raw)
+    return raw, read_zip(raw)
+
+
+def _decimal_key(value):
+    """Ignore insignificant zeros without applying a Decimal precision context."""
+    if not value:
+        return '0'
+    sign, digits, exponent = value.as_tuple()
+    full = ''.join(map(str, digits))
+    compact = full.rstrip('0')
+    return ('-' if sign else '') + compact + 'e' + str(exponent + len(full) - len(compact))
+
+
+def api_portable_review(payload):
+    """Compare v1 inputs locally without importing variants or exposing option values."""
+    from science_config import is_truthy_ch2_lock
+
+    if set(payload) != {'zip_base64'}:
+        raise ValueError('请选择完整便携 ZIP')
+    raw, files = _portable_zip(payload)
+    data, assignments = read_export(files)
+    options = build_options(data)
+    # As in plan_protocol._resolve, an explicit SP window also applies
+    # outside the polyol preset. The ordinary form does not restore it.
+    if data.get('sp_freq_window_kcal') is not None:
+        options.setdefault('sp_freq_window_kcal', data['sp_freq_window_kcal'])
+    form = _form_settings(data)
+    options.update(nmr_methods=form['effective_methods'], modules=form['effective_modules'])
+    omitted = list(form['omitted_analysis'])
+    if 'sp_freq_window_kcal' in options and options.get('hbond_profile') != 'polyol':
+        omitted.append('sp_freq_window_kcal')
+
+    def digest(value):
+        if isinstance(value, float) and value.is_integer():
+            value = int(value)
+        text = json.dumps(value, sort_keys=True, separators=(',', ':'), allow_nan=False)
+        return hashlib.sha256(text.encode()).hexdigest()
+
+    ids = [c['id'] for c in data['candidates']]
+    structures = {name: hashlib.sha256(text.encode()).hexdigest()
+                  for name, text in files.items() if name.startswith('inputs/')}
+    peaks = peak_index((data['experiment'] or {}).get('rows', []))
+    # Peak and candidate order are visible in the editor. Match assignment
+    # records by their unique candidate and signal, independent of CSV order.
+    table = [(s, nucleus, _decimal_key(ppm), [_decimal_key(j) for j in couplings])
+             for s, (nucleus, ppm, couplings) in peaks.items()]
+    mapping = sorted((r['candidate'], r['signal'], r['atoms']) for r in assignments)
+    locks = sorted((r['candidate'], r['signal']) for r in assignments if is_truthy_ch2_lock(r.get('ch2_lock')))
+    checks = dict(candidates=digest(ids), structures=digest(structures), peaks=digest(table),
+                  assignments=digest(mapping), locks=digest(locks))
+    for key, value in options.items():
+        if key in ('module_analysis', 'modules'):
+            checks.update({key + '.' + k: digest(v) for k, v in value.items()})
+        else:
+            checks[key] = digest(value)
+    return dict(ok=True, sha256=hashlib.sha256(raw).hexdigest(), checks=checks,
+                counts=[len(ids), len(peaks), len(mapping), len(locks)], omitted=omitted)
+
+
+def api_import_export(payload):
+    """Load a complete portable project or explicitly import settings alone."""
+    if 'json_text' in payload:
+        if payload.get('config_only') is not True or 'zip_base64' in payload:
+            raise ValueError('单独的 studio_export.json 只能显式载入配置，完整恢复请使用 ZIP')
+        data = read_manifest(payload['json_text'])
+        keys = ('format', 'version', 'calibration', *STUDIO_EXPORT_OPTIONS)
+        data = {key: data[key] for key in keys if key in data}
+        return {'ok': True, 'config_only': True, 'has_structures': False,
+                **_form_settings(data),
+                'manifest': data, 'candidates': [], 'assignment_rows': []}
+    _, files = _portable_zip(payload)
     manifest, assignments = read_export(files)
     candidates = []
     for item in manifest['candidates']:
@@ -507,4 +568,4 @@ def api_import_export(payload):
 ROUTES = {'/api/inspect': api_inspect, '/api/enumerate': api_enumerate,
           '/api/custom-candidate': api_custom_candidate, '/api/suggest-atom-map': api_suggest_atom_map,
           '/api/parse-nmr': api_parse_nmr, '/api/prepare': api_prepare,
-          '/api/import-export': api_import_export}
+          '/api/import-export': api_import_export, '/api/portable-review': api_portable_review}

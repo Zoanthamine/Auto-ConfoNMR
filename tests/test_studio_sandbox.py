@@ -327,11 +327,15 @@ class ReportTests(unittest.TestCase):
             const read = Blob.prototype.arrayBuffer;
             File.prototype.arrayBuffer = function(){
                 if(this.name.endsWith('.html'))return read.call(this);
-                return new Promise(resolve => window.finishRead = () => resolve(new ArrayBuffer(1)));
+                return new Promise(resolve => {
+                    window.finishRead = () => resolve(new ArrayBuffer(1));
+                    document.body.dataset.readPending = 'yes';
+                });
             };
         }""")
         self.page.locator("#reportFolder").set_input_files(folder)
-        self.page.wait_for_function("typeof window.finishRead === 'function'")
+        expect(self.page.locator("body")).to_have_attribute("data-read-pending", "yes")
+        self.assertTrue(self.page.evaluate("typeof window.finishRead === 'function'"))
         self.page.locator("#reportFile").set_input_files(
             dict(name="new.html", mimeType="text/html", buffer=b"<h1>New report</h1>"))
         expect(self.page.frame_locator("#reportFrame").locator("h1")).to_have_text("New report")

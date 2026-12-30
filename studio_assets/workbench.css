@@ -218,6 +218,16 @@ header{padding:14px 20px;background:#183246}
 #analysisWarning strong{color:#914215}
 .portable-bar label.chk{font-size:13px;font-weight:600;gap:12px;flex-wrap:wrap;max-width:100%}
 .portable-bar .file-pick-btn{background:#fff;color:#11635e;border-color:#b3d3d0}
+#compareBundles{flex-basis:100%;min-width:0;margin:0;padding:0;background:none;border:none;font-size:13px}
+#compareBundles summary{color:#11635e;cursor:pointer;font-weight:600}
+#compareBundles .toolbar{display:flex;flex-wrap:wrap;gap:12px}
+#compareBundles .file-pick-wrap{max-width:100%;min-width:0}
+#compareBundles table{width:100%;max-width:640px;margin:10px 0;table-layout:fixed}
+#compareBundles th,#compareBundles td{padding:5px;text-align:left;white-space:normal;overflow-wrap:anywhere}
+#compareBundles code{white-space:normal;overflow-wrap:anywhere}
+#compareBundles p:empty{display:none}
+#comparisonStatus[data-kind=ok]{color:#11635e}
+#comparisonStatus[data-kind=warn],#comparisonOmitted{color:#914215}
 @media(max-width:760px){
  .destinations{grid-template-columns:repeat(2,minmax(0,1fr))}
  .mast h1{font-size:15px}.mast svg{display:none}

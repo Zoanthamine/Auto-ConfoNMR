@@ -6,6 +6,48 @@
       add(entry,'code',json(row.before) + ' → ' + json(row.after));
     }
   }
+  function inputReview(parent, record) {
+    const review = record.input_review;
+    const box = add(parent,'div','');
+    box.id = 'inputReview';
+    if (!review || !['no_peaks','pending','assigned'].includes(review.status)) {
+      add(box,'p',t('此记录缺少峰表核对摘要。请核对原始文件，勿从峰数推断归属。',
+        'No input review recorded. Check the original files. Peak counts alone do not establish assignments.')).className = 'warning';
+      return;
+    }
+    if (review.status === 'no_peaks') {
+      add(box,'p',t('未提供实验峰表或归属表。','No peak or assignment table supplied.'));
+      return;
+    }
+    add(box,'strong',t('输入峰表与归属','Peak and assignment inputs'));
+    add(box,'p','¹³C · ' + review.nuclei.C + ' / ¹H · ' + review.nuclei.H +
+      t('（位移单位 ppm） · 含 J 值的峰（Hz） · ', ' (shifts in ppm) · Peaks with J values (Hz) · ') + review.with_j);
+    if (review.status === 'assigned') {
+      const table = add(box,'table','');
+      add(table,'caption',t('归属行数 · ','Assignment rows · ') + review.assignments);
+      const head = table.createTHead().insertRow();
+      for (const title of [t('候选','Candidate'), t('归属行','Assigned rows'),
+                           t('多原子行','Multi-atom rows'),t('CH₂ 锁定行','CH₂ locked rows')])
+        add(head,'th',title).scope = 'col';
+      const body = table.createTBody();
+      for (const item of review.candidates) {
+        const row = body.insertRow();
+        add(row,'th',item.id).scope = 'row';
+        for (const count of [item.assigned,item.grouped,item.locked]) add(row,'td',count);
+      }
+    } else {
+      add(box,'p',t('未提供归属表。峰表中的信号尚未归属。',
+        'No assignment table supplied. The peaks are unassigned.')).className = 'warning';
+    }
+    const files = add(box,'details','');
+    add(files,'summary',t('计划中的 CSV 文件 SHA-256','SHA-256 of CSV inputs in the plan'));
+    for (const name of ['experiment.csv','assignments.csv']) {
+      const digest = record.plan.input_sha256[name];
+      if (digest) add(files,'code',name + ' · ' + digest);
+    }
+    add(box,'p',t('请对照原始记录核实样品、溶剂、原子编号与数据来源。文件一致不能证明峰来自实测或归属正确。',
+      'Check sample, solvent, atom numbering and provenance against the originals. Matching files cannot prove measurements or correct assignments.')).className = 'muted';
+  }
   function summary(record) {
     const {plan,site,project_id,freeze_id,peaks,ttl} = record;
     const {source,config,budget} = plan;
@@ -34,7 +76,7 @@
       field(t('新采样','New sampling'),source.candidates.map(c => c.id + ' · ' + c.input).join(' / '));
       field(t('采样','Sampling'),config.sampling_engine + ' · ' + config.sampling_solvation);
     }
-    field(t('实验峰','Peaks'),peaks || t('0 · 仅预测','0 · Prediction only'));
+    field(t('实验峰','Peaks'),peaks === 0 ? t('0 · 仅预测','0 · Prediction only') : peaks ?? t('未知','Unknown'));
     field(t('方法 / 溶剂','Methods / solvent'),(config.methods.join(', ') || config.task_preset) + ' / ' + config.solvent);
     const {cores,memory_gb,orca_maxcore_mb} = budget.v5;
     field(t('每组预算','Per group'),cores + t(' 核',' cores') + ' · ' + memory_gb + ' GiB · MaxCore ' + orca_maxcore_mb + ' MB');
@@ -44,6 +86,7 @@
     field(t('计划 ID','Plan ID'),plan.plan_id);
     if (freeze_id) field(t('冻结 ID','Freeze ID'),freeze_id);
     else field(t('有效期','Valid for'),ttl + t(' 秒，建项时重新核验',' s, rechecked on creation'));
+    inputReview(root,record);
     add(root,'strong',t('计划调整','Plan changes') + ' · ' + plan.changes.length);
     changes(root,plan.changes);
     const details = add(root,'details','');

@@ -25,6 +25,12 @@ input[type=checkbox]{accent-color:#096e68;width:18px;height:18px;margin:1px 0;fl
 .review{border-top:4px solid #10756d}.wide{width:100%}.open label{flex:1;min-width:190px}
 .open button{align-self:flex-end}.open h2{margin:0}.open input{font-family:monospace}
 #summary:empty + p{display:block}#summary:not(:empty) + p{display:none}
+#inputReview{padding:12px;border-radius:8px;background:#f2f8f7;font-size:14px}
+#inputReview>*+*,#inputReview code{display:block;margin-top:8px}
+#inputReview table{display:table;width:100%;table-layout:fixed;border-collapse:collapse;font-variant-numeric:tabular-nums}
+#inputReview caption{text-align:left;color:#506b75}
+#inputReview th,#inputReview td{text-align:right;border-bottom:1px solid #d3e2df;padding:5px 3px}
+#inputReview th:first-child{text-align:left}
 dl{display:grid;grid-template-columns:120px minmax(0,1fr);gap:8px 10px}
 dt{color:#506b75;font-size:14px}dd{margin:0;font-weight:500}
 code,pre{font:13px/1.55 ui-monospace,monospace;white-space:pre-wrap;overflow-wrap:anywhere}

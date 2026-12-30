@@ -136,7 +136,11 @@ def exercise(root, samples, output, i, *, local_only=False):
             agent = cdp.send("Browser.getVersion")["userAgent"]
             assert "Headless" not in agent and "Chrome/" in agent
             assert page.evaluate("document.visibilityState") == "visible"
-            page.wait_for_function("window.screenX > -32000 && window.screenY > -32000")
+            # Poll without compiling a string inside the application's document.
+            deadline = monotonic() + 13
+            while not page.evaluate("window.screenX > -32000 && window.screenY > -32000"):
+                assert monotonic() < deadline, "Desktop window never became visible"
+                page.wait_for_timeout(50)
             window["bounds"] = cdp.send("Browser.getWindowBounds", {"windowId":window["windowId"]})["bounds"]
             assert page.evaluate("""() => {
                 const canvas = document.createElement('canvas'), ctx = canvas.getContext('2d');
@@ -162,7 +166,7 @@ def exercise(root, samples, output, i, *, local_only=False):
             assert page.input_value("#studioTarget") == "model"
             page.screenshot(path=output / f"workbench-{i}.png", timeout=35000)
             page.click("#openEnvironment")
-            page.wait_for_function("document.getElementById('environmentHint').textContent.length > 0")
+            expect(page.locator("#environmentHint")).not_to_have_text("", timeout=13000)
             assert len(wizards)==1, page.inner_text("#environmentHint")
             wizard = wizards[0]
             assert wizard.context != page.context and wizard.url.split('/')[2] != page.url.split('/')[2]

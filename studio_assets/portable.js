@@ -43,6 +43,72 @@ async function exportPortableZip(){
     state.preparing=false;el('prepareBtn').disabled=false;el('exportZipBtn').disabled=false;updatePrepareSummary();
   }
 }
+function portableBody(buffer){
+  var bytes=new Uint8Array(buffer), bin='';
+  for(var i=0;i<bytes.length;i+=32768)bin+=String.fromCharCode(...bytes.subarray(i,i+32768));
+  return {zip_base64:btoa(bin)};
+}
+
+(function(){
+  const fields=[el('originalZip'),el('returnedZip')], labels=['原包','重导包'];
+  const details=el('comparisonDetails'), status=el('comparisonStatus');
+  const parts={candidates:'候选及顺序',structures:'结构文件',peaks:'峰表与耦合',
+               assignments:'信号与原子组',locks:'CH₂ 锁定'};
+  let revision=0;
+  function message(text,kind=''){
+    status.dataset.kind=kind;
+    status.textContent=text;
+  }
+  function line(parent,label,value){
+    const code=document.createElement('code');
+    code.textContent=value;
+    parent.append(label,' ',code,document.createElement('br'));
+  }
+  async function compare(){
+    const current=++revision, files=fields.map(input=>input.files[0]);
+    details.hidden=true;
+    for(const id of ['comparisonCounts','comparisonHashes','comparisonDiff','comparisonOmitted'])el(id).replaceChildren();
+    if(!files.every(Boolean))return message('请选择原包和重导包。');
+    message('正在核对两份 ZIP…');
+    const reviews=[];
+    try{
+      for(const file of files){
+        if(file.size>8*1024*1024)throw new Error();
+        const body=portableBody(await file.arrayBuffer());
+        if(current!==revision)return;
+        const data=await post('/api/portable-review',body);
+        if(current!==revision)return;
+        if(!data.ok)throw new Error();
+        reviews.push(data);
+      }
+    }catch{
+      if(current===revision)message(reviews.length?'重导包核对失败，请检查 ZIP 与大小限制。':'原包核对失败，请检查 ZIP 与大小限制。','warn');
+      return;
+    }
+    reviews.forEach((item,index)=>{
+      const row=el('comparisonCounts').insertRow();
+      const header=document.createElement('th');
+      header.scope='row';header.textContent=labels[index];row.append(header);
+      item.counts.forEach(n=>row.insertCell().textContent=n);
+      line(el('comparisonHashes'),labels[index],item.sha256);
+      if(item.omitted.length)line(el('comparisonOmitted'),index?'重导包无法恢复的设置':'原包无法恢复的设置',item.omitted.join(', '));
+    });
+    const [a,b]=reviews;
+    const keys=new Set([...Object.keys(a.checks),...Object.keys(b.checks)]);
+    const diff=[...keys].filter(k=>a.checks[k]!==b.checks[k]);
+    if(diff.length){
+      message('核对项有差异，请保留两份文件。','warn');
+      for(const key of diff)line(el('comparisonDiff'),parts[key]||'建项设置',key);
+    }else if(a.sha256===b.sha256)message('两份 ZIP 字节一致。','ok');
+    else message('核对项一致，ZIP 字节不同。','ok');
+    details.hidden=false;
+  }
+  fields.forEach(input=>input.addEventListener('change',compare));
+  el('clearComparison').addEventListener('click',()=>{
+    fields.forEach(input=>{input.value='';input.dispatchEvent(new Event('change'))});
+  });
+})();
+
 async function importStudioBundle(input,practice=false){
   var file=input.files&&input.files[0];if(!file)return;
   if(practice&&!/\.zip$/i.test(file.name)){input.value='';showToast('请选择练习 ZIP。','warning');return}
@@ -51,9 +117,8 @@ async function importStudioBundle(input,practice=false){
   try{
     var body={};
     if(/\.zip$/i.test(file.name)){
-      var buf=await file.arrayBuffer(), bytes=new Uint8Array(buf), bin='';
-      for(var i=0;i<bytes.length;i++)bin+=String.fromCharCode(bytes[i]);
-      body.zip_base64=btoa(bin);
+      var buf=await file.arrayBuffer();
+      body=portableBody(buf);
     }else{
       if(!confirm('仅载入建项配置？当前结构、峰表与归属将保持不变。完整恢复请选择 ZIP。'))return;
       body.config_only=true;

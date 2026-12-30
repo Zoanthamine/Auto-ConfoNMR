@@ -50,6 +50,25 @@
   <div class="portable-bar" aria-label="跨电脑便携恢复">
     <label class="chk">批量添加候选 · SDF / PDB<input id="customFiles" type="file" multiple accept=".pdb,.sdf,.mol,.smi,.txt" onchange="uploadCustomFiles(this)"></label>
     <label class="chk">恢复便携包 · ZIP / JSON<input id="importExportFile" type="file" accept=".json,.zip,application/json,application/zip" onchange="importStudioBundle(this)"></label>
+    <details id="compareBundles">
+      <summary>核对两份便携 ZIP</summary>
+      <p class="hint">只读比对，不替换当前工程。仅核对 v1 结构、峰表、归属和建项选项。请另核来源与使用许可。</p>
+      <div class="toolbar">
+        <label class="chk">原包<input id="originalZip" type="file" accept=".zip,application/zip"></label>
+        <label class="chk">重导包<input id="returnedZip" type="file" accept=".zip,application/zip"></label>
+        <button type="button" class="ghost" id="clearComparison">清除比对</button>
+      </div>
+      <strong role="status" id="comparisonStatus">请选择原包和重导包。</strong>
+      <div id="comparisonDetails" hidden>
+        <table>
+          <thead><tr><th scope="col">ZIP</th><th scope="col">候选</th><th scope="col">峰数</th><th scope="col">归属行</th><th scope="col">锁定行</th></tr></thead>
+          <tbody id="comparisonCounts"></tbody>
+        </table>
+        <p id="comparisonDiff"></p>
+        <p id="comparisonOmitted"></p>
+        <details><summary>查看两份 ZIP 的 SHA-256</summary><div id="comparisonHashes"></div></details>
+      </div>
+    </details>
     <div id="analysisNotice" role="status" hidden>
       <strong>已恢复以下后处理设置。切换任务预设会重置这些值。</strong>
       <code id="restoredAnalysis"></code>

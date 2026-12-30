@@ -40,7 +40,7 @@ REPORT_ARTIFACTS = {
 }
 
 
-def _json_body(handler):
+def _json_body(handler, *, portable_zip=False):
     sizes = handler.headers.get_all('Content-Length', [])
     if len(sizes) != 1 or handler.headers.get('Transfer-Encoding'):
         raise ValueError('需要明确的请求体长度')
@@ -49,7 +49,13 @@ def _json_body(handler):
     length = int(sizes[0])
     if length <= 0:
         raise ValueError('请求体为空')
-    if length > MAX_BODY:
+    limit = MAX_BODY
+    if portable_zip:
+        from portable_archive import MAX_ZIP_BYTES
+        # A single ZIP grows by 4/3 in transit. Keep the decoded archive
+        # limit in read_zip and the normal JSON cap for all other payloads.
+        limit = max(limit, 4 * ((MAX_ZIP_BYTES + 2) // 3) + 64)
+    if length > limit:
         raise ValueError('请求体过大')
     payload = handler.rfile.read(length)
     if len(payload) != length:
@@ -60,6 +66,8 @@ def _json_body(handler):
         raise ValueError('请求体不是合法 JSON：'+str(exc))
     if not isinstance(result, dict):
         raise ValueError('请求体必须是 JSON 对象')
+    if length > MAX_BODY and set(result) != {'zip_base64'}:
+        raise ValueError('请求体过大')
     return result
 
 
@@ -83,14 +91,21 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header('Content-Length', str(len(data)))
         self.send_header('Cache-Control', 'no-store')
         self.send_header('X-Content-Type-Options', 'nosniff')
-        if self.server.control is not None:
-            policy = "default-src 'none'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'"
+        # The ordinary workbench also runs in a user's browser, outside the
+        # desktop host's network filter. Its scripts and styles ship inline.
+        # Preserve legacy embedding and keep report documents sandboxed below.
+        control = self.server.control is not None
+        if control or (content_type == 'text/html' and not report):
+            policy = "default-src 'none'; connect-src 'self'; base-uri 'none'"
+            if control:
+                policy += "; frame-ancestors 'none'"
             if content_type == 'text/html':
                 policy += ("; frame-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; "
                            "img-src data: blob:; form-action 'none'")
             self.send_header('Content-Security-Policy', policy)
             self.send_header('Referrer-Policy', 'no-referrer')
-            self.send_header('Cross-Origin-Resource-Policy', 'same-origin')
+            if control:
+                self.send_header('Cross-Origin-Resource-Policy', 'same-origin')
         if report:
             self.send_header('Content-Security-Policy', REPORT_CSP)
             self.send_header('Referrer-Policy', 'no-referrer')
@@ -232,7 +247,7 @@ class Handler(BaseHTTPRequestHandler):
                        'application/json')
             return
         try:
-            payload = _json_body(self)
+            payload = _json_body(self, portable_zip=path in ('/api/import-export', '/api/portable-review'))
             result = handler(payload)
             status = 200
         except TimeoutError:

@@ -552,8 +552,8 @@
     "sha256": "fdc5b6a1331414889d5b8d39acde495d5530c7f6040ac77a755f571b07a80466"
   },
   "site_adapters.py": {
-    "bytes": 7227,
-    "sha256": "ffdbc4b7a32e01a2e402b30491a041838763b3a2a3d109ae3d674abbce3ae67f"
+    "bytes": 8250,
+    "sha256": "17ca91323878cf6407b38e76b9c56be6d178e3b87b6953a5a9101b7564585e48"
   },
   "site_doctor.py": {
     "bytes": 14606,
@@ -564,8 +564,8 @@
     "sha256": "e8087b442f171970eaec9ee9d3c93013ba113d103389f3767aa1dba291970f2f"
   },
   "site_service.py": {
-    "bytes": 16593,
-    "sha256": "04419650e56c699e6f007f90e65fe95b9958a9c5afa0f06bdcbc35b8f7690f3f"
+    "bytes": 17655,
+    "sha256": "e43a2f8092535d64257198207075263aa6ec40a67c01a18e5c603e3ad529d711"
   },
   "solvent_options.py": {
     "bytes": 4678,
@@ -628,8 +628,8 @@
     "sha256": "378d0f42c0b7aef173af6c3c9926a85137d42dd6fd1570c8d7cf445e5e464b57"
   },
   "studio_assets/locale.js": {
-    "bytes": 48186,
-    "sha256": "81071b96aa98d8359efaca9f7f0ad4f93263a58dcaadd5ec0a9cfdf20687b10d"
+    "bytes": 49773,
+    "sha256": "b6207163abab9b35123f79ac2690bd439b8dd210d46d80a98ba4d233052908ec"
   },
   "studio_assets/model-options.js": {
     "bytes": 4743,
@@ -644,8 +644,8 @@
     "sha256": "d118d0613996c7c9a571564c13e19b251825ab64358cea188cb088366f3c2d50"
   },
   "studio_assets/portable.js": {
-    "bytes": 8722,
-    "sha256": "2a39176c5e6b1a7cf894f97bf0edef1263599d138d5085b4a934036c39a5bd83"
+    "bytes": 11643,
+    "sha256": "8ec9447dd49cf5f880734f52345b7352ffcd92e30df2095cb23865e66fe487fd"
   },
   "studio_assets/report-preview.js": {
     "bytes": 13685,
@@ -672,28 +672,28 @@
     "sha256": "d50c518ebb38e4f4962e69e6a305aa44806861e933fe5c4268771a9501aeb246"
   },
   "studio_assets/wizard-state.js": {
-    "bytes": 5564,
-    "sha256": "b9da7df78c7764741561086509e1af7787c29cd8755d66f6c787cf959cb2e88b"
+    "bytes": 8151,
+    "sha256": "5a91dc8da252a88ad2730987636a4c6ed9c032582265e710c347d72a5ccc22d5"
   },
   "studio_assets/wizard.css": {
-    "bytes": 3397,
-    "sha256": "2fa2683fc0f666b7f43c45d24d70bd90b5183899908e7504e5a236db59cc87a9"
+    "bytes": 3859,
+    "sha256": "c0c12be4f47abf5f4e136b90866aebf18b808d73eacec97af564d9893dd6917b"
   },
   "studio_assets/wizard.html": {
     "bytes": 5645,
     "sha256": "dd83c9bcbeaaab697c588280c0d6d91645f194966e2fbdd7b5a36ff175a7bc51"
   },
   "studio_assets/wizard.js": {
-    "bytes": 4691,
-    "sha256": "c8abc4179dbf0edd6d7eaa7489d2e933494d1089a379c0c7ffa01633aa4814c5"
+    "bytes": 4868,
+    "sha256": "6fc14efcf99513881d9851d0a4c74593dfeab61dfd26fef8157e534298759646"
   },
   "studio_assets/workbench.css": {
-    "bytes": 17774,
-    "sha256": "86b88968a8281c476bef54748ac119c60b351ddb0c130b7bbfed4210e1355877"
+    "bytes": 18483,
+    "sha256": "8011027afaf1dbef22aac5440fdcd20d87bc305f329b455b931f9bc56145a8b4"
   },
   "studio_assets/workbench.html": {
-    "bytes": 28007,
-    "sha256": "8eb78cd1f10b6f32b72999e73c85ee1c5dc63a6f8f27e67ac4a7c52c649387c1"
+    "bytes": 29187,
+    "sha256": "13138471837f8bafaca9abf6b2833cc62965729297501bc5f98077e875f2754f"
   },
   "studio_assets/workbench.js": {
     "bytes": 40322,
@@ -732,8 +732,8 @@
     "sha256": "9caa31b55424db61a577470ba746addebfc529099987683b6aa8ee152941bda5"
   },
   "studio_requests.py": {
-    "bytes": 25798,
-    "sha256": "ad8bc4f5f87431333e0e6afeaefd505b33b57cf5e699f30b7c40fd1f1189afce"
+    "bytes": 28822,
+    "sha256": "a057e84a05c540e326b0f090c3e3f297bf621a4ca3c04fcb50ec5fc04dc95915"
   },
   "studio_runs.py": {
     "bytes": 16480,
@@ -788,8 +788,8 @@
     "sha256": "393c0b4210fe503cdc90bb75ca2eea35f6296e85861b0ebab232635dd18ccf9c"
   },
   "web_studio.py": {
-    "bytes": 16143,
-    "sha256": "55cb0a9cf853b67184a1ef546d93d156ad972aa2da385ab60e9941fd6d0b0838"
+    "bytes": 17029,
+    "sha256": "17eb80c787a39b6e6e599ac20d18a426ffb47372b2e0b41411c349493b5cfb9d"
   },
   "workflow_cli.py": {
     "bytes": 1120,

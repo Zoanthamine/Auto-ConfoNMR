@@ -4,6 +4,8 @@
 
 ## 不配置站点也能建模
 
+第十五批新增[比对两份便携 ZIP 和核对建项输入](local-verification.md)。核对原包和重导包时不替换当前工程。**未签 L4。**
+
 从桌面或 `python web_studio.py` 打开工作台，默认仅建模。在首屏的「批量添加候选」中同时选择 A.sdf、B.sdf，再到第 02 步核对候选。在第 03 步留空峰表或选择仅结构，在第 04 步下载 ZIP。新开工作台导入这个包，核对候选顺序与零峰。批量读取完成前不能导出，同批任一失败都不会只加入部分候选。
 
 - **练习包**　用「高级设置」里的练习入口。它丢弃包内峰表与归属，清除上一份实验的草稿、映射和原包，只恢复候选与计算设置。示例峰表只供查看。普通 ZIP 导入会完整恢复实验，单独导入配置会保留当前实验。v1 包不能自动判断峰表来自模拟还是实测。
@@ -66,7 +68,7 @@ Windows 要经 WSL2 建项时，在对应条目增加下面的 `wsl` 对象。�
 | GET /api/sites | 本人登记的别名、通道、资源限制和有效默认选择 |
 | POST /api/sites/probe | site 和 task，限 model、quick、refine，另有已登记完整构象时可选 refine-xyz |
 | POST /api/sites/save、/api/sites/clear | 保存 site 与 request，清除使用空对象 |
-| POST /api/projects/plan | site、request、zip_base64。返回 review_id、plan、有效期和实验峰数 |
+| POST /api/projects/plan | site、request、zip_base64。返回 review_id、plan、有效期、实验峰数和 input_review 输入摘要 |
 | POST /api/projects/create | 重传当前输入和预算，携带 review_id、plan_id、confirm、accept_changes、accept_concurrency 和 accept_experiment。201 返回工程 ID 与确认摘要 |
 | GET /api/projects/ID | 读取本人留存的确认摘要和冻结 ID，不查询作业 |
 

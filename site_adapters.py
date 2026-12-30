@@ -12,8 +12,10 @@ import local_project
 import personal_site
 import portable_archive
 from runtime_files import _checked, _read_member
+from science_config import is_truthy_ch2_lock
 import site_doctor
 from site_probes import fingerprint
+from studio_export import read_export
 
 
 def sources(entries):
@@ -50,9 +52,27 @@ class DesktopFiles:
 
     @staticmethod
     def inputs(archive, *, strict_transfer):
+        """Summarize validated v1 inputs without copying signal names or values into receipts."""
         files = portable_archive.read_zip(archive, strict_transfer=strict_transfer)
-        manifest = json.loads(files[portable_archive.MANIFEST])
-        return files, len((manifest["experiment"] or {}).get("rows", []))
+        manifest, assignments = read_export(files)
+        rows = (manifest["experiment"] or {}).get("rows", [])
+        nuclei = {"C": 0, "H": 0}
+        with_j = 0
+        for row in rows:
+            nuclei[row["nucleus"]] += 1
+            if row.get("j_hz") is not None and str(row["j_hz"]).strip():
+                with_j += 1
+        candidates = {c["id"]: dict(id=c["id"], assigned=0, grouped=0, locked=0)
+                      for c in manifest["candidates"]}
+        for row in assignments:
+            item = candidates[row["candidate"]]
+            item["assigned"] += 1
+            item["grouped"] += int(";" in row["atoms"])
+            item["locked"] += int(is_truthy_ch2_lock(row.get("ch2_lock")))
+        review = dict(status="assigned" if assignments else "pending" if rows else "no_peaks",
+                      nuclei=nuclei, with_j=with_j, assignments=len(assignments),
+                      candidates=list(candidates.values()))
+        return files, review
 
     def exists(self, name):
         return os.path.lexists(self.root / name)

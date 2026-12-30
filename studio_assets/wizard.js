@@ -45,7 +45,12 @@
   $('site').onchange = () => siteDefaults();
   $('ensemble').onchange = () => selectSource(current.sites.find(s => s.id === $('site').value));
   $('task').onchange = () => { $('checks').replaceChildren(); current.check = null; renderJourney(); };
-  for (const id of ['cores','memory','maxcore','concurrent','bundle']) $(id).oninput = changed;
+  for (const id of ['cores','memory','maxcore','concurrent']) $(id).oninput = changed;
+  $('bundle').oninput = () => {
+    if (!current?.record) return;
+    display(null);
+    status('便携包已更改，请重新预览。','ZIP changed. Preview the inputs again.');
+  };
   for (const id of approvals) $(id).onchange = updateConsent;
   $('probe').onclick = () => {
     $('checks').replaceChildren();
