@@ -366,7 +366,7 @@
       <input id="reportFolder" type="file" webkitdirectory data-styled-file="1" class="file-input-hidden" onchange="checkReportFolder(this)">
       <span class="file-pick-btn">核对样品目录</span>
     </label>
-    <span class="hint">选择直接包含 诊断报告.html 的单个样品目录。只在本机读取报告和引用的标准附件，不上传文件。</span>
+    <span class="hint">选择直接包含 诊断报告.html 的单个样品目录。只在本机读取报告、引用的标准附件和同级 report.sha256 清单，不上传文件。</span>
     <div id="reportCheck" hidden>
       <p><code id="reportFolderName"></code> <strong role="status" id="reportCheckStatus"></strong> <span id="reportTally"></span></p>
       <details id="reportCheckDetails" hidden>
@@ -374,8 +374,13 @@
         <code>诊断报告.html</code><code class="digest" id="reportPageDigest"></code>
         <ol id="reportCheckList"></ol>
       </details>
+      <div id="bundledInventory" hidden>
+        <p><strong role="status" id="bundledInventoryStatus"></strong> <span id="bundledInventoryTally"></span></p>
+        <ol id="bundledInventoryDiff" hidden></ol>
+        <p class="hint">随包清单只能核对包内文件是否一致。请另行取得可信的来源清单，独立比对。</p>
+      </div>
       <div id="reportInventory" hidden>
-        <p class="hint">发送方可保存完整清单。接收方选择来源清单，与本次读取的 HTML 和链接附件比对。文件变动后请重新选择目录。</p>
+        <p class="hint">可另选来源清单，与本次读取的 HTML 和链接附件独立比对。文件变动后请重新选择目录。</p>
         <div class="inventory-actions">
           <button type="button" class="ghost" id="saveInventory">保存摘要清单</button>
           <label class="file-pick-wrap">

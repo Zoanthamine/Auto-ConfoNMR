@@ -3,6 +3,14 @@
 <p id="jobsHelp" class="muted" data-en="To submit, first create or open a snapshot. Closing this window does not cancel jobs.">提交前请创建或打开快照。关闭窗口不会取消作业。</p>
 </div>
 <fieldset id="tasks" disabled hidden>
+<dialog id="runAction" class="stack" aria-labelledby="runActionTitle" aria-describedby="runActionScope">
+<h2 id="runActionTitle" data-en="Confirm job action">确认作业操作</h2>
+<p id="runActionScope"></p>
+<div class="row">
+<button type="button" id="runBack" autofocus data-en="Go back">返回</button>
+<button type="button" id="runProceed" class="primary" data-en="Confirm action">确认操作</button>
+</div>
+</dialog>
 <section class="stack">
 <div class="row"><h2><small>04</small><span data-en="Jobs and history">作业与历史</span></h2>
 <p id="runStatus" class="notice" role="status"></p></div>
@@ -16,11 +24,20 @@
 <div class="task-layout">
 <div class="stack">
 <div class="row"><b data-en="My jobs">我的作业</b><button id="refreshRuns" data-en="Refresh history">刷新历史</button></div>
+<div id="runFilters" class="stack">
+<label><span data-en="Filter by request, project or job ID">按原请求号、工程号或作业号筛选</span>
+<input id="runSearch" type="search" autocomplete="off" spellcheck="false" maxlength="64"></label>
+<label class="row"><input id="runPendingOnly" type="checkbox" autocomplete="off">
+<span data-en="Only unresolved or in-flight requests">仅看待核实和在途请求</span></label>
+<p class="muted" data-en="Last saved status only. Select a request to check it. Do not resubmit.">列表仅显示历史记录。点选原请求核实，勿重发。</p>
+</div>
 <div id="runList" class="stack"></div>
 </div>
 <div class="stack">
 <div class="row"><b data-en="Job details">作业详情</b><button id="refreshRun" data-en="Check status">查询状态</button></div>
-<code id="runId"></code>
+<div id="runRequest" hidden><b data-en="Original request ID">原请求号</b><code id="runRequestKey"></code></div>
+<div id="runState" hidden></div>
+<div id="runNumber" hidden><b data-en="Job ID">作业号</b><code id="runId"></code></div>
 <div id="runConfirmed" class="muted"></div>
 <div id="runSummary"></div>
 <div id="batches"></div>

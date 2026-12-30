@@ -62,20 +62,41 @@ header{display:flex;align-items:baseline;flex-wrap:wrap;gap:.35rem 1.2rem;paddin
  background:#fff;border-bottom:1px solid #d6e0ea}
 h1{font-size:1rem;margin:0}#status{color:#305f61}#status.error{color:#9c341d}
 #reportSummary{flex-basis:100%}#reportSummary:empty{display:none}
+button{border:1px solid #17685f;border-radius:6px;background:#edf9f6;color:#12564e;
+ font:inherit;font-weight:600;padding:.38rem .75rem;cursor:pointer}
+button:disabled{opacity:.6;cursor:default}
+dialog{max-width:min(31rem,80vw);border:1px solid #bacbd9;border-radius:12px;color:inherit;
+ padding:1rem;overflow-wrap:anywhere}
+dialog::backdrop{background:#10284488}
+#packageDetail{white-space:pre-line;margin:0 0 1rem}
+#packageAccept{background:#17685f;color:white}
+#savedDownload{color:#345573;font-size:.88rem}
 iframe{border:0;width:100%;min-height:0;flex:1}
 @media screen and (max-width:520px), screen and (max-height:480px){
  header{gap:.2rem .75rem;padding:.5rem .75rem}
 }
 </style></head><body><main>
 <header><h1>Auto-ConfoNMR · 已登记报告</h1>
+<button type="button" id="reportPackage" hidden></button>
 <span id="reportSummary"></span>
-<span role="status" id="status">请从本机受信应用打开报告。</span></header>
+<span role="status" id="status">请从本机受信应用打开报告。</span>
+<span role="status" id="savedDownload"></span></header>
+<dialog id="packagePrompt" aria-labelledby="packageDetail">
+<p id="packageDetail"></p>
+<button type="button" id="packageCancel" autofocus></button>
+<button type="button" id="packageAccept"></button></dialog>
 <iframe id="preview" title="已登记报告预览" sandbox="allow-scripts allow-downloads"
  referrerpolicy="no-referrer"></iframe></main>
 <script>
 (() => {
   const status = document.getElementById('status');
   const summary = document.getElementById('reportSummary');
+  const bundle = document.getElementById('reportPackage');
+  const saved = document.getElementById('savedDownload');
+  const prompt = document.getElementById('packagePrompt');
+  const cancel = document.getElementById('packageCancel');
+  const accept = document.getElementById('packageAccept');
+  cancel.onclick = () => prompt.close();
   let english = false;
   const t = (zh,en) => english ? en : zh;
 {{report_summary}}
@@ -97,6 +118,12 @@ iframe{border:0;width:100%;min-height:0;flex:1}
     document.documentElement.lang = t('zh-CN','en');
     document.title = document.querySelector('h1').textContent = 'Auto-ConfoNMR · ' + t('已登记报告','Registered report');
     summary.textContent = '';
+    saved.textContent = '';
+    prompt.close();
+    accept.onclick = null;
+    bundle.hidden = true;
+    bundle.onclick = null;
+    bundle.disabled = false;
     const next = frame.cloneNode(false);
     next.title = t('已登记报告预览','Registered report preview');
     next.removeAttribute('srcdoc');
@@ -113,35 +140,67 @@ iframe{border:0;width:100%;min-height:0;flex:1}
         summary.textContent = reportSummary(preview.context);
         document.title = [preview.context.sample,preview.context.version,document.title].join(' · ');
       }
-      current.save = async key => {
-        if (!files.has(key) || current.busy) return;
-        const item = files.get(key);
+      const download = async (key, item, packaged) => {
+        if (current !== active || current.busy) return;
         const path = preview.paths?.[key];
         current.busy = true;
+        bundle.disabled = true;
+        saved.textContent = '';
         show(t('正在核对 ','Checking ') + (path || item.name));
         try {
           const reply = await read(root + '/files/' + key, token);
-          if (reply.headers.get('Content-Type') !== item.type ||
+          const expected = packaged ? reply.headers.get('X-Content-SHA256') : item.sha256;
+          if (reply.headers.get('Content-Type') !== (packaged ? 'application/zip' : item.type) ||
               reply.headers.get('Content-Disposition') !== 'attachment; filename="' + item.name + '"')
             throw Error();
           const file = await reply.blob();
           const digest = await crypto.subtle.digest('SHA-256', await file.arrayBuffer());
           const hex = Array.from(new Uint8Array(digest), n => n.toString(16).padStart(2,'0')).join('');
-          if (item.size !== file.size || item.sha256 !== hex) throw Error();
+          if (item.size !== file.size || expected !== hex) throw Error();
           if (current !== active) return;
           const link = document.createElement('a');
           link.download = item.name;
           link.href = URL.createObjectURL(file);
           link.click();
           setTimeout(() => URL.revokeObjectURL(link.href), 30000);
-          show(t('已核验 ','Verified ') + (path ? path + ' · SHA-256 ' + hex : item.name));
+          show(t('已核验 ','Verified ') + (path || item.name) + (path || packaged ? ' · SHA-256 ' + hex : ''));
         } catch {
-          if (current === active) show(t('附件不可用。请核对已发布版本和会话。',
-            'Attachment unavailable. Check the published version and session.'), true);
+          if (current === active) show(packaged
+            ? t('离线包核对失败。请检查本地版本、附件和会话。','Package check failed. Check the local release, attachments and session.')
+            : t('附件不可用。请核对已发布版本和会话。','Attachment unavailable. Check the published version and session.'), true);
         } finally {
           current.busy = false;
+          if (current === active) bundle.disabled = !preview.package;
         }
       };
+      // The sandbox may only identify individual registered attachment links.
+      current.save = key => {
+        if (files.has(key)) return download(key, files.get(key), false);
+      };
+      if (preview.context) {
+        const item = preview.package;
+        bundle.hidden = false;
+        bundle.disabled = !item;
+        bundle.textContent = item ? t('下载此样品的离线 ZIP','Download sample ZIP')
+          : t('此版本不支持整包下载','Package unavailable for this release');
+        if (item) bundle.onclick = event => {
+          if (!event.isTrusted || current !== active || current.busy) return;
+          const detail = [preview.context.sample, preview.context.version,
+            t('诊断报告、摘要清单和公开附件','Report, inventory and public attachments') + ' · ' + files.size,
+            item.size.toLocaleString() + ' ' + t('字节','bytes'),
+            t('可能含科研数据。分享前请核对许可。确认下载到本机？',
+              'May contain research data. Check sharing permissions. Download to this device?')];
+          document.getElementById('packageDetail').textContent = detail.join('\\n');
+          cancel.textContent = t('返回','Back');
+          accept.textContent = t('确认下载','Download ZIP');
+          accept.onclick = click => {
+            if (!click.isTrusted || !prompt.open || current !== active) return;
+            prompt.close();
+            download(item.key, item, true);
+          };
+          prompt.showModal();
+        };
+      }
       frame.srcdoc = {{prefix}} + preview.html;
       show(files.size ? t('可下载 ' + files.size + ' 份附件','Available downloads · ' + files.size)
         : t('此报告未声明可下载的附件。','No downloads listed for this report.'));

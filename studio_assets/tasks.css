@@ -2,6 +2,13 @@
 #tasks .row h2{margin:0}#tasks code{display:block}
 #tasks .task-layout{display:grid;gap:18px;grid-template-columns:minmax(230px,1fr) minmax(0,2fr)}
 #tasks .task-layout>div{min-width:0}
+#runFilters>label:first-child,#runList strong{display:block}
+#runRequestKey{user-select:all}
+#runList strong{font-size:14px;color:#096e68}
+#runList .pending{color:#85460c}
+#runAction{max-width:min(440px,92vw);color:inherit;border:1px solid #dbe5e7;border-radius:14px;padding:20px}
+#runAction::backdrop{background:#12354488}
+#runActionScope{white-space:pre-wrap}
 #runList{max-height:390px;overflow:auto}
 #runList button{display:block;width:100%;text-align:left;font-weight:500;font-size:13px}
 #runList button[aria-current=true]{border-color:#096e68;background:#e4f4ef}

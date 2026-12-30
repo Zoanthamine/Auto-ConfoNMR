@@ -1,14 +1,40 @@
   let tasks;
+  function dismissRunAction() {
+    $('runAction').close();
+    $('runActionScope').textContent = '';
+    $('runProceed').onclick = null;
+  }
+  $('runBack').onclick = $('runAction').oncancel = dismissRunAction;
+  function confirmTask(button,scope,work) {
+    if (!current.desktop) {
+      if (confirm(scope)) runRequest(work);
+      return;
+    }
+    // The desktop driver dismisses native browser dialogs. Bind a single
+    // explicit choice to this exact detail response and discard it on redraw.
+    const panel = tasks, view = panel.view;
+    if ($('runAction').open || panel.busy) return;
+    $('runActionScope').textContent = scope + '\n' + t('原请求号','Original request ID') + ' ' + view.key;
+    $('runProceed').onclick = () => {
+      if (!$('runAction').open) return;
+      dismissRunAction();
+      if (tasks === panel && panel.view === view && button.isConnected && !button.disabled) runRequest(work);
+    };
+    $('runAction').showModal();
+  }
   function resetTasks() {
+    dismissRunAction();
     clearTimeout(tasks?.timer);
     tasks = null;
     $('openTasks').disabled = !current?.token || current.environment?.tasks === false;
     $('tasks').hidden = $('tasks').disabled = true;
     $('runSubmission').hidden = true;
     $('runConfirm').checked = false;
+    $('runSearch').value = '';
+    $('runPendingOnly').checked = false;
     $('submitRun').disabled = true;
     renderDelivery(null);
-    for (const id of ['runProject','runList','runId','runConfirmed','runSummary','batches','attempts','runEvents','runStatus'])
+    for (const id of ['runProject','runList','runRequestKey','runState','runId','runConfirmed','runSummary','batches','attempts','runEvents','runStatus'])
       $(id).replaceChildren();
   }
   function runMessage(zh,en,error=false) {
@@ -120,9 +146,9 @@
       }
       btn.onclick = () => {
         if (btn.disabled || tasks?.view !== view) return;
-        if (!confirm(label + ' · ' + row.candidate + ' · ' + row.attempt_id + '?')) return;
         const body = {candidate:row.candidate, attempt_id:row.attempt_id, version:row.version, confirm:true};
-        runRequest(async get => applyView(await get('/' + view.run_id + '/' + name,body)));
+        confirmTask(btn,label + ' · ' + row.candidate + ' · ' + row.attempt_id + '?',
+          async get => applyView(await get('/' + view.run_id + '/' + name,body)));
       };
     }
     action('cancel',t('取消此尝试','Cancel attempt'));
@@ -200,16 +226,16 @@
     const prediction = !peaks || $('prediction').checked;
     const mode = prediction ? t('仅预测','Prediction only') : t('含实验对照','With experimental comparison');
     const previous = delivery.source || t('尚无已发布版本','No published version yet');
-    if (!confirm($('publish').textContent + ' · ' + mode + '?\n' + run_id + '\n' + previous)) return;
     const body = {confirm:true,prediction,expected_version:delivery.source};
-    runRequest(async get => applyView(await get('/' + run_id + '/publish',body)));
+    confirmTask($('publish'),$('publish').textContent + ' · ' + mode + '?\n' + run_id + '\n' + previous,
+      async get => applyView(await get('/' + run_id + '/publish',body)));
   };
   $('transfer').onclick = () => {
     if ($('transfer').disabled) return;
     const {run_id,delivery} = tasks.view;
-    if (!confirm($('transfer').textContent + '?\n' + run_id + '\n' + delivery.source)) return;
     const body = {confirm:true,expected_version:delivery.source};
-    runRequest(async get => applyView(await get('/' + delivery.transfer_id + '/transfer',body,'reports')));
+    confirmTask($('transfer'),$('transfer').textContent + '?\n' + run_id + '\n' + delivery.source,
+      async get => applyView(await get('/' + delivery.transfer_id + '/transfer',body,'reports')));
   };
   $('openReport').onclick = () => {
     if ($('openReport').disabled) return;
@@ -238,8 +264,32 @@
       if (tasks === panel) runMessage('无法连接报告窗口，请重新打开。','Viewer unavailable. Open it again.',true);
     });
   };
+  function recordedState(state) {
+    return {
+      unconfirmed:t('受理未确认','Admission unconfirmed'),
+      offline:t('离线，状态待核实','Offline, status unknown'),
+      unknown:t('状态待核实','Status unknown'),
+      cancelling:t('已请求取消，退出待核实','Cancellation requested, exit unconfirmed'),
+      active:t('在途，尚有候选未退出','In flight, attempts outstanding'),
+      exited:t('全部尝试已退出','All attempts exited')
+    }[state];
+  }
+  function historyRows() {
+    const {list,project,requested} = tasks;
+    const rows = list.slice();
+    // Even a lost first response must leave the original key available in this window.
+    if (requested && project?.key === requested && !rows.some(r => r.key === requested))
+      rows.unshift({key:requested,site:project.site,project_id:project.project_id,reconciliation:'unconfirmed'});
+    const query = $('runSearch').value.trim().toLowerCase();
+    const pending = $('runPendingOnly').checked;
+    const priority = r => r.reconciliation === 'unconfirmed' ? 0 : r.reconciliation === 'exited' ? 2 : 1;
+    return rows.filter(r => (!pending || r.reconciliation !== 'exited') &&
+      [r.key,r.project_id,r.run_id].some(id => id?.toLowerCase().includes(query)))
+      .sort((a,b) => priority(a) - priority(b));
+  }
   function renderTasks() {
     if (!tasks) return;
+    dismissRunAction();
     renderJourney();
     const {view,project,list,key,events,message} = tasks;
     if (message) $('runStatus').textContent = t(...message);
@@ -254,17 +304,27 @@
       add(root,'strong',project.site + ' · ' + project.candidates.join(' / '));
       add(root,'code',t('工程','Project') + ' ' + project.project_id);
       add(root,'code',t('冻结 ID','Freeze ID') + ' ' + project.freeze_id);
+      add(root,'code',t('原请求号','Original request ID') + ' ' + project.key);
       if (!enabled) add(root,'p',submitted ? t('已有请求，请查询原记录。','Check the existing request.') :
         t('此站点未开放提交，当前仅供查阅。','Submission disabled for this site. Read only.')).className = 'muted';
     }
+    $('runFilters').hidden = current.environment?.projects === false;
     const history = $('runList');
+    const rows = historyRows();
     history.replaceChildren();
     if (tasks.damaged) add(history,'p',t('有 ' + tasks.damaged + ' 条损坏记录，已隔离，请检查原台账。',
       tasks.damaged + ' damaged records isolated. Check the original ledger.')).className = 'warning';
-    if (!list.length) add(history,'p',t('暂无记录','No records')).className = 'muted';
-    for (const item of list) {
-      const btn = add(history,'button',[item.site,item.project_id].filter(Boolean).join(' · '));
-      add(btn,'code',item.run_id || t('待确认','Unconfirmed'));
+    if (!rows.length) add(history,'p',list.length || tasks.requested ?
+      t('没有匹配的记录','No matching records') : t('暂无记录','No records')).className = 'muted';
+    for (const item of rows) {
+      const btn = add(history,'button','');
+      if (item.reconciliation) {
+        const label = add(btn,'strong',recordedState(item.reconciliation));
+        if (!['active','exited'].includes(item.reconciliation)) label.className = 'pending';
+        add(btn,'code',t('原请求号','Request') + ' ' + item.key);
+      }
+      add(btn,'span',[item.site,item.project_id].filter(Boolean).join(' · '));
+      if (item.run_id) add(btn,'code',t('作业号','Job') + ' ' + item.run_id);
       if (item.confirmed_utc) add(btn,'span',item.confirmed_utc).className = 'muted';
       btn.setAttribute('aria-current',String(key === item.key));
       btn.onclick = () => {
@@ -274,6 +334,18 @@
     }
     $('refreshRun').disabled = !key;
     $('refreshRun').textContent = view?.more ? t('读取后续事件','Load more events') : t('查询状态','Check status');
+    $('runRequest').hidden = !key || current.environment?.projects === false;
+    $('runRequestKey').textContent = key || '';
+    const stateLabel = $('runState');
+    stateLabel.hidden = $('runRequest').hidden;
+    if (!stateLabel.hidden) {
+      const state = tasks.disconnected ? 'unknown' : (view?.reconciliation || 'unconfirmed');
+      stateLabel.className = ['active','exited'].includes(state) ? 'notice' : 'warning';
+      stateLabel.textContent = view && !tasks.disconnected ?
+        t('上次记录','Last record') + ' · ' + recordedState(state) :
+        t('结果待核实，请查询原请求，勿重发。','Result unconfirmed. Check the original request. Do not resubmit.');
+    }
+    $('runNumber').hidden = !view?.run_id;
     $('runId').textContent = view?.run_id || '';
     $('runConfirmed').textContent = view ? t('最近确认','Last confirmed') + ' · ' +
       (view.confirmed_utc || (view.previousConfirmation
@@ -323,13 +395,18 @@
       for (const e of view.events) tasks.events.set(e.seq,e);
       tasks.cursor = Math.max(tasks.cursor, view.cursor);
     }
-    const {key,project_id,run_id,site,confirmed_utc} = view;
-    tasks.list = [{key,project_id,run_id,site,confirmed_utc}, ...tasks.list.filter(r => r.key !== key)];
+    const {key,project_id,run_id,site,confirmed_utc,reconciliation} = view;
+    tasks.list = [{key,project_id,run_id,site,confirmed_utc,reconciliation}, ...tasks.list.filter(r => r.key !== key)];
     if (tasks.offline) runMessage('连接断开，显示最近确认的记录。','Disconnected. Showing last confirmed data.',true);
     else if (view.receipt) runMessage('仅查看回执，不授予控制权。','Read-only receipt. Controls are unavailable.');
     else runMessage('已核对作业记录。','Job record confirmed.');
   }
   function checkRun() {
+    if (!tasks?.key) return;
+    if ($('runAction').open) {
+      tasks.timer = setTimeout(checkRun,12000);
+      return;
+    }
     runRequest(async get => {
       const view = tasks.view;
       const path = view && !view.receipt ? '/' + view.run_id + '?after=' + tasks.cursor : '/key/' + tasks.key;
@@ -380,10 +457,22 @@
     }
   }
   $('runConfirm').onchange = renderTasks;
+  function filterHistory() {
+    if (!tasks || tasks.busy) return;
+    if (tasks.key && !historyRows().some(row => row.key === tasks.key)) {
+      clearTimeout(tasks.timer);
+      runMessage('请选择原请求核实。','Select the original request to check it.');
+      chooseRequest(null);
+    } else renderTasks();
+  }
+  $('runSearch').oninput = filterHistory;
+  $('runPendingOnly').onchange = filterHistory;
   $('submitRun').onclick = () => {
     if ($('submitRun').disabled || !$('runConfirm').checked) return;
     const {key,project_id,freeze_id,candidates} = tasks.project;
     tasks.requested = key;
+    $('runSearch').value = '';
+    $('runPendingOnly').checked = false;
     chooseRequest(key);
     runRequest(async get => applyView(await get('',{project_id,freeze_id,key,candidates,confirm:true})));
   };

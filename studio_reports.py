@@ -1,11 +1,13 @@
 """Read-only Studio projection of one sample in a trusted P09 publication."""
 from dataclasses import dataclass, field
 import hashlib
+import io
 import json
 import os
 from pathlib import Path
 import re
 import secrets
+import zipfile
 
 import diagnostic_report
 from report_origin import require_origin
@@ -15,6 +17,7 @@ from studio_delivery import sample_contexts
 
 
 MAX_REPORT = 32 * 1024 * 1024
+MAX_INVENTORY = 2 * 1024 * 1024
 _TYPES = {".csv": "text/csv", ".xyz": "chemical/x-xyz", ".json": "application/json",
           ".svg": "image/svg+xml"}
 
@@ -65,9 +68,12 @@ class Member:
         parents = _directories(self.path)
         return parents, _file_identity(_checked(self.path, directory=False))
 
-    def read(self):
+    def check_identity(self):
         if self._inspect() != self._pin:
             raise ValueError("Replaced report member")
+
+    def read(self):
+        self.check_identity()
         expected = self._pin[1]
         with self.path.open("rb") as stream:
             if _file_identity(os.fstat(stream.fileno())) != expected:
@@ -93,6 +99,38 @@ def _check_exclusions(root, prefix, files):
                 reason = exclusion.get("reason", "")
                 if public_reason(reason) != reason:
                     raise ValueError("Republish before registering private exclusions")
+
+
+def _portable_names(folder, members):
+    """All archive paths must stay distinct when reopened on Windows."""
+    prefixes = {}
+    for name in members:
+        if len((folder + "/" + name).encode("utf-8")) > 240:
+            return False
+        path = ""
+        parts = name.split("/")
+        for i, part in enumerate(parts):
+            if re.fullmatch(r"con|aux|prn|nul|com[1-9]|lpt[1-9]", part.split(".")[0], re.I):
+                return False
+            path += "/" + part
+            entry = (path, i == len(parts) - 1)
+            if prefixes.setdefault(path.casefold(), entry) != entry:
+                return False
+    return True
+
+
+def _package_layout(folder, members):
+    """Preflight a stored ZIP32 without reading any attachment payload."""
+    if len(members) >= 65535 or not _portable_names(folder, members):
+        return None
+    inventory = "".join(f"{item.sha256}  {name}\n" for name, item in sorted(members.items())).encode()
+    if len(inventory) > MAX_INVENTORY:
+        return None
+    # One local and one central header per file, plus the end record.
+    names = [*members, "report.sha256"]
+    size = 22 + len(inventory) + sum(item.size for item in members.values())
+    size += sum(76 + 2 * len((folder + "/" + name).encode()) for name in names)
+    return (inventory, size) if size <= MAX_REPORT else None
 
 
 class RegisteredReport:
@@ -145,6 +183,18 @@ class RegisteredReport:
             key = secrets.token_hex(16)
             self._keys[relative] = key
             self.files[key] = member
+        self._package_key = None
+        # Only the outer managed viewer receives this key. Legacy pages
+        # with a private directory header or withheld links stay preview-only.
+        if (authority == "managed" and not self._unavailable
+                and "<p>结果目录：".encode() not in self.page.read()):
+            self._folder = f"report-{sample}-{version}"
+            self._members = {"诊断报告.html": self.page}
+            self._members.update((name, self.files[key]) for name, key in self._keys.items())
+            layout = _package_layout(self._folder, self._members)
+            if layout:
+                self._inventory, self._package_size = layout
+                self._package_key = secrets.token_hex(16)
         self.preview()
 
     def preview(self):
@@ -156,9 +206,36 @@ class RegisteredReport:
         if self.authority == "managed":
             paths = {key: self.context["sample"] + "/" + name for name, key in self._keys.items()}
             preview.update(context=self.context, paths=paths)
+            if self._package_key:
+                preview["package"] = dict(key=self._package_key, name=self._folder + ".zip",
+                                          size=self._package_size)
         return preview
 
+    def _package(self):
+        self.manifest.read()
+        data = io.BytesIO()
+        with zipfile.ZipFile(data, "w", allowZip64=False) as archive:
+            def write(name, content):
+                entry = zipfile.ZipInfo(self._folder + "/" + name)
+                entry.create_system = 3
+                entry.external_attr = 0o600 << 16
+                archive.writestr(entry, content)
+
+            for name, item in sorted(self._members.items()):
+                write(name, item.read())
+            write("report.sha256", self._inventory)
+        if data.tell() != self._package_size:
+            raise ValueError("Unexpected report archive size")
+        # A later attachment may have taken time to read. Check every
+        # identity again, then let the control service recheck the session.
+        for item in self._members.values():
+            item.check_identity()
+        self.manifest.read()
+        return Download(self._folder + ".zip", "application/zip", data.getvalue())
+
     def download(self, key):
+        if self._package_key is not None and key == self._package_key:
+            return self._package()
         item = self.files[key]
         # Check the pinned release, not the current latest pointer. A new
         # publication never changes what a previously issued ID can return.

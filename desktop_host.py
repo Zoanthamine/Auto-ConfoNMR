@@ -35,12 +35,18 @@ def save_export(download, folder):
     if folder.resolve(strict=True) != folder:
         raise ValueError("Expected an ordinary personal export directory")
     suffix = Path(download.suggested_filename).suffix.lower()
-    if suffix not in {".zip", ".sdf", ".csv", ".json", ".mol", ".pdb", ".xyz", ".txt",
+    if suffix not in {".zip", ".sdf", ".csv", ".json", ".mol", ".pdb", ".xyz", ".txt", ".sha256",
                       ".html", ".xlsx", ".pdf", ".png", ".svg"}:
         suffix = ".bin"
     destination = folder / ("ConfoNMR-" + uuid4().hex[:12] + suffix)
-    with source.open("rb") as src, destination.open("xb") as dst:
-        shutil.copyfileobj(src, dst)
+    with source.open("rb") as src:
+        dst = destination.open("xb")
+        try:
+            with dst:
+                shutil.copyfileobj(src, dst)
+        except OSError:
+            destination.unlink(missing_ok=True)
+            raise
     return destination
 
 
@@ -115,7 +121,17 @@ def session(exports, *, projects=None, observe=None, on_blocked=None):
                         local_desktop.bind(wizard, server, owner, identity)
                     def export_report(popup, download):
                         if popup.url == server.url + "/viewer" and identity() == owner:
-                            save_export(download, exports)
+                            try:
+                                name = save_export(download, exports).name
+                            except Exception:
+                                name = None
+                            if not popup.is_closed() and popup.url == server.url + "/viewer":
+                                popup.evaluate("""name => {
+                                    const en = document.documentElement.lang === 'en';
+                                    document.getElementById('savedDownload').textContent = name
+                                      ? (en ? 'Saved in Downloads/Auto-ConfoNMR · ' : '已保存到下载目录 Auto-ConfoNMR · ') + name
+                                      : (en ? 'Save failed. Check Downloads.' : '保存失败，请检查下载目录。');
+                                }""", name)
                     ctx.on("page", lambda popup: popup.on("download", lambda d: export_report(popup, d)))
                     studio_setup.connect(wizard, server, owner, target, identify=identity)
                     current_target = target

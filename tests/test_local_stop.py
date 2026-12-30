@@ -88,9 +88,11 @@ class StopLocal(delivery.DeliveryFixture):
         self.assertEqual(self.ledger.reservations(), held)
         self.call("runs", confirmation(plan), status=409)
         self.assertFalse(self.call(self.path)["submit"])
-        page.once("dialog", lambda d:d.accept())
+        page.click('#attempts [data-candidate="B"] [data-action="cancel"]')
+        expect(page.locator("#runActionScope")).to_contain_text("取消此尝试 · B")
+        self.assertEqual(calls, [])
         with page.expect_response("**/cancel") as response:
-            page.click('#attempts [data-candidate="B"] [data-action="cancel"]')
+            page.click("#runProceed")
         self.assertEqual(response.value.status, 200)
         self.assertEqual(self.row("B")["outcome"], "cancelled")
         self.assertEqual(self.ledger.reservations(), held)

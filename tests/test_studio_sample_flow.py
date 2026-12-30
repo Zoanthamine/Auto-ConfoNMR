@@ -12,6 +12,7 @@ from pathlib import Path
 import subprocess
 import sys
 from unittest.mock import patch
+import zipfile
 
 from playwright.sync_api import expect, sync_playwright
 from rdkit import Chem
@@ -177,5 +178,15 @@ class SampleBrowser(DeliveryFixture):
             expect(report.locator("#status")).to_contain_text(path + " · SHA-256 " + digest)
             tables.append(raw)
         self.assert_tables(*tables, model=True)
+        report.click("#reportPackage")
+        expect(report.locator("#packageDetail")).to_contain_text(version)
+        with report.expect_download() as bundle:
+            report.click("#packageAccept")
+        prefix = f"report-{sample['sample']}-{version}/"
+        with zipfile.ZipFile(bundle.value.path()) as archive:
+            inventory = archive.read(prefix + "report.sha256").decode().splitlines()
+            for name, table in zip(("model_experiment.csv", "model_assignments.csv"), tables, strict=True):
+                self.assertEqual(archive.read(prefix + name), table)
+                self.assertIn(hashlib.sha256(table).hexdigest() + "  " + name, inventory)
         self.assertEqual((project / "local-freeze.json").read_bytes(), freeze)
         self.assertEqual(self.before, self.counts())

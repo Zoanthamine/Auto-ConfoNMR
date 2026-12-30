@@ -2,7 +2,7 @@
 import json
 
 from evidence_files import fingerprint
-from managed_contract import ChannelError, HEX_ID, RELEASE, check_progress, matches, number, require
+from managed_contract import ChannelError, HEX_ID, RELEASE, STATES, check_progress, matches, number, require
 
 _NOT_FOUND = 404, {"error": "not_found"}
 _CONFLICT = 409, {"error": "conflict"}
@@ -44,12 +44,30 @@ def _body(raw, action, decode):
     return value
 
 
+def _reconciliation(entry):
+    """Summarize only the last recorded observation, never a live execution grant."""
+    if entry["view"] is None:
+        return "unconfirmed"
+    if not entry["online"]:
+        return "offline"
+    attempts = entry["view"]["attempts"]
+    if not attempts or any(a["uncertain"] or a["state"] not in STATES
+                           or a["connection"] not in ("pending", "connected", "closed")
+                           or (a["state"] == "exited") != (a["connection"] == "closed") for a in attempts):
+        return "unknown"
+    pending = [a for a in attempts if a["state"] != "exited"]
+    if any(a["cancelling"] for a in pending):
+        return "cancelling"
+    return "active" if pending else "exited"
+
+
 def _public(entry, submit, *, policy, publish):
     import studio_task_view
     view = entry["view"]
     result = {k: view[k] for k in _OBSERVATION}
     result.update({k: entry[k] for k in ("project_id", "key", "site", "peaks", "online")})
     result["submit"] = submit
+    result["reconciliation"] = _reconciliation(entry)
     delivery = entry.get("delivery")
     result["delivery"] = delivery and {k: v for k, v in delivery.items()
                                        if k not in ("source_digest", "local_digest")}
@@ -159,6 +177,7 @@ class Runs:
                 item = self._load(name)
                 view = item["view"] or {}
                 rows.append(dict(key=item["key"], project_id=item["project_id"], site=item["site"],
+                                 reconciliation=_reconciliation(item),
                                  transfer_id=(item.get("delivery") or {}).get("transfer_id"),
                                  run_id=view.get("run_id"), confirmed_utc=view.get("confirmed_utc")))
             except (ValueError, KeyError, TypeError, RecursionError, OSError):

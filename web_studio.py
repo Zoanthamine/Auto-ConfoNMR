@@ -9,6 +9,7 @@ network asset is used.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import ipaddress
 import json
 import re
@@ -111,6 +112,8 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header('Referrer-Policy', 'no-referrer')
         if attachment:
             self.send_header('Content-Disposition', f'attachment; filename="{attachment}"')
+            if binary and content_type == 'application/zip':
+                self.send_header('X-Content-SHA256', hashlib.sha256(data).hexdigest())
         self.end_headers()
         self.wfile.write(data)
 
