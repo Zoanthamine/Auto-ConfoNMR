@@ -7,7 +7,7 @@ from pathlib import Path
 from statistics import median
 from tempfile import TemporaryDirectory
 
-from experiment_batch import read_table
+from project_files import read_table
 try:
     from isomer_align import align_candidates, aligned_pairs, bond_distance, hydrogen_groups, load_candidate_mol
     _RDKIT_IMPORT_ERROR = None
@@ -16,7 +16,7 @@ except ModuleNotFoundError as exc:
         raise
     _RDKIT_IMPORT_ERROR = exc
 from module_options import analysis, experimental_evidence
-from nmrflow import save
+from science_runtime import save
 from postprocess import write_csv
 
 
@@ -378,7 +378,7 @@ def export_all(cfg, output, config_dir, destination=None, *, evidence=None, shif
         if final.exists():
             final.rename(previous)
         try:
-            from project_views import publish_directory
+            from science_runtime import publish_directory
             publish_directory(stage, final)
         except OSError:
             if previous.exists():

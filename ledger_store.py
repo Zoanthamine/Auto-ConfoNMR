@@ -11,6 +11,8 @@ import sys
 import threading
 from uuid import uuid4
 
+from managed_contract import encode_record as encode
+
 
 BASE_SCHEMA = (
     """CREATE TABLE pool (
@@ -93,10 +95,6 @@ def version(db):
 
 def current_attempts(db):
     return "(SELECT * FROM attempts WHERE current=1)" if version(db) >= 3 else "attempts"
-
-
-def encode(value):
-    return json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False)
 
 
 def _directory():

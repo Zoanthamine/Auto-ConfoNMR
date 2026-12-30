@@ -3,12 +3,13 @@ import math
 import re
 
 import module_options
-import nmrflow as v5
-from nmrflow import digest, require, rms
 import orca7
 import polyol
-import sampling
+import science_formats as formats
 import solvent_options
+from sampling_chemistry import filter_rdkit_chemistry, filter_stereochemistry
+from science_formats import rms
+from science_runtime import digest, require
 
 from candidate_accounting import trace
 from candidate_identity import check_json, read_json
@@ -26,7 +27,7 @@ def _verify_orca(log, cores):
 
 
 def _check_geometry(text, geom):
-    require(rms(v5._orca_last_cartesian(text), geom) < 1e-4, "ORCA geometry mismatch")
+    require(rms(formats._orca_last_cartesian(text), geom) < 1e-4, "ORCA geometry mismatch")
 
 
 class _Refinement:
@@ -44,7 +45,7 @@ class _Refinement:
         self.exclusions = []
 
     def _stage(self, directory, stage, deck):
-        stem = v5.artifact_stem(directory, self.cfg, "Orca", stage)
+        stem = formats.artifact_stem(directory, self.cfg, "Orca", stage)
         inp, log = directory / (stem + ".inp"), directory / (stem + ".log")
         path = directory / "receipt.json"
         self.remaining.remove(path)
@@ -57,7 +58,7 @@ class _Refinement:
         return log, receipt, text
 
     def _geometry(self, directory, geom, template, stage):
-        deck = v5.orca_opt_freq_input(self.resources / template, self.cfg, geom)
+        deck = formats.orca_opt_freq_input(self.resources / template, self.cfg, geom)
         log, receipt, text = self._stage(directory, stage, deck)
         xyz = log.with_suffix(".xyz") if stage == "opt" else None
         if xyz:
@@ -70,7 +71,7 @@ class _Refinement:
         # An ordinary failed process is not a scientific exclusion. Only
         # V5's explicitly receipted rejections may drop an attempted frame.
         try:
-            result = v5.orca_read(log, stage, xyz)
+            result = formats.orca_read(log, stage, xyz)
             if xyz:
                 require(rms(geom, result["geometry"]) < 100, "ORCA optimization geometry changed excessively")
         except ValueError as exc:
@@ -93,7 +94,7 @@ class _Refinement:
         cid = f"c{index:04d}"
         work = self.run / "conformers" / cid
         name = f"Geom_source_{self.run.name}_{cid.upper()}.xyz" if self.direct else "source.xyz"
-        require((work / name).read_text(encoding="utf-8") == v5.xyz_text(geom, comment), "Changed source frame")
+        require((work / name).read_text(encoding="utf-8") == formats.xyz_text(geom, comment), "Changed source frame")
         for attempt in (1, 2):
             result, reason, xyz = self._geometry(work / f"opt{attempt}", geom,
                                                  f"03_orca_opt_tem{attempt}.inp", "opt")
@@ -101,7 +102,7 @@ class _Refinement:
                 self.exclusions.append(dict(id=cid, attempt=attempt, reason=reason))
                 if xyz.exists():
                     try:
-                        last = v5.xyz_read(xyz)[-1][1]
+                        last = formats.xyz_read(xyz)[-1][1]
                     except ValueError:
                         continue
                     if [a[0] for a in last] == [a[0] for a in geom]:
@@ -110,9 +111,9 @@ class _Refinement:
             optimized = result["geometry"]
             try:
                 if ref is not None:
-                    sampling.filter_rdkit_chemistry([("", optimized)], ref)
+                    filter_rdkit_chemistry([("", optimized)], ref)
                 elif stereo:
-                    sampling.filter_stereochemistry([("", optimized)], stereo)
+                    filter_stereochemistry([("", optimized)], stereo)
             except ValueError as exc:
                 self.exclusions.append(dict(id=cid, attempt=attempt,
                                             reason="Post-opt stereochemistry/connectivity rejected: " + str(exc)))
@@ -125,7 +126,7 @@ class _Refinement:
         folder = self.run / "dft_dedup"
         inp, path = folder / "optimized.xyz", folder / "receipt.json"
         self.remaining.remove(path)
-        expected = "".join(v5.xyz_text(r["geometry"], str(r["opt_energy"])) for r in rows)
+        expected = "".join(formats.xyz_text(r["geometry"], str(r["opt_energy"])) for r in rows)
         require(rows and inp.read_text(encoding="utf-8") == expected, "Wrong DFT cluster input")
         receipt = read_json(path)
         directory = receipt.pop("directory")
@@ -133,7 +134,7 @@ class _Refinement:
         output = folder / directory / "cluster.xyz"
         check_json(receipt, dict(input_sha256=digest(inp), output_sha256=digest(output)), path)
         kept, seen = [], set()
-        for _, geom in v5.xyz_read(output):
+        for _, geom in formats.xyz_read(output):
             distance, cid, row = min((rms(geom, r["geometry"]), r["id"], r) for r in rows)
             require(distance < 1e-4 and cid not in seen, "Invalid DFT cluster representative")
             kept.append(row)
@@ -144,11 +145,11 @@ class _Refinement:
 
     def _single_point(self, row):
         stage = self.run / "conformers" / row["id"] / "sp"
-        deck = v5.orca_input(self.cfg, row["geometry"], self.resources / "05_tem.inp")
+        deck = formats.orca_input(self.cfg, row["geometry"], self.resources / "05_tem.inp")
         log, receipt, text = self._stage(stage, "sp", deck)
         check_json(receipt, dict(solvation=solvent_options.metadata(self.cfg)), stage)
         _check_geometry(text, row["geometry"])
-        value, = re.findall(r"FINAL SINGLE POINT ENERGY\s+(" + v5.NUMBER + ")", text)
+        value, = re.findall(r"FINAL SINGLE POINT ENERGY\s+(" + formats.NUMBER + ")", text)
         energy = float(value)
         require(math.isfinite(energy) and text.count("ORCA TERMINATED NORMALLY") == 1,
                 "Invalid single-point result")
@@ -196,7 +197,7 @@ class _Refinement:
 
     def populations(self, records):
         settings = self.run / "shermo/settings.ini"
-        require(settings.read_text() == v5.shermo_settings(self.cfg, self.resources / "shermo_settings.ini"),
+        require(settings.read_text() == formats.shermo_settings(self.cfg, self.resources / "shermo_settings.ini"),
                 "Changed Shermo settings")
         for row in records:
             cid = row["id"]
@@ -206,7 +207,7 @@ class _Refinement:
             self.remaining.remove(receipt)
             check_json(read_json(receipt), dict(frequency_sha256=digest(row["frequency"]), sp_energy=row["sp_energy"],
                                        settings_sha256=digest(settings), output_sha256=digest(log)), receipt)
-            row.update(gibbs_hartree=v5.shermo_gibbs(log), shermo_log=str(log))
+            row.update(gibbs_hartree=formats.shermo_gibbs(log), shermo_log=str(log))
         low = min(r["gibbs_hartree"] for r in records)
         rt = .00198720425864083 * self.cfg["shermo"]["T"]
         factors = [math.exp(-(r["gibbs_hartree"] - low) * 627.509474 / rt) for r in records]
@@ -263,7 +264,7 @@ class _Refinement:
                 log, receipt, _ = self._stage(work / ("ecd" + mid), "ecd", deck)
                 states = self.modules["ecd_states"]
                 check_json(receipt, dict(stage="ecd", engine="orca", ecd_states=states), log)
-                result = v5.orca_ecd_read(log)
+                result = formats.orca_ecd_read(log)
                 require(rms(geom, result["geometry"]) < 1e-4 and len(result["transitions"]) == states,
                         "Wrong ECD geometry or state count")
                 row["ecd"][mid] = str(log)
@@ -273,16 +274,16 @@ def refinement(run, resources, cfg, blocks, ref, stereo, files):
     check = _Refinement(run, resources, cfg, files)
     window, limit = cfg.get("gfn2_energy_window_kcal"), cfg["max_conformers"]
     audit = {}
-    pool = v5.select_ensemble(blocks, 0, window)
+    pool = formats.select_ensemble(blocks, 0, window)
     if cfg.get("hbond_profile") == "polyol":
         selected, audit = polyol.stratified_selection(pool, limit, ref["mol"] if ref else None, rms,
                                                       cfg.get("hbond_reserve_slots"))
         audit["gfn2_window_kcal"] = window
-        low = v5.ensemble_energy(pool[0][1])
+        low = formats.ensemble_energy(pool[0][1])
         for record, (_, comment, _) in zip(audit.get("selected", []), selected):
-            record["relative_gfn2_kcal"] = (v5.ensemble_energy(comment) - low) * 627.509474
+            record["relative_gfn2_kcal"] = (formats.ensemble_energy(comment) - low) * 627.509474
     else:
-        selected = v5.select_ensemble(blocks, limit, window)
+        selected = formats.select_ensemble(blocks, limit, window)
     rows = [check.optimize(frame, ref, stereo) for frame in selected]
     kept = check.deduplicate([r for r in rows if r])
     attempted, records = check.frequencies(kept, audit)

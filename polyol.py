@@ -130,7 +130,7 @@ def assess_weights(assembled, states, raw, statistics, parameters, rerank_pairs,
                    independent=True, draws=200, sigma=0.5, seed=432):
     """Re-score existing shielding tables on a common per-candidate conformer set."""
     import numpy as np
-    from postprocess import dp4plus, linear_fit, sts
+    from shift_statistics import dp4plus, linear_fit, sts
 
     tier = next((m for m in ('NMR_acc','NMR_fast','NMR_ctrl') if m in assembled),None)
     dp = statistics.get('dp4plus_'+str(tier), {})

@@ -6,6 +6,8 @@
 
 PBS 保留提交记录、队列守卫和最终回调。在新建的 PBS 工程目录中，用 `bash 03_compare.sh --check-only` 检查位移表和归属，执行 `bash 03_compare.sh` 重新发布。使用 `bash 03_compare.sh --prediction-only` 可以忽略全部实验资料。保留已有工程的原工作流快照，勿覆盖程序或改写回执。
 
+[本机作业与历史](studio-runs.md)记录了 `ff119142` 的 2-丁醇预测案例。T41 首次发布与 T42 恢复在受测原生 Ubuntu 和 Windows 经 WSL2 两端均通过，重发没有新增计算。原生端复核本机版本，WSL 端还须[核对并回传镜像](wsl-jobs.md)。[T44 精修](verified-ensemble.md)另有独立工程。三项都没有实验排名。
+
 ## 核对报告来源
 
 | 来源 | 可以发布的条件 | 查看与恢复 |

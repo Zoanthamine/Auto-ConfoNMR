@@ -12,7 +12,7 @@ from unittest.mock import patch
 from ledger_fixtures import LedgerCase, NOW
 from local_ledger import Conflict, Ledger
 import managed_jobs as jobs
-import project_views
+import project_files
 
 
 class ManagedViewsTests(LedgerCase):
@@ -116,7 +116,7 @@ class ManagedViewsTests(LedgerCase):
     def test_failed_replace_preserves_previous_snapshot(self):
         before = self.views.refresh(self.db, self.a)
         self.start(self.a)
-        with patch("project_views.publish_directory", side_effect=OSError), self.assertRaises(OSError):
+        with patch("project_files.publish_directory", side_effect=OSError), self.assertRaises(OSError):
             self.views.refresh(self.db, self.a)
         self.assertEqual(self.views.read(self.db, self.a), before)
 
@@ -127,7 +127,7 @@ class ManagedViewsTests(LedgerCase):
         a, b = self.start(self.a), self.start(run_b)
         a.report(1, "started", self.values("A"))
         writing, waiting, proceed = threading.Event(), threading.Event(), threading.Event()
-        atomic, flock = project_views.atomic_text, fcntl.flock
+        atomic, flock = project_files.atomic_text, fcntl.flock
 
         def delay(path, text):
             if not writing.is_set():
@@ -140,7 +140,7 @@ class ManagedViewsTests(LedgerCase):
                 waiting.set()
             return flock(fd, op)
 
-        with patch("project_views.atomic_text", side_effect=delay), \
+        with patch("project_files.atomic_text", side_effect=delay), \
                 patch("fcntl.flock", side_effect=observe), ThreadPoolExecutor(2) as pool:
             first = pool.submit(self.views.refresh, self.db, self.a)
             try:

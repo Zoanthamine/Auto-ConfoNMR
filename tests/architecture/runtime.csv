@@ -1,4 +1,16 @@
 path,local,pbs
+shift_statistics.py,yes,yes
+science_config.py,yes,yes
+science_formats.py,yes,yes
+sampling_chemistry.py,yes,yes
+evidence_files.py,yes,yes
+project_files.py,yes,yes
+sample_analysis.py,yes,yes
+publication_case.py,yes,yes
+project_overview.py,yes,yes
+report_index.py,yes,yes
+project_inputs.py,yes,yes
+project_render.py,yes,yes
 LICENSE,yes,yes
 LICENSE_NOTICE.md,yes,yes
 VERSION,yes,yes

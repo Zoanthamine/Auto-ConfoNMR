@@ -8,7 +8,7 @@ from pathlib import Path
 import shutil
 import tempfile
 
-from project_views import atomic_text, publish_directory
+from project_files import atomic_text, publish_directory
 import report_store as store
 from runtime_files import _checked
 from wsl_control import RELEASE, matches

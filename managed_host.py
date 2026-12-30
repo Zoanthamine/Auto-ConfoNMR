@@ -16,11 +16,7 @@ import ledger_store
 from local_ledger import Conflict, Ledger, _active
 import managed_jobs as jobs
 import managed_unit
-
-
-def _environment():
-    return {key: value for key, value in os.environ.items()
-            if not key.startswith(("PBS_", "NMR_", "PYTHON"))}
+from managed_unit import worker_environment as _environment
 
 
 def launch(ledger, run_id, *, site, output_bytes, scratch_bytes, attempt_ids=None, trusted_worker=None):

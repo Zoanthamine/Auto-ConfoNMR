@@ -16,11 +16,11 @@
 
 [工作台实操](#工作台实操) · [升级内容](#从-v47-到-v5) · [安装](#安装与迁移配置) · [建项](#建立项目) · [提交与续算](#提交比较与收集) · [实验表](#实验数据与原子归属) · [读报告](#如何复核结果) · [单候选复核](#stereocheck-v03) · [构象与权重](#计算流程) · [精度与成本](#与旧版-gaussian-的同口径比较) · [标定方法](#新参数如何拟合) · [参考与许可](#参考与许可)
 
-> **运行范围**　常规提交使用 Linux / PBS。Web Studio 可以建模、导出和预览报告，不能直接启动计算。完整集群实算仍在验收。旧项目请保留建项时的 workflow 快照。V4 的 Slurm 和本机计算命令不适用于本分支。
+> **选择运行入口**　普通 Web Studio 可以建模、导出和预览报告，不能直接启动计算。受信桌面默认不允许新提交或交付写入，未登记可复用的构象来源。已有 PBS 站点仍可按原流程手工建项和提交。旧工程请保留原 workflow 快照，V4 的 Slurm 和本机命令不适用于本分支。
 
-受信桌面向导另有[作业与历史](docs/studio-runs.md)，提交与交付写入默认关闭。原生 Linux 和 Windows 经 WSL2 的真实计算全链尚待分别验收。
+**本机实测范围**　基线 `ff119142` 的 2-丁醇案例在 VMware 原生 Ubuntu 26.04.1 LTS 和 Windows 11 经 WSL2 Ubuntu 22.04.5 LTS 分别通过三项验收。T41 从结构运行到预测报告。T42 复核报告重发和交付恢复，未重算，WSL 回传中断后仅补传缺件。T44 [复用完整 GFN2 构象集](docs/verified-ensemble.md)直接精修，未重新采样。两端均仅预测，无实验排名。原生 T44 的 56 个加权位移中有一项相差 0.0001 ppm，仅为本例观察。
 
-[从完整 GFN2 构象集派生精修工程](docs/verified-ensemble.md)需要独立核验的来源清单与同名 SDF。复用入口默认关闭，实机精修待验。
+签收仅覆盖上述版本、样品和环境。轻量检查的 `unverified` 状态仍表示站点未经实算验证。本版[远程 PBS 向导](docs/pbs-wizard.md)只通过隔离模拟，真实站点连接、提交、取消和回传待授权实测。
 
 ## 从工作台到诊断报告
 
@@ -77,7 +77,7 @@ V4.7 已用 ORCA 7 做优化、频率、单点和 ECD。V5 把剩余的 **GIAO �
 
 ### 本机工作台与离线测试
 
-推荐 Python 3.12。以下为 Bash 示例。Windows 可在已激活的 Python 环境中运行相同的 pip 和工作台命令。只做结构编辑和导出时无需安装集群软件。
+推荐 Python 3.12。以下 Bash 示例获取公开主线。核验开发版本时请使用对应候选源码和随附说明。Windows 可在已激活的 Python 环境中运行相同的 pip 和工作台命令。只做结构编辑和导出时无需安装集群软件。
 
 ~~~bash
 git clone --branch main --single-branch https://github.com/Zoanthamine/Auto-ConfoNMR.git
@@ -110,7 +110,9 @@ python test_gaussian_disabled.py --joint ../v5-demo-report
 |从工作台确认建项|首次默认仅建模和导出。练习包用专门入口排除示例峰。另用 [studio_setup.py](docs/studio-projects.md) 选择已配置的站点、核对预算和计划、确认创建快照。建项不会提交作业。|
 |本地建项或部署 PBS|[本地工程命令](docs/local-project.md)可预览、冻结和复查项目，无需 PBS，也不会启动计算。集群管理员可先按 [PBS 站点验收](docs/pbs-site-check.md)核对配置。|
 |Windows 连接 WSL2|受信 Python 客户端可借助 [WSL2 通道](docs/wsl-channel.md)预览并建项。已有私有台账时可[登记作业、断线核对和续传报告](docs/wsl-jobs.md)。Linux 端需另行授权派发。|
-|验证 Linux 托管运行|[作业台账](docs/local-ledger.md)管理跨项目资源预留和一次性许可。[进程监管](docs/managed-linux.md)与[失败候选重试](docs/candidate-recovery.md)属于供开发者隔离验证的内部接口，尚未接入工作台。|
+|安装桌面与本机工具|[桌面安装包](docs/desktop-package.md)与[本机计算设置](docs/local-setup.md)分开选择。按提示确认系统变更，Windows 如需重启由本人决定。快筛无需 ORCA。[精修](docs/local-refine.md)优先复查已有许可安装，缺少时需自备获准的 Linux ORCA 7.0.0 原包并匹配 Open MPI 4.1.8。|
+|查看和管理本机作业|受信宿主按[作业策略](docs/studio-runs.md)核对[个人台账](docs/local-ledger.md)，由 Linux [监管进程](docs/managed-linux.md)。手工启动 `studio_setup.py` 时，查账与安全取消需 `--run-policy`。提交和[重试](docs/candidate-recovery.md)另需 `--allow-submit`，发布与回传另需 `--allow-publish`。本机向导关闭或重载即撤销窗口写权限，已受理作业继续运行。|
+|登录 PBS 或演练远程流程|已有站点可在授权登录节点用 `00_new_project.sh` 直接建项，核对后另行提交。[模拟向导](docs/pbs-wizard.md)演练主机与账号核验、优先复用集群工具、按需补齐和按范围回传。安装、受限包传输和结果离站都需站方许可。|
 |查看报告附件|普通工作台提供沙箱预览。受信 Python 宿主可另行启动[本机控制实例](docs/studio-control.md)，[登记已发布样品并下载经核验的公开附件](docs/studio-attachments.md)。|
 
 ### Linux 计算节点

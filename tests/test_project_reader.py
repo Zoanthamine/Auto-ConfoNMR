@@ -87,7 +87,7 @@ class OldFreezeTests(LocalCase):
         before = snapshot(self.project)
         path = self.root / "next-install"
         path.mkdir()
-        with patch.object(cli, "ROOT", path):
+        with patch.object(local_project, "ROOT", path):
             self.assertEqual(reader.read_project(self.project, rules=nmrflow.project_rules())[1],
                              json.loads(before["job.json"]))
             with self.assertRaises(ValueError):

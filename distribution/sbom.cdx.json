@@ -31,7 +31,7 @@
         },
         {
           "name": "confonmr:observed-sha256",
-          "value": "a7ace39bffabeb361155a2d9dacec0de5de5b0459fd3c7042da125c99544c087"
+          "value": "8d6ccf5657a7fd3950af0f0b7cdaa0de658d7690d4d1c996e8b07cec306c7638"
         }
       ],
       "type": "application",
@@ -1498,7 +1498,7 @@
         },
         {
           "name": "confonmr:observed-sha256",
-          "value": "a7ace39bffabeb361155a2d9dacec0de5de5b0459fd3c7042da125c99544c087"
+          "value": "8d6ccf5657a7fd3950af0f0b7cdaa0de658d7690d4d1c996e8b07cec306c7638"
         }
       ],
       "type": "application",
@@ -2097,7 +2097,7 @@
         },
         {
           "name": "confonmr:observed-sha256",
-          "value": "d32778a951a174507cc4b8d89f5c34891a33c908f4578375b70beead6cffd757"
+          "value": "0bd27c268c451d2c9f0dd66243899c840c8e05984ca36f47ceb9b899780664f1"
         }
       ],
       "type": "application",
@@ -2898,7 +2898,7 @@
         },
         {
           "name": "confonmr:observed-sha256",
-          "value": "d32778a951a174507cc4b8d89f5c34891a33c908f4578375b70beead6cffd757"
+          "value": "0bd27c268c451d2c9f0dd66243899c840c8e05984ca36f47ceb9b899780664f1"
         }
       ],
       "type": "application",

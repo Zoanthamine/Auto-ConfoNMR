@@ -42,6 +42,7 @@ class FreezeSettingsTests(unittest.TestCase):
         pc.preview_inputs(self.project, cfg, pc.ROOT, plan=plan)
         snapshot = {p: p.read_bytes() for p in self.project.rglob("*") if p.is_file()}
         with (patch("project_console.atomic_text", side_effect=AssertionError),
+              patch("project_render.atomic_text", side_effect=AssertionError),
               patch("nmrflow.resolve_calculation_paths", side_effect=AssertionError)):
             _, synced, settings = pc._sync(self.project, False, frozen=True)
         self.assertEqual(synced, json.loads(self.job.read_bytes()))

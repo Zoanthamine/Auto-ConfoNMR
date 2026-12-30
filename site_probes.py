@@ -8,9 +8,7 @@ import socket
 import subprocess
 import time
 
-
-def fingerprint(data):
-    return hashlib.sha256(json.dumps(data, sort_keys=True, allow_nan=False).encode()).hexdigest()
+from evidence_files import fingerprint
 
 
 class Problem(ValueError):

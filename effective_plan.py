@@ -9,7 +9,7 @@ import orca7
 import verified_ensemble
 from plan_protocol import plan_protocol, scientific_settings
 from resource_budget import plan_budget
-from site_probes import fingerprint
+from evidence_files import fingerprint
 from studio_export import STUDIO_EXPORT_OPTIONS, read_export
 from task_requirements import requirements
 

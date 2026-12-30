@@ -216,6 +216,8 @@ def check(info, layers, exceptions, old_groups, completed):
     if (info.paths.keys() != layers.keys() or not set(layers.values()) <= ALLOWED.keys()):
         raise ValueError(f"unclassified or obsolete modules: {sorted(info.paths.keys() ^ layers.keys())}")
     allowed = set()
+    if "A11" in completed and exceptions:
+        errors.append("A11 requires an empty reverse dependency register")
     for edge in exceptions:
         pair = edge["source"], edge["target"]
         if (pair in allowed or not edge["owner"].strip() or not edge["reason"].strip()
@@ -236,6 +238,8 @@ def check(info, layers, exceptions, old_groups, completed):
         errors.append(f"top-level cycle: {group}")
     graph = info.graph(info.imports)
     for group in cycles(graph):
+        if "A11" in completed and any(layers[m] == "domain" for m in group):
+            errors.append(f"cycle in the computation domain: {group}")
         if len({layers[m] for m in group}) > 1:
             current_edges = {(s, t) for s in group for t in graph[s] if t in group}
             if not any(current_edges <= old for old in old_groups):

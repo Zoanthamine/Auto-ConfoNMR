@@ -2,30 +2,8 @@
 import json
 from pathlib import Path
 
-import attempt_artifacts as artifacts
-import ledger_store as store
-import local_ledger as local
-from local_ledger import Conflict
-import managed_jobs as jobs
-from managed_contract import aggregate as _aggregate
-from runtime_files import _read_member
-
-
-def _project(db, run_id):
-    row = db.execute("""SELECT p.* FROM projects p JOIN runs r USING(project)
-                        WHERE r.run_id=?""", (run_id,)).fetchone()
-    if not row or store.version(db) < 3:
-        raise Conflict("Unknown run or explicit ledger upgrade required")
-    return row
-
-
-def _current(db, name):
-    # The selection for a run can be a strict subset of the frozen project.
-    rows = {}
-    for run, in db.execute("SELECT run_id FROM runs WHERE project=?", (name,)):
-        for row in jobs._rows(db, run):
-            rows[row["candidate"]] = row
-    return rows
+from evidence_files import _read_member
+from managed_contract import Conflict, aggregate as _aggregate, encode_record
 
 
 def _versions(rows):
@@ -34,20 +12,16 @@ def _versions(rows):
             for cid, r in rows.items()}
 
 
-def _proof(db, row):
+def _proof(session, row):
     outcome = row["outcome"]
-    if outcome not in ("failed", "verifying") or not local._confirmed_exit(db, row, outcome):
+    if outcome not in ("failed", "verifying") or not session.confirmed_exit(row, outcome):
         return None
-    records = db.execute("""SELECT d.kind,d.data FROM events e JOIN details d USING(seq)
-                            WHERE e.attempt_id=? AND e.run_id=? AND e.candidate=? AND e.seq<?
-                            AND d.kind IN ('v5','artifacts') AND e.state='consumed'
-                            AND e.uncertain=0 ORDER BY e.seq""",
-                         (row["attempt_id"], row["run_id"], row["candidate"], row["version"])).fetchall()
+    records = session.evidence(row)
     if [r["kind"] for r in records] != ["v5", "artifacts"]:
         return None
     try:
         entry, seal = (json.loads(r["data"]) for r in records)
-        if (store.encode(entry["identity"]) == row["child"]
+        if (encode_record(entry["identity"]) == row["child"]
                 and seal["finished"] is (outcome == "verifying")
                 and isinstance(seal["digest"], str)):
             return seal["digest"]
@@ -56,37 +30,34 @@ def _proof(db, row):
     return None
 
 
-def _inspect(root, row, proof):
+def _inspect(ledger, root, row, proof):
     import candidate_evidence as evidence
 
     cid = row["candidate"]
     if not proof:
         raise Conflict("Missing managed exit or artifact evidence")
-    if artifacts.digest(artifacts.inventory(root, cid)) != proof:
+    if ledger.candidate_digest(root, cid) != proof:
         raise Conflict("Candidate artifacts changed")
     if row["outcome"] == "verifying":
         return dict(state="succeeded", evidence=evidence.inspect_candidate(root, cid), digest=proof)
     # No resume from a partial stage, even when a log says it finished.
     state = json.loads(_read_member(root, f"过程文件/{cid}/state.json"))
     expected = dict(identity=evidence.expected_identity(root, cid), status="running")
-    if store.encode(state) != store.encode(expected):
+    if encode_record(state) != encode_record(expected):
         raise Conflict("No matching unfinished candidate")
     return dict(state="failed", reason="nonzero_exit", digest=proof)
 
 
 def assess(ledger, run_id, *, site):
     """Recompute a project-wide read-only verdict. No authority from cached views."""
-    with ledger._store.transaction() as db:
-        project = _project(db, run_id)
-        rows = _current(db, project["project"])
-        proofs = {cid: _proof(db, row) for cid, row in rows.items()}
+    with ledger.recovery() as session:
+        project = session.project(run_id)
+        rows = session.current(project["project"])
+        proofs = {cid: _proof(session, row) for cid, row in rows.items()}
     root = Path(project["root"])
     frozen = json.loads(project["snapshot"])
-    if ledger._store.read_only:
-        current = local.verified_project(root, site=site, freeze_id=frozen["freeze_id"], observation=True)
-    else:
-        current = local.verified_project(root, site=site, freeze_id=frozen["freeze_id"])
-    if store.encode(current) != project["snapshot"]:
+    current = ledger.verify_recovery(root, site=site, freeze_id=frozen["freeze_id"])
+    if encode_record(current) != project["snapshot"]:
         raise Conflict("Frozen project changed")
 
     candidates = {}
@@ -104,12 +75,12 @@ def assess(ledger, run_id, *, site):
             item.update(state="cancelled")
         else:
             try:
-                item.update(_inspect(root, row, proofs[cid]))
+                item.update(_inspect(ledger, root, row, proofs[cid]))
             except (ValueError, OSError) as exc:
                 item.update(state="invalid", reason=str(exc))
 
-    with ledger._store.transaction() as db:
-        if _versions(_current(db, project["project"])) != _versions(rows):
+    with ledger.recovery() as session:
+        if _versions(session.current(project["project"])) != _versions(rows):
             raise Conflict("Project state changed during verification")
     state = _aggregate({r["state"] for r in candidates.values()})
     verified = [cid for cid, r in candidates.items() if r["state"] == "succeeded"]
@@ -121,38 +92,38 @@ def assess(ledger, run_id, *, site):
 def retry(ledger, *, site, key, freeze_id, run_id, candidate, attempt_id, version,
           with_attempts=False):
     """Return the retry ID, optionally paired with new dispatch IDs as in Ledger.admit."""
-    with ledger._store.transaction() as db:
-        project = _project(db, run_id)
+    with ledger.recovery() as session:
+        project = session.project(run_id)
         request = dict(project=project["project"], key=key, freeze_id=freeze_id, run_id=run_id,
                        candidate=candidate, attempt_id=attempt_id, version=version)
-        prior = local._retry_existing(db, **request)
+        prior = session.previous_retry(**request)
         if prior:
             return (prior, ()) if with_attempts else prior
 
-    with ledger._store.claims(project["project"]):
-        with ledger._store.transaction() as db:
-            prior = local._retry_existing(db, **request)
+    with ledger.claim_project(project["project"]):
+        with ledger.recovery() as session:
+            prior = session.previous_retry(**request)
             if prior:
                 return (prior, ()) if with_attempts else prior
-            row = _current(db, project["project"]).get(candidate)
+            row = session.current(project["project"]).get(candidate)
             if (not row or row["attempt_id"] != attempt_id or row["run_id"] != run_id
-                    or row["version"] != version or not local._confirmed_exit(db, row, "failed")):
+                    or row["version"] != version or not session.confirmed_exit(row, "failed")):
                 raise Conflict("Not the current failed attempt")
 
         review = assess(ledger, run_id, site=site)
         if candidate not in review["retryable"]:
             raise Conflict("Insufficient evidence for explicit retry")
         try:
-            archive = artifacts.isolate(project["root"], candidate, attempt_id,
+            archive = ledger.isolate_failed(project["root"], candidate, attempt_id,
                                         review["candidates"][candidate]["digest"])
             for peer in review["verified"]:
-                current = artifacts.inventory(project["root"], peer)
-                if artifacts.digest(current) != review["candidates"][peer]["digest"]:
+                current = ledger.candidate_digest(project["root"], peer)
+                if current != review["candidates"][peer]["digest"]:
                     raise Conflict("Successful peer changed during quarantine")
         except OSError as exc:
             raise Conflict("Cannot isolate failed attempt") from exc
-        with ledger._store.transaction("retry") as db:
-            for cid, record in _current(db, project["project"]).items():
+        with ledger.recovery(write=True) as session:
+            for cid, record in session.current(project["project"]).items():
                 prior = review["candidates"][cid]
                 # A queued or running peer may advance independently while we
                 # inspect files. Only terminal versions backed this decision.
@@ -160,5 +131,5 @@ def retry(ledger, *, site, key, freeze_id, run_id, candidate, attempt_id, versio
                 if (record["uncertain"] or record["attempt_id"] != prior["attempt_id"]
                         or (terminal and record["version"] != prior["version"])):
                     raise Conflict("Project changed during quarantine")
-            new = local._retry_commit(db, archive=archive, **request)
+            new = session.commit_retry(archive=archive, **request)
             return (new, (new,)) if with_attempts else new

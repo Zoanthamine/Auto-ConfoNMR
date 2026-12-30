@@ -20,7 +20,11 @@ def check_reply(message, result, work_root):
     fields(result, ("payload", "digest"))
     data = result["payload"]
     require(result["digest"] == fingerprint([message, data]))
-    if message["action"] in STUDIO:
+    if message["action"] == "ledger_identity":
+        from managed_contract import HEX_ID
+        fields(data, {"instance"})
+        require(matches(HEX_ID, data["instance"]), "invalid_response")
+    elif message["action"] in STUDIO:
         check_view(body, data)
     elif message["action"] in ("manifest", "read"):
         from wsl_delivery import check_delivery

@@ -1,9 +1,50 @@
 """Fixed-window ECD comparisons. Exploratory shifts never change exported spectra."""
+import math
+from pathlib import Path
+
 import numpy as np
-from ecd import spectrum, plot
-from postprocess import write_csv
+
+from science_formats import HC_EV_NM, write_csv
+from science_runtime import require
 
 METHODS={'01':'CAM-B3LYP/ma-def2-TZVP','02':'PBE0/ma-def2-TZVP','03':'CAM-B3LYP/def2-SVPD'}
+
+
+def spectrum(transitions,wavelengths,fwhm_ev,gauge='velocity',energy_scale=1.0,shift_nm=0.0):
+    """Gaussian broadening, Δε in L mol^-1 cm^-1; ORCA R unit is 10^-40 cgs.
+
+    FWHM=2 sqrt(ln 2) width, where width is the half width at 1/e height.
+    Nugroho & Morita, DOI 10.1007/s11418-013-0768-x, equation 1.
+    Energy and Gaussian width are both in eV; their conversion factors cancel.
+    A wavelength shift is a display translation, not a fitted correction.
+    """
+    require(fwhm_ev>0 and energy_scale>0 and gauge in ('length','velocity'),'Invalid ECD broadening')
+    nm=np.asarray(wavelengths,dtype=float)-shift_nm
+    require(np.all(nm>0),'ECD shift produces nonpositive wavelength')
+    width=fwhm_ev/(2*math.sqrt(math.log(2)))
+    energy=HC_EV_NM/nm;curve=np.zeros_like(energy)
+    for t in transitions:
+        ei=t['energy_ev']*energy_scale
+        curve+=ei*t['r_'+gauge]*np.exp(-((energy-ei)/width)**2)
+    return curve/(22.96*width*math.sqrt(math.pi))
+
+
+def plot(path,wavelengths,curves,exp=None,normalize=False,title='ECD',individual=None):
+    import matplotlib
+    matplotlib.use('Agg')
+    import matplotlib.pyplot as plt
+    fig,ax=plt.subplots(figsize=(8,4.8),constrained_layout=True)
+    def scaled(y):
+        y=np.asarray(y,dtype=float);peak=np.max(np.abs(y))
+        return y/peak if normalize and peak else y
+    if individual and not normalize:
+        for label,y in individual.items():ax.plot(wavelengths,y,color='#9aa7b0',alpha=.35,lw=.65)
+    for label,y in curves.items():ax.plot(wavelengths,scaled(y),lw=1.65,label=label)
+    if exp is not None:ax.plot([r[0] for r in exp],scaled([r[1] for r in exp]),color='black',lw=1.8,label='Experiment (raw)')
+    ax.axhline(0,color='#77848d',lw=.7);ax.set(xlabel='Wavelength / nm',ylabel='Normalized ECD / a.u.' if normalize else r'$\Delta\epsilon$ / L mol$^{-1}$ cm$^{-1}$',title=title)
+    ax.legend(frameon=False);ax.grid(alpha=.15)
+    for suffix in ('.png','.svg'):fig.savefig(Path(path).with_suffix(suffix),dpi=200)
+    plt.close(fig)
 
 
 def pearson(x,y):

@@ -1,9 +1,9 @@
 """Reviewed V5 workflow files shared by local and PBS project snapshots."""
 import hashlib
 import json
-import os
 from pathlib import Path
-import stat
+
+from evidence_files import _checked, _read_member
 
 
 def require_runtime_path(value):
@@ -19,6 +19,8 @@ def require_runtime_path(value):
 # Keep lazy report dependencies and additive method resources available on
 # resume. Site-specific programs and generated settings have separate sources.
 _MODULES = """
+shift_statistics science_config science_formats sampling_chemistry evidence_files project_files
+sample_analysis publication_case project_overview report_index project_inputs project_render
 ann_pra annpra_nmr annpra_tables calibration_profiles cluster_config comparison_audit
 conformer_exports coupling coupling_methods diagnostic_report dp5_single ecd ecd_compare
 experiment_batch init_project isomer_align model_numbering module_options nmr_assignment
@@ -71,34 +73,6 @@ def verify_report_runtime(project):
         if (recorded.get(str(Path(name))) != digest
                 or hashlib.sha256(_read_member(source, name)).hexdigest() != digest):
             raise ValueError("Different frozen report runtime: " + name)
-
-
-def _checked(path, *, directory):
-    metadata = path.lstat()
-    expected = stat.S_ISDIR if directory else stat.S_ISREG
-    if (not expected(metadata.st_mode)
-            or getattr(metadata, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT):
-        raise ValueError(f"Invalid workflow dependency, links and special files are forbidden: {path}")
-    return metadata
-
-
-def _read_member(root, name):
-    path = root / name
-    try:
-        # The caller selects the installation root. Check it and every
-        # component below it before opening the named dependency.
-        parent = root
-        _checked(parent, directory=True)
-        for part in Path(name).parts[:-1]:
-            parent = parent / part
-            _checked(parent, directory=True)
-        meta = _checked(path, directory=False)
-        with path.open("rb") as stream:
-            if not os.path.samestat(meta, os.fstat(stream.fileno())):
-                raise ValueError(f"Workflow dependency changed while opening: {name}")
-            return stream.read()
-    except OSError as exc:
-        raise ValueError(f"Cannot read workflow dependency {name}: {exc}") from exc
 
 
 def copy_runtime(source, workflow, *, pbs):

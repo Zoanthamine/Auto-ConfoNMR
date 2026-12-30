@@ -161,9 +161,16 @@ def handle(operation, body, site, *, launch):
     check_request(operation, body)
     project = Path(site["work_root"]) / body["project"]
     require(project.is_absolute() and project.resolve() == project, "conflict")
-    read_only = operation in ("query", "studio_query")
+    read_only = operation in ("query", "studio_query", "ledger_identity")
     try:
         target = _Target(site, project, launch, read_only=read_only)
+        if operation == "ledger_identity":
+            _check_site(site, project, body["freeze_id"])
+            return {"instance": target.ledger._store.instance}
+        # Compare against the very object that will access the ledger, not a
+        # previous connection. Fail before admission even on a valid new site.
+        if "origin_instance" in body:
+            require(target.ledger._store.instance == body["origin_instance"], "conflict")
         if not read_only:
             _check_site(site, project, body["freeze_id"])
         return operate(target, operation, body)

@@ -17,7 +17,7 @@ from datetime import datetime
 from pathlib import Path
 from xml.etree import ElementTree as ET
 
-from nmrflow import select_primary_method
+from science_config import select_primary_method
 
 HEAT_C = 6.0
 HEAT_H = 0.60
@@ -638,7 +638,7 @@ def collect(destination, residuals=None, report=None, warnings=None):
     sources = [('per_conformer_shielding.csv', 'shielding_table_sha256'),
                ('assignment_snapshot.csv', 'assignment_sha256')]
     if any(path.is_file() for path in dp5_files):
-        from dp5_single import digest
+        from science_runtime import digest
         hashes = {key: digest(destination/name) for name, key in sources if (destination/name).is_file()}
         for path in dp5_files:
             dp5 = _read_json(path)
@@ -3306,7 +3306,7 @@ setTimeout(reportFrameHeight,100);setTimeout(reportFrameHeight,700);
 
 def registered_links(page: str, keys: dict[str, str], unavailable=frozenset()) -> str:
     """Project a verified sample into Studio without editing the offline file."""
-    from report_store import download_links
+    from report_index import download_links
 
     links = download_links(page)
     if (unavailable.intersection(keys) or {name for _, _, name in links} != keys.keys() | unavailable

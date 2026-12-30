@@ -8,6 +8,7 @@ from unittest.mock import patch
 
 import nmrflow
 import project_console as pc
+import project_render
 from test_freeze_local import LocalCase, snapshot
 
 
@@ -17,7 +18,7 @@ class FrozenIdentityTests(LocalCase):
 
         edits = dict(task_preset="full_evidence", solvent="pyridine", cap=8,
                      sampling_crest_quick=None, sampling_gfn2_max_frames=None)
-        with patch.object(pc, "preview_inputs", wraps=pc.preview_inputs) as render:
+        with patch.object(project_render, "preview_inputs", wraps=project_render.preview_inputs) as render:
             plan, frozen = self.create(edits=edits)
         stage = render.call_args.args[0]
         self.assertNotEqual(stage, self.project)
@@ -143,7 +144,7 @@ class FrozenIdentityTests(LocalCase):
         self.assertFalse(list(self.root.glob(".freeze-*")))
 
     def test_local_failure_never_publishes(self):
-        with patch.object(pc, "preview_inputs", side_effect=OSError("disk full")):
+        with patch.object(project_render, "preview_inputs", side_effect=OSError("disk full")):
             with self.assertRaisesRegex(OSError, "disk full"):
                 self.create()
         self.assertFalse(self.project.exists())

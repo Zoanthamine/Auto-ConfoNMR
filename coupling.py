@@ -11,6 +11,9 @@ import tempfile
 import time
 from module_options import analysis
 from protocol_options import coupling_mode
+from science_config import manifest_matches_config
+from science_formats import parse_fc
+from science_runtime import digest, require, save
 
 # Audited default cells from the authors' calculator bundled by EasyCalcNMR.
 # Excel TDIST truncates its degrees-of-freedom argument to an integer.
@@ -29,38 +32,10 @@ BALLY_REFERENCE={'factor':BALLY_FACTOR,'source':'Bally–Rablen 165 / ORCA7 J2',
                  'scope':'JHH_fast gas FC, B3LYP/G pcJ-1'}
 
 
-def parse_fc(text,natoms):
-    """Read one blockwise triangular FC J matrix in Hz; never reduced K or total J."""
-    from nmrflow import require,NUMBER
-    marker='Fermi Contact (FC) contribution to J (Hz):'
-    require(text.count(marker)==1,'Expected exactly one FC contribution to J (Hz) table')
-    values={};columns=[]
-    for line in text.split(marker,1)[1].splitlines():
-        p=line.split()
-        if not p:continue
-        if all(re.fullmatch(r'\d+',v) for v in p):
-            columns=[int(v) for v in p]
-            require(columns==sorted(set(columns)) and all(1<=v<=natoms for v in columns),'Invalid FC column header')
-            continue
-        if columns and re.fullmatch(r'\d+',p[0]) and all(re.fullmatch(NUMBER,v) for v in p[1:]):
-            row=int(p[0]);cols=[c for c in columns if c<=row]
-            require(1<=row<=natoms and len(p)-1==len(cols),'Truncated/invalid FC matrix row')
-            for col,token in zip(cols,p[1:]):
-                key=tuple(sorted((row,col)));value=float(token.replace('D','E').replace('d','e'))
-                require(key not in values and math.isfinite(value),'Duplicate/nonfinite FC matrix value')
-                values[key]=value
-            continue
-        if values:break
-    require(all((a,b) in values for a in range(1,natoms+1) for b in range(a+1,natoms+1)),
-            'Incomplete FC J matrix; do not average partial output')
-    return {'{},{}'.format(a,b):v for (a,b),v in values.items()}
-
-
 def pair_key(a,b):return '{},{}'.format(*sorted((a,b)))
 
 
 def group_average(matrix,atoms_a,atoms_b):
-    from nmrflow import require
     require(atoms_a and atoms_b and len(set(atoms_a))==len(atoms_a) and len(set(atoms_b))==len(atoms_b)
             and not set(atoms_a)&set(atoms_b),'Invalid/overlapping J equivalence groups')
     pairs=[pair_key(a,b) for a in atoms_a for b in atoms_b]
@@ -70,7 +45,6 @@ def group_average(matrix,atoms_a,atoms_b):
 
 
 def graph_from_mol2(path):
-    from nmrflow import require
     text=Path(path).read_text(encoding='utf-8')
     require('@<TRIPOS>BOND' in text,'Missing MOL2 bond connectivity')
     graph={}
@@ -100,7 +74,6 @@ def worksheet_title(prefix,identifier):
 
 def add_scaled_j_sheet(book,raw_sheet,scheme='dj_dp4',basis_matched=False):
     """Add a numeric reference sheet; keep raw cells and probability inputs untouched."""
-    from nmrflow import require
     from openpyxl.styles import Alignment,Font,PatternFill
     require(scheme in ('dj_dp4','bally_reference'),'Unknown J worksheet scaling scheme')
     bally=scheme=='bally_reference'
@@ -172,7 +145,6 @@ def add_bally_j_sheet(book,raw_sheet,basis_matched=False):
 
 def probabilities(data):
     """Authors' scaled C/H plus scaled J likelihoods, evaluated in log space."""
-    from nmrflow import require
     from postprocess import linear_fit,log_student_tail,normalize
     require(len(data)>=2,'dJ-DP4 relative comparison requires at least two candidates')
     likelihoods={};details=[]
@@ -235,7 +207,6 @@ def _candidate_typed_graph(output, cid, geometry, cfg=None, *, strict=False):
 def _du4_inventory(output, pending, geometries, frames, cfg=None):
     """Build the worksheet from the same verified DU4 receipts as the raw export."""
     from coupling_methods import describe_ch2, DU4_CLASSES, describe, j_from
-    from nmrflow import save
     from postprocess import write_csv
 
     raw, sheet, summary = [], [], {}
@@ -283,7 +254,6 @@ def _du4_inventory(output, pending, geometries, frames, cfg=None):
 
 def _du4_comparison(pairs, inventory, assignment, experiment, label):
     from coupling_methods import DU4_CLASSES, j_from
-    from nmrflow import require
 
     entries = [inventory.get(pair) for pair in sorted(pairs)]
     require(all(entries), 'Missing complete DU4 FC data for an assigned geminal CH2 pair: '+label)
@@ -317,7 +287,6 @@ def _error_metrics(errors):
 
 
 def _compare_bally_du4(cfg, output, pending, book, ej, mj, matrices, geometries, worksheet):
-    from nmrflow import require, save
     from postprocess import write_csv
 
     require(ej, 'Empty J experimental table')
@@ -686,7 +655,6 @@ def _compare_signal_j(cfg, output, config_dir, pending, exp_rows, map_rows, matr
 
 
 def export_all(cfg,output,config_dir,destination=None,*,evidence=None,shift_data=None):
-    from nmrflow import require,save,digest,manifest_matches_config
     from postprocess import write_csv,table
     import openpyxl
     output,config_dir=Path(output),Path(config_dir);settings=analysis(cfg)

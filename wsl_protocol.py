@@ -22,7 +22,7 @@ ERRORS = {"invalid_request", "incompatible", "wrong_target", "wrong_user", "site
           "project_exists", "creation_failed", "creation_unknown", "probe_failed",
           "not_found", "conflict", "operation_unknown", "publication_rejected", "ledger_unavailable",
           "invalid_report", "stale_release"}
-CONTROL = (*BASIC, "manifest", "read", *STUDIO)
+CONTROL = (*BASIC, "manifest", "read", "ledger_identity", *STUDIO)
 
 
 def _number(text):

@@ -7,7 +7,7 @@ import json
 import math
 import re
 
-from portable_archive import validate_relative_path
+from project_inputs import validate_relative_path
 import stereo_enum
 
 

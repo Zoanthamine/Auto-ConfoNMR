@@ -1,5 +1,7 @@
 # A01 分层和迁移回归
 
+第八批以 [A11 迁移与回退记录](integration.md) 所列新边界为准。以下数量记录 A01 起点。当前检查包括条件和函数内导入，禁止恢复反向依赖例外与领域层循环。
+
 在仓库根目录使用 CI 同版 Python 3.12。检查代码只在 tests/ 下运行。它不接收站点参数，也不创建实际作业。
 
 ```sh
@@ -31,7 +33,7 @@ python -B -m unittest discover -s tests -p "test_architecture*.py" -v
 2. 领域层只依赖领域层，应用层可依赖领域和应用。入口层、适配器层各自可以依赖本层、领域及应用。宿主负责装配。新增用户界面不通过旧 project_console 访问调度器。受限驱动及可直接辨认的进程调用另查。
 3. [例外表](../tests/architecture/exceptions.csv)中每行限定一个源、目标与责任组。A03 至 A10 按对应迁移任务清除。余项至迟在 A11 到期并重新评审，若继续保留原科学环，必须重新说明责任、范围和复核条件。删除相关导入时同时移除对应行。禁止目录通配。legacy_cycle 和 legacy_targets 约束旧环的成员及内部允许边，清除的边应同步从该列移除，防止重引入。
 4. 关单前用 `python -B tests/layer_guard.py --completed A03` 等命令预查。仍有该阶段的例外时应失败。将已交付的移除阶段写入[完成阶段](../tests/architecture/completed.json)，随同代码送审，CI 据此验证到期。编号可以按实际交付顺序逐项增加。
-5. 移动运行文件时同步审查 [runtime_files.py](../runtime_files.py) 与[独立清单](../tests/architecture/runtime.csv)。当前安装提供本机 73 项和 PBS 75 项。两者另有受信来源的 isostat，PBS 另由站点生成运行脚本和配置。检查新建项目的完整文件集，再以临时空目录、独立 HOME 和 `python -ISB` 执行冻结版 CLI 的 check，工具探测由替身接收。不得把非清单文件、用户配置、测试工具或开发缓存补进工程。
+5. 移动运行文件时同步审查 [runtime_files.py](../runtime_files.py) 与[独立清单](../tests/architecture/runtime.csv)。当前安装提供本机 94 项和 PBS 96 项。两者另有受信来源的 isostat，PBS 另由站点生成运行脚本和配置。检查新建项目的完整文件集，再以临时空目录、独立 HOME 和 `python -ISB` 执行冻结版 CLI 的 check，工具探测由替身接收。不得把非清单文件、用户配置、测试工具或开发缓存补进工程。
 
 ## 兼容性与停机
 

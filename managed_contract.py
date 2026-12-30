@@ -1,5 +1,6 @@
 """P11 and P15 job contracts. No transport, desktop or local database dependencies."""
 from datetime import datetime, timezone
+import json
 import re
 
 
@@ -7,6 +8,15 @@ PROJECT = re.compile("[a-z0-9][a-z0-9_-]{0,63}")
 SHA = re.compile("[0-9a-f]{64}")
 STUDIO = ("studio_admit", "studio_query", "studio_reconcile", "studio_cancel", "studio_retry")
 BASIC = ("admit", "query", "reconcile", "cancel", "publish")
+
+
+class Conflict(ValueError):
+    """Request key, candidate ownership or transition conflict (future HTTP 409)."""
+
+
+def encode_record(value):
+    """Canonical v1-v3 ledger identity, including whitespace and ASCII escaping."""
+    return json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False)
 
 
 class ChannelError(ValueError):
@@ -60,10 +70,16 @@ def members(names):
 
 def check_request(operation, body):
     """Validate the closed job vocabulary on both sides of the port."""
-    require(operation in (*BASIC, *STUDIO) and isinstance(body, dict))
+    require(operation in (*BASIC, *STUDIO, "ledger_identity") and isinstance(body, dict))
     require(matches(PROJECT, body.get("project")) and matches(SHA, body.get("freeze_id")))
+    if operation == "ledger_identity":
+        fields(body, {"project", "freeze_id"})
+        return
     action = operation.removeprefix("studio_")
     body = dict(body)
+    if "origin_instance" in body:
+        require(action in ("admit", "query") and body.get("instance") is None
+                and matches(HEX_ID, body.pop("origin_instance")))
     if operation in ("studio_admit", "studio_retry"):
         require(all(number(body.pop(k, None)) for k in _STORAGE))
     if action == "retry":

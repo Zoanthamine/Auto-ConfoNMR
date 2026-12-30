@@ -282,7 +282,11 @@ class SchedulerContract(unittest.TestCase):
         other = deepcopy(self.site)
         other["scheduler"].update(queue="sim-cpu", node_resource="select=1:ncpus={cores}", extra_qsub_args=[])
         render = cluster_config.scheduler_arguments
-        self.assertEqual(render(other, self.cfg, profile="pbs-sim-v1")[1], "sim-cpu")
+        simulation = {"pbs-sim-v1": ("sim-cpu", ("select=1:ncpus={cores}",))}
+        with self.assertRaisesRegex(ValueError, "Unregistered"):
+            render(other, self.cfg, profile="pbs-sim-v1")
+        with patch.dict(cluster_config._PROFILES, simulation):
+            self.assertEqual(render(other, self.cfg, profile="pbs-sim-v1")[1], "sim-cpu")
         with self.assertRaisesRegex(ValueError, "Unregistered"):
             render(other, self.cfg, profile="unknown")
         with self.assertRaisesRegex(ValueError, "registered profile"):

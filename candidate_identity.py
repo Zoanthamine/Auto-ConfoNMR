@@ -5,11 +5,10 @@ import re
 import stat
 
 import module_options
-import nmrflow as v5
-from nmrflow import digest, require
-from runtime_files import _checked, _read_member
-import sampling
-from site_probes import fingerprint
+from evidence_files import _checked, _read_member, fingerprint
+from sampling_chemistry import sdf_reference
+from science_config import calculation_config, resolve_calculation_paths
+from science_runtime import digest, require
 
 
 def _fields(pairs):
@@ -61,12 +60,12 @@ def candidate_context(root, candidate):
     # Check the directory before resolve_calculation_paths can follow a link.
     output = root / cfg["output"]
     _checked(output, directory=True)
-    cfg = v5.resolve_calculation_paths(cfg, root)
+    cfg = resolve_calculation_paths(cfg, root)
     target, = (item for item in cfg["candidates"] if item["id"] == candidate)
     source = Path(target["input"])
-    identity = dict(config=v5.calculation_config(cfg), candidate=target, input_sha256=digest(source),
+    identity = dict(config=calculation_config(cfg), candidate=target, input_sha256=digest(source),
                     resources_sha256=files)
-    sdf = sampling.sdf_reference(source)
+    sdf = sdf_reference(source)
     if sdf is not None and sdf != source:
         identity["sdf_sha256"] = digest(sdf)
     return cfg, source, resources, identity

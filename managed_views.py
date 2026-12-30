@@ -9,7 +9,7 @@ from ledger_store import exclusive as _exclusive
 from local_ledger import Conflict
 import managed_jobs as jobs
 import progress_status
-import project_views
+import project_files
 
 
 def _project(ledger, run_id):
@@ -79,7 +79,7 @@ def refresh(ledger, run_id):
     with _exclusive(path.with_suffix(".lock")):
         with ledger._store.transaction() as db:
             result = _snapshot(db, frozen)
-        project_views.atomic_text(path, store.encode(result) + "\n")
+        project_files.atomic_text(path, store.encode(result) + "\n")
     return result
 
 

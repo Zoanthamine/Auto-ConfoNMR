@@ -352,4 +352,5 @@ def run_pbs(path, cfg, candidate_id, batch, *, event, automatic):
 def export(cfg, project):
     output = Path(cfg["output"])
     with postprocess_lock(output, cfg["candidates"], complete=flow.candidate_complete):
-        flow._export_results(cfg, output, project, run_dp5=True)
+        from dp5_single import auto_score
+        flow._export_results(cfg, output, project, run_dp5=True, score_dp5=auto_score)

@@ -64,6 +64,14 @@ class DesktopFiles:
         self.check()
         personal_site.write_record(self.root / name, data)
 
+    def run_names(self, prefix):
+        self.check()
+        return (p.name for p in self.root.glob(prefix + "run-*.json"))
+
+    def lock_run(self, name):
+        self.check()
+        return personal_site.locked((self.root / name).with_suffix(".lock"))
+
     def clear(self, name):
         (self.root / name).unlink(missing_ok=True)
 

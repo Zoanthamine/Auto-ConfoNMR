@@ -8,10 +8,11 @@ import sys
 import module_options
 import nmrflow as v5
 from project_config_reader import read_project, require_pbs_project
-from project_views import atomic_text
-from report_origin import require_origin
+from project_files import atomic_text
+from publication_case import PublicationPorts, publish, recorded, render_samples
 import report_store as store
-from runtime_files import _checked, _read_member, runtime_paths, verify_report_runtime
+from evidence_files import _checked, _read_member
+from runtime_files import runtime_paths, verify_report_runtime
 
 
 def render_resources():
@@ -39,70 +40,12 @@ def _dependencies(project, cfg, handles, verify):
 
 
 def _recorded(project, cfg):
-    from sampling import sdf_reference
-    output = Path(cfg["output"])
-    candidates = {}
-    for c in cfg["candidates"]:
-        cid = c["id"]
-        run = output / cid
-        files = store.inventory(run)
-        v5.require(v5.candidate_complete(run, {"config": cfg, "candidate": c}),
-                   "Missing or stale candidate: " + cid)
-        # A manifest can carry absolute log paths. All logs read by V5 must
-        # belong to the candidate and frame covered by the digest above.
-        manifest = json.loads((run / "conformers.json").read_bytes())
-        for record in manifest["records"]:
-            frame = record["id"]
-            v5.require(re.fullmatch(r"c[0-9]+", frame), "Invalid conformer identifier")
-            for kind in ("nmr", "coupling", "ecd"):
-                for method, value in (record.get(kind) or {}).items():
-                    stage = method if kind == "coupling" else kind + method
-                    path = Path(value)
-                    expected = run / "conformers" / frame / stage
-                    v5.require(path.parent == expected and path.relative_to(run).as_posix() in files,
-                               "Property log outside candidate frame: " + cid)
-        source = Path(c["input"])
-        sdf = sdf_reference(source)
-        inputs = dict(input_sha256=v5.digest(source))
-        if sdf and sdf != source:
-            inputs["sdf_sha256"] = v5.digest(sdf)
-        identity = json.loads((run / "state.json").read_bytes())["identity"]
-        if "input_sha256" in identity:
-            v5.require(all(identity.get(k) == inputs.get(k) for k in ("input_sha256", "sdf_sha256")),
-                       "Candidate input changed: " + cid)
-        candidates[cid] = dict(manifest=files["conformers.json"]["sha256"],
-                               artifacts=store.fingerprint(files), **inputs)
-    return candidates
+    return recorded(project, cfg, complete=v5.candidate_complete)
 
 
 def _render(project, cfg, stage, final, samples):
-    from report_evidence import render_sample, validate_snapshot
-    from report_validation import validate_report
-    for sample in samples:
-        name = sample["sample"]
-        v5.require(re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]*", name), "Invalid sample")
-        folder = stage / name
-        inputs = "_inputs_" + name
-        render_sample(project, cfg, sample, folder, stage / inputs, source=str(final / name))
-    # A later sample must never overwrite an earlier one after its validation.
-    before = store.inventory(stage)
-    rows = []
-    for sample in samples:
-        name = sample["sample"]
-        folder = stage / name
-        inputs = "_inputs_" + name
-        validate_snapshot(stage / inputs, sample, cfg)
-        checks = validate_report(folder, cfg, Path(cfg["output"]), paired=sample["paired"])
-        modules = {k: v["status"] for k, v in sample["module_evidence"].items()}
-        rows.append(dict(sample=name, folder=name, paired=sample["paired"], validation=checks,
-                         shift_status=sample["shift_status"], module_status=modules,
-                         status="complete", report=name + "/诊断报告.html",
-                         result=(final / name).relative_to(project).as_posix(),
-                         inputs=(final / inputs).relative_to(project).as_posix()))
-    v5.require(before == store.inventory(stage), "Report changed during validation")
-    index = dict(run=final.name, status="complete", samples=rows)
-    atomic_text(stage / "batch.json", store.encoded(index) + "\n")
-    return rows, before
+    from dp5_single import auto_score
+    return render_samples(project, cfg, stage, final, samples, score_dp5=auto_score)
 
 
 def _views(project, cfg, manifest, *, callback):
@@ -136,44 +79,14 @@ def _views(project, cfg, manifest, *, callback):
 
 def _publish(project, mode, *, requested=None, verify=None, freeze_id=None, data_dir=None, prediction=False,
              callback=False, analysis=None, batch_settings=None, read_settings, publication_lock):
-    import report_evidence
-
-    project = Path(project).resolve()
-    job = _job(project)
-    output = Path(job["output"])
-    if requested is not None:
-        requested = v5.resolve_calculation_paths(deepcopy(requested), project)
-        v5.require(v5.calculation_config(requested) == v5.calculation_config(job),
-                   "Requested calculation differs from full project")
-    with publication_lock(output, job["candidates"], complete=v5.candidate_complete, reclaim=mode == "pbs") as handles:
-        _, base, settings = read_settings(project)
-        resolved = v5.resolve_calculation_paths(base, project)
-        cfg = requested if requested is not None and not callback else resolved
-        if analysis is not None:
-            cfg = dict(cfg, module_analysis={**cfg.get("module_analysis", {}), **analysis})
-        module_options.validate(cfg)
-        v5.require(v5.calculation_config(cfg) == v5.calculation_config(job), "Changed project")
-        evidence_root = Path(data_dir).absolute() if data_dir is not None else project
-
-        def snapshot():
-            if mode == "pbs":
-                require_pbs_project(project)
-                verify_report_runtime(project)
-            deps = _dependencies(project, cfg, handles, verify)
-            _, current, ini = read_settings(project)
-            v5.require(current == base and ini == settings, "Project settings changed")
-            samples = report_evidence.plan(evidence_root, cfg, batch_settings or ini, prediction=prediction)
-            inputs = dict(schema=1, candidates=deps, authority=mode, prediction=prediction,
-                          config=cfg, resources=render_resources(), samples=samples,
-                          freeze_id=freeze_id)
-            require_origin(inputs, mode, freeze_id=freeze_id)
-            return inputs
-
-        def render(stage, final, samples):
-            return _render(project, cfg, stage, final, samples)
-
-        manifest = store.publish(project, snapshot, render)
-        return _views(project, cfg, manifest, callback=callback)
+    ports = PublicationPorts(job=_job, complete=v5.candidate_complete,
+                             dependencies=_dependencies, verify_runtime=verify_report_runtime,
+                             resources=render_resources, render=_render, commit=store.publish,
+                             views=_views)
+    return publish(ports, project, mode, requested=requested, verify=verify, freeze_id=freeze_id,
+                   data_dir=data_dir, prediction=prediction, callback=callback, analysis=analysis,
+                   batch_settings=batch_settings, read_settings=read_settings,
+                   publication_lock=publication_lock)
 
 
 def project_reader():

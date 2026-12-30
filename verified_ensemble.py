@@ -6,11 +6,9 @@ import re
 
 import nmrflow
 from nmrflow import require
-from personal_site import _unique_fields
-from portable_archive import MAX_ZIP_BYTES, validate_relative_path
-from runtime_files import _checked, _read_member
+from evidence_files import _checked, _read_member, fingerprint
+from project_inputs import MAX_ZIP_BYTES, validate_relative_path
 import sampling
-from site_probes import fingerprint
 from task_requirements import quick_conformers
 
 
@@ -38,6 +36,12 @@ def load(path, sha256):
 
 def _fields(row, fields):
     require(isinstance(row, dict) and row.keys() == fields, "Missing or unexpected ensemble field")
+
+
+def _unique_fields(pairs):
+    values = dict(pairs)
+    require(len(values) == len(pairs), "Duplicate field in ensemble")
+    return values
 
 
 def _parse(ensemble):

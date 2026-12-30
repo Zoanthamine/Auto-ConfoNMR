@@ -124,7 +124,7 @@ class IsolatedLocalTests(LocalCase):
             dest = source / name
             dest.parent.mkdir(parents=True, exist_ok=True)
             dest.write_bytes((layer_guard.ROOT / name).read_bytes())
-        with patch.object(project_console, "ROOT", source), self.assertRaisesRegex(ValueError, "sampling.py"):
+        with patch.object(local_project, "ROOT", source), self.assertRaisesRegex(ValueError, "sampling.py"):
             self.create()
         self.assertFalse(self.project.exists())
 

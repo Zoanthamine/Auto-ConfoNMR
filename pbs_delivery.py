@@ -11,7 +11,7 @@ from diagnostic_report import registered_links
 from pbs_release import BLOCK, digest, require, safe_paths
 from personal_site import check_parents, locked, write_record
 from report_origin import fingerprint
-from report_store import download_links, inventory
+from report_index import download_links, inventory
 from runtime_files import _checked
 from science_runtime import publish_directory
 from studio_reports import Download, Member, _TYPES

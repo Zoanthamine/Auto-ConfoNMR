@@ -13,6 +13,7 @@ class Runs(projects.Fixture):
     def setUp(self):
         super().setUp()
         self.engine = Mock()
+        self.engine.ledger_identity.return_value = "c"*32
         self.engine.call.side_effect = self.dispatch
         self.control.enable_runs("alice", {"desk": lambda record: self.engine}, submit=True)
         body = projects.sample()
@@ -73,6 +74,19 @@ class Runs(projects.Fixture):
         self.engine.call.side_effect = self.dispatch
         self.call("runs", self.intent, status=202, **other)
         self.assertEqual([a.args[0] for a in self.engine.call.call_args_list], ["admit", "query"])
+
+    def test_unknown_first_reply_stays_bound_to_original_instance(self):
+        self.engine.call.side_effect = ChannelError("operation_unknown")
+        self.call("runs", self.intent, status=503)
+        self.engine.call.side_effect = lambda *a, **k: dict(self.dispatch(*a, **k), instance="f"*32)
+        self.call("runs", self.intent, status=503, **self.another(submit=True))
+        self.assertIsNone(self.call("runs")["runs"][0]["run_id"])
+        self.engine.call.side_effect = self.dispatch
+        recovered = self.call("runs", self.intent, status=202)
+        self.assertEqual(recovered["run_id"], self.run)
+        calls = self.engine.call.call_args_list
+        self.assertEqual([c.args[0] for c in calls], ["admit", "query", "query"])
+        self.assertEqual([c.kwargs["origin_instance"] for c in calls], ["c"*32]*3)
 
     def test_bad_body_or_foreign_owner_never_access_engine(self):
         for changed in (dict(confirm=False), dict(confirm=1), dict(candidates=["A"]),

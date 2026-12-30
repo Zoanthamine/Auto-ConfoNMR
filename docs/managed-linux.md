@@ -1,9 +1,14 @@
 # Managed Linux candidate execution
 
-This internal host API is for isolated validation. There is no web route,
-arbitrary command service, PID parameter, force unlock or automatic retry.
-A native Linux run with real tools is a separate acceptance step. Passing the
-fixture suite in WSL2 does not complete that step.
+The trusted host uses this internal API for Linux execution. Ordinary Studio
+cannot request arbitrary commands, select PIDs, force unlocks or enable
+automatic retries. Review the [job policy](studio-runs.md) before use.
+
+The 2-butanol case at `ff119142` passed T41 for structure-to-report execution,
+T42 for delivery recovery without recalculation and T44 for fixed-ensemble
+refinement on native Ubuntu 26.04.1 LTS in VMware and on Windows 11 with
+WSL2 Ubuntu 22.04.5 LTS. These were prediction-only runs. The case does
+not certify a new host or change a site's `unverified` status.
 
 ## What runs
 

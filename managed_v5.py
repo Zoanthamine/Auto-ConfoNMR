@@ -26,11 +26,10 @@ def _argv(root, candidate):
 
 def spawn(row, site):
     """Called after consumption, with the same host site used for all verifications."""
-    from managed_host import _environment
     frozen = json.loads(row["snapshot"])
     aid = row["attempt_id"]
     temp = tempfile.mkdtemp(prefix="nmr-" + aid + "-", dir=frozen["scratch"])
-    env = _environment()
+    env = managed_unit.worker_environment()
     env.update(TMPDIR=temp, TMP=temp, TEMP=temp, OPENBLAS_NUM_THREADS="1", MKL_NUM_THREADS="1",
                OMP_NUM_THREADS=str(frozen["budget"]["v5"]["cores"]))
     if frozen.get("sampling", True) and "xtb" in site["software"]:

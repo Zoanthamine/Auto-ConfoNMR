@@ -7,10 +7,12 @@ from pathlib import Path
 import tempfile
 import time
 from module_options import analysis
+from science_config import calculation_config
+from science_formats import ensemble_energy, xyz_text
+from science_runtime import digest, require, save
 
 
 def electronic_records(blocks,temperature):
-    from nmrflow import ensemble_energy,require
     require(temperature>0,'Invalid population temperature')
     rows=[{'id':'c{:04d}'.format(i),'geometry':g,'electronic_energy_hartree':ensemble_energy(c)} for i,(c,g) in enumerate(blocks,1)]
     low=min(r['electronic_energy_hartree'] for r in rows)
@@ -31,7 +33,6 @@ def public_reason(reason):
 
 
 def export_candidate(manifest,destination,top_n):
-    from nmrflow import require,xyz_text,save
     records=manifest['records']
     require(records and all(math.isfinite(r['weight']) and r['weight']>=0 for r in records),'Invalid conformer weights')
     require(abs(sum(r['weight'] for r in records)-1)<1e-8,'Conformer populations do not sum to one')
@@ -65,7 +66,6 @@ def export_candidate(manifest,destination,top_n):
 
 
 def export_all(cfg,output,destination=None):
-    from nmrflow import require,calculation_config,save,digest
     parent=Path(destination) if destination is not None else Path(output)/'module_exports'
     parent.mkdir(parents=True,exist_ok=True)
     pending=Path(tempfile.mkdtemp(prefix='.conformers_pending_',dir=str(parent)))

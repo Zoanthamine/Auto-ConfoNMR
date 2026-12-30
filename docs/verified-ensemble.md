@@ -1,6 +1,8 @@
 # 从完整 GFN2 构象集派生精修工程
 
-**默认关闭，实机精修待验。** 只有受信宿主可以登记来源。普通 Studio 继续从结构开始。新项目需要独立确认，建项不派发计算。
+**默认无登记来源。** 普通 Studio 从结构开始。受信宿主可在[本机计算设置](local-setup.md)里独立登记来源，也可以用下文的手工登记方式。复核完整构象、同名 SDF 与来源摘要后，另建精修工程。建项不派发计算。
+
+`ff119142` 的 2-丁醇案例在 VMware 原生 Ubuntu 26.04.1 LTS 和 Windows 11 经 WSL2 Ubuntu 22.04.5 LTS 分别通过 T41 结构到预测报告、T42 交付恢复无重算和 T44 固定构象精修。两端均仅预测，无实验排名。签收不改变站点的 `unverified` 状态，也未覆盖[真实远程 PBS](pbs-wizard.md)。
 
 ## 先判断能不能用
 
@@ -18,7 +20,7 @@
 import hashlib
 import json
 from pathlib import Path
-from site_probes import fingerprint
+from evidence_files import fingerprint
 
 def candidate(folder, cid, charge, multiplicity):
     def read(name):
@@ -73,4 +75,5 @@ print(hashlib.sha256(raw).hexdigest())
 
 - 来源替换后跳过 CREST 和 OpenConf。后续精修的去重仍需要 isostat。配置中的旧采样偏好不参与本次科学比较，也不会启动采样。
 - 新工程保存原样的 inputs/ensemble.json、inputs/ID.xyz、同名 SDF 与计划、回执。保留完整输入后才根据能窗与上限选择。展示数量不决定入选分母。
-- 离线回归在首次优化之前停止。实机另获授权后固定软件、模板、方法、输入与资源，核对采样调用为零，逐帧比较选帧、终止、频率、去重、归一化和加权结果，保存原始差值、版本与日志。历史数据重加权只能检验同一批输出。跨机偏差需要单独审查。无实测峰表时仅预测。
+- T44 的 A、B 各用原始 8 帧，两端均未重采样。各自对照历史同环境结果，624 个正频、16 个 Gibbs 自由能和权重均在保存精度下一致。原生端 56 个加权位移中，B 快档 H10 从 1.1419 变为 1.1420 ppm。0.0001 ppm 仅为本例观察，不能作为其他体系或环境的验收容差。
+- 复核新环境时固定软件、模板、方法、输入和资源。独立确认实算权限后，对照每帧的筛选、终止、频率、去重、归一化和加权结果，保留原始差值和日志。离线替身回放和历史数据重加权都不能代替新环境实测。

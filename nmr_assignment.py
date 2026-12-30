@@ -114,7 +114,7 @@ def _neighbors(geometry, mol):
             neighbors[i].append(j)
             neighbors[j].append(i)
         return neighbors
-    from postprocess import bonded_neighbors
+    from sampling_chemistry import bonded_neighbors
     return bonded_neighbors(geometry)
 
 
@@ -473,8 +473,8 @@ def _tms_reference(cfg, parameters, method):
     if direct:
         return direct
     try:
-        import spectrum
-        return spectrum.reference(cfg, method)['TMS']
+        from calibration_profiles import reference
+        return reference(cfg, method)['TMS']
     except Exception:
         fallback = _scan_tms(parameters)
         if fallback:

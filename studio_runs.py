@@ -1,13 +1,8 @@
 """Studio job control. The private index is a record of intent, never an execution permit."""
 import json
-import os
-import sqlite3
 
-from personal_site import _invalid, _unique_fields, write_record as _write
-from runtime_files import _checked, _read_member
-from site_probes import fingerprint
+from evidence_files import fingerprint
 from managed_contract import ChannelError, HEX_ID, RELEASE, check_progress, matches, number, require
-from personal_site import locked
 
 _NOT_FOUND = 404, {"error": "not_found"}
 _CONFLICT = 409, {"error": "conflict"}
@@ -24,11 +19,10 @@ _ATTEMPT = ("candidate", "attempt_id", "version", "state", "connection", "heartb
 _EVENT = ("candidate", "attempt_id", "state", "uncertain", "kind", "seq", "utc", "run_id")
 
 
-def _body(raw, action):
+def _body(raw, action, decode):
     if raw is None:
         return {}
-    value = json.loads(raw.decode("utf8"), object_pairs_hook=_unique_fields,
-                       parse_float=_invalid, parse_constant=_invalid)
+    value = decode(raw)
     if not isinstance(value, dict) or value.keys() != (_ADMIT if action == "admit" else _DELIVERY.get(action, _SUBJECT)):
         raise ValueError("Unexpected job fields")
     if value["confirm"] is not True:
@@ -83,7 +77,7 @@ class Runs:
     def __init__(self, projects, engines, submit, publish, register, *, verify=None):
         self.verify = verify
         self.projects = projects
-        self.root = projects.root
+        self.storage = projects.storage
         self.engines = dict(engines)
         if (type(submit) is not bool or type(publish) is not bool or not self.engines.keys() <= projects.sites.keys()
                 or not all(callable(factory) for factory in self.engines.values())):
@@ -141,25 +135,24 @@ class Runs:
         site = self.projects.sites.get(record["site"])
         return self.submit and site is not None and site.allows_source(record["plan"]["source"])
 
-    def _load(self, path):
-        if not os.path.lexists(path):
+    def _load(self, name):
+        if not self.storage.exists(name):
             return None
-        saved = json.loads(_read_member(self.root, path.name))
+        saved = json.loads(self.storage.read(name))
         item = saved["entry"]
-        require(saved["digest"] == fingerprint([path.name, item])
-                and path.name.endswith("-run-" + item["key"] + ".json"), "conflict")
+        require(saved["digest"] == fingerprint([name, item])
+                and name.endswith("-run-" + item["key"] + ".json"), "conflict")
         return item
 
-    @staticmethod
-    def _save(path, item):
-        _write(path, dict(entry=item, digest=fingerprint([path.name, item])))
+    def _save(self, name, item):
+        self.storage.write(name, dict(entry=item, digest=fingerprint([name, item])))
 
     def _history(self, prefix):
         rows = []
         damaged = 0
-        for path in self.root.glob(prefix + "run-*.json"):
+        for name in self.storage.run_names(prefix):
             try:
-                item = self._load(path)
+                item = self._load(name)
                 view = item["view"] or {}
                 rows.append(dict(key=item["key"], project_id=item["project_id"], site=item["site"],
                                  transfer_id=(item.get("delivery") or {}).get("transfer_id"),
@@ -173,7 +166,7 @@ class Runs:
         guard()
         prefix = fingerprint(owner) + "-"
         try:
-            _checked(self.root, directory=True)
+            self.storage.check()
             if path == "/api/runs" and raw is None:
                 history, damaged = self._history(prefix)
                 return 200, dict(runs=history, damaged=damaged, sites=sorted(self.engines), submit=self.submit)
@@ -184,7 +177,7 @@ class Runs:
             route, _, cursor = path.partition("?after=")
             after = int(cursor or 0)
             action = "query" if raw is None else "admit" if route == "/api/runs" else route.split("/")[-1]
-            data = _body(raw, action)
+            data = _body(raw, action, self.storage.decode)
             run = None
             if action == "admit":
                 record, intent = self._intent(prefix, data["project_id"])
@@ -203,14 +196,14 @@ class Runs:
                     return _CONFLICT if damaged else _NOT_FOUND
             # Concurrent browsers and separate desktop hosts share the lock for
             # one intent. Never hold a listener lock while waiting on a channel.
-            path = self.root / (prefix + "run-" + key + ".json")
-            if action != "admit" and not os.path.lexists(path):
+            name = prefix + "run-" + key + ".json"
+            if action != "admit" and not self.storage.exists(name):
                 return _NOT_FOUND
             guard()
-            with locked(path.with_suffix(".lock")):
+            with self.storage.lock_run(name):
                 guard()
                 try:
-                    item = self._load(path)
+                    item = self._load(name)
                 except (ValueError, OSError, TypeError, KeyError, RecursionError):
                     return _CONFLICT
                 if item is None and action != "admit":
@@ -227,6 +220,7 @@ class Runs:
                 factory = self.engines.get(record["site"])
                 submit = self._can_submit(record)
                 submitting = action == "admit"
+                engine = None
                 if self.verify and (action in ("retry", "publish", "transfer") or (submitting and not item)):
                     if not self.verify(token, action, record):
                         return _CONFLICT
@@ -236,19 +230,36 @@ class Runs:
                     if item:
                         action = "query"
                     else:
-                        item = dict(intent, view=None, online=False)
+                        # Persist the original instance before sending anything
+                        # that might admit work. Old peers cannot opt in by omission.
+                        try:
+                            engine = factory(record)
+                            guard()
+                            identity = engine.ledger_identity()
+                            require(matches(HEX_ID, identity), "invalid_response")
+                        except PermissionError:
+                            raise
+                        except (AttributeError, OSError, ValueError, RuntimeError):
+                            return _UNAVAILABLE
+                        item = dict(intent, view=None, online=False, origin_instance=identity)
                         guard()
-                        self._save(path, item)
+                        self._save(name, item)
                 options = {}
                 if action == "admit":
                     options["candidates"] = intent["candidates"]
                 elif action != "query" and action not in _DELIVERY:
                     options = _subject(action, item, data, submit)
                 old = item["view"]
+                if old is None:
+                    # A pre-upgrade intent with no receipt and no instance
+                    # cannot safely be matched by project and key alone.
+                    require(matches(HEX_ID, item.get("origin_instance")), "conflict")
+                    options["origin_instance"] = item["origin_instance"]
                 try:
                     if not factory:
                         raise ChannelError("unavailable")
-                    engine = factory(record)
+                    if engine is None:
+                        engine = factory(record)
                     guard()
                     if action in _DELIVERY:
                         reply = self._deliver(engine, record, action, item, data, guard)
@@ -258,6 +269,7 @@ class Runs:
                     view = engine.call(action, key=key, run_id=old and old["run_id"],
                                        instance=old and old["instance"], after=after, **options)
                     require(matches(HEX_ID, view["run_id"]) and matches(HEX_ID, view["instance"])
+                            and view["instance"] == item.get("origin_instance", view["instance"])
                             and [a["candidate"] for a in view["attempts"]] == intent["candidates"],
                             "invalid_response")
                     if old:
@@ -268,19 +280,20 @@ class Runs:
                             if prior["attempt_id"] == row["attempt_id"]:
                                 require(row["started"] >= prior["started"] and row["finished"] >= prior["finished"],
                                         "invalid_response")
-                except (ChannelError, OSError, ValueError, RuntimeError, sqlite3.Error) as exc:
+                # The job port turns storage failures into ChannelError before returning.
+                except (ChannelError, OSError, ValueError, RuntimeError) as exc:
                     if isinstance(exc, PermissionError):
                         raise
                     if getattr(exc, "code", None) in ("conflict", "publication_rejected", "stale_release"):
                         return _CONFLICT
                     item["online"] = False
                     if not getattr(self.projects, "history_only", False):
-                        self._save(path, item)
+                        self._save(name, item)
                     if old and action == "query" and not submitting:
                         return 200, _public(item, False)
                     return _UNAVAILABLE
                 item.update(view=view, online=True, delivery=self._delivery_status(engine, record, view))
-                self._save(path, item)
+                self._save(name, item)
                 return (202 if submitting else 200), _public(item, submit)
         except PermissionError:
             raise

@@ -29,7 +29,7 @@ def destination(path, source):
 def _publish(stage, final):
     if os.name == "nt":
         # On Windows rename never replaces an existing target.
-        from project_views import publish_directory
+        from science_runtime import publish_directory
         try:
             publish_directory(stage, final)
         except PermissionError as exc:

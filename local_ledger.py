@@ -1,4 +1,5 @@
 """Durable local admission. This host-side API never runs a calculation."""
+from contextlib import contextmanager
 import json
 import os
 from copy import deepcopy
@@ -6,16 +7,13 @@ from pathlib import Path
 from uuid import uuid4
 
 import ledger_store as store
+from managed_contract import Conflict
 
 
 def verified_project(project, *, site, freeze_id, observation=False):
     # Response recovery and accounting must work without loading V5 or a site.
     from ledger_project import verified_project as verify
     return verify(project, site=site, freeze_id=freeze_id, observation=observation)
-
-
-class Conflict(ValueError):
-    """Request key, candidate ownership or transition conflict (future HTTP 409)."""
 
 
 def _request(key, candidates):
@@ -138,6 +136,52 @@ def _active(db):
                  budget=json.loads(a["snapshot"])["budget"]) for a in rows]
 
 
+def _recovery_project(db, run_id):
+    row = db.execute("""SELECT p.* FROM projects p JOIN runs r USING(project)
+                        WHERE r.run_id=?""", (run_id,)).fetchone()
+    if not row or store.version(db) < 3:
+        raise Conflict("Unknown run or explicit ledger upgrade required")
+    return row
+
+
+class _RecoverySession:
+    """Bound queries for one recovery snapshot or one retry commit."""
+    def __init__(self, db, write):
+        self._db = db
+        self._write = write
+
+    def project(self, run_id):
+        return _recovery_project(self._db, run_id)
+
+    def current(self, name):
+        import managed_jobs as jobs
+        db = self._db
+        # The selection for a run can be a strict subset of the frozen project.
+        rows = {}
+        for run, in db.execute("SELECT run_id FROM runs WHERE project=?", (name,)):
+            for row in jobs._rows(db, run):
+                rows[row["candidate"]] = row
+        return rows
+
+    def confirmed_exit(self, row, outcome):
+        return _confirmed_exit(self._db, row, outcome)
+
+    def evidence(self, row):
+        return self._db.execute("""SELECT d.kind,d.data FROM events e JOIN details d USING(seq)
+                                WHERE e.attempt_id=? AND e.run_id=? AND e.candidate=? AND e.seq<?
+                                AND d.kind IN ('v5','artifacts') AND e.state='consumed'
+                                AND e.uncertain=0 ORDER BY e.seq""",
+                             (row["attempt_id"], row["run_id"], row["candidate"], row["version"])).fetchall()
+
+    def previous_retry(self, **request):
+        return _retry_existing(self._db, **request)
+
+    def commit_retry(self, **request):
+        if not self._write:
+            raise Conflict("Read-only recovery cannot retry")
+        return _retry_commit(self._db, **request)
+
+
 class Ledger:
     """Open an existing user ledger. Opening for queries never takes over supervision."""
 
@@ -156,6 +200,29 @@ class Ledger:
     def __init__(self, *, read_only=False):
         self._store = store.Store(read_only=read_only)
         self.owner = self._store.owner
+
+    @contextmanager
+    def recovery(self, *, write=False):
+        with self._store.transaction("retry" if write else None) as db:
+            yield _RecoverySession(db, write)
+
+    def claim_project(self, project):
+        return self._store.claims(project)
+
+    def verify_recovery(self, root, *, site, freeze_id):
+        if self._store.read_only:
+            return verified_project(root, site=site, freeze_id=freeze_id, observation=True)
+        return verified_project(root, site=site, freeze_id=freeze_id)
+
+    @staticmethod
+    def candidate_digest(root, candidate):
+        import attempt_artifacts as artifacts
+        return artifacts.digest(artifacts.inventory(root, candidate))
+
+    @staticmethod
+    def isolate_failed(root, candidate, attempt_id, digest):
+        import attempt_artifacts as artifacts
+        return artifacts.isolate(root, candidate, attempt_id, digest)
 
     def admit(self, project, *, site, freeze_id, key, candidates, intent="compute",
               whole_project=False, with_attempts=False):

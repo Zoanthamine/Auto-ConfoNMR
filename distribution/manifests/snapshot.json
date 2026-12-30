@@ -16,6 +16,7 @@
     "dp5_single.py",
     "ecd.py",
     "ecd_compare.py",
+    "evidence_files.py",
     "experiment_batch.py",
     "init_project.py",
     "isomer_align.py",
@@ -45,12 +46,18 @@
     "progress_status.py",
     "project_config_reader.py",
     "project_console.py",
+    "project_files.py",
+    "project_inputs.py",
     "project_options.py",
+    "project_overview.py",
+    "project_render.py",
     "project_staging.py",
     "project_views.py",
     "protocol_options.py",
+    "publication_case.py",
     "report_curves.py",
     "report_evidence.py",
+    "report_index.py",
     "report_origin.py",
     "report_publication.py",
     "report_store.py",
@@ -65,9 +72,14 @@
     "resources/07_orca_tem03_ecd.inp",
     "resources/shermo_settings.ini",
     "runtime_files.py",
+    "sample_analysis.py",
     "sampling.py",
+    "sampling_chemistry.py",
     "sc03_core.py",
+    "science_config.py",
+    "science_formats.py",
     "science_runtime.py",
+    "shift_statistics.py",
     "solvent_options.py",
     "spectrum.py",
     "spectrum_scaling.json",
@@ -100,7 +112,7 @@
     "resources/isostat"
   ],
   "tree": {
-    "bytes": 1903693,
-    "sha256": "6b2d04a1f26e01a72d5ba38cc5aa2793af93fbcfcbf073fdcc1a13f221ad0c88"
+    "bytes": 1911337,
+    "sha256": "1c183174d936a7e80d6e5180eb09a04de5772e8555ee55aa25051eb2e75e4871"
   }
 }

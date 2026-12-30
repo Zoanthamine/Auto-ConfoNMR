@@ -1,6 +1,6 @@
 import orca7
-from nmrflow import digest
-from postprocess import write_csv
+from science_runtime import digest
+from science_formats import write_csv
 
 def workbook_exports(cfg,assembled,exports,statistics):
     """One workbook per method, independent probabilities and atom-level provenance."""

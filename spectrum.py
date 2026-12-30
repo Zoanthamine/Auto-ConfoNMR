@@ -24,12 +24,15 @@ Model and its limits
 import csv
 import json
 import calibration_profiles
+from calibration_profiles import branches, reference
 import math
 import tempfile
 import time
 from pathlib import Path
 
-from nmrflow import ROOT, require, rms
+from science_config import ROOT, manifest_matches_config
+from science_formats import rms
+from science_runtime import digest, require
 
 SVG_WIDTH = 1240
 SVG_HEIGHT = 430
@@ -48,25 +51,6 @@ LIMITATIONS = [
     'an ANMR/autohnmr trace is plotted exactly as supplied; its level of theory is not verified here',
 ]
 J_MODEL = 'ORCA 7 JHH_fast signed FC × 0.91559'
-
-
-def branches(cfg):
-    return {branch['method']: branch for branch in cfg['postprocessing'] if branch['kind']=='dp4plus'}
-
-
-def reference(cfg, method):
-    """TMS reference and calibration key of the NMR branch feeding the plot."""
-    require(method in branches(cfg), 'Spectrum method is not a postprocessing branch: '+method)
-    branch = branches(cfg)[method]
-    parameters = calibration_profiles.parameters(cfg, ROOT)
-    group = {'dp4':'dp4_classic','dp4plus':'dp4','sts':'sts'}[branch['kind']]
-    params = parameters[group].get(branch['parameter_key'])
-    require(params is not None, 'Unknown calibration key '+branch['parameter_key'])
-    must = params.get('TMS') or (params.get('reference') or {}).get('TMS')
-    require(isinstance(must, dict) and {'H','C'} <= set(must),
-            'This calibration entry carries no C/H TMS reference; choose a branch that has one')
-    return {'kind': branch['kind'], 'parameter_key': branch['parameter_key'],
-            'TMS': {'H': float(must['H']), 'C': float(must['C'])}}
 
 
 def weighted_shielding(cfg, output, method):
@@ -102,7 +86,6 @@ def weighted_coupling(cfg, output):
     if not options(cfg)['coupling']:
         return {}
     from coupling import BALLY_REFERENCE, graph_from_mol2, pair_key
-    from nmrflow import digest, manifest_matches_config
     from postprocess import bonded_neighbors
     from protocol_options import coupling_mode
     factor = BALLY_REFERENCE['factor']
@@ -474,7 +457,6 @@ def _external_traces(cfg, config_dir, pending, peaks, simulated, field_mhz):
             peaks.append({'candidate': '', 'method': '', 'nucleus': nucleus, 'atom': '',
                           'delta_ppm': round(position, 4), 'source': 'anmr_peak',
                           'note': '{}|{:.3f}'.format(path.name, height)})
-        from nmrflow import digest
         source = str(path)
         if Path(config_dir).name.startswith('_inputs_'):
             # Preserve a usable reference when the whole release is renamed.
@@ -822,6 +804,6 @@ def export_all(cfg, output, config_dir, destination=None, *, evidence=None):
         json.dump(metadata, handle, indent=2, ensure_ascii=False)
     if final.exists():
         final.rename(parent/(final.name+'_previous_'+time.strftime('%Y%m%d_%H%M%S')+'_'+pending.name[-6:]))
-    from project_views import publish_directory
+    from science_runtime import publish_directory
     publish_directory(pending, final)
     print('Simulated spectra written: '+str(final))

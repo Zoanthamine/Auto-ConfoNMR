@@ -121,10 +121,8 @@ def _check_account_args(args):
         raise ValueError('Unregistered PBS account or group options')
 
 
-# Selected by the host. Project JSON cannot enroll a new queue. The second
-# profile is preview-only, with no live submission binding.
-_PROFILES = {'pub_cpu': ('pub_cpu', ('nodes=1:ppn={cores}', 'select=1:ncpus={cores}')),
-             'pbs-sim-v1': ('sim-cpu', ('select=1:ncpus={cores}',))}
+# Only the compatibility profile ships. Synthetic queues belong to tests.
+_PROFILES = {'pub_cpu': ('pub_cpu', ('nodes=1:ppn={cores}', 'select=1:ncpus={cores}'))}
 
 
 def scheduler_arguments(site, cfg, *, profile='pub_cpu'):

@@ -143,6 +143,7 @@ class RunGate(test_studio_projects.Fixture):
         response = self.call("projects/plan", body)
         project = self.call("projects/create",test_studio_projects.approve(response,body), status=201)
         engine = Mock()
+        engine.ledger_identity.return_value = "c" * 32
         engine.call.side_effect = lambda *a,**kw: test_studio_runs.Runs.dispatch(self,*a,**kw)
         self.run = "e"*32
         check = Mock(return_value=False)
@@ -153,11 +154,14 @@ class RunGate(test_studio_projects.Fixture):
         self.intent["confirm"] = True
         self.call("runs",self.intent,status=409)
         engine.call.assert_not_called()
+        engine.ledger_identity.assert_not_called()
         self.assertFalse(self.call("runs")["runs"])
         check.return_value=True
         self.call("runs",self.intent,status=202)
         self.call("runs",self.intent,status=202)
         self.assertEqual([c.args[0] for c in engine.call.call_args_list],["admit","query"])
+        engine.ledger_identity.assert_called_once_with()
+        self.assertEqual(engine.call.call_args_list[0].kwargs["origin_instance"], "c" * 32)
         control.revoke(self.token)
         self.token=control.issue("alice")
         self.assertFalse(self.call("runs")["submit"])

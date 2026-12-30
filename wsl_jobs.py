@@ -3,9 +3,9 @@ from dataclasses import asdict
 import errno
 import os
 
-from managed_contract import check_progress, matches, members
+from managed_contract import HEX_ID, check_progress, matches, members
 from personal_site import check_parents, locked
-from project_views import atomic_text
+from project_files import atomic_text
 from runtime_files import _checked
 from site_probes import fingerprint
 from wsl_protocol import ChannelError, PROJECT, SHA, decode, encode, require
@@ -83,13 +83,20 @@ class WslProject:
                     action, options = "query", {}
                 else:
                     # A crash at any later point requires lookup, even if no reply arrived.
-                    prior = dict(candidates=names, view=None)
+                    identity = self._call("ledger_identity")["instance"]
+                    require(matches(HEX_ID, identity), "invalid_response")
+                    prior = dict(candidates=names, view=None, origin_instance=identity)
                     atomic_text(path, encode(prior).decode())
+            if prior and old is None:
+                require(matches(HEX_ID, prior.get("origin_instance")), "conflict")
+                subject["origin_instance"] = prior["origin_instance"]
             if action in ("cancel", "publish"):
                 require(old and options.pop("run_id") == old["run_id"], "conflict")
             result = self._call(action, **subject, **options)
             if action == "publish":
                 return result
+            if "origin_instance" in subject:
+                require(result["instance"] == subject["origin_instance"], "invalid_response")
             if old:
                 check_progress(old, result, action)
             names = [a["candidate"] for a in result["attempts"]]

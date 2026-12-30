@@ -4,10 +4,11 @@ import json
 from pathlib import Path
 import re
 
-import experiment_batch as batch
+import sample_analysis as batch
 import module_options as mo
-from nmrflow import digest, require, resolve_calculation_paths, save
-from runtime_files import _checked, _read_member
+from science_config import resolve_calculation_paths
+from science_runtime import digest, require, save
+from evidence_files import _checked, _read_member
 
 
 def _check(root, path):
@@ -241,7 +242,7 @@ def _conformers(point, output, folder):
          dict(mode="conformers_only", charge=point.get("charge", 0), candidates=ensembles))
 
 
-def render_sample(project, cfg, sample, folder, inputs, *, source):
+def render_sample(project, cfg, sample, folder, inputs, *, source, score_dp5=None):
     """Render the complete candidate set without taking another lock or writing any pointer."""
     from diagnostic_report import build
     from postprocess import export
@@ -268,7 +269,8 @@ def render_sample(project, cfg, sample, folder, inputs, *, source):
     report["publish_attachments"] = True
     if sample["paired"]:
         batch.render_comparison(project, point, output, folder, inputs, report, evidence,
-                                batch.hydrogen_alignment(project, point), require_report=True, data_dir=inputs)
+                                batch.hydrogen_alignment(project, point), require_report=True,
+                                data_dir=inputs, score_dp5=score_dp5)
         return
     if mo.options(point)["base"] == "conformers":
         _conformers(point, output, folder)

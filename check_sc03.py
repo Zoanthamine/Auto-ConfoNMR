@@ -1,7 +1,7 @@
 import json,sys,shutil
 from unittest.mock import patch
 from pathlib import Path
-import experiment_batch as eb, diagnostic_report as dr
+import sample_analysis as eb, diagnostic_report as dr
 import stereocheck_v03 as v
 base=Path(sys.argv[1]);dest=Path(sys.argv[2])
 project=base/'V5A_fus_20261226/normalized'

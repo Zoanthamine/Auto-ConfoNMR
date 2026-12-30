@@ -14,11 +14,11 @@ Predict solution spectra for one structure or compare candidate structures again
 
 [Studio](#web-studio) · [Methods](#choosing-an-nmr-method) · [Install](#installation) · [Create a project](#creating-a-project) · [Submit](#submission-and-recovery) · [Experimental data](#experimental-data) · [Read the report](#diagnostic-report) · [StereoCheck](#stereocheck-v03) · [Conformers](#conformer-search-and-populations) · [Benchmarks](#shielding-benchmark) · [Calibration](#calibration-and-scoring) · [Licenses](#references-and-licenses)
 
-> Routine submission targets Linux clusters running PBS. Studio supports modeling, export and report previews. It cannot launch calculations directly. End-to-end cluster validation is in progress. Keep the workflow snapshot of each existing project. The V4 Slurm and local execution commands do not apply here.
+> **Choose an entry point.** Ordinary Web Studio supports modeling, export and report previews. It cannot start calculations. The trusted desktop defaults to no new submissions, no delivery writes and no registered ensemble sources. Existing PBS sites retain manual project creation and submission. Keep each project's workflow snapshot. V4 Slurm and local execution commands do not apply here.
 
-The separate desktop wizard offers [jobs and history](docs/studio-runs.md). Submission and delivery writes are off by default. Real end-to-end runs on native Linux and Windows through WSL2 still need separate validation.
+**Local validation.** The 2-butanol case at `ff119142` passed three checks on both native Ubuntu 26.04.1 LTS in VMware and Windows 11 with WSL2 Ubuntu 22.04.5 LTS. T41 ran from structure to prediction report. T42 verified report reissue and delivery recovery without recalculation. After a WSL transfer interruption only the missing file was fetched. T44 refined a [complete GFN2 ensemble](docs/verified-ensemble.md) without resampling. Both runs were prediction-only, with no experimental ranking. One of the 56 weighted shifts in native T44 differed by 0.0001 ppm. This observation applies only to that case.
 
-[Refinement from a complete GFN2 ensemble](docs/verified-ensemble.md) creates a separate project using a pinned source and matching SDF files. This option is off by default pending real refinement trials.
+The results cover those versions, inputs and environments. A lightweight site check can still report `unverified`. The [remote PBS wizard](docs/pbs-wizard.md) has passed isolated simulations only. Connection, submission, cancellation and transfer still need separate authorization and testing on a real site.
 
 ## Web Studio
 
@@ -55,7 +55,7 @@ Earlier project trials did not show consistent discrimination from ANN-PRA or DP
 
 ### Local interface and offline tests
 
-Python 3.12 is recommended. Use an activated Python environment on Windows for the pip and Studio commands. Structure preparation alone requires no cluster installation.
+Python 3.12 is recommended. The example fetches the public main branch. For a development build, use the matching candidate sources and documentation. Use an activated Python environment on Windows for the pip and Studio commands. Structure preparation alone requires no cluster installation.
 
 ~~~bash
 git clone --branch main --single-branch https://github.com/Zoanthamine/Auto-ConfoNMR.git
@@ -88,7 +88,9 @@ The last command generates an A/B report with 45 distinct attachments. Each cand
 |Review and create a project|Studio starts in modeling and export mode. The practice ZIP option excludes sample peaks. Use [studio_setup.py](docs/studio-projects.md) to check a registered site, review the budget and freeze a project. No job is submitted.|
 |Prepare a local project or configure PBS|Use the [local project commands](docs/local-project.md) to preview, freeze and verify a project without PBS. They launch no calculations. Cluster administrators can follow the [PBS site checks](docs/pbs-site-check.md).|
 |Connect Windows to WSL2|A trusted Python client can [preview and freeze a project](docs/wsl-channel.md). With a private ledger it can also [register jobs, reconnect and resume report transfers](docs/wsl-jobs.md). Linux dispatch requires separate authorization.|
-|Validate managed Linux execution|The [job ledger](docs/local-ledger.md) tracks cross-project reservations and single-use permits. [Process supervision](docs/managed-linux.md) and [candidate retries](docs/candidate-recovery.md) are internal APIs for isolated testing. Studio does not expose them.|
+|Set up the desktop and local tools|Choose the [desktop package](docs/desktop-package.md) and [local compute setup](docs/local-setup.md) separately. Confirm system changes and choose when to restart Windows if required. Quick screening needs no ORCA. For [refinement](docs/local-refine.md), verify an existing licensed installation or supply an approved Linux ORCA 7.0.0 archive with matching Open MPI 4.1.8.|
+|Review and manage local jobs|The trusted host checks the [private ledger](docs/local-ledger.md) and uses [Linux process supervision](docs/managed-linux.md). With manual [job control](docs/studio-runs.md), `studio_setup.py` requires `--run-policy` for queries and safe cancellation. Add `--allow-submit` for submissions and [retries](docs/candidate-recovery.md), or `--allow-publish` for publication and transfers. Closing or reloading the local wizard revokes window write access. Accepted jobs continue.|
+|Use PBS or rehearse a remote workflow|At an authorized login node, create projects with `00_new_project.sh`, review them and submit separately. The [simulation](docs/pbs-wizard.md) checks host and account identity, reuses cluster tools first and rehearses adding missing components and transferring approved results. Installation, restricted package transfers and data export require site permission.|
 |Access report files|Studio sandboxes report previews. A trusted Python host can start a separate [loopback service](docs/studio-control.md) to [register a published sample and download its verified public attachments](docs/studio-attachments.md).|
 
 The WSL2 and Studio access guides are in Chinese.

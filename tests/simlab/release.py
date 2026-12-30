@@ -8,9 +8,6 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[2]
 DIST = ROOT / "distribution"
-# The original B25 validator has a literal comparison against a reserved host.
-# This reviewed source is not an endpoint registration or a default config.
-VALIDATOR = "c2d31801eea4ede37bba23095920ea3077603dd2de5659321252cdcbeda54715"
 FORBIDDEN = re.compile(
     rb'-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----|(?:ssh-ed25519|ssh-rsa)\s+AAAA'
     rb'|(?:lab\.invalid|\.pbs\.test)\b|SIMULATION_ONLY|simlab[./\\]|confonmr-sim-[\w]+'
@@ -62,7 +59,7 @@ def check_tree(root, expected):
                 raise ValueError("extra member")
             data = member.read_bytes()
             digest = sha256(data).hexdigest()
-            if FORBIDDEN.search(data) and (rel, digest) != ("site_card.py", VALIDATOR):
+            if FORBIDDEN.search(data) or re.search(rb"sim-cpu|pbs-sim-v1|mpi-mismatch|test-register", data):
                 raise ValueError("simulation residue")
             if expected[rel] != {"sha256": digest, "bytes": len(data)}:
                 raise ValueError("member changed")

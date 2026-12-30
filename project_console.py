@@ -5,7 +5,6 @@ import project_config_reader as reader
 from contextlib import ExitStack, contextmanager
 from datetime import datetime
 import getpass
-import hashlib
 import json
 import calibration_profiles
 from pathlib import Path
@@ -16,16 +15,17 @@ import sys
 import shlex
 import tempfile
 from cluster_config import EXTERNAL_WORKBOOKS, load_site, install_resources, runtime_text, missing_resources
-from init_project import candidate_id, initialize
+from project_inputs import candidate_id
+from project_render import (initialize, manifest, preview_inputs, publish_overview,
+                            settings_text, write_module_selection)
 from pbs_qstat import classify_job, job_record_exists
 import pbs_scheduler
 from project_staging import destination, local_project_at, require_pbs_project, staged_project
 from runtime_files import _read_member, copy_runtime
 
 from project_views import atomic_text, collect, link_file, load_config
-from protocol_options import (apply_choices, overview, coupling_mode, LAYOUT, NMR_PROFILES,
-                              CLUSTERS, BUDGET_PROFILES, TASK_PRESETS, infer_task_preset,
-                              conformer_risk_warnings)
+from protocol_options import (apply_choices, coupling_mode, LAYOUT, NMR_PROFILES,
+                              CLUSTERS, BUDGET_PROFILES, TASK_PRESETS)
 from project_options import extend_methods, project_config, project_settings
 from solvent_options import canonical_solvent, SOLVENTS
 from nmrflow import CH2_PAIRING_MODES, format_locked_ch2_sites, parse_locked_ch2_carbons, resolve_ch2_pairing
@@ -35,25 +35,6 @@ ROOT=Path(__file__).resolve().parent
 PY=sys.executable
 HOME=Path.home()
 ENTRIES={'01_submit.sh':'submit','02_status.sh':'status','03_compare.sh':'compare','04_collect.sh':'collect'}
-
-
-def settings_text(cfg, *, plan=None):
-    from nmrflow import project_rules
-    return reader.settings_text(cfg, rules=project_rules(), plan=plan)
-
-
-def publish_overview(project, cfg, *, plan=None):
-    from task_requirements import quick_conformers
-    warnings = ([] if plan is not None and quick_conformers(cfg['modules'])
-                else conformer_risk_warnings(cfg, project))
-    if plan is None:
-        text = overview(cfg, warnings)
-    else:
-        from protocol_options import local_overview
-        text = local_overview(cfg, plan, warnings)
-    atomic_text(project/'计算方案.md', text)
-    for warning in warnings:
-        print(warning, flush=True)
 
 
 def entry_scripts(python):
@@ -74,11 +55,6 @@ exec {python} "$PROJECT_DIR/workflow/project_console.py" {action} "$PROJECT_DIR"
 def install_entries(project,workflow,python=None):
     for name, script in entry_scripts(python):
         atomic_text(project/name,script);(project/name).chmod(0o755)
-
-
-def manifest(project,workflow):
-    files=[p for p in workflow.rglob('*') if p.is_file() and '__pycache__' not in p.parts and p.name!='submissions.tsv']
-    atomic_text(project/'程序版本SHA256.json',json.dumps({str(p.relative_to(workflow)):hashlib.sha256(p.read_bytes()).hexdigest() for p in sorted(files)},ensure_ascii=False,indent=2)+'\n')
 
 
 def render_pbs(template: str, project: Path) -> str:
@@ -212,12 +188,6 @@ def prepare_from_export(project, export_path, *, calibration=None, _pbs_target=N
                        **{key: data[key] for key in STUDIO_EXPORT_OPTIONS if key in data})
 
 
-def write_module_selection(project,cfg):
-    selection = {'task_preset': cfg.get('task_preset', infer_task_preset(cfg)),
-                 'nmr_methods': cfg['methods'], 'modules': mo.options(cfg), 'analysis': mo.analysis(cfg)}
-    atomic_text(Path(project)/'模块选择.json',json.dumps(selection,ensure_ascii=False,indent=2)+'\n')
-
-
 def update_ini_task_details(ini, cfg):
     """Keep user comments and comparison settings when syncing a direct job edit."""
     modules = mo.options(cfg)
@@ -301,57 +271,6 @@ def _sync(project,write,append_methods=(),dp5=None,*,frozen=False,queue_checked=
         workflow = project / 'workflow'
         preview_inputs(project, cfg, workflow if workflow.is_dir() else ROOT)
     return path,cfg,p
-
-
-def preview_inputs(project,cfg,workflow,*,plan=None):
-    """Publish exact NMR route choices, without inventing molecular coordinates."""
-    import orca7
-    folder = Path(project)/'参数预览'
-    m = mo.options(cfg)
-    methods = cfg['methods'] if m['base'] == 'nmr' else []
-    nmr_names = {mid: 'NMR_'+mid+'_模板_含坐标占位符.gjf' for mid in ('01','02','03','04')}
-    orca_names = {'ORCA_'+stage+'_模板_含坐标占位符.inp' for stage in ('单点','优化','频率')}
-    coupling_names = ['08_coupling_fc.gjf','08_coupling_du4.gjf','08_coupling_shielding.gjf']
-    ecd_names = ['07_orca_tem'+mid+'_ecd.inp' for mid in ('01','02','03')] + ['07_tem'+mid+'_ecd.gjf' for mid in ('01','02','03')]
-    managed = set(nmr_names.values()) | orca_names | set(coupling_names+ecd_names+['J_模板说明.txt'])
-    if plan is not None:
-        managed.update(('ORCA_优化重试_模板_含坐标占位符.inp', 'shermo_settings.ini'))
-    written = set()
-
-    def publish(name,text):
-        atomic_text(folder/name,text)
-        written.add(name)
-
-    if m['conformer_weight']=='free_energy':
-        from nmrflow import orca_input, orca_opt_freq_input, ORCA_OPT_ENGINES
-        publish('ORCA_单点_模板_含坐标占位符.inp',
-                    orca_input(cfg,template=Path(workflow)/'resources/05_tem.inp'))
-        if cfg.get('opt_engine','gaussian') in ORCA_OPT_ENGINES:
-            publish('ORCA_优化_模板_含坐标占位符.inp',
-                        orca_opt_freq_input(Path(workflow)/'resources/03_orca_opt_tem1.inp',cfg))
-            publish('ORCA_频率_模板_含坐标占位符.inp',
-                        orca_opt_freq_input(Path(workflow)/'resources/04_orca_freq_tem.inp',cfg))
-            if plan is not None:
-                from nmrflow import shermo_settings
-                resources = Path(workflow) / 'resources'
-                publish('ORCA_优化重试_模板_含坐标占位符.inp',
-                        orca_opt_freq_input(resources/'03_orca_opt_tem2.inp', cfg))
-                publish('shermo_settings.ini', shermo_settings(cfg, resources/'shermo_settings.ini'))
-    tiers=list(methods)+(['JHH_fast'] if m['coupling'] else [])
-    managed.update(mid+'.inp' for mid in [*orca7.SHIELD,'JHH_fast'])
-    for mid in tiers:
-        publish(mid+'.inp',orca7.deck(cfg,mid))
-    names=[]
-    if m['ecd']:names+=['07_orca_tem'+mid+'_ecd.inp' for mid in m['ecd_methods']]
-    for name in names:
-        text=(Path(workflow)/'resources'/name).read_text(encoding='utf-8')
-        if '_ecd' in name:text=mo.ecd_orca_text(text,cfg)
-        text=re.sub(r'%mem=.*','%mem={}GB'.format(cfg['memory_gb']),text,flags=re.I)
-        text=re.sub(r'%nprocshared=.*','%nprocshared={}'.format(cfg['cores']),text,flags=re.I)
-        text=re.sub(r'(?m)^0 1$','{} {}'.format(cfg['charge'],cfg['multiplicity']),text)
-        publish(name,text)
-    for name in managed - written:
-        (folder/name).unlink(missing_ok=True)
 
 
 def queue_guard(project):

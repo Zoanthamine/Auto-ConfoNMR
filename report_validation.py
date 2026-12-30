@@ -10,7 +10,8 @@ from zipfile import BadZipFile
 import module_options
 import orca7
 from coupling_methods import BALLY_FACTOR
-from nmrflow import digest, require, xyz_text
+from science_formats import orca_ecd_read, xyz_text
+from science_runtime import digest, require
 
 
 def _read(path):
@@ -387,7 +388,6 @@ def _noe(root, cfg, output, states, counts):
 
 
 def _ecd(root, cfg, states, counts):
-    from nmrflow import orca_ecd_read
     info = _read(root / "metadata.json")
     require(set(info["coverage"]) == set(states), "ECD candidate mismatch")
     settings = module_options.analysis(cfg)

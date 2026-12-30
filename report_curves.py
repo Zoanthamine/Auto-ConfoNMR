@@ -3,9 +3,10 @@ from collections import Counter
 import json
 from pathlib import Path
 
-from experiment_batch import read_table
+from project_files import read_table
 from module_options import analysis, options, spectrum_methods
-from nmrflow import digest, orca_ecd_read, require
+from science_formats import orca_ecd_read
+from science_runtime import digest, require
 
 
 def _measurements(inputs, peaks, settings):

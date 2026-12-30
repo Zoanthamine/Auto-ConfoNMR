@@ -25,6 +25,9 @@ class Engine:
     run = "1" * 32
     instance = "2" * 32
 
+    def ledger_identity(self):
+        return self.instance
+
     def __init__(self):
         self.calls, self.events, self.rows = [], [], {}
         self.admissions = 0

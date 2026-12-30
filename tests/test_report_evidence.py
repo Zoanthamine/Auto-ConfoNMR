@@ -9,7 +9,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-import experiment_batch as batch
+import sample_analysis as batch
 import nmrflow as nf
 import postprocess
 import project_console

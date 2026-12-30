@@ -1,7 +1,7 @@
 """Trusted host API for a frozen project, independent of the selected job port."""
 from copy import deepcopy
 
-from managed_contract import ChannelError, STUDIO, check_request, check_view, number, require
+from managed_contract import ChannelError, HEX_ID, STUDIO, check_request, check_view, matches, number, require
 from managed_service import JobPort
 
 
@@ -15,6 +15,15 @@ class Engine:
         require(all(number(n) for n in self.storage.values()))
         self._port = site.jobs() if port is None else port
         self._reports = reports
+
+    def ledger_identity(self):
+        """Read the target identity privately before saving the first intent."""
+        body = dict(self.scope)
+        check_request("ledger_identity", body)
+        result = self._port("ledger_identity", body)
+        require(isinstance(result, dict) and result.keys() == {"instance"}
+                and matches(HEX_ID, result["instance"]), "invalid_response")
+        return result["instance"]
 
     def reports(self):
         factory = self.site.reports if self._reports is None else self._reports

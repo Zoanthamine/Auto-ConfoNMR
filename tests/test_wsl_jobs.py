@@ -7,7 +7,7 @@ import subprocess
 import sys
 from unittest.mock import patch
 
-from ledger_fixtures import FREEZE, LedgerCase, NOW
+from ledger_fixtures import FREEZE, LedgerCase, LIMITS, NOW
 from site_probes import fingerprint
 from test_wsl_channel import COST, TARGET, Process
 from test_recovery_flow import FlowCase
@@ -66,7 +66,7 @@ class JobTests(Boundary):
             root=str(self.project), site=self.site["id"], backend="local", freeze_id=FREEZE)))
 
     def test_disconnect_after_commit_recovers_without_readmission(self):
-        self.change = lambda action, reply: reply.clear()
+        self.change = lambda action, reply: reply.clear() if action == "admit" else None
         self.error("operation_unknown", self.client.admit, "one", ["B", "A"])
         run = self.db.lookup(self.project, "one")
         self.assertTrue(run)
@@ -79,11 +79,13 @@ class JobTests(Boundary):
         self.assertEqual(refreshed["events"], [])
         self.assertEqual(self.open().last("one")["last_event"], result["events"][-1])
         self.assertEqual([r["action"] for r in self.process.requests if r["action"] != "hello"],
-                         ["admit", "query", "query"])
+                         ["ledger_identity", "admit", "query", "query"])
         self.assertFalse(self.db.reservations())
 
     def test_missing_response_and_missing_run_do_not_cause_an_automatic_write(self):
-        with patch("wsl_entry.respond", return_value=b"{}"):
+        respond = wsl_entry.respond
+        with patch("wsl_entry.respond", side_effect=lambda raw:
+                   b"{}" if decode(raw)["action"] == "admit" else respond(raw)):
             self.error("operation_unknown", self.client.admit, "one", ["A"])
         self.error("not_found", self.client.admit, "one", ["A"])
         self.assertIsNone(self.db.lookup(self.project, "one"))
@@ -171,13 +173,15 @@ class JobTests(Boundary):
 
     def corrupt(self, change):
         def alter(action, reply):
+            if action == "ledger_identity":
+                return
             result = reply["result"]
             change(result["payload"])
             result["digest"] = fingerprint([self.process.requests[-1], result["payload"]])
         self.change = alter
 
     def test_mismatched_protocol_after_admission_is_unknown(self):
-        self.change = lambda action, reply: reply.update(version=2)
+        self.change = lambda action, reply: reply.update(version=2) if action == "admit" else None
         self.error("operation_unknown", self.client.admit, "one", ["A"])
         self.assertTrue(self.db.lookup(self.project, "one"))
         self.assertIsNone(self.client.last("one"))
@@ -186,6 +190,30 @@ class JobTests(Boundary):
         self.corrupt(lambda data: data["events"][0].update(attempt_id="d"*32))
         self.error("operation_unknown", self.client.admit, "one", ["A"])
         self.assertIsNone(self.client.last("one"))
+
+    def test_old_receiver_cannot_skip_identity_or_create_an_intent(self):
+        self.change = lambda action, reply: reply.clear()
+        self.error("invalid_response", self.client.admit, "one", ["A"])
+        self.assertFalse(self.client._path("one").exists())
+        self.assertFalse(self.db.events())
+        self.assertNotIn("admit", [r["action"] for r in self.process.requests])
+
+    def test_matching_key_on_another_ledger_cannot_resolve_a_lost_receipt(self):
+        from local_ledger import Ledger
+        self.change = lambda action, reply: reply.clear() if action == "admit" else None
+        self.error("operation_unknown", self.client.admit, "one", ["A"])
+        self.change = None
+        original = self.db.lookup(self.project, "one")
+        self.assertTrue(original)
+        with patch("ledger_store._directory", return_value=self.root / "unrelated"):
+            other = Ledger.initialize(LIMITS)
+            other.admit(self.project, key="one", site=self.site, candidates=["A"], freeze_id=FREEZE)
+            before = other._store.path.read_bytes()
+            self.error("conflict", self.open().admit, "one", ["A"])
+            self.assertIsNone(self.open().last("one"))
+            self.assertEqual(other._store.path.read_bytes(), before)
+        self.assertEqual(self.open().admit("one", ["A"])["run_id"], original)
+        self.assertEqual(sum(r["action"] == "admit" for r in self.process.requests), 1)
 
     def test_same_control_version_cannot_change_identity_or_outcome(self):
         before = self.client.admit("one", ["A"])

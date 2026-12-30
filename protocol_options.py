@@ -3,6 +3,8 @@ import copy
 import math
 import re
 
+from science_config import DEFAULT_ANALYSIS, DEFAULT_MODULES
+
 LAYOUT='orca7_v5'
 DEFAULT_NMR_METHODS = ('NMR_fast', 'NMR_acc')
 
@@ -27,7 +29,6 @@ TASK_PRESETS = {
 
 def resolve_task_preset(cfg_or_preset):
     """Return task defaults overlaid by explicit calculation choices, if supplied."""
-    from module_options import DEFAULT_MODULES, DEFAULT_ANALYSIS
     cfg = cfg_or_preset if isinstance(cfg_or_preset, dict) else {'task_preset': cfg_or_preset}
     name = cfg.get('task_preset')
     if name is not None and (not isinstance(name, str) or name != 'custom' and name not in TASK_PRESETS):
@@ -57,7 +58,6 @@ def infer_task_preset(cfg):
 
 def task_selection(task_preset=None, nmr_methods=None, modules=None, module_analysis=None):
     """Build project settings from a preset and explicitly supplied overrides."""
-    from module_options import DEFAULT_MODULES, DEFAULT_ANALYSIS
     preset = resolve_task_preset('custom' if task_preset is None else task_preset)
     module_choices = copy.deepcopy(DEFAULT_MODULES)
     module_choices.update({key: preset[key] for key in DEFAULT_MODULES if key in preset})
@@ -234,9 +234,9 @@ def overview(cfg, warnings=()):
 
 def local_overview(cfg, plan, warnings=()):
     """Summarize the effective plan without suggesting inactive stages will run."""
-    from nmrflow import ORCA_OPT_ENGINES
+    from science_formats import ORCA_OPT_ENGINES
     from orca7 import REG, deck
-    from sampling import DEFAULT_GFN2_MAX_FRAMES
+    from sampling_chemistry import DEFAULT_GFN2_MAX_FRAMES
     from solvent_options import canonical_solvent
     from task_requirements import quick_conformers
 

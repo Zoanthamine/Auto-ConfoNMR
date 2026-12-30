@@ -1,12 +1,128 @@
 """V5 settings shared by the project writer and read-only previews."""
 from copy import deepcopy
+import math
+import re
 
 import calibration_profiles
 import module_options
 import polyol
-from protocol_options import (BUDGET_PROFILES, apply_choices, infer_task_preset,
-                              task_selection)
-from solvent_options import canonical_solvent
+from protocol_options import (BUDGET_PROFILES, apply_choices, coupling_mode, infer_task_preset,
+                              task_selection, validate_choices)
+from sampling_chemistry import openconf_max_out
+from science_config import ROOT, CH2_PAIRING_MODES, parse_locked_ch2_carbons
+from science_formats import ORCA_OPT_ENGINES
+from science_runtime import require
+from solvent_options import canonical_solvent, crest_alpb_solvent, orca_model
+
+
+def validate_optimization(cfg):
+    opt_engine = cfg.get('opt_engine', 'orca_b97_3c')
+    require(opt_engine in ORCA_OPT_ENGINES,'V5 requires an ORCA optimization engine')
+    if cfg['methods']:
+        require(opt_engine=='orca_b97_3c' and (cfg.get('opt_solvation','none')=='none' or cfg.get('hbond_profile')=='polyol'),
+                'V5 STX150 requires gas B97-3c geometry')
+    opt_solvation = cfg.get('opt_solvation', 'none')
+    require(opt_solvation in ('none', 'cpcm'), 'opt_solvation must be none or cpcm')
+
+
+def validate_config(cfg, *, root=ROOT):
+    polyol.validate(cfg)
+    module_options.validate(cfg)
+    require(cfg.get('output_layout') in (None,'direct_v1'), 'Unknown output layout')
+    require(all(isinstance(cfg[k],int) and not isinstance(cfg[k],bool)
+                for k in ['charge','multiplicity','cores','memory_gb','orca_maxcore_mb','max_conformers']),
+            'Charge, multiplicity, resources and conformer cap must be integers')
+    require(cfg['cores'] > 0 and cfg['memory_gb'] > 0, 'Invalid resources')
+    require(cfg['max_conformers'] >= 0 and cfg['orca_maxcore_mb'] > 0, 'Invalid conformer cap/MaxCore')
+    require(cfg['orca_maxcore_mb']*cfg['cores'] < cfg['memory_gb']*1024*.85, 'ORCA MaxCore leaves insufficient memory margin')
+    require(0 < cfg['population_coverage'] <= 1, 'Coverage must be (0,1]')
+    require(cfg['charge'] == int(cfg['charge']) and cfg['multiplicity'] >= 1, 'Invalid charge/spin')
+    canonical_solvent(cfg.get('solvent','chloroform'))
+    orca_model(cfg)
+    require(all(isinstance(cfg['shermo'][k],(int,float)) and not isinstance(cfg['shermo'][k],bool)
+                and math.isfinite(cfg['shermo'][k]) and cfg['shermo'][k]>0 for k in ('T','P')),
+            'Invalid thermochemistry state')
+    require(cfg['candidates'], 'No candidates supplied')
+    validate_optimization(cfg)
+    budget_profile = cfg.get('budget_profile', 'custom')
+    require(budget_profile in (tuple(BUDGET_PROFILES) + ('custom',)),
+            'budget_profile must be one of ' + ', '.join(tuple(BUDGET_PROFILES) + ('custom',)))
+    window = cfg.get('gfn2_energy_window_kcal')
+    if window is not None:
+        require(isinstance(window, (int, float)) and not isinstance(window, bool) and math.isfinite(window) and window > 0,
+                'gfn2_energy_window_kcal must be a finite positive number or null')
+    if 'sp_before_freq' in cfg:
+        require(isinstance(cfg['sp_before_freq'], bool), 'sp_before_freq must be boolean')
+    for pos_win in ('sp_freq_window_kcal', 'nmr_energy_window_kcal'):
+        val = cfg.get(pos_win)
+        if val is not None:
+            require(isinstance(val, (int, float)) and not isinstance(val, bool) and math.isfinite(val) and val > 0,
+                    pos_win + ' must be a finite positive number or null')
+    if cfg.get('nmr_min_weight') is not None:
+        mw = cfg['nmr_min_weight']
+        require(isinstance(mw, (int, float)) and not isinstance(mw, bool) and math.isfinite(mw) and 0 <= mw < 1,
+                'nmr_min_weight must be in [0, 1)')
+    mode = coupling_mode(cfg)
+    require(mode=='JHH_fast','Only JHH_fast is supported')
+    sampling_engine = cfg.get('sampling_engine', 'crest_gff_gfn2')
+    require(sampling_engine in ('crest_gff_gfn2', 'crest_gfn2_quick'),
+            'sampling_engine must be crest_gff_gfn2 or crest_gfn2_quick')
+    sampling_solvation = cfg.get('sampling_solvation', 'alpb')
+    require(sampling_solvation in ('alpb', 'none'),
+            'sampling_solvation must be alpb or none')
+    if sampling_solvation == 'alpb':
+        crest_alpb_solvent(cfg)
+    sampling_tier = cfg.get('sampling_tier', 'auto')
+    require(sampling_tier in ('auto', 'rigid', 'flexible'),
+            'sampling_tier must be auto, rigid or flexible')
+    if 'sampling_gfn2_max_frames' in cfg and cfg['sampling_gfn2_max_frames'] is not None:
+        sgf = cfg['sampling_gfn2_max_frames']
+        require(isinstance(sgf, int) and not isinstance(sgf, bool) and sgf >= 0,
+                'sampling_gfn2_max_frames must be a non-negative integer')
+    if 'sampling_ewin' in cfg and cfg['sampling_ewin'] is not None:
+        se = cfg['sampling_ewin']
+        require(isinstance(se, (int, float)) and not isinstance(se, bool) and math.isfinite(se) and se > 0,
+                'sampling_ewin must be a finite positive number or null')
+    if 'sampling_crest_quick' in cfg and cfg['sampling_crest_quick'] is not None:
+        require(isinstance(cfg['sampling_crest_quick'], bool), 'sampling_crest_quick must be boolean or null')
+    if 'sampling_auto_fallback' in cfg:
+        require(isinstance(cfg['sampling_auto_fallback'], bool), 'sampling_auto_fallback must be boolean')
+    if 'sampling_fallback_min_ratio' in cfg and cfg['sampling_fallback_min_ratio'] is not None:
+        mr = cfg['sampling_fallback_min_ratio']
+        require(isinstance(mr, (int, float)) and not isinstance(mr, bool) and math.isfinite(mr) and 0 <= mr <= 1,
+                'sampling_fallback_min_ratio must be in [0, 1]')
+    for flag in ('allow_cross_class_candidates', 'auto_swap_diastereotopic', 'exclude_exchangeable_h',
+                 'auto_assign_unassigned'):
+        if flag in cfg:
+            require(isinstance(cfg[flag], bool), flag + ' must be boolean')
+    if 'ch2_pairing' in cfg and cfg['ch2_pairing'] is not None:
+        require(isinstance(cfg['ch2_pairing'], str) and cfg['ch2_pairing'].strip().lower() in CH2_PAIRING_MODES,
+                'ch2_pairing must be one of ' + ', '.join(CH2_PAIRING_MODES))
+    if 'locked_ch2_sites' in cfg and cfg['locked_ch2_sites'] is not None:
+        parse_locked_ch2_carbons(cfg['locked_ch2_sites'])
+    if 'openconf' in cfg and cfg['openconf'] is not None:
+        oc = cfg['openconf']
+        require(isinstance(oc, dict), 'openconf must be a mapping')
+        require(isinstance(oc.get('enabled', False), bool), 'openconf.enabled must be boolean')
+        openconf_max_out(oc)
+        require(isinstance(oc.get('random_seed', 64281), int) and not isinstance(oc.get('random_seed', 64281), bool),
+                'openconf.random_seed must be an integer')
+        require(isinstance(oc.get('preset', 'ensemble'), str) and bool(oc.get('preset', 'ensemble').strip()),
+                'openconf.preset must be a non-empty string')
+    validate_choices(cfg)
+    parameters = calibration_profiles.parameters(cfg, root)
+    branches = set()
+    for branch in cfg['postprocessing']:
+        kind, method = branch['kind'], branch['method']
+        require(kind in ('dp4','dp4plus','sts') and method in cfg['methods'], 'Unknown/disabled postprocessing branch')
+        require((kind,method) not in branches, 'Duplicate postprocessing output')
+        branches.add((kind,method))
+        group = {'dp4':'dp4_classic','dp4plus':'dp4','sts':'sts'}[kind]
+        require(branch['parameter_key'] in parameters[group], 'Unknown calibration parameter key')
+        require(isinstance(branch.get('allow_exploratory',False),bool), 'allow_exploratory must be a boolean')
+    for c in cfg['candidates']:
+        require(re.fullmatch(r'[A-Za-z0-9_-]+', c['id']) is not None, 'Unsafe candidate ID')
+    require(len(set(c['id'] for c in cfg['candidates'])) == len(cfg['candidates']), 'Duplicate candidate ID')
 
 
 def project_settings(*, cap=None, nmr_profile="orca7", clustering_profile="coarse",
@@ -67,8 +183,6 @@ def project_settings(*, cap=None, nmr_profile="orca7", clustering_profile="coars
 
 def project_config(template, settings):
     """Complete a fresh job template without mutating either caller's data."""
-    from nmrflow import validate_config
-
     cfg = deepcopy({**template, **settings})
     if cfg.get("hbond_profile") == "polyol":
         polyol.configure(cfg)

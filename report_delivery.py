@@ -5,7 +5,7 @@ from pathlib import Path
 from typing import Callable, Protocol
 
 from managed_contract import require
-import report_store
+import report_index
 from studio_reports import RegisteredReport
 
 
@@ -24,7 +24,7 @@ class Versions:
         self.check()
         if not os.path.lexists(self.root / "results/latest.json"):
             return None
-        return report_store.latest(self.root)
+        return report_index.latest(self.root)
 
     def open(self, sample, *, version, freeze_id, digest):
         self.check()

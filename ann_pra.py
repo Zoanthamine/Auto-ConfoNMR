@@ -54,6 +54,9 @@ import tempfile
 import time
 from pathlib import Path
 
+from science_config import ROOT
+from science_runtime import require, save
+
 ANN_PRA_SOURCE = 'https://doi.org/10.1039/c3ob40843d'
 SECOND_GENERATION = 'https://doi.org/10.1021/acs.joc.5b01663'
 TANDEM_SOURCE = 'https://doi.org/10.1021/acs.joc.4c00852'
@@ -102,7 +105,6 @@ def network_path(cfg, config_dir):
     candidate = Path(config_dir)/name
     if candidate.is_file() or Path(name).is_absolute():
         return candidate
-    from nmrflow import ROOT
     bundled = ROOT/'resources'/name
     return bundled if bundled.is_file() else candidate
 
@@ -114,7 +116,6 @@ def standards_path(cfg, config_dir):
 
 def load_standards(path):
     """Optional methanol/benzene reference shieldings for the MSTD descriptors."""
-    from nmrflow import require
     path = Path(path)
     if not path.is_file():
         return None
@@ -196,7 +197,6 @@ def training_shielding(cfg, output):
 
 def input_rows(cfg, output, config_dir, method, standards=None, level='nmr'):
     """Per-candidate carbon shifts: calculated (TMS and optional MSTD) plus measured."""
-    from nmrflow import require
     import spectrum
     experiment, assignment = Path(config_dir)/cfg['experiment'], Path(config_dir)/cfg['assignments']
     require(experiment.is_file() and assignment.is_file(),
@@ -325,7 +325,6 @@ def _match_sorted_carbons(exp_carbon, calc_carbon):
 
 def assignment_free_input_rows(cfg, output, config_dir, method, standards=None, level='nmr'):
     """Build ranked 13C ANN-PRA inputs directly from experiment shifts without assignments.csv."""
-    from nmrflow import require
     import spectrum
     experiment = Path(config_dir)/cfg['experiment']
     require(experiment.is_file(), 'ANN-PRA needs the experimental shift table')
@@ -413,7 +412,6 @@ def _paired(rows, key):
 
 def descriptors(rows, key='delta_calc_ppm'):
     """The shift-error statistics of the published descriptor set that are reproducible."""
-    from nmrflow import require
     require(len(rows) >= 4, 'ANN-PRA descriptors need at least four carbons')
     computed, measured = _paired(rows, key)
     errors = [value-measure for value, measure in zip(computed, measured)]
@@ -489,7 +487,6 @@ def esi_descriptors(rows, references):
     so are the calculated ones, which is what the calculator's LARGE/SMALL pair of
     columns does.
     """
-    from nmrflow import require
     require(len(rows) >= 4, 'ANN-PRA descriptors need at least four carbons')
     needed = ('TMS', 'sp2', 'sp3', 'delta_benzene_C', 'delta_methanol_C')
     require(all(key in references for key in needed),
@@ -566,7 +563,6 @@ def residual_gate(rows, calibration):
 
 
 def _activate(values, name):
-    from nmrflow import require
     if name == 'tanh':
         return [math.tanh(value) for value in values]
     if name == 'logistic':
@@ -577,7 +573,6 @@ def _activate(values, name):
 
 
 def load_network(path):
-    from nmrflow import require
     path = Path(path)
     require(path.is_file(), 'ANN-PRA network weights missing: '+str(path))
     data = json.loads(path.read_text(encoding='utf-8'))
@@ -624,7 +619,6 @@ def load_network(path):
 
 
 def forward(network, vector):
-    from nmrflow import require
     values = [float(value) for value in vector]
     for index, layer in enumerate(network['layers']):
         require(len(layer['weights'][0]) == len(values),
@@ -638,7 +632,6 @@ def forward(network, vector):
 
 def _descriptor_vector(network, entry, cid):
     """Pull the declared descriptors out of one candidate's table, in order."""
-    from nmrflow import require
     spec = network['input']
     names = spec['names']
     published = spec.get('standard')
@@ -692,7 +685,7 @@ def network_scores(network, table):
 def _publish_export(pending, final):
     if final.exists():
         final.rename(final.parent/(final.name+'_previous_'+time.strftime('%Y%m%d_%H%M%S')+'_'+pending.name[-6:]))
-    from project_views import publish_directory
+    from science_runtime import publish_directory
     publish_directory(pending, final)
 
 
@@ -714,7 +707,6 @@ def _fallback_calibration(cfg, method, parameters):
 
 
 def descriptor_references(mode, network, standards, reference):
-    from nmrflow import require
     embedded = (network or {}).get('references')
     if mode == 'network':
         require(embedded, 'ANN-PRA reference source network needs a network with references')
@@ -733,7 +725,6 @@ def descriptor_references(mode, network, standards, reference):
 
 def export_all(cfg, output, config_dir, destination=None):
     """Write the descriptor table, the residual gate and (if present) network outputs."""
-    from nmrflow import require, ROOT, save
     from module_options import analysis
     from postprocess import write_csv
     output, config_dir = Path(output), Path(config_dir)

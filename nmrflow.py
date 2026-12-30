@@ -22,77 +22,21 @@ from protocol_options import cluster_options, coupling_mode, method_map, validat
 from task_requirements import quick_conformers, requirements
 import orca7
 
-ROOT = Path(__file__).resolve().parent
-ELEMENTS = ('X H He Li Be B C N O F Ne Na Mg Al Si P S Cl Ar K Ca Sc Ti V Cr Mn '
-            'Fe Co Ni Cu Zn Ga Ge As Se Br Kr Rb Sr Y Zr Nb Mo Tc Ru Rh Pd Ag Cd '
-            'In Sn Sb Te I Xe Cs Ba La Ce Pr Nd Pm Sm Eu Gd Tb Dy Ho Er Tm Yb Lu '
-            'Hf Ta W Re Os Ir Pt Au Hg Tl Pb Bi Po At Rn').split()
-NUMBER = r'[-+]?\d+(?:\.\d*)?(?:[DEde][-+]?\d+)?'
-CH2_PAIRING_MODES = ('shift_rank', 'strict_assigned', 'min_mae_legacy')
-CH2_SHIFT_CONFIDENCE_PPM = 0.20
-
-
-def select_primary_method(methods):
-    """Pick NMR_acc as the common numbering/audit method when present, else the first sorted method."""
-    ordered = sorted(str(m) for m in methods)
-    if not ordered:
-        raise ValueError('No NMR methods available')
-    return 'NMR_acc' if 'NMR_acc' in ordered else ordered[0]
-
-
-def parse_locked_ch2_carbons(spec):
-    """Parse locked CH2 reference carbon labels (e.g. 'C3, C7' or ['C3', 7]) into sorted 1-based ints."""
-    if spec is None or spec == '':
-        return set()
-    if isinstance(spec, str):
-        tokens = [tok for tok in re.split(r'[,\s;，；]+', spec.strip()) if tok]
-    elif isinstance(spec, (list, tuple, set)):
-        tokens = list(spec)
-    else:
-        raise ValueError('locked_ch2_sites must be a string or list of carbon labels like C3')
-    carbons = set()
-    for raw in tokens:
-        if isinstance(raw, bool):
-            raise ValueError('locked_ch2_sites entries cannot be booleans')
-        if isinstance(raw, int):
-            idx = raw
-        elif isinstance(raw, str):
-            text = raw.strip().upper()
-            match = re.fullmatch(r'C?([1-9][0-9]*)', text)
-            if not match:
-                raise ValueError(f'Invalid locked_ch2_sites token: {raw!r}; expected C<id> or <id>')
-            idx = int(match.group(1))
-        else:
-            raise ValueError(f'Invalid locked_ch2_sites token: {raw!r}')
-        if idx < 1:
-            raise ValueError(f'locked_ch2_sites carbon index must be >= 1: {raw!r}')
-        carbons.add(idx)
-    return carbons
-
-
-def format_locked_ch2_sites(spec):
-    """Normalize locked CH2 site spec into canonical ['C3', ...] list."""
-    return [f'C{idx}' for idx in sorted(parse_locked_ch2_carbons(spec))]
-
-
-def resolve_ch2_pairing(cfg):
-    """Resolve effective CH2 pairing mode with backward compatibility for legacy auto_swap_diastereotopic."""
-    mode = cfg.get('ch2_pairing')
-    if mode is not None:
-        return str(mode).strip().lower()
-    if bool(cfg.get('auto_swap_diastereotopic', False)):
-        return 'min_mae_legacy'
-    return 'shift_rank'
-
-
-def is_truthy_ch2_lock(value):
-    """Validate and interpret optional assignments.csv ch2_lock cell values."""
-    text = str(value or '').strip().lower()
-    if text in ('', 'false', '0', 'no'):
-        return False
-    if text in ('true', '1', 'yes', 'locked'):
-        return True
-    raise ValueError(f'ch2_lock 列只允许留空或 true/false/1/0/yes/no/locked，当前为 {value!r}')
+import project_options
+import science_formats
+from project_options import validate_optimization
+from science_config import (
+    ROOT, CH2_PAIRING_MODES, CH2_SHIFT_CONFIDENCE_PPM, base_calculation_config,
+    calculation_config, format_locked_ch2_sites, is_additive_config_extension,
+    is_truthy_ch2_lock, manifest_matches_config, parse_locked_ch2_carbons,
+    resolve_calculation_paths, resolve_ch2_pairing, select_primary_method,
+)
+from science_formats import (
+    ELEMENTS, NUMBER, ORCA_OPT_ENGINES, _orca_frequencies, _orca_last_cartesian,
+    artifact_stem, ensemble_energy, gaussian_read, geometry_text, orca_ecd_read,
+    orca_opt_freq_input, orca_read, rms, select_ensemble, shermo_gibbs, shermo_settings,
+    xyz_blocks, xyz_read, xyz_text,
+)
 
 
 def _resources():
@@ -109,65 +53,6 @@ def project_rules():
                  calibration_profiles.profile_path, resolve_calculation_paths, calculation_config,
                  is_additive_config_extension, CH2_PAIRING_MODES, format_locked_ch2_sites,
                  resolve_ch2_pairing)
-
-
-def calculation_config(cfg):
-    from module_options import options
-    result = base_calculation_config(cfg)
-    modules = options(cfg)
-    modules.pop('spectra')  # Plotting uses existing shieldings.
-    modules.pop('noe')  # Distances use existing geometries and populations.
-    modules.pop('dp5')  # Report-time score uses existing method 02 artifacts.
-    if not modules['ecd']:
-        for key in ('ecd_engine', 'ecd_methods', 'ecd_states', 'ecd_solvent'):
-            modules.pop(key)
-    else:
-        modules['ecd_methods'] = sorted(set(modules['ecd_methods']))
-    result['modules'] = modules
-    result['methods'] = sorted(set(cfg.get('methods', []))) if modules['base'] == 'nmr' else []
-    return result
-
-
-def base_calculation_config(cfg):
-    """Fields shared by the conformer foundation and all spectroscopy stages."""
-    return {key: value for key, value in cfg.items()
-            if key not in ('methods', 'modules', 'task_preset', 'nmr_methods',
-                           'postprocessing', 'experiment', 'assignments', 'module_analysis',
-                           'allow_cross_class_candidates', 'auto_swap_diastereotopic',
-                           'ch2_pairing', 'locked_ch2_sites',
-                           'calibration', 'exclude_exchangeable_h', 'auto_assign_unassigned')}
-
-
-def is_additive_config_extension(old_cfg, new_cfg):
-    from module_options import options
-    old, new = options(old_cfg), options(new_cfg)
-    if (base_calculation_config(old_cfg) != base_calculation_config(new_cfg)
-            or old['conformer_weight'] != 'free_energy' or new['conformer_weight'] != 'free_energy'
-            or (old['base'] != new['base'] and (old['base'], new['base']) != ('conformers', 'nmr'))):
-        return False
-    old_methods = set(calculation_config(old_cfg)['methods'])
-    new_methods = set(calculation_config(new_cfg)['methods'])
-    switches = ('ann_pra', 'coupling', 'ecd')
-    if not old_methods <= new_methods or any(old[key] and not new[key] for key in switches):
-        return False
-    ecd_extended = False
-    if old['ecd']:
-        old_ecd, new_ecd = set(old['ecd_methods']), set(new['ecd_methods'])
-        if not old_ecd <= new_ecd or any(old[key] != new[key] for key in ('ecd_engine', 'ecd_states', 'ecd_solvent')):
-            return False
-        ecd_extended = old_ecd < new_ecd
-    return (old['base'] != new['base'] or old_methods < new_methods or ecd_extended
-            or any(new[key] and not old[key] for key in switches))
-
-
-def manifest_matches_config(manifest, cfg):
-    return calculation_config(manifest['config']) == calculation_config(cfg)
-
-
-def resolve_calculation_paths(cfg, directory):
-    directory = Path(directory)
-    return dict(cfg, output=str((directory/cfg['output']).resolve()),
-                candidates=[dict(c, input=str((directory/c['input']).resolve())) for c in cfg['candidates']])
 
 
 def candidate_complete(run, expected_identity=None):
@@ -199,220 +84,6 @@ def complete_candidate(run, identity):
     return CandidateResult(run.name, run/'state.json', manifest)
 
 
-def xyz_read(path):
-    return xyz_blocks(Path(path).read_text(encoding='utf-8'))
-
-
-def xyz_blocks(text):
-    """Parse the same ordered XYZ records during planning and execution."""
-    lines = text.splitlines()
-    result = []
-    i = 0
-    while i < len(lines):
-        if not lines[i].strip():
-            i += 1
-            continue
-        n = int(lines[i])
-        require(n > 1 and i+n+2 <= len(lines), 'Invalid/truncated XYZ')
-        geom = []
-        for line in lines[i+2:i+n+2]:
-            p = line.split()
-            require(len(p) == 4 and p[0] in ELEMENTS[1:], 'Invalid XYZ atom')
-            xyz = [float(x) for x in p[1:]]
-            require(all(math.isfinite(x) for x in xyz), 'Nonfinite coordinate')
-            geom.append([p[0]] + xyz)
-        result.append((lines[i+1], geom))
-        i += n+2
-    require(bool(result), 'Empty XYZ')
-    symbols = [x[0] for x in result[0][1]]
-    require(all([x[0] for x in g] == symbols for _, g in result), 'Atom order differs across XYZ blocks')
-    return result
-
-
-def xyz_text(geom, comment=''):
-    return '{}\n{}\n{}\n'.format(len(geom), comment, '\n'.join(
-        '{} {:.10f} {:.10f} {:.10f}'.format(*x) for x in geom))
-
-
-def ensemble_energy(comment):
-    """Read CREST's Hartree-first or isostat's explicitly labelled comment."""
-    labelled = re.fullmatch(r'\s*Energy\s*=\s*('+NUMBER+r')\s+(?:a\.u\.|Eh|Hartree)'
-                            r'(?:\s+#Cluster:\s*\d+)?\s*',comment,re.I)
-    if labelled:
-        value = labelled[1]
-    else:
-        require(not re.search(r'\b(?:kcal|kJ|eV)\b',comment,re.I),
-                'Ensemble energy must be in Hartree, not another unit')
-        tokens = comment.split()
-        require(tokens and re.fullmatch(NUMBER,tokens[0]),
-                'Unsupported ensemble energy comment; expected Hartree-first CREST or Energy = ... a.u. isostat format')
-        value = tokens[0]
-    energy = float(value.replace('D','E').replace('d','e'))
-    require(math.isfinite(energy),'Nonfinite ensemble energy')
-    return energy
-
-
-def select_ensemble(blocks, limit, energy_window_kcal=None):
-    indexed = [(i,c,g) for i,(c,g) in enumerate(blocks,1)]
-    if energy_window_kcal is not None and indexed:
-        energies = {i:ensemble_energy(c) for i,c,_ in indexed}
-        indexed.sort(key=lambda r:(energies[r[0]],r[0]))
-        low = energies[indexed[0][0]]
-        indexed = [r for r in indexed if (energies[r[0]]-low)*627.509474 <= energy_window_kcal + 1e-12]
-        if limit and len(indexed) > limit:
-            indexed = indexed[:limit]
-        return indexed
-    if limit and len(indexed) > limit:
-        energies = {i:ensemble_energy(c) for i,c,_ in indexed}
-        indexed.sort(key=lambda r:(energies[r[0]],r[0]))
-        indexed = indexed[:limit]
-    return indexed
-
-
-def geometry_text(geom):
-    return '\n'.join('{} {:.10f} {:.10f} {:.10f}'.format(*a) for a in geom)
-
-
-def gaussian_read(path, stage):
-    text = Path(path).read_text(errors='replace')
-    require('Normal termination of Gaussian' in text and 'Error termination' not in text,
-            '{}: Gaussian did not terminate normally'.format(path))
-    energies = re.findall(r'SCF Done:.*?=\s*(' + NUMBER + ')', text)
-    require(bool(energies), '{}: missing SCF energy'.format(path))
-    orientations = re.findall(r'(?:Standard|Input) orientation:\s*\n\s*-+\n.*?\n\s*-+\n(.*?)\n\s*-+', text, re.S)
-    require(bool(orientations), '{}: missing atomic geometry'.format(path))
-    geom = []
-    for row in orientations[-1].splitlines():
-        p = row.split()
-        require(len(p) == 6 and 0 < int(p[1]) < len(ELEMENTS), 'Unsupported orientation table')
-        geom.append([ELEMENTS[int(p[1])]] + [float(v) for v in p[3:6]])
-    frequencies = [float(x.replace('D', 'E')) for row in re.findall(r'Frequencies --\s*([^\n]+)', text)
-                   for x in row.split()]
-    if stage == 'opt':
-        require('Optimization completed.' in text or
-                'Optimization completed on the basis of negligible forces.' in text,
-                '{}: optimization not converged'.format(path))
-    if stage == 'freq':
-        require(bool(frequencies), '{}: no frequencies'.format(path))
-        require(len(frequencies) in (3*len(geom)-6,3*len(geom)-5), '{}: incomplete frequency list'.format(path))
-        require(all(math.isfinite(v) for v in frequencies), 'Nonfinite frequency')
-        require(min(frequencies) > 0, '{}: imaginary/zero frequencies {}'.format(path, min(frequencies)))
-    shielding = {}
-    for a, el, val in re.findall(r'^\s*(\d+)\s+([A-Z][a-z]?)\s+Isotropic\s*=\s*(' + NUMBER + ')', text, re.M):
-        idx = int(a)
-        require(idx not in shielding, '{}: multiple shielding tables; split Link1 jobs first'.format(path))
-        shielding[idx] = (el, float(val.replace('D', 'E')))
-    if stage in ('nmr','annpra_nmr','coupling_shielding'):
-        require(len(shielding) == len(geom), '{}: incomplete shielding table'.format(path))
-        require(all(shielding[i+1][0] == a[0] for i, a in enumerate(geom)), 'Shielding atom identity mismatch')
-    require(all(math.isfinite(x) for a in geom for x in a[1:]), 'Invalid Gaussian geometry')
-    require(all(math.isfinite(v) for _,v in shielding.values()), 'Nonfinite shielding')
-    require(math.isfinite(float(energies[-1].replace('D','E'))), 'Nonfinite SCF energy')
-    result={'geometry': geom, 'energy': float(energies[-1].replace('D', 'E')),
-            'frequencies': frequencies, 'shielding': shielding}
-    if stage in ('coupling','coupling_du4'):
-        from coupling import parse_fc
-        result['fc_hz']=parse_fc(text,len(geom))
-    if stage=='ecd':
-        from ecd import parse_transitions
-        result['transitions']=parse_transitions(text)
-    return result
-
-
-def _orca_last_cartesian(text):
-    blocks = re.findall(
-        r'CARTESIAN COORDINATES \(ANGSTROEM\)\s*\n\s*-+\s*\n(.*?)(?:\n\s*\n|\n\s*-{4,}|\Z)',
-        text, re.S)
-    require(bool(blocks), 'ORCA log missing atomic geometry')
-    geom = []
-    for row in blocks[-1].splitlines():
-        p = row.split()
-        if not p:
-            continue
-        require(len(p) == 4 and p[0] in ELEMENTS[1:], 'Unsupported ORCA coordinate row: ' + row)
-        coords = [float(v) for v in p[1:]]
-        require(all(math.isfinite(v) for v in coords), 'Nonfinite ORCA coordinate')
-        geom.append([p[0]] + coords)
-    require(bool(geom), 'Empty ORCA geometry block')
-    return geom
-
-
-def _orca_frequencies(text, natoms):
-    pos = text.rfind('VIBRATIONAL FREQUENCIES')
-    require(pos != -1, 'ORCA freq log missing VIBRATIONAL FREQUENCIES')
-    all_modes = []
-    started = False
-    for line in text[pos:].splitlines()[1:]:
-        match = re.match(r'^\s*(\d+):\s+([-+]?\d+(?:\.\d+)?)\s+cm\*\*-1', line)
-        if match:
-            started = True
-            all_modes.append((int(match.group(1)), float(match.group(2))))
-        elif started and (line.strip().startswith('NORMAL MODES') or line.strip().startswith('----')):
-            break
-    require(len(all_modes) == 3 * natoms, 'Incomplete ORCA frequency mode count')
-    # Strip the 5 (linear) or 6 (nonlinear) translational/rotational zero modes.
-    zero_count = 0
-    for idx, val in all_modes[:6]:
-        if abs(val) < 1e-6:
-            zero_count += 1
-        else:
-            break
-    vib = [val for idx, val in all_modes[zero_count:]]
-    require(len(vib) in (3 * natoms - 6, 3 * natoms - 5), 'Unexpected ORCA vibrational mode count')
-    require(all(math.isfinite(v) for v in vib), 'Nonfinite ORCA frequency')
-    return vib
-
-
-def orca_read(path, stage, xyz_path=None):
-    text = Path(path).read_text(errors='replace')
-    require(re.search(r'Program Version\s+7\.0\.0\b',text), 'ORCA 7.0.0 required')
-    require('ORCA TERMINATED NORMALLY' in text and 'aborting the run' not in text.lower(),
-            '{}: ORCA did not terminate normally'.format(path))
-    energies = re.findall(r'FINAL SINGLE POINT ENERGY\s+(' + NUMBER + ')', text)
-    require(bool(energies), '{}: missing ORCA SCF energy'.format(path))
-    energy = float(energies[-1].replace('D', 'E').replace('d', 'e'))
-    require(math.isfinite(energy), 'Nonfinite ORCA energy')
-    if stage == 'opt':
-        require('THE OPTIMIZATION HAS CONVERGED' in text, '{}: ORCA optimization not converged'.format(path))
-    if xyz_path is not None and Path(xyz_path).is_file():
-        geom = xyz_read(xyz_path)[-1][1]
-    else:
-        geom = _orca_last_cartesian(text)
-    frequencies = []
-    if stage == 'freq':
-        frequencies = _orca_frequencies(text, len(geom))
-        if min(frequencies) <= 0:
-            raise ValueError('{}: imaginary/zero frequencies {}'.format(path, min(frequencies)))
-    return {'geometry': geom, 'energy': energy, 'frequencies': frequencies, 'shielding': {}}
-
-
-def rms(a, b):
-    import numpy as np
-    require([x[0] for x in a] == [x[0] for x in b], 'Atom identity/order mismatch')
-    p, q = np.array([x[1:] for x in a],dtype=float), np.array([x[1:] for x in b],dtype=float)
-    p -= p.mean(axis=0)
-    q -= q.mean(axis=0)
-    u, _, vt = np.linalg.svd(p.T @ q)
-    correction = np.eye(3)
-    correction[-1, -1] = np.linalg.det(u @ vt)
-    return float(np.sqrt(((p @ (u @ correction @ vt) - q)**2).sum()/len(a)))
-
-
-def artifact_stem(directory, cfg, software, stage):
-    """Human-readable filenames for new projects; frozen legacy names stay valid."""
-    directory = Path(directory)
-    if cfg.get('output_layout') != 'direct_v1' or not re.fullmatch(r'c\d+', directory.parent.name):
-        return 'job'
-    candidate, conformer = directory.parents[2].name, directory.parent.name.upper()
-    require(re.fullmatch(r'[A-Za-z0-9_-]+',candidate), 'Invalid candidate artifact name')
-    if stage == 'opt':
-        attempt = re.fullmatch(r'opt([123])', directory.name)
-        require(attempt, 'Missing optimization attempt number')
-        return '{}_opt_{}_{}_A{:02d}'.format(software,candidate,conformer,int(attempt[1]))
-    phase = directory.name if stage in ('nmr','ecd') else stage
-    return '{}_{}_{}_{}'.format(software,phase,candidate,conformer)
-
-
 class RejectedOptimization(ValueError):
     """An optimization finished and its unusable output has a verified receipt."""
 
@@ -442,21 +113,9 @@ GAUSSIAN_SCF_FALLBACKS = (
 
 
 def orca_input(cfg, geom=None, template=None):
-    from solvent_options import orca_text
-    text = orca_text(Path(template or _resources()/'05_tem.inp').read_text(encoding='utf-8'),cfg)
-    text = re.sub(r'%maxcore\s+\d+', '%maxcore {}'.format(cfg['orca_maxcore_mb']), text, flags=re.I)
-    text = re.sub(r'nprocs\s+\d+', 'nprocs {}'.format(cfg['cores']), text, flags=re.I)
-    text = re.sub(r'\* xyz\s+0\s+1', '* xyz {} {}'.format(cfg['charge'], cfg['multiplicity']), text)
-    if geom is not None:
-        text = text.replace('[GEOMETRY]', geometry_text(geom))
-    return text
+    return science_formats.orca_input(cfg, geom, template or _resources()/'05_tem.inp')
 
 
-ORCA_OPT_ENGINES = {
-    'orca_b97_3c': 'B97-3c',
-    'orca_r2scan_svp': 'r2SCAN def2-SVP def2/J D4',
-    'orca_r2scan3c': 'r2SCAN-3c',
-}
 _ORCA_KEEP_EXTS = {'.inp', '.log', '.xyz', '.hess', '.gbw'}
 
 
@@ -473,27 +132,6 @@ def _cleanup_orca_scratch(directory):
                 item.unlink()
             except OSError:
                 pass
-
-
-def orca_opt_freq_input(template, cfg, geom=None):
-    from solvent_options import orca_text
-    text = Path(template).read_text(encoding='utf-8').replace('\r\n', '\n')
-    engine = cfg.get('opt_engine', 'orca_r2scan3c')
-    routes = re.findall(r'(?m)^![^\n]*', text)
-    require(len(routes) == 1, 'ORCA template should contain one simple input line')
-    method_line = routes[0]
-    if engine in ORCA_OPT_ENGINES and ORCA_OPT_ENGINES[engine] != 'r2SCAN-3c':
-        method_line = method_line.replace('r2SCAN-3c', ORCA_OPT_ENGINES[engine], 1)
-    if method_line != routes[0]:
-        text = text.replace(routes[0], method_line, 1)
-    opt_model = {'model': 'CPCM'} if cfg.get('opt_solvation', 'none') == 'cpcm' else None
-    text = orca_text(text, dict(cfg, orca_solvation=opt_model))
-    text = re.sub(r'%maxcore\s+\d+', '%maxcore {}'.format(cfg['orca_maxcore_mb']), text, flags=re.I)
-    text = re.sub(r'nprocs\s+\d+', 'nprocs {}'.format(cfg['cores']), text, flags=re.I)
-    text = re.sub(r'\* xyz\s+0\s+1', '* xyz {} {}'.format(cfg['charge'], cfg['multiplicity']), text)
-    if geom is not None:
-        text = text.replace('[GEOMETRY]', geometry_text(geom))
-    return text
 
 
 def _orca_driver(cfg):
@@ -549,14 +187,6 @@ def orca_opt_freq(template, geom, cfg, directory, stage):
     _cleanup_orca_scratch(directory)
     return result
 
-
-
-def orca_ecd_read(log_path):
-    from ecd import parse_orca_transitions
-    text = Path(log_path).read_text(encoding='utf-8', errors='replace')
-    geom = _orca_last_cartesian(text)
-    transitions = parse_orca_transitions(text)
-    return {'geometry': geom, 'transitions': transitions}
 
 
 def orca_ecd(template_path, geom, cfg, directory):
@@ -619,31 +249,6 @@ def orca_sp(geom, cfg, directory):
         save(receipt, {'input_sha256': signature, 'output_sha256': digest(log),'solvation':metadata(cfg)})
         _cleanup_orca_scratch(directory)
     return energy
-
-
-def shermo_gibbs(log):
-    matches = re.findall(r'Sum of electronic energy and thermal correction to G:\s*('+NUMBER+')', log.read_text())
-    require(len(matches) == 1, 'Expected one Shermo Gibbs energy: '+str(log))
-    energy = float(matches[0].replace('D','E').replace('d','e'))
-    require(math.isfinite(energy), 'Nonfinite Shermo Gibbs energy')
-    return energy
-
-
-def shermo_settings(cfg, template):
-    """Render the same Shermo input for a preview and a live weight calculation."""
-    sher = cfg['shermo']
-    settings = Path(template).read_text()
-    allowed = {'T','P','ilowfreq','intpvib','ravib','sclZPE','sclheat','sclS','sclCV','conc','imode','defmass'}
-    for key, val in sher.items():
-        require(key in allowed, 'Unsupported Shermo setting: '+key)
-        require('\n' not in str(val) and '\r' not in str(val), 'Invalid Shermo setting value')
-        pattern = r'(?m)^[ \t]*'+re.escape(key)+r'[ \t]*=.*$'
-        line = key+'= '+str(val)
-        if re.search(pattern, settings):
-            settings = re.sub(pattern, lambda _: line, settings)
-        else:
-            settings = line+'\n'+settings
-    return settings
 
 
 def populations(records, cfg, directory, previous=None):
@@ -1052,120 +657,8 @@ def validate_input_structure(path, cfg):
     return elements
 
 
-def validate_optimization(cfg):
-    opt_engine = cfg.get('opt_engine', 'orca_b97_3c')
-    require(opt_engine in ORCA_OPT_ENGINES,'V5 requires an ORCA optimization engine')
-    if cfg['methods']:
-        require(opt_engine=='orca_b97_3c' and (cfg.get('opt_solvation','none')=='none' or cfg.get('hbond_profile')=='polyol'),
-                'V5 STX150 requires gas B97-3c geometry')
-    opt_solvation = cfg.get('opt_solvation', 'none')
-    require(opt_solvation in ('none', 'cpcm'), 'opt_solvation must be none or cpcm')
-
-
-
 def validate_config(cfg):
-    from polyol import validate as validate_polyol
-    validate_polyol(cfg)
-    from module_options import validate
-    validate(cfg)
-    require(cfg.get('output_layout') in (None,'direct_v1'), 'Unknown output layout')
-    require(all(isinstance(cfg[k],int) and not isinstance(cfg[k],bool)
-                for k in ['charge','multiplicity','cores','memory_gb','orca_maxcore_mb','max_conformers']),
-            'Charge, multiplicity, resources and conformer cap must be integers')
-    require(cfg['cores'] > 0 and cfg['memory_gb'] > 0, 'Invalid resources')
-    require(cfg['max_conformers'] >= 0 and cfg['orca_maxcore_mb'] > 0, 'Invalid conformer cap/MaxCore')
-    require(cfg['orca_maxcore_mb']*cfg['cores'] < cfg['memory_gb']*1024*.85, 'ORCA MaxCore leaves insufficient memory margin')
-    require(0 < cfg['population_coverage'] <= 1, 'Coverage must be (0,1]')
-    require(cfg['charge'] == int(cfg['charge']) and cfg['multiplicity'] >= 1, 'Invalid charge/spin')
-    from solvent_options import canonical_solvent, orca_model, crest_alpb_solvent
-    canonical_solvent(cfg.get('solvent','chloroform'))
-    orca_model(cfg)
-    require(all(isinstance(cfg['shermo'][k],(int,float)) and not isinstance(cfg['shermo'][k],bool)
-                and math.isfinite(cfg['shermo'][k]) and cfg['shermo'][k]>0 for k in ('T','P')),
-            'Invalid thermochemistry state')
-    require(cfg['candidates'], 'No candidates supplied')
-    validate_optimization(cfg)
-    from protocol_options import BUDGET_PROFILES
-    budget_profile = cfg.get('budget_profile', 'custom')
-    require(budget_profile in (tuple(BUDGET_PROFILES) + ('custom',)),
-            'budget_profile must be one of ' + ', '.join(tuple(BUDGET_PROFILES) + ('custom',)))
-    window = cfg.get('gfn2_energy_window_kcal')
-    if window is not None:
-        require(isinstance(window, (int, float)) and not isinstance(window, bool) and math.isfinite(window) and window > 0,
-                'gfn2_energy_window_kcal must be a finite positive number or null')
-    if 'sp_before_freq' in cfg:
-        require(isinstance(cfg['sp_before_freq'], bool), 'sp_before_freq must be boolean')
-    for pos_win in ('sp_freq_window_kcal', 'nmr_energy_window_kcal'):
-        val = cfg.get(pos_win)
-        if val is not None:
-            require(isinstance(val, (int, float)) and not isinstance(val, bool) and math.isfinite(val) and val > 0,
-                    pos_win + ' must be a finite positive number or null')
-    if cfg.get('nmr_min_weight') is not None:
-        mw = cfg['nmr_min_weight']
-        require(isinstance(mw, (int, float)) and not isinstance(mw, bool) and math.isfinite(mw) and 0 <= mw < 1,
-                'nmr_min_weight must be in [0, 1)')
-    mode = coupling_mode(cfg)
-    require(mode=='JHH_fast','Only JHH_fast is supported')
-    sampling_engine = cfg.get('sampling_engine', 'crest_gff_gfn2')
-    require(sampling_engine in ('crest_gff_gfn2', 'crest_gfn2_quick'),
-            'sampling_engine must be crest_gff_gfn2 or crest_gfn2_quick')
-    sampling_solvation = cfg.get('sampling_solvation', 'alpb')
-    require(sampling_solvation in ('alpb', 'none'),
-            'sampling_solvation must be alpb or none')
-    if sampling_solvation == 'alpb':
-        crest_alpb_solvent(cfg)
-    sampling_tier = cfg.get('sampling_tier', 'auto')
-    require(sampling_tier in ('auto', 'rigid', 'flexible'),
-            'sampling_tier must be auto, rigid or flexible')
-    if 'sampling_gfn2_max_frames' in cfg and cfg['sampling_gfn2_max_frames'] is not None:
-        sgf = cfg['sampling_gfn2_max_frames']
-        require(isinstance(sgf, int) and not isinstance(sgf, bool) and sgf >= 0,
-                'sampling_gfn2_max_frames must be a non-negative integer')
-    if 'sampling_ewin' in cfg and cfg['sampling_ewin'] is not None:
-        se = cfg['sampling_ewin']
-        require(isinstance(se, (int, float)) and not isinstance(se, bool) and math.isfinite(se) and se > 0,
-                'sampling_ewin must be a finite positive number or null')
-    if 'sampling_crest_quick' in cfg and cfg['sampling_crest_quick'] is not None:
-        require(isinstance(cfg['sampling_crest_quick'], bool), 'sampling_crest_quick must be boolean or null')
-    if 'sampling_auto_fallback' in cfg:
-        require(isinstance(cfg['sampling_auto_fallback'], bool), 'sampling_auto_fallback must be boolean')
-    if 'sampling_fallback_min_ratio' in cfg and cfg['sampling_fallback_min_ratio'] is not None:
-        mr = cfg['sampling_fallback_min_ratio']
-        require(isinstance(mr, (int, float)) and not isinstance(mr, bool) and math.isfinite(mr) and 0 <= mr <= 1,
-                'sampling_fallback_min_ratio must be in [0, 1]')
-    for flag in ('allow_cross_class_candidates', 'auto_swap_diastereotopic', 'exclude_exchangeable_h',
-                 'auto_assign_unassigned'):
-        if flag in cfg:
-            require(isinstance(cfg[flag], bool), flag + ' must be boolean')
-    if 'ch2_pairing' in cfg and cfg['ch2_pairing'] is not None:
-        require(isinstance(cfg['ch2_pairing'], str) and cfg['ch2_pairing'].strip().lower() in CH2_PAIRING_MODES,
-                'ch2_pairing must be one of ' + ', '.join(CH2_PAIRING_MODES))
-    if 'locked_ch2_sites' in cfg and cfg['locked_ch2_sites'] is not None:
-        parse_locked_ch2_carbons(cfg['locked_ch2_sites'])
-    if 'openconf' in cfg and cfg['openconf'] is not None:
-        oc = cfg['openconf']
-        require(isinstance(oc, dict), 'openconf must be a mapping')
-        require(isinstance(oc.get('enabled', False), bool), 'openconf.enabled must be boolean')
-        from sampling import openconf_max_out
-        openconf_max_out(oc)
-        require(isinstance(oc.get('random_seed', 64281), int) and not isinstance(oc.get('random_seed', 64281), bool),
-                'openconf.random_seed must be an integer')
-        require(isinstance(oc.get('preset', 'ensemble'), str) and bool(oc.get('preset', 'ensemble').strip()),
-                'openconf.preset must be a non-empty string')
-    validate_choices(cfg)
-    parameters = calibration_profiles.parameters(cfg, ROOT)
-    branches = set()
-    for branch in cfg['postprocessing']:
-        kind, method = branch['kind'], branch['method']
-        require(kind in ('dp4','dp4plus','sts') and method in cfg['methods'], 'Unknown/disabled postprocessing branch')
-        require((kind,method) not in branches, 'Duplicate postprocessing output')
-        branches.add((kind,method))
-        group = {'dp4':'dp4_classic','dp4plus':'dp4','sts':'sts'}[kind]
-        require(branch['parameter_key'] in parameters[group], 'Unknown calibration parameter key')
-        require(isinstance(branch.get('allow_exploratory',False),bool), 'allow_exploratory must be a boolean')
-    for c in cfg['candidates']:
-        require(re.fullmatch(r'[A-Za-z0-9_-]+', c['id']) is not None, 'Unsafe candidate ID')
-    require(len(set(c['id'] for c in cfg['candidates'])) == len(cfg['candidates']), 'Duplicate candidate ID')
+    return project_options.validate_config(cfg, root=ROOT)
 
 
 def module_preflight(cfg, config_dir, modules):
@@ -1328,12 +821,12 @@ def execute(action, cfg, output, config_dir, candidate_id=None, candidate_ids=No
     return tuple(results)
 
 
-def _export_results(cfg, output, config_dir, *, run_dp5=False):
+def _export_results(cfg, output, config_dir, *, run_dp5=False, score_dp5=None):
     from module_options import options
     modules = options(cfg)
     if modules['base']=='nmr':
         from postprocess import export
-        export(cfg, output, config_dir, run_dp5=run_dp5)
+        export(cfg, output, config_dir, run_dp5=run_dp5, score_dp5=score_dp5)
     from conformer_exports import export_all
     export_all(cfg,output)
     if modules['coupling']:

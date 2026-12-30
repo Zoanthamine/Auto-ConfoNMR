@@ -17,6 +17,10 @@ import json
 import calibration_profiles
 from pathlib import Path
 
+from science_config import ROOT
+from science_formats import gaussian_read, rms
+from science_runtime import require
+
 NUMBER = '04'
 LEVEL = {'functional': 'mPW1PW91', 'solvation': 'Gas Phase', 'basis': '6-31G(d)'}
 TEMPLATE = 'resources/09_annpra_nmr.gjf'
@@ -39,7 +43,6 @@ def parameter_key():
 
 def reference(cfg=None):
     """TMS reference shieldings of this level, from calibration.json."""
-    from nmrflow import ROOT, require
     key = parameter_key()
     parameters = calibration_profiles.parameters(cfg or {}, ROOT)
     params = parameters['dp4'].get(key)
@@ -54,13 +57,11 @@ def reference(cfg=None):
 
 def checked(cfg):
     """Guard the contract of this module."""
-    from nmrflow import require
     require(LEVEL['functional'] and LEVEL['basis'], 'Incomplete ANN-PRA NMR level')
     require(bool(cfg.get('candidates')), 'The fourth NMR set needs at least one candidate')
 
 
 def _chosen(cfg, output, cid):
-    from nmrflow import require
     manifest = Path(output)/cid/'conformers.json'
     require(manifest.is_file(), 'Missing conformer manifest for '+cid+'; finish pending calculations')
     state = json.loads(manifest.read_text(encoding='utf-8'))
@@ -79,7 +80,6 @@ def _chosen(cfg, output, cid):
 def shielding(cfg, output):
     """Weighted shieldings of the fourth set, per candidate."""
     checked(cfg)
-    from nmrflow import require, gaussian_read, rms
     from postprocess import verify_nmr_source
     result = {}
     for candidate in cfg['candidates']:

@@ -4,25 +4,8 @@ import math
 from pathlib import Path
 import re
 
-DEFAULT_MODULES = {'base':'nmr', 'conformer_weight':'free_energy', 'coupling':False, 'ecd':False,
-                   'ann_pra':False, 'spectra':True, 'noe':True, 'dp5':False,
-                   'ecd_engine':'orca', 'ecd_methods':['01','02'], 'ecd_states':50, 'ecd_solvent':'methanol'}
-DEFAULT_ANALYSIS = {'top_n':6, 'coupling_allow_exploratory':False,
-                    'annpra_method':'02', 'annpra_level':'training',
-                    'annpra_network':'annpra_13_hf_18.json',
-                    'annpra_standards':'annpra_standards.json', 'annpra_requires_network':False,
-                    'annpra_reference_source':'auto',
-                    'spectrum_method':'all', 'spectrum_field_mhz':600.0,
-                    'spectrum_linewidth_hz':1.0, 'spectrum_j_cutoff_hz':0.3,
-                    'anmr_files':'', 'anmr_peak_threshold':0.05,
-                    'anmr_peak_separation_ppm':0.0,
-                    'j_experiment':'experiment_j.csv', 'j_assignments':'assignments_j.csv',
-                    'noe_experiment':'experiment_noe.csv', 'noe_assignments':'assignments_noe.csv',
-                    'noe_top_pairs':20,
-                    'ecd_experiment':'experiment_ecd.csv', 'ecd_fwhm_ev':0.35,
-                    'ecd_gauge':'velocity', 'ecd_energy_scale':1.0, 'ecd_shift_nm':0.0,
-                    'ecd_min_nm':190.0, 'ecd_max_nm':400.0, 'ecd_step_nm':1.0,
-                    'ecd_normalize':True}
+from science_config import DEFAULT_ANALYSIS, DEFAULT_MODULES, options
+from science_runtime import require
 
 EVIDENCE_FILES = {'j': ('j_experiment', 'j_assignments'), 'ecd': ('ecd_experiment',),
                   'noe': ('noe_experiment', 'noe_assignments')}
@@ -43,17 +26,6 @@ def experimental_evidence(cfg, config_dir, kind, override=None):
     return {'status': 'paired_experiment' if paired else 'theory_only', 'files': files if paired else {}}
 
 
-def options(cfg):
-    result=copy.deepcopy(DEFAULT_MODULES)
-    result.update(cfg.get('modules',{}))
-    # Simulated spectra are on by default and only meaningful for an NMR run;
-    # a conformers-only project never computes shifts, so the plot is switched
-    # off here instead of failing the configuration.
-    if result.get('base')!='nmr':
-        result['spectra']=False
-    return result
-
-
 def analysis(cfg):
     result=copy.deepcopy(DEFAULT_ANALYSIS)
     result.update(cfg.get('module_analysis',{}))
@@ -62,7 +34,6 @@ def analysis(cfg):
 
 def spectrum_methods(value, enabled):
     """Branches a spectrum should be drawn for: 'all', one id, or a subset."""
-    from nmrflow import require
     text = str(value if value is not None else 'all').strip()
     if text.lower() == 'all':
         return list(enabled)
@@ -74,7 +45,6 @@ def spectrum_methods(value, enabled):
 
 
 def validate(cfg):
-    from nmrflow import require
     from protocol_options import DEFAULT_NMR_METHODS, LAYOUT, resolve_task_preset
     m,a=options(cfg),analysis(cfg)
     resolve_task_preset(cfg)

@@ -24,6 +24,12 @@ _WALL = 0x40000000
 _armed_pid = None
 
 
+def worker_environment():
+    """Guardians and their managed children cannot inherit cluster or Python overrides."""
+    return {key: value for key, value in os.environ.items()
+            if not key.startswith(("PBS_", "NMR_", "PYTHON"))}
+
+
 def _linux():
     if sys.platform != "linux":
         raise RuntimeError("Managed execution requires Linux")

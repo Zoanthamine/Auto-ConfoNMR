@@ -14,7 +14,8 @@ from rdkit import Chem
 from rdkit.Chem import rdFMCS
 
 from nmr_assignment import _is_methyl, rdkit_mol, read_rdkit_mol
-from nmrflow import CH2_SHIFT_CONFIDENCE_PPM, parse_locked_ch2_carbons, select_primary_method
+from science_config import CH2_SHIFT_CONFIDENCE_PPM, parse_locked_ch2_carbons, select_primary_method
+from science_formats import xyz_read
 
 
 _MAX_MATCHES = 4096
@@ -639,7 +640,6 @@ def read_shift_label_data(folder):
 
 def audit_input_hydrogens(project, candidates, charge=0):
     """Record input hydrogen correspondence without rewriting structure files."""
-    from nmrflow import xyz_read
 
     mols = {}
     for candidate in candidates:

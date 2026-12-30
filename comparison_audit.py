@@ -7,8 +7,8 @@ from math import fsum, sqrt
 from pathlib import Path
 import platform
 
-from nmrflow import digest
-from project_views import atomic_text
+from science_runtime import digest
+from project_files import atomic_text
 
 ROOT = Path(__file__).resolve().parent
 PREVIEW = 'V5.0-ORCA7'
@@ -84,7 +84,9 @@ def write_comparison_audit(destination, result, residuals, *, inputs=None, sourc
     manifest = {'schema_version': 1, 'preview': PREVIEW, 'source': source,
                 'workflow_version': (ROOT/'VERSION').read_text(encoding='utf-8').strip(),
                 'comparison_code_sha256': {name: digest(ROOT/name) for name in
-                                           ('comparison_audit.py', 'experiment_batch.py', 'postprocess.py',
+                                           ('comparison_audit.py', 'experiment_batch.py', 'sample_analysis.py',
+                                            'project_files.py', 'science_config.py', 'science_formats.py',
+                                            'postprocess.py',
                                             'isomer_align.py', 'model_numbering.py', 'diagnostic_report.py',
                                             'report_structure3d.py', 'coupling.py', 'noe.py', 'dp5_single.py')},
                 'python': platform.python_version(), 'dependencies': dependencies,

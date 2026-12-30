@@ -9,7 +9,7 @@ from personal_site import check_parents
 from pbs_qstat import valid_job_id
 from pbs_receipts import sync_directory
 from report_origin import fingerprint, require_origin
-import report_store
+import report_index
 from runtime_files import _checked, _read_member
 
 
@@ -124,7 +124,7 @@ def register(project, origin, snapshot, *, parameters_sha256, expected_inputs_sh
     evidence = completed(origin, snapshot)
     results = project / "results"
     pointer = _pointer(results)
-    manifest = report_store.verified(results, pointer)
+    manifest = report_index.verified(results, pointer)
     release = Release(origin, fingerprint(evidence), **pointer)
     require(callback == dict(origin=origin.key, execution=release.execution, status="complete",
                              **pointer), "Missing or outdated publication callback")
@@ -217,7 +217,7 @@ class Export:
         self.results = project / "results"
         self._approved = (release, scope, self.results)
         self.check()
-        source = report_store.verified(self.results, release.pointer)
+        source = report_index.verified(self.results, release.pointer)
         require_origin(source["inputs"], "pbs")
         self.root = self.results / release.version
         pages = {s["sample"]: s["report"] for s in source["samples"]}
@@ -262,7 +262,7 @@ class Export:
                     "Report authorization has changed")
         require(_pointer(self.results) == self.release.pointer, "Remote publication changed")
         if final:
-            report_store.verified(self.results, self.release.pointer)
+            report_index.verified(self.results, self.release.pointer)
             require(_pointer(self.results) == self.release.pointer, "Remote publication changed")
 
     def read(self, name, number):

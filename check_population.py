@@ -2,7 +2,6 @@
 import sys, shutil, json, tempfile
 from pathlib import Path
 import population_sensitivity as ps, diagnostic_report as dr, stereocheck as sc
-import experiment_batch
 import numpy as np
 
 def test(base,out):

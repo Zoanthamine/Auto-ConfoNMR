@@ -6,7 +6,7 @@ from pathlib import Path
 import stat
 
 from ledger_store import encode
-from local_ledger import Conflict
+from managed_contract import Conflict
 from runtime_files import _checked
 
 

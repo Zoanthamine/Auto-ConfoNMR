@@ -46,14 +46,14 @@ class InventoryTests(unittest.TestCase):
         self.assertIn("wsl_entry.py", remote["files"])
         self.assertEqual(set(info.paths.values()) - set(desktop["files"]) - set(remote["files"]),
                          {"installer.py", "check_population.py", "check_sc03.py", "replay_population.py",
-                          "replay_rc2.py", "sts_sensitivity.py"})
-        for name in ("studio_setup.py", "web_studio.py", "task_host.py", "release_summary.py", "site_card.py"):
+                          "replay_rc2.py", "sts_sensitivity.py", "site_card.py"})
+        for name in ("studio_setup.py", "web_studio.py", "task_host.py", "release_summary.py"):
             self.assertIn(name, desktop["files"])
             self.assertNotIn(name, remote["files"])
             self.assertNotIn(name, snapshot["files"])
 
     def test_isolated_imports_from_the_three_manifests(self):
-        for role, modules in [("desktop", "studio_setup task_host release_summary site_card"),
+        for role, modules in [("desktop", "studio_setup task_host release_summary"),
                               ("remote", "local_project wsl_entry managed_service"),
                               ("snapshot", "nmrflow project_console pbs_qstat")]:
             with self.subTest(role=role), tempfile.TemporaryDirectory() as dst:

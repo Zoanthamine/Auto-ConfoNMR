@@ -4,7 +4,8 @@ from collections import defaultdict
 import math
 
 from isomer_align import align_candidates, model_hydrogen_label, with_shift_labels
-from nmrflow import CH2_SHIFT_CONFIDENCE_PPM, is_truthy_ch2_lock, parse_locked_ch2_carbons, select_primary_method
+from science_config import (CH2_SHIFT_CONFIDENCE_PPM, is_truthy_ch2_lock,
+                            parse_locked_ch2_carbons, select_primary_method)
 
 
 def normalize_shifts(experiment, assignments, mols, weighting, *, mode='shift_rank',

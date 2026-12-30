@@ -9,8 +9,8 @@ import secrets
 
 import diagnostic_report
 from report_origin import require_origin
-import report_store
-from runtime_files import _checked
+import report_index
+from evidence_files import _checked
 
 
 MAX_REPORT = 32 * 1024 * 1024
@@ -107,9 +107,9 @@ class RegisteredReport:
             raise ValueError("Invalid report version")
         root = results / pointer["version"]
         self.manifest = Member(root / "manifest.json", sha256=pointer["manifest_sha256"])
-        manifest = report_store.verified(results, pointer)
+        manifest = report_index.verified(results, pointer)
         require_origin(manifest["inputs"], authority, freeze_id=freeze_id)
-        if ((authority == "managed" and (version is None or digest != report_store.fingerprint(manifest)))
+        if ((authority == "managed" and (version is None or digest != report_index.fingerprint(manifest)))
                 or (version is not None and manifest["version"] != version)):
             raise ValueError("Report version or frozen project changed")
         if authority != "managed":

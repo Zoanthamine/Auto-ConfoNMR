@@ -5,26 +5,27 @@ No scheduler, worker, execution permit or import from the target workflow.
 import argparse
 from contextlib import redirect_stdout
 from copy import deepcopy
-import hashlib
 import json
-import os
 from pathlib import Path
 import sys
 
-import effective_plan
-from init_project import write_table_templates
-import nmrflow
+from evidence_files import _read_member
 import personal_site
 import portable_archive as archive
-import project_console as pc
-import project_config_reader as reader
-from nmrflow import project_rules
-from project_staging import LOCAL_RECEIPT, destination, staged_project
-from runtime_files import _checked, _read_member, copy_runtime, runtime_paths
+from project_config_reader import LOCAL_RECEIPT
+from project_files import atomic_text
+import project_freeze
+from project_freeze import _digest, _inventory, _read_record
+import project_render
+from project_staging import destination, staged_project
+from runtime_files import copy_runtime, runtime_paths
 import site_doctor
 import verified_ensemble
-from site_probes import file_info, fingerprint
-from task_requirements import quick_conformers, requirements
+from site_probes import file_info
+from task_requirements import requirements
+
+
+ROOT = Path(__file__).resolve().parent
 
 
 def _site(site):
@@ -33,37 +34,6 @@ def _site(site):
         raise ValueError("Select a local work_root")
     site.pop("preferences", None)  # The plan already has an explicit resource request.
     return site
-
-
-def _probe(site, cfg):
-    modules = cfg["modules"]
-    if quick_conformers(modules):
-        task, selection = "quick", None
-    else:
-        task = "refine"
-        selection = {k: modules[k] for k in ("base", "coupling", "spectra", "noe", "ecd")}
-        if selection["ecd"]:
-            selection["ecd_methods"] = modules["ecd_methods"]
-    xyz = "input_energy_model" in cfg
-    report = site_doctor.diagnose(site, task + "-xyz" if xyz else task, modules=selection,
-                                  project_report=True, **({"with_sdf": True} if xyz else {}))
-    if report["status"] not in ("ready", "unverified"):
-        issues = [k for k, v in report["items"].items() if v["status"] != "ok"]
-        raise ValueError("Blocked site: " + ", ".join(issues))
-    return report
-
-
-def _prepare(files, site, options):
-    if any(not archive.is_studio_data(name) for name in files):
-        raise ValueError("Expected only Studio data from portable_archive")
-    draft = effective_plan.resolve_plan(files, **options)
-    report = _probe(site, draft["config"])
-    return effective_plan.bind_site(draft, report["fingerprint"]), report
-
-
-def preview(files, *, site, **options):
-    """Use current limits, request and optional P04 edits. No project is created."""
-    return _prepare(dict(files), _site(site), options)[0]
 
 
 def _tools(site, cfg):
@@ -90,71 +60,22 @@ def _tools(site, cfg):
     return software, tools
 
 
-def _digest(root, name):
-    return hashlib.sha256(_read_member(root, name)).hexdigest()
-
-
-def _inventory(project):
-    """Index known roots only. Never traverse a path supplied by the receipt."""
-    names = ["plan.json", "job.json", "project.ini", "模块选择.json", "计算方案.md", "程序版本SHA256.json"]
-    names.extend(name for name in archive.TABLES if (project / name).exists())
-    pending = [project / name for name in ("workflow", "inputs", "参数预览")]
-    while pending:
-        folder = pending.pop()
-        _checked(folder, directory=True)
-        for path in folder.iterdir():
-            if path.is_dir():
-                pending.append(path)
-            else:
-                names.append(path.relative_to(project).as_posix())
-    return {name: _digest(project, name) for name in sorted(names)}
+def _installation():
+    return {name: _digest(ROOT, name) for name in runtime_paths(pbs=False)}
 
 
 def _validate(project, plan, cfg, tools, *, expected_files=None):
-    hashes = _inventory(project)
-    if expected_files is not None and hashes != expected_files:
-        raise ValueError("Frozen files have changed")
-    nmrflow.validate_config(cfg)
-    _, synced, _ = reader.read_project(project, rules=project_rules(), frozen=True)
-    if synced != cfg:
-        raise ValueError("Frozen job differs from the approved plan and site")
-    for name, expected in plan["input_sha256"].items():
-        if name != archive.MANIFEST and hashes.get(name) != expected:
-            raise ValueError("Changed Studio input: " + name)
-    runtime = {name.removeprefix("workflow/"): digest for name, digest in hashes.items()
-               if name.startswith("workflow/")}
-    expected = {name: _digest(pc.ROOT, name) for name in runtime_paths(pbs=False)}
-    expected["resources/isostat"] = tools["isostat"]["sha256"]
-    if runtime != expected:
-        raise ValueError("Unexpected or changed workflow dependency")
-    if not os.access(project / "workflow/resources/isostat", os.X_OK):
-        raise ValueError("Frozen isostat is not executable on the project volume")
-    output = project / "过程文件"
-    if cfg["output"] != output.name or cfg["output_layout"] != "direct_v1":
-        raise ValueError("Unexpected local output location")
-    if os.path.lexists(output):
-        _checked(output, directory=True)
-    for name, digest in plan["template_sha256"].items():
-        if runtime.get("resources/" + name) != digest:
-            raise ValueError("Changed template: " + name)
-    for item in cfg["candidates"]:
-        name = item["input"]
-        if name not in hashes or not name.startswith("inputs/"):
-            raise ValueError("Invalid frozen candidate path")
-        for element in nmrflow.validate_input_structure(project / name, cfg):
-            if element in nmrflow.UNSUPPORTED_ELEMENTS:
-                raise ValueError(nmrflow.UNSUPPORTED_ELEMENTS[element])
-    nmrflow.module_preflight(cfg, project, cfg["modules"])
-    return hashes
+    return project_freeze.verify_files(project, plan, cfg, tools, installation=_installation,
+                                       expected_files=expected_files)
 
 
 def _save(path, data):
-    pc.atomic_text(path, json.dumps(data, ensure_ascii=False, allow_nan=False, indent=2) + "\n")
+    atomic_text(path, json.dumps(data, ensure_ascii=False, allow_nan=False, indent=2) + "\n")
 
 
 def _render(project, files, site, plan, cfg):
     workflow = project / "workflow"
-    copy_runtime(pc.ROOT, workflow, pbs=False)
+    copy_runtime(ROOT, workflow, pbs=False)
     source = Path(site["software"]["isostat"])
     helper = workflow / "resources/isostat"
     helper.write_bytes(_read_member(source.parent, source.name))
@@ -163,96 +84,55 @@ def _render(project, files, site, plan, cfg):
     for name, text in files.items():
         if name != archive.MANIFEST:
             (project / name).write_bytes(text.encode("utf-8"))
-    write_table_templates(project)
+    project_render.write_table_templates(project)
     _save(project / "plan.json", plan)
     _save(project / "job.json", cfg)
-    pc.atomic_text(project / "project.ini", pc.settings_text(cfg, plan=plan))
-    pc.write_module_selection(project, cfg)
-    pc.publish_overview(project, cfg, plan=plan)
+    atomic_text(project / "project.ini", project_render.settings_text(cfg, plan=plan))
+    project_render.write_module_selection(project, cfg)
+    project_render.publish_overview(project, cfg, plan=plan)
     (project / "参数预览").mkdir()
-    pc.preview_inputs(project, cfg, workflow, plan=plan)
-    pc.manifest(project, workflow)
+    project_render.preview_inputs(project, cfg, workflow, plan=plan)
+    project_render.manifest(project, workflow)
 
 
-def _inside(project, site):
-    if Path(site["work_root"]).resolve(strict=True) not in project.parents:
-        raise ValueError("Project must be inside the selected work_root")
+class _NativeTarget:
+    """The local installation owns every file and probe operation."""
+    profile = staticmethod(_site)
+    tools = staticmethod(_tools)
+    stage = staticmethod(staged_project)
+    render = staticmethod(_render)
+    save = staticmethod(_save)
+
+    @staticmethod
+    def destination(project):
+        return destination(project, ROOT)
+
+    @staticmethod
+    def diagnose(site, task, **options):
+        return site_doctor.diagnose(site, task, **options)
+
+    @staticmethod
+    def validate(project, plan, cfg, tools, *, expected_files=None):
+        return _validate(project, plan, cfg, tools, expected_files=expected_files)
+
+
+def preview(files, *, site, **options):
+    return project_freeze.preview(files, target=_NativeTarget(), site=site, **options)
 
 
 def create(project, files, *, plan_id, site, accept_changes=False, accept_concurrency=False,
            before_publish=None, **options):
-    """Recompute before consuming consent. Only a complete project gets its final name."""
-    site = _site(site)
-    final = destination(project, pc.ROOT)
-    _inside(final, site)
-    files = dict(files)
-    plan, report = _prepare(files, site, options)
-    effective_plan.check_confirmation(plan_id, plan, accept_changes, accept_concurrency)
-    if options.get("ensemble") is not None:
-        files.update(verified_ensemble.extra_files(options["ensemble"]))
-    software, tools = _tools(site, plan["config"])
-    for name, tool in tools.items():
-        if name in report["items"] and report["items"][name]["sha256"] != tool["sha256"]:
-            raise ValueError("Tool changed during site check: " + name)
-    cfg = dict(plan["config"], software=software)
-    with staged_project(final) as stage:
-        _render(stage, files, site, plan, cfg)
-        hashes = _validate(stage, plan, cfg, tools)
-        receipt = dict(schema_version=1, backend="local", root=str(final), plan_id=plan_id,
-                       site=site["id"], site_fingerprint=report["fingerprint"],
-                       status=report["status"], tools=tools, files=hashes)
-        receipt["freeze_id"] = fingerprint(receipt)
-        _save(stage / LOCAL_RECEIPT, receipt)
-        if before_publish is not None:
-            before_publish()  # A local host may withdraw consent before the exclusive rename.
-    return receipt
-
-
-def _read_record(project, name, key):
-    record = json.loads(_read_member(project, name))
-    if not isinstance(record, dict) or record.get(key) != fingerprint({k: v for k, v in record.items() if k != key}):
-        raise ValueError("Invalid frozen record: " + name)
-    return record
-
-
-def _snapshot_files(project, site):
-    site = _site(site)
-    project = Path(project).absolute()
-    _checked(project, directory=True)
-    project = project.resolve(strict=True)
-    _inside(project, site)
-    receipt = _read_record(project, LOCAL_RECEIPT, "freeze_id")
-    if not isinstance(receipt.get("files"), dict):
-        raise ValueError("Missing frozen file inventory")
-    plan = _read_record(project, "plan.json", "plan_id")
-    if (receipt["schema_version"] != 1 or receipt["backend"] != "local" or receipt["root"] != str(project)
-            or receipt["site"] != site["id"] or receipt["plan_id"] != plan["plan_id"]
-            or receipt["site_fingerprint"] != plan["site_fingerprint"]):
-        raise ValueError("Different project root, local site or plan")
-    software, tools = _tools(site, plan["config"])
-    for key in tools:
-        if receipt["tools"].get(key) != tools[key]:
-            raise ValueError("Changed local tool: " + key)
-    cfg = dict(plan["config"], software=software)
-    _validate(project, plan, cfg, tools, expected_files=receipt["files"])
-    return receipt, site, cfg
+    return project_freeze.create(project, files, target=_NativeTarget(), plan_id=plan_id, site=site,
+                                 accept_changes=accept_changes, accept_concurrency=accept_concurrency,
+                                 before_publish=before_publish, **options)
 
 
 def read_snapshot(project, *, site):
-    """Observe frozen files and tool identities. Does not exercise live capabilities."""
-    return _snapshot_files(project, site)[0]
+    return project_freeze.read_snapshot(project, target=_NativeTarget(), site=site)
 
 
 def check(project, *, site):
-    """Compare the trusted installation and re-probe the current local site.
-
-    A matching digest is evidence of consistency, never an execution permit.
-    """
-    receipt, site, cfg = _snapshot_files(project, site)
-    report = _probe(site, cfg)
-    if report["fingerprint"] != receipt["site_fingerprint"] or report["status"] != receipt["status"]:
-        raise ValueError("Changed site fingerprint or status")
-    return receipt
+    return project_freeze.check(project, target=_NativeTarget(), site=site)
 
 
 def main(argv=None):
