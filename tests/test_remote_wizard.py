@@ -336,3 +336,85 @@ class ReadOnlyWindowTests(unittest.TestCase):
             panel.tick()
             self.assertTrue(view.is_closed())
             self.assertIsNone(panel.model)
+
+
+class LiveProjectWindowTests(unittest.TestCase):
+    def test_transfer_review_confirm_and_recheck_in_offline_context(self):
+        from pbs_live import ProjectPanel
+        from pbs_live_contract import ProjectSession
+        from test_pbs_live import GRANT, REG
+        from test_pbs_live_station import fixture
+
+        operations = []
+        def call(action, **request):
+            operations.append((action, request))
+            if action == "connect":
+                return GRANT
+            steps = dict(preview="review", create="frozen", submit="accepted", status="complete")
+            return dict(stage=steps[action], proof="b"*64, files=7, attachments=2)
+
+        panel = ProjectPanel(lambda: ProjectSession(REG, lambda: 0, call))
+        self.addCleanup(panel.close)
+        home = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        with desktop_host.session(home, remote_panel=panel.bind, headless=True) as (bench, windows, _):
+            bench.click('[data-target="pbs"]')
+            bench.click("#openEnvironment")
+            expect(bench.locator("#environmentHint")).to_contain_text("独立窗口")
+            w, = windows
+            self.assertEqual(w.url, "about:blank")
+            self.assertFalse(w.evaluate("navigator.onLine"))
+            self.assertEqual(w.evaluate("typeof window.requestEnvironment"), "undefined")
+            self.assertFalse(operations)
+
+            def click(action):
+                w.locator(f'[data-action="{action}"]').click(timeout=4000)
+                panel.tick()
+                self.assertFalse(w.is_closed())
+                return panel.model.view()["step"]
+
+            def pick(data):
+                w.set_input_files("#structure", dict(name="private.sdf", mimeType="chemical/x-mdl-sdfile",
+                                                      buffer=data))
+                w.fill("#candidate", "Sample")
+                w.select_option("#mode", "refine")
+                return click("preview")
+
+            self.assertEqual(click("connect"), "edit")
+            self.assertEqual(pick(b"bad data"), "edit")
+            expect(w.locator("[role=alert]")).to_have_count(1)
+            sdf = fixture()
+            self.assertEqual(pick(sdf), "review")
+            self.assertNotIn("data", operations[-1][1])
+            self.assertNotIn("private.sdf", w.content())
+            self.assertNotIn(sha256(sdf).hexdigest(), w.content())
+            self.assertEqual(click("language"), "review")
+            expect(w.locator("main")).to_contain_text("0.667 core-hours")
+            self.assertEqual(click("back"), "edit")
+            self.assertEqual(pick(sdf), "review")
+            self.assertEqual(click("create"), "frozen")
+            self.assertEqual(operations[-1][1]["data"], sdf)
+            submit = w.locator('[data-action="submit"]')
+            expect(submit).to_be_disabled()
+            w.evaluate("""() => {
+                document.querySelector('#approve').click()
+                window.choice = ['submit', Number(document.querySelector('main').dataset.revision)]
+            }""")
+            panel.tick()
+            expect(submit).to_be_disabled()
+            w.uncheck("#approve")
+            w.check("#approve")
+            expect(submit).to_be_enabled()
+            submit.evaluate("button => button.click()")
+            panel.tick()
+            self.assertEqual(operations[-1][0], "create")
+            self.assertEqual(click("submit"), "accepted")
+            expect(submit).to_have_count(0)
+            self.assertEqual(click("status"), "complete")
+            expect(w.locator("main")).to_contain_text("7 files")
+            self.assertEqual([a for a, _ in operations],
+                             ["connect", "preview", "preview", "create", "submit", "status"])
+            self.assertNotIn("data", operations[-2][1])
+            bench.click('[data-target="local"]')
+            panel.tick()
+            self.assertTrue(w.is_closed())
+            self.assertIsNone(panel.model)

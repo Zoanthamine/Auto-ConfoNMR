@@ -106,6 +106,10 @@ class _AuthorizedFreeze:
     def budget(self):
         return self.upload.budget()
 
+    @property
+    def private_reserved(self):
+        return self.upload.private_reserved
+
     def seal(self, folder, final):
         self.upload.seal(folder, final)
         self.authorize()
@@ -113,8 +117,9 @@ class _AuthorizedFreeze:
 
 class Upload:
     """Controlled transfer by content, with immutable files shared only within a private import."""
-    def __init__(self, target, raw, scope="structures"):
+    def __init__(self, target, raw, scope="structures", *, private_reserved=False):
         self.target = target
+        self.private_reserved = private_reserved is True
         self.scope = scope
         self.manifest, self._files = _projection(raw, scope)
         self._inventory = {name: dict(bytes=len(body), sha256=_digest(body))

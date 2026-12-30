@@ -1,0 +1,164 @@
+"""Bilingual public view for the separate project host."""
+from html import escape
+
+from pbs_panel import _STYLE
+
+
+_EXTRA = """
+body{font-size:15px}main{max-width:944px}header span{color:#50717a;font-size:13px}
+nav{margin:18px 0}nav div{display:flex;gap:8px;align-items:center}
+nav div span{font-variant-numeric:tabular-nums;font-size:12px;opacity:.76}
+h2{font-size:18px;margin:0 0 6px}.note{color:#546e78}
+form{display:grid;grid-template-columns:1fr 1fr;gap:14px 18px;margin:18px 0}
+label{display:block;color:#33535d;font-weight:600;min-width:0}
+input:not([type=checkbox]),select{width:100%;min-height:46px;font:inherit;font-weight:400;color:#1a3540;
+border:1px solid #b9cdd2;padding:9px 12px;border-radius:8px;background:white;margin-top:6px}
+input::file-selector-button{cursor:pointer;border:none;border-radius:5px;padding:5px 10px;
+color:#065e50;background:#e1f1ec;margin-right:12px}
+input:focus-visible,button:focus-visible,select:focus-visible{outline:3px solid #239884}
+label.full{grid-column:1/-1}.confirm{border-radius:9px;padding:12px;background:#fff3d8;color:#704500;
+display:flex;gap:10px;align-items:center;cursor:pointer}input[type=checkbox]{accent-color:#006759;width:20px;height:20px}
+button:disabled{cursor:not-allowed;opacity:.5;box-shadow:none}.small{font-weight:400;color:#55717a}
+.grid div{display:flex;flex-direction:column;justify-content:center}
+.grid b{font-size:23px;font-variant-numeric:tabular-nums}
+.badge{color:#005748;background:#daf0e9;padding:5px 12px;border-radius:99px;font-weight:600}
+table{margin-bottom:12px}td,th{padding:7px 0;overflow-wrap:anywhere}th{width:24%}footer{margin-top:14px}
+section>p:last-child{margin-bottom:0}.alert{border-left:4px solid #c5842b;color:#754207;background:#fff4e1;
+padding:12px 16px;margin:12px 0;border-radius:6px}small{display:block;margin-top:5px}
+@media(max-width:650px){form{grid-template-columns:1fr}.grid{grid-template-columns:1fr 1fr}.grid div:last-child{grid-column:1/-1}
+.grid b{font-size:20px}nav div{display:block}nav div span{display:block}header span{display:none}th{width:30%}}
+"""
+
+
+_STATES = {
+    "accepted": ("已受理", "Accepted"), "queued": ("排队中", "Queued"),
+    "running": ("正在计算", "Running"), "finishing": ("正在收尾", "Finishing"),
+    "failed": ("作业异常结束", "Job failed"), "complete": ("已核验计算和报告", "Job and report verified"),
+    "missing": ("队列记录已不可见", "Scheduler record unavailable"),
+    "unknown": ("结果待核实", "Unconfirmed outcome"), "blocked": ("建项待复核", "Review required"),
+}
+
+
+def project_panel(s, *, english=False, busy=False, failure=None):
+    def t(zh, en):
+        return en if english else zh
+
+    def e(value):
+        return escape(str(value), quote=True)
+
+    def button(action, zh, en, primary=False):
+        cls = ' class="primary"' if primary else ""
+        disabled = " disabled" if busy or action == "submit" else ""
+        return f'<button type="button" data-action="{action}"{cls}{disabled}>{t(zh, en)}</button>'
+
+    step = s["step"]
+    pos = {"offline": 0, "expired": 0, "edit": 1, "review": 2, "frozen": 3}.get(step, 4)
+    lang = "en" if english else "zh-CN"
+    steps = (("连接", "Connect"), ("建项", "Project"), ("资源预览", "Resources"),
+             ("确认提交", "Confirm"), ("作业状态", "Status"))
+    title = t(*steps[pos]) if step not in _STATES else t(*_STATES[step])
+    modes = {"quick": t("构象快筛 · 最多 4 个构象", "Quick screen · up to 4 conformers"),
+             "refine": t("NMR_fast 精修 · 1 个构象", "NMR_fast refinement · 1 conformer")}
+    view = [f'<!doctype html><html lang="{lang}"><meta charset="utf-8">',
+            '<meta name="viewport" content="width=device-width,initial-scale=1">',
+            """<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">""",
+            f'<title>PBS · {title}</title><style>{_STYLE}{_EXTRA}</style>',
+            f'<main data-step="{step}" data-revision="{s["revision"]}">',
+            '<header><b>Auto-ConfoNMR · PBS</b><span>',
+            t("单候选计算", "Single candidate"), "</span><div>",
+            button("logout", "断开", "Disconnect") if pos else "",
+            " ", button("language", "English", "中文"), "</div></header><nav>"]
+    for i, name in enumerate(steps):
+        style = "done" if i < pos else "active" if i == pos else ""
+        view.append(f'<div class="{style}"><span>0{i+1}</span>{t(*name)}</div>')
+    view.append('</nav><section><div class="bar"><h1>' + title + '</h1>')
+    if pos >= 2:
+        view.append('<span class="badge">' + e(s["candidate"]) + " · " + e(s["atoms"])
+                    + t(" 原子", " atoms") + '</span>')
+    view.append('</div>')
+    if failure:
+        message = {
+            "file": t("请检查文件、候选编号、显式氢、立体化学和三维坐标。未上传结构。",
+                      "Check the file, identifier, explicit H, stereochemistry and 3D coordinates. Nothing uploaded."),
+            "preview": t("预览未通过。请核对站点批准的结构、原编号和资源档，重新连接。",
+                         "Check the approved structure, original name and allocation before reconnecting."),
+            "connect": t("连接未通过。请核对主机指纹、程序版本、授权期限和站点环境。",
+                         "Check the pinned host, installed version, policy expiry and site environment.")
+        }.get(failure, t("当前操作已失效，请重新核对。", "Expired decision. Review again."))
+        view.append('<p class="alert" role="alert">' + message + '</p>')
+    if busy:
+        view.extend(['<p role="status">', t("正在核对，请保持窗口打开…", "Checking. Keep this window open…"),
+                     '</p></section></main></html>'])
+        return "".join(view)
+    if pos == 0:
+        if step == "expired":
+            view.append('<p class="alert">' + t("会话已过期，重新连接后可核对同一工程。", "Session expired. Reconnect to review the same project.") + '</p>')
+        view += ['<p class="note">', t("验证已登记的站点、权限、队列和软件。连接时不上传结构，不提交作业。",
+                                        "Check the registered site, permissions, queue and software. No upload or submission."),
+                 '</p><footer>', button("connect", "连接并检测", "Connect and check", True), '</footer>']
+    elif pos == 1:
+        view += ['<p class="note">', t("选择一个含显式氢的三维结构。仅支持中性、单重态。",
+                                      "Choose one neutral, singlet 3D structure with explicit hydrogens."),
+                 '</p><form><label class="full">', t("结构文件", "Structure file"),
+                 '<input id="structure" type="file" accept=".sdf,.zip" required><small>',
+                 t("单份 SDF 或 Studio 单候选 ZIP，最大 2 MiB。只提取 SDF，忽略实验表和原计算设置。",
+                   "One SDF or single-candidate Studio ZIP, up to 2 MiB. Only SDF is used. Tables and previous settings are excluded."),
+                 '</small></label><label>', t("候选编号", "Candidate ID"),
+                 '<input id="candidate" required maxlength="24" value="Sample1" pattern="[A-Za-z][A-Za-z0-9_]{0,23}"><small>',
+                 t("字母开头，限英文、数字和下划线。", "Start with a letter. Use ASCII letters, digits and underscores."),
+                 '</small></label><label>', t("计算协议", "Protocol"), '<select id="mode">']
+        for key in s["modes"]:
+            view.append(f'<option value="{key}">{modes[key]}</option>')
+        view += ['</select></label><label class="full">', t("站点资源档", "Approved allocation"), '<select id="preset">']
+        for i, item in enumerate(s["options"]):
+            label = f'{item["cores"]} CPU · {item["memory_gb"]} GiB · MaxCore {item["maxcore"]} MB · {s["walltime"]}'
+            view.append(f'<option value="{i}">{label}</option>')
+        view += ['</select></label></form><footer><small>',
+                 t("预览只发送编号、结构摘要、大小、原子数和选项。", "Preview sends only ID, digest, size, atom count and selections."),
+                 '</small>', button("preview", "预览资源", "Preview resources", True), '</footer>']
+    else:
+        r = s["resources"]
+        view += ['<p class="note">', modes[s["mode"]], ' · CHCl₃ · CREST GFN2-xTB / ALPB</p>']
+        if pos < 4:
+            cards = [(str(r["cores"])+" CPU", t("1 个节点 · 1 个作业", "1 node · 1 job")),
+                     (str(r["memory_gb"])+" GiB", t("程序内存预算", "Application budget")),
+                     (e(r["walltime"]), t("最长运行时间", "Wall time limit"))]
+            view.append('<div class="grid">')
+            for value, label in cards:
+                view.append(f'<div><b>{value}</b>{label}</div>')
+            view += ['</div><table>']
+            rows = [(t("队列与资源", "Allocation"), "pub_cpu · " + e(r["argv"][3])),
+                    (t("核时上限", "Core-hour limit"), f'{r["core_hours"]:.3f} ' + t("核时，费用未知", "core-hours, rate unknown")),
+                    ("ORCA MaxCore", (f'{r["maxcore"]} MB × {r["cores"]} = {r["maxcore"] * r["cores"]} MB'
+                                      if s["mode"] == "refine" else t("快筛不调用 ORCA", "No ORCA in quick screen"))),
+                    (t("结构摘要", "Structure digest"), f'{e(s["tag"])} · {s["size"]} B')]
+            for name, value in rows:
+                view.append(f'<tr><th>{name}</th><td>{value}</td></tr>')
+            view += ['</table><small>', t("内存为程序预算，节点需另留超过 4 GiB。实际分配在计算节点复核。",
+                                          "Application budget plus over 4 GiB headroom. The worker checks the actual allocation."), '</small>']
+        if pos == 2:
+            view += ['<p>', t("下一步上传此 SDF，在站内创建私有工程并执行预检。此时不会提交作业。",
+                               "Next, upload this SDF, freeze a private project and run checks. No job is submitted."),
+                     '</p><footer>', button("back", "返回修改", "Edit"), button("create", "上传并建项", "Upload and create", True), '</footer>']
+        elif pos == 3:
+            view += ['<p>', t("工程已冻结，预检通过。确认凭据", "Project frozen and checked. Receipt"),
+                     ' <code>', e(s["receipt"]), '</code></p>',
+                     '<label class="confirm"><input id="approve" type="checkbox" autocomplete="off">',
+                     t("我确认按以上设置提交 1 个真实 PBS 作业，可能产生费用。", "I approve one real PBS job with these settings. Charges may apply."),
+                     '</label><footer><small>', t("提交后请刷新状态，勿重复提交。", "Refresh status after submitting. Do not resubmit."),
+                     '</small>', button("submit", "确认提交", "Submit job", True), '</footer>']
+        else:
+            if step in ("unknown", "missing", "blocked", "failed"):
+                view += ['<p class="alert">', t("请在站内核对记录。不要重新提交，队列记录消失不能证明成功。",
+                                                "Check on-site records. Do not resubmit. A missing queue record does not establish success."), '</p>']
+            if step == "complete" or s.get("files"):
+                view += ['<p>', t("站内报告已核验", "On-site report verified"),
+                         f' · {s["files"]} ', t("个文件", "files"), f' · {s["attachments"]} ', t("个附件", "attachments"), '</p>']
+            if s.get("receipt"):
+                view += ['<p>', t("回执", "Receipt"), ' <code>', e(s["receipt"]), '</code></p>']
+            view += ['<footer><small>', t("仅查询当前工程，报告留在站内。", "Read-only status. Reports stay on site."),
+                     '</small>', button("status", "刷新状态", "Refresh status", True), '</footer>']
+    view += ['</section><aside>', t("断开或关闭窗口不会取消作业。重新连接，选择同一文件、编号和设置，可回到原工程。",
+                                    "Disconnecting leaves jobs intact. Reconnect with the same file, ID and selections to reopen."),
+             '</aside></main></html>']
+    return "".join(view)

@@ -35,6 +35,8 @@ local_desktop local_port local_windows local_windows_channel local_windows_nativ
 pbs_access pbs_environment pbs_resources pbs_project pbs_dispatch pbs_monitor
 pbs_release pbs_delivery pbs_wizard pbs_panel
 pbs_inspection pbs_ssh pbs_probe pbs_readonly
+pbs_live pbs_live_panel pbs_live_ssh pbs_gateway pbs_live_contract pbs_material
+pbs_station pbs_site_policy pbs_preflight pbs_live_status
 """
 PAGES = """
 assignments.js destination.js locale.js model-options.js model-payload.js model-state.js
