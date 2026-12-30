@@ -53,11 +53,14 @@
     $('localReview').hidden=!review;
     $('localConsent').checked=false;
     current.localKey=review?r.key:null;
+    const reactivating=r.action==='install'&&d.action==='reactivate';
     const prompts={
       ensemble:t('核对候选和文件摘要，仅为本次会话登记已有构象来源。','Review candidates and digest. Register this source for this session only.'),
       prepare:t('仅进行所选 Windows 操作。新装可能下载 Ubuntu、申请系统权限并要求重启。已有实例可能启动。','Only the selected Windows step. Setup may download Ubuntu, request elevation or require a restart. Existing guests may start.'),
       stage:t('在所选目标解压并核验本地缓存，不启动作业。','Stage and verify the local kit on this target. No jobs.'),
-      install:t('我已查看组件和许可，允许按清单安装、修复或切换私有版本，保留旧版本。','I reviewed the terms and approve this private version. Keep old versions.'),
+      install:reactivating
+        ?t('我已核对版本、组件和许可，同意重新激活保留的版本。提交与报告写入权限保持关闭。','I reviewed the version, components and terms. Reactivate this retained version with submission and report writing off.')
+        :t('我已查看组件和许可，允许按清单安装、修复或切换私有版本，保留旧版本。','I reviewed the terms and approve this private version. Keep old versions.'),
       license:t('我拥有使用许可，允许核验并在需要时导入 ORCA 原包，执行四进程通信检查。','I am licensed to use ORCA. Verify or import the package and test four MPI ranks.'),
       configure:t('创建私有目录，保存个人站点，仅在无台账时初始化 v3。不提交作业。','Save the private site. Initialize v3 only when absent. No submission.'),
       water:t('仅运行一次水分子自检，按 1、2、4 进程进行。','Run only the water test at 1, 2 and 4 ranks.'),
@@ -72,7 +75,9 @@
       verified_water_only:t('仅水分子自检通过','Water test only passed'),rollback:t('已回退，请重新核对版本','Rolled back. Recheck versions.'),
       uninstall:t('已卸载激活登记，数据保留','Activation removed. Data kept.')};
     const blocked=r.state==='blocked'||r.host?.state==='blocked';
-    const next=r.state==='confirm'&&t('点击“检查本机”复核下一步。','Click Check host to review the next step.');
+    const next=r.reactivated
+      ?t('已重新激活。请重开已保存站点或诊断并预览站点。需要写入时请另行授权。','Reactivated. Recheck the saved site or diagnose and preview a site. Authorize writes separately.')
+      :r.state==='confirm'&&t('点击“检查本机”复核下一步。','Click Check host to review the next step.');
     $('localStatus').textContent=[labels[r.state]||r.state,r.code,r.reason||r.host?.reason,next].filter(Boolean).join(' · ');
     $('localStatus').className=blocked?'error':'notice';
     $('localWhat').textContent=prompts[r.action]||'';
@@ -108,7 +113,19 @@
     if(d.target) facts(t('目标','Target'),d.target.distro||d.target);
     if(d.destination) facts(t('位置','Location'),d.destination.distro||d.destination);
     if(d.mode) facts(t('模式','Mode'),d.mode);
-    if(d.operation||d.action) facts(t('操作','Operation'),d.operation||d.action);
+    const operations={
+      install:t('安装新版本','Install a new version'),update:t('升级','Upgrade'),
+      repair:t('修复','Repair'),reuse:t('复检当前版本','Recheck active version'),
+      reactivate:t('重新激活保留的版本','Reactivate retained version'),
+      rollback:t('回退','Roll back'),uninstall:t('移除激活登记','Remove registration')
+    };
+    const op=d.operation||d.action;
+    if(op) facts(t('操作','Operation'),operations[op]||op);
+    if(d.active?.version||r.reactivated) facts(t('当前版本','Active version'),r.reactivated||d.active.version);
+    if(d.previous?.version) facts(d.operation==='rollback'?t('回退至','Roll back to'):t('切换前版本','Before switching'),d.previous.version);
+    if(d.removed) facts(t('上次移除的登记','Last registration removed'),d.removed.record.version);
+    if(d.resume_from&&!reactivating) facts(t('继续使用已核验副本','Resume from checked copy'),'version-'+d.resume_from);
+    if(d.delete_user_files===false) facts(t('保留','Keep'),d.keep.join(' · '));
     if(d.components) facts(t('组件','Components'),d.components.join(' · '));
     if(d.terms) facts(t('许可与用途','Terms and uses'),d.terms.join(' · '));
     if(d.bytes) facts(t('本地包','Local archive'),mb(d.bytes));

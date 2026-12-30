@@ -130,8 +130,8 @@
       "distribution": "bundle",
       "license": "LICENSE + LICENSE_NOTICE.md",
       "observed": {
-        "bytes": 2291782,
-        "sha256": "551507b9414f3553b2900bc767de405820717836ad6139f8a5c0ac80ff9fc92a"
+        "bytes": 2293800,
+        "sha256": "4cfc950e30b3b454a4fa5dbec1d64376ef850e7849b26d845147303087f2cf90"
       },
       "rollback": null,
       "source": "manifests/remote.json",

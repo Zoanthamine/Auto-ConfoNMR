@@ -29,6 +29,9 @@ def plan(compute, operation, *, previous_pin=None):
         raise ValueError("active_work")
     state = dict(operation=operation, scope=scope, active=active, previous=previous, pool=pool,
                  keep=KEEP, remove=["active.json"], delete_user_files=False)
+    removed = compute._removed()
+    if removed:
+        state["removed"] = removed
     return dict(state, confirmation=fingerprint(state))
 
 
@@ -43,13 +46,18 @@ def apply(compute, operation, confirmation, *, confirmed, previous_pin=None):
         # A rollback is a single atomic replace. Reinstall can reuse the immutable tree.
         if operation == "rollback":
             compute._finish_previous(view["scope"], view["active"])
-            latest = pool_state()
-            if latest["active"]:
-                raise ValueError("active_work")
-            if latest != view["pool"]:
-                raise ValueError("activation_changed")
+        latest = pool_state()
+        if latest["active"]:
+            raise ValueError("active_work")
+        if (latest != view["pool"] or compute._state() != (view["scope"], view["active"])
+                or compute._removed() != view.get("removed")):
+            raise ValueError("activation_changed")
+        if operation == "rollback":
             package._atomic(compute.active, view["previous"])
-        else:
+        elif "removed" in view:
+            # The prior receipt is already preserved byte for byte in the journal.
             os.replace(compute.active, compute.root/"removed.json")
             package._sync(compute.root)
+        else:
+            package._publish(compute.active, compute.root/"removed.json")
         return dict(state=operation, active=compute.versions()["active"], keep=KEEP)

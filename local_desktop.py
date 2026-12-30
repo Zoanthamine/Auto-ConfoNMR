@@ -22,6 +22,7 @@ HINT = {
     "missing_kit":"请重新打开含匹配 compute.tar.gz 的已核准离线包。",
     "ledger_recovery":"原台账无法确认是完整的 v3，请保留原库并先恢复或升级。",
     "active_work":"存在活动或状态不明的作业，请在任务历史核实状态。",
+    "activation_changed":"激活登记、移除记录或台账已变化。请保留原文件，重新检查本机并复核当前版本。",
     "site_changed":"安装、工具、模板或个人设置已变化，请重新诊断并核准新计划。",
     "low_space":"请检查计算盘可用空间，包括解压、回退和运行空间。",
     "low_memory_or_cpu":"当前 CPU 或内存不足，请释放资源并复检。",
@@ -251,7 +252,10 @@ class Assistant:
                     self.invalidate(token)
                     runtime = target.install(plan)
                     self.target, self.record = target, None
-                    return dict(state="unverified", components=runtime["components"], mode=runtime["mode"])
+                    result = dict(state="unverified", components=runtime["components"], mode=runtime["mode"])
+                    if plan.get("action") == "reactivate":
+                        result["reactivated"] = "version-" + plan["resume_from"]
+                    return result
 
                 return self.review(token, "install", plan, install)
 

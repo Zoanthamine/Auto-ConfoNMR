@@ -130,9 +130,11 @@
     action('retry',t('仅重试此候选','Retry this candidate'));
     if (unavailable.length) add(box,'p',unavailable.join(' / ')).className = 'muted';
   }
+{{report_summary}}
   function renderDelivery(view) {
     const root = $('deliveryState'), choice = $('reportSample');
     const sample = choice.value;
+    choice.onchange = null;
     root.replaceChildren();
     choice.replaceChildren();
     $('delivery').hidden = !view;
@@ -176,6 +178,17 @@
     if (existing) add(root,'p',t('重新发布或传输镜像均不重跑计算。','Republishing or transferring a mirror does not repeat calculations.')).className = 'muted';
     for (const name of d.samples) add(choice,'option',name).value = name;
     if (d.samples.includes(sample)) choice.value = sample;
+    if (d.local && d.samples.length) {
+      const summary = add(root,'p','');
+      summary.id = 'localReportSummary';
+      summary.setAttribute('aria-live','polite');
+      choice.onchange = () => {
+        const info = d.sample_contexts?.find(row => row.sample === choice.value && row.version === d.local);
+        const label = tasks.offline ? t('上次核验的本机报告','Last verified local report') : t('本机报告','Local report');
+        summary.textContent = label + ' / ' + reportSummary(info || {sample:choice.value,version:d.local});
+      };
+      choice.onchange();
+    }
     $('openReport').disabled = choice.disabled = tasks.disconnected || view.actions?.open?.enabled !== true ||
       !d.local || !d.samples.length;
     if ($('openReport').disabled) add(root,'p',t('查看报告需要可核验的本地版本和有效会话。',
@@ -214,7 +227,7 @@
         try {
           if (popup.location.href === url && popup.top === popup && popup.opener === null &&
               typeof popup.openReport === 'function') {
-            await popup.openReport(report_id,current.token);
+            await popup.openReport(report_id,current.token,english);
             if (tasks === panel) runMessage('请在新窗口核对报告。','Check the report in the new window.');
             return;
           }

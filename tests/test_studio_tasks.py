@@ -374,6 +374,41 @@ class TaskBrowser(projects.Fixture):
         expect(page.locator("#delivery")).to_contain_text(delivery["source"])
         return reply.value.json()
 
+    def test_local_sample_status_tracks_selection_without_relabeling_on_transfer(self):
+        page = self.page
+        local, source = ("release_" + c * 32 for c in "ab")
+        self.completed(dict(enabled=False, source=source, local=local, remote=True, state="transfer_required",
+                            samples=["manual", "auto", "missing", "module", "old"],
+                            sample_contexts=[
+                                dict(sample="manual", version=local, shift_status="paired_experiment"),
+                                dict(sample="auto", version=local, shift_status="auto_sorted_unassigned"),
+                                dict(sample="missing", version=local, shift_status="assignment_required"),
+                                dict(sample="module", version=local, shift_status="theory_only",
+                                     module_status={"j": "paired_experiment", "ecd": "unpaired_for_sample"}),
+                                dict(sample="old", version=source, prediction=True)]))
+        summary = page.locator("#localReportSummary")
+        # The next publication option is independent of the verified local sample.
+        expect(page.locator("#prediction")).to_be_checked()
+        expect(summary).to_contain_text(local)
+        expect(summary).not_to_contain_text(source)
+        expect(summary).to_contain_text("化学位移 · 按归属表配对")
+        page.select_option("#reportSample", "auto")
+        expect(summary).to_contain_text("自动排序配对，未归属")
+        page.click("#langToggle")
+        expect(summary).to_contain_text("Auto-sorted pairing, unassigned")
+        page.select_option("#reportSample", "missing")
+        expect(summary).to_contain_text("Unpaired, assignment table required")
+        page.select_option("#reportSample", "module")
+        for label in ("Sample · module", "Chemical shifts · Unpaired", "J · Paired", "ECD · Unpaired"):
+            expect(summary).to_contain_text(label)
+        page.select_option("#reportSample", "old")
+        expect(summary).to_contain_text("Pairing unknown")
+        expect(summary).not_to_contain_text("Prediction only")
+        page.route("**/api/runs/**", lambda route: route.abort())
+        page.click("#refreshRun")
+        expect(summary).to_contain_text("Last verified local report")
+        expect(page.locator("#openReport")).to_be_disabled()
+
     def test_viewer_redirect_cannot_receive_the_session_even_on_the_same_origin(self):
         page = self.page
         version = "release_" + "1" * 32

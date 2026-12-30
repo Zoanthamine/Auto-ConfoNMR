@@ -11,6 +11,7 @@ import diagnostic_report
 from report_origin import require_origin
 import report_index
 from evidence_files import _checked
+from studio_delivery import sample_contexts
 
 
 MAX_REPORT = 32 * 1024 * 1024
@@ -119,6 +120,8 @@ class RegisteredReport:
         rows = [row for row in manifest["samples"] if row["sample"] == sample]
         if len(rows) != 1:
             raise ValueError("Unknown or ambiguous report sample")
+        if authority == "managed":
+            self.context = next(row for row in sample_contexts(manifest) if row["sample"] == sample)
         page = rows[0]["report"]
         self.page = Member(root / page, **manifest["files"][page])
         self.files = {}
@@ -149,7 +152,11 @@ class RegisteredReport:
         html = diagnostic_report.registered_links(self.page.read().decode("utf-8"), self._keys, self._unavailable)
         files = {key: dict(name=item.path.name, type=_TYPES[item.path.suffix],
                            size=item.size, sha256=item.sha256) for key, item in self.files.items()}
-        return dict(html=html, files=files)
+        preview = dict(html=html, files=files)
+        if self.authority == "managed":
+            paths = {key: self.context["sample"] + "/" + name for name, key in self._keys.items()}
+            preview.update(context=self.context, paths=paths)
+        return preview
 
     def download(self, key):
         item = self.files[key]

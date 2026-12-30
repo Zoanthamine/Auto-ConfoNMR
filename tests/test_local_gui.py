@@ -285,6 +285,60 @@ class Window(unittest.TestCase):
         setup.prepare.assert_called_once_with("Ubuntu", confirmed=True, expected=facts)
         self.port.stage.assert_not_called()
 
+    def test_retained_version_requires_new_consent_and_site_check(self):
+        driver = self.enterContext(sync_playwright())
+        browser = driver.chromium.launch()
+        self.addCleanup(browser.close)
+        page = browser.new_page()
+        page.set_default_timeout(6000)
+        with patch("local_desktop.Assistant", return_value=self.assist):
+            local_desktop.bind(page, self.server, "alice", lambda:"alice")
+        self.enterContext(patch("studio_environment.discover", return_value=dict(
+            platform="ubuntu", target="local", rows=[])))
+        studio_setup.connect(page, self.server, "alice")
+        page.click("#localAssist summary")
+        def click(action):
+            page.click('[data-local="'+action+'"]')
+            expect(page.locator("[data-local=inspect]")).to_be_enabled()
+        def approve():
+            expect(page.locator("[data-local=confirm]")).to_be_disabled()
+            page.check("#localConsent")
+            click("confirm")
+        old = "d"*64
+        version = "version-" + old
+        removed = dict(record=dict(version=version), identity="e"*64)
+        plan = dict(action="reactivate", removed=removed, resume_from=old,
+                    confirmation="f"*64, peak_extra_bytes=16 << 20)
+        self.port.stage.return_value = plan
+        click("inspect")
+        page.select_option("#localMode", "sdf-refine")
+        click("stage")
+        approve()
+        summary = page.locator("#localSummary")
+        expect(summary).to_contain_text(version)
+        expect(summary).to_contain_text("16.0 MiB")
+        expect(page.locator("#localWhat")).to_contain_text("重新激活")
+        click("cancel")
+        self.port.install.assert_not_called()
+        click("stage")
+        approve()
+        approve()
+        self.port.install.assert_called_once_with(plan)
+        expect(summary).to_contain_text(version)
+        expect(page.locator("#localStatus")).to_contain_text("重开已保存站点")
+        expect(page.locator("#localGrants")).to_be_hidden()
+        self.port.mount.assert_not_called()
+        self.port.invoke.side_effect = [dict(operation="uninstall", active=removed["record"],
+            removed=removed, delete_user_files=False, keep=["projects", "ledger"], confirmation="a"*64),
+            ValueError("activation_changed")]
+        click("uninstall")
+        expect(summary).to_contain_text("上次移除的登记")
+        expect(summary).to_contain_text("projects · ledger")
+        approve()
+        expect(page.locator("#localStatus")).to_contain_text("保留原文件")
+        expect(page.locator("#localReview")).to_be_hidden()
+        self.port.mount.assert_not_called()
+
     def test_privileged_binding_only_in_wizard_license_and_revoke_on_navigation(self):
         driver = self.enterContext(sync_playwright())
         browser = driver.chromium.launch()

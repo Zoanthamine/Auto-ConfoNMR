@@ -15,6 +15,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
+import local_compute
 import local_refine as api
 import local_refine_archive as arch
 import local_refine_mpi as mpi
@@ -70,7 +71,7 @@ def staged_compute(root, source):
                version='version-' + 'a' * 64, pin='b' * 64)
     (base / 'journal').mkdir(parents=True)
     for file in (base / 'active.json', base / 'journal' / (row['version'] + '.json')):
-        file.write_text(json.dumps(row))
+        local_compute._atomic(file, row)
     tools = base / row['version'] / 'tools'
     image = tools / 'openmpi-image'
     links = {}

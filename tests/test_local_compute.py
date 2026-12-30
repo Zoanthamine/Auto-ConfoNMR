@@ -328,6 +328,86 @@ class InstallationTests(unittest.TestCase):
         maintenance.apply(newer, "rollback", plan["confirmation"], confirmed=True, previous_pin=self.pin)
         self.assertEqual(self.install.inspect(), before)
 
+    def test_reactivate_upgraded_version_preserves_rollback_and_expires_old_consent(self):
+        first = self.apply()
+        index = self.bundle / "compute.json"
+        app._atomic(index, dict(json.loads(index.read_bytes()), version="next"))
+        newer = app.Compute(self.root, self.bundle, app._sha(index.read_bytes()))
+        upgraded = self.apply(newer)
+        version = Path(upgraded["root"]).name
+        previous = self.root / "previous.json"
+        old = previous.read_bytes()
+        journal = newer.journal / (version + ".json")
+        raw = journal.read_bytes()
+        marker = self.root / "removed.json"
+        stale_rollback = maintenance.plan(newer, "rollback", previous_pin=self.pin)
+        stale_removal = stale_install = None
+        for cycle in range(2):
+            view = maintenance.plan(newer, "uninstall")
+            if cycle:
+                with self.assertRaisesRegex(ValueError, "activation_changed"):
+                    maintenance.apply(newer, "uninstall", stale_removal, confirmed=True)
+            maintenance.apply(newer, "uninstall", view["confirmation"], confirmed=True)
+            stale_removal = view["confirmation"]
+            self.assertEqual(marker.read_bytes(), raw)
+            # An old receipt alone grants neither automatic installation nor inspection.
+            with self.assertRaisesRegex(ValueError, "offline"):
+                app.Compute(self.root, None, newer.pin).preview()
+            with self.assertRaises(ValueError):
+                newer.inspect()
+            plan = newer.preview()
+            self.assertEqual(plan["action"], "reactivate")
+            self.assertEqual(plan["removed"]["record"], view["active"])
+            self.assertEqual(plan["resume_from"], view["active"]["confirmation"])
+            self.assertEqual(plan["peak_extra_bytes"], app.RESERVE)
+            self.assertIsNone(plan["previous"])
+            with self.assertRaises(PermissionError):
+                newer.apply(plan["confirmation"])
+            for stale in (stale_install, plan["resume_from"]):
+                with self.assertRaises(ValueError):
+                    newer.apply(stale, confirmed=True)
+            stale_install = plan["confirmation"]
+            self._crash_on_replace(newer, newer.active)
+            self.assertFalse(newer.active.exists())
+            self.assertEqual(newer.preview(), plan)
+            with patch.object(newer, "_copy", side_effect=AssertionError), patch("shutil.disk_usage") as disk:
+                disk.return_value.free = app.RESERVE
+                self.assertEqual(newer.apply(plan["confirmation"], confirmed=True), upgraded)
+            self.assertEqual(previous.read_bytes(), old)
+            self.assertEqual(newer.active.read_bytes(), raw)
+            self.assertEqual(marker.read_bytes(), raw)
+            self.assertEqual(journal.read_bytes(), raw)
+            self.assertEqual(len(newer.versions()["versions"]), 2)
+            with self.assertRaisesRegex(ValueError, "activation_changed"):
+                maintenance.apply(newer, "rollback", stale_rollback["confirmation"],
+                                  confirmed=True, previous_pin=self.pin)
+        with self.assertRaisesRegex(ValueError, "no_previous"):
+            maintenance.plan(newer, "rollback")
+        rollback = maintenance.plan(newer, "rollback", previous_pin=self.pin)
+        maintenance.apply(newer, "rollback", rollback["confirmation"], confirmed=True, previous_pin=self.pin)
+        self.assertEqual(self.install.inspect(), first)
+
+    def test_reactivation_rechecks_journal_and_selected_files_before_probe(self):
+        report = self.apply()
+        view = maintenance.plan(self.install, "uninstall")
+        maintenance.apply(self.install, "uninstall", view["confirmation"], confirmed=True)
+        marker = self.root / "removed.json"
+        raw = marker.read_bytes()
+        plan = self.install.preview()
+        journal = self.install.journal / (view["active"]["version"] + ".json")
+        self.probe.reset_mock()
+        app._atomic(journal, dict(view["active"], external_xtb=True))
+        with self.assertRaisesRegex(ValueError, "activation_changed"):
+            self.install.apply(plan["confirmation"], confirmed=True)
+        journal.write_bytes(raw)
+        exe = Path(report["python"])
+        exe.write_bytes(b"x" * exe.stat().st_size)
+        with self.assertRaisesRegex(ValueError, "Changed compute member"):
+            self.install.apply(plan["confirmation"], confirmed=True)
+        self.probe.assert_not_called()
+        self.assertEqual(marker.read_bytes(), raw)
+        self.assertFalse(self.install.active.exists())
+
     def test_pending_rollback_never_falls_back_to_unrelated_verified_version(self):
         self.apply()
         second = app.Compute(self.root, self.bundle, self.pin, mode="xyz-quick")
@@ -380,6 +460,7 @@ class InstallationTests(unittest.TestCase):
         removal = local_maintenance.plan(self.install, "uninstall")
         local_maintenance.apply(self.install, "uninstall", removal["confirmation"], confirmed=True)
         old = (self.root / "removed.json").read_bytes()
+        stale = self.install.preview()
         store = ledger_store.Store(initialize=dict(affinity_cores=4, available_bytes=8 << 30, reserve_bytes=1 << 30))
         with store.transaction("fixture") as db:
             db.execute("INSERT INTO projects VALUES('p','root','snapshot')")
@@ -397,6 +478,18 @@ class InstallationTests(unittest.TestCase):
             self.assertEqual(store.path.read_bytes(), before)
         with store.transaction("fixture") as db:
             db.execute("UPDATE attempts SET uncertain=0")
+        with self.assertRaises(ValueError):
+            self.install.apply(stale["confirmation"], confirmed=True)
+        original_probe = self.probe.side_effect
+        def change_pool(*args):
+            with store.transaction("fixture") as db:
+                db.execute("INSERT INTO projects VALUES('other','second','snapshot')")
+            return original_probe(*args)
+        with patch.object(app, "_probe", side_effect=change_pool), self.assertRaisesRegex(
+                ValueError, "activation_changed"):
+            self.apply()
+        self.assertFalse(self.install.active.exists())
+        self.assertEqual((self.root / "removed.json").read_bytes(), old)
         self.assertEqual(self.apply(), first)
 
     def test_first_activation_rechecks_ledger_after_probe(self):

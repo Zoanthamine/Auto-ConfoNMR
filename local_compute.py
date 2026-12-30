@@ -266,25 +266,24 @@ def _probe(base, profile, selected):
 
 
 def _pointer(path):
-    data = json.loads(_read(path))
+    raw = _read(path)
+    data = json.loads(raw)
     _require(isinstance(data, dict) and set(data) == {"version", "mode", "external_xtb", "pin", "confirmation"}
              and re.fullmatch(SHA, str(data["pin"])) and re.fullmatch(SHA, str(data["confirmation"]))
              and data["version"] == "version-" + data["confirmation"]
              and components(data["mode"], data["external_xtb"]), "Invalid compute activation")
+    # All pointers and journal entries are written by _atomic. A registration
+    # must still be a valid receipt after uninstall moves it without rewriting.
+    _require(raw == _encode(data), "activation_changed")
     return data
 
 
 def _idle():
     """Use the ledger for this installation's home. Never guess at a damaged database."""
-    import ledger_store
-    path = ledger_store._directory()
-    if not os.path.lexists(path):
-        _require(path.resolve() == path, "ledger_recovery")
-        return
-    with ledger_store.Store(read_only=True).transaction(read_only=True) as db:
-        _require(ledger_store.version(db) == 3, "ledger_recovery")
-        _require(not db.execute("SELECT 1 FROM attempts WHERE state!='exited' OR uncertain=1").fetchone(),
-                 "active_work")
+    from local_provision import pool_state
+    pool = pool_state()
+    _require(not pool["active"], "active_work")
+    return pool
 
 
 class Compute:
@@ -317,6 +316,23 @@ class Compute:
         row = _pointer(self.journal / (version + ".json"))
         _require(row["version"] == version, "Wrong compute activation record")
         return row
+
+    def _removed(self):
+        """Only a byte-for-byte journal copy is a replaceable removal receipt."""
+        path = self.root / "removed.json"
+        if not os.path.lexists(path):
+            return None
+        try:
+            info = _private(path)
+            row = _pointer(path)
+            raw = _read(path)
+            _require(raw == _encode(row) == _read(self.journal / (row["version"] + ".json"))
+                     and os.path.samestat(info, _private(path)), "activation_changed")
+        except (OSError, ValueError, TypeError) as exc:
+            raise ValueError("activation_changed") from exc
+        # Successive removals of the same version have identical contents.
+        identity = _sha(_encode([info.st_dev, info.st_ino, info.st_ctime_ns]))
+        return dict(record=row, identity=identity)
 
     def _matches(self, row):
         return (row["pin"], row["mode"], row["external_xtb"]) == (self.pin, self.mode, self.external_xtb)
@@ -398,13 +414,24 @@ class Compute:
             # The original plan digest names the immutable copy. A lower cost
             # requires a new confirmation, but never a new version directory.
             original = _sha(_encode(body))
+            removed = self._removed()
+            if removed:
+                body["removed"] = removed
+                if not current:
+                    body["retained_pool"] = _sha(_encode(_idle()))
+                    if self._matches(removed["record"]):
+                        original = removed["record"]["confirmation"]
+                        body["action"] = "reactivate"
             version = "version-" + original
-            if os.path.lexists(self.root / version):
+            if body["action"] == "reactivate" or os.path.lexists(self.root / version):
                 _require(os.path.lexists(self.journal / (version + ".json")), "Unknown compute version directory")
                 _require(self._matches(self._record(version)), "Different pending compute activation")
                 _profile(self.root / version, self.pin, self.selected)
                 _verify(self.root / version, files)
                 body.update(resume_from=original, peak_extra_bytes=RESERVE)
+            elif removed:
+                # Removal identity affects consent, never the rollback chain.
+                body["create_from"] = original
         return dict(body, confirmation=_sha(_encode(body)))
 
     def _plan(self, scope, current, action, source):
@@ -462,10 +489,12 @@ class Compute:
             if plan["action"] == "reuse":
                 return self.inspect()
             # Removing activation preserves the ledger and its outstanding work.
-            _idle()
+            pool = _idle()
+            if "retained_pool" in plan:
+                _require(_sha(_encode(pool)) == plan["retained_pool"], "activation_changed")
             _require(shutil.disk_usage(self.root).free >= plan["peak_extra_bytes"],
                      "Insufficient storage for private compute runtime")
-            original = plan.get("resume_from", confirmation)
+            original = plan.get("resume_from", plan.get("create_from", confirmation))
             version = "version-" + original
             row = dict(version=version, pin=self.pin, confirmation=original,
                        mode=self.mode, external_xtb=self.external_xtb)
@@ -492,7 +521,8 @@ class Compute:
                     _require(_pointer(pending) == previous, "Different pending predecessor")
                 else:
                     _atomic(pending, previous)
-            _idle()
+            _require(_idle() == pool and self._state() == (plan["scope"], previous)
+                     and self._removed() == plan.get("removed"), "activation_changed")
             _atomic(self.active, row)
             _require(self._state()[1] == row, "Unconfirmed compute activation")
             if previous:

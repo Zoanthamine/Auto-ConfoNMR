@@ -150,15 +150,115 @@ class Maintenance(unittest.TestCase):
         self.assertEqual(len(self.install.versions()["versions"]), 2)
         self.assertEqual(self.install.apply(self.install.preview()["confirmation"], confirmed=True), self.first)
 
-    def test_rollback_rechecks_the_ledger_at_the_switch(self):
-        plan = maintenance.plan(self.new, "rollback")
-        for latest, problem in ((dict(active=1, projects=1), "active_work"),
-                                (dict(active=0, projects=2), "activation_changed")):
-            with self.subTest(latest=latest):
-                self.pool.side_effect = [plan["pool"], latest]
-                with self.assertRaisesRegex(ValueError, problem):
-                    maintenance.apply(self.new, "rollback", plan["confirmation"], confirmed=True)
-                self.assertEqual(self.new.inspect(), self.second)
+    def test_maintenance_rechecks_the_ledger_at_the_switch(self):
+        for op in ("rollback", "uninstall"):
+            self.pool.side_effect = None
+            plan = maintenance.plan(self.new, op)
+            for latest, problem in ((dict(active=1, projects=1), "active_work"),
+                                    (dict(active=0, projects=2), "activation_changed"),
+                                    (dict(active=0, projects=1, instance="other"), "activation_changed"),
+                                    (ValueError("ledger_recovery"), "ledger_recovery")):
+                with self.subTest(operation=op, latest=latest):
+                    self.pool.side_effect = [plan["pool"], latest]
+                    with self.assertRaisesRegex(ValueError, problem):
+                        maintenance.apply(self.new, op, plan["confirmation"], confirmed=True)
+                    self.assertEqual(self.new.inspect(), self.second)
+                    self.assertFalse((self.root/"removed.json").exists())
+
+    def test_uninstall_refuses_foreign_receipts_and_late_replacement(self):
+        plan = maintenance.plan(self.new, "uninstall")
+        marker = self.root/"removed.json"
+        user = self.root/"user-report"
+        user.write_bytes(b"retain")
+        user.chmod(0o600)
+        for kind in ("file", "link", "hardlink", "unregistered", "noncanonical"):
+            with self.subTest(kind=kind):
+                if kind == "file":
+                    local_compute._atomic(marker, {"user": True})
+                elif kind == "link":
+                    marker.symlink_to(user)
+                elif kind == "hardlink":
+                    marker.hardlink_to(user)
+                elif kind == "unregistered":
+                    local_compute._atomic(marker, dict(plan["active"], pin="0"*64))
+                else:
+                    marker.write_bytes(self.new.active.read_bytes() + b" ")
+                    marker.chmod(0o600)
+                before = marker.lstat()
+                with self.assertRaisesRegex(ValueError, "activation_changed"):
+                    maintenance.plan(self.new, "uninstall")
+                self.assertTrue(os.path.samestat(before, marker.lstat()))
+                marker.unlink()
+        def replace_receipt():
+            local_compute._atomic(marker, plan["active"])
+            return plan["pool"]
+        self.pool.side_effect = [plan["pool"], plan["pool"]]
+        with patch("local_compute._publish", side_effect=OSError("power")), self.assertRaises(OSError):
+            maintenance.apply(self.new, "uninstall", plan["confirmation"], confirmed=True)
+        self.assertFalse(marker.exists())
+        replace_receipt()
+        self.pool.side_effect = None
+        current = maintenance.plan(self.new, "uninstall")
+        self.pool.side_effect = [current["pool"], current["pool"]]
+        with self.assertRaisesRegex(ValueError, "activation_changed"):
+            maintenance.apply(self.new, "uninstall", plan["confirmation"], confirmed=True)
+        calls = iter((lambda: current["pool"], replace_receipt))
+        self.pool.side_effect = lambda: next(calls)()
+        with self.assertRaisesRegex(ValueError, "activation_changed"):
+            maintenance.apply(self.new, "uninstall", current["confirmation"], confirmed=True)
+        self.assertEqual(self.new.inspect(), self.second)
+        self.assertEqual(marker.read_bytes(), self.new.active.read_bytes())
+        self.assertEqual(user.read_bytes(), b"retain")
+
+    def test_uninstall_never_moves_a_noncanonical_registration(self):
+        active = self.new.active
+        marker = self.root/"removed.json"
+        local_compute._atomic(marker, local_compute._pointer(self.root/"previous.json"))
+        retained = marker.read_bytes()
+        view = maintenance.plan(self.new, "uninstall")
+        raw = active.read_bytes()
+        for path in (active, self.new.journal / (view["active"]["version"] + ".json")):
+            with self.subTest(path=path.name):
+                def change():
+                    path.write_bytes(raw + b" ")
+                    return view["pool"]
+                calls = iter((lambda: view["pool"], change))
+                self.pool.side_effect = lambda: next(calls)()
+                with self.assertRaisesRegex(ValueError, "activation_changed"):
+                    maintenance.apply(self.new, "uninstall", view["confirmation"], confirmed=True)
+                self.pool.side_effect = None
+                with self.assertRaisesRegex(ValueError, "activation_changed"):
+                    maintenance.plan(self.new, "uninstall")
+                self.assertEqual(marker.read_bytes(), retained)
+                self.assertTrue(active.exists())
+                self.assertEqual(path.read_bytes(), raw + b" ")
+                path.write_bytes(raw)
+
+    def test_lost_uninstall_reply_keeps_all_receipts_and_versions(self):
+        plan = maintenance.plan(self.new, "uninstall")
+        with patch("local_compute._sync", side_effect=OSError("power")), self.assertRaises(OSError):
+            maintenance.apply(self.new, "uninstall", plan["confirmation"], confirmed=True)
+        self.assertIsNone(self.new.versions()["active"])
+        marker = self.root/"removed.json"
+        raw = marker.read_bytes()
+        previous_log = self.new.journal / (plan["active"]["version"] + ".json")
+        self.assertEqual(raw, previous_log.read_bytes())
+        with self.assertRaisesRegex(ValueError, "activation_changed"):
+            maintenance.apply(self.new, "uninstall", plan["confirmation"], confirmed=True)
+        different = local_compute.Compute(self.root, self.bundle, self.pin, external_xtb=True)
+        install = different.preview()
+        self.assertEqual(install["action"], "install")
+        self.assertNotIn("resume_from", install)
+        different.apply(install["confirmation"], confirmed=True)
+        self.assertEqual(marker.read_bytes(), raw)
+        self.assertEqual(len(different.versions()["versions"]), 3)
+        updated = self.new.apply(self.new.preview()["confirmation"], confirmed=True)
+        self.assertEqual(maintenance.plan(self.new, "rollback")["previous"]["external_xtb"], True)
+        view = maintenance.plan(self.new, "uninstall")
+        maintenance.apply(self.new, "uninstall", view["confirmation"], confirmed=True)
+        self.assertEqual(previous_log.read_bytes(), raw)
+        self.assertEqual(local_compute._pointer(marker)["version"], Path(updated["root"]).name)
+        self.assertEqual(len(self.new.versions()["versions"]), 4)
 
     def test_active_or_unknown_previous_never_switches(self):
         with patch("local_compute._idle", side_effect=ValueError("active_work")):
