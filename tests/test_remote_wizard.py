@@ -350,8 +350,11 @@ class LiveProjectWindowTests(unittest.TestCase):
             operations.append((action, request))
             if action == "connect":
                 return GRANT
-            steps = dict(preview="review", create="frozen", submit="accepted", status="complete")
-            return dict(stage=steps[action], proof="b"*64, files=7, attachments=2)
+            first_read = sum(op == "status" for op, _ in operations) == 1
+            steps = dict(preview="review", create="frozen", submit="accepted",
+                         status="awaiting" if first_read else "complete")
+            done = steps[action] == "complete"
+            return dict(stage=steps[action], proof="b"*64, files=7 if done else 0, attachments=2 if done else 0)
 
         panel = ProjectPanel(lambda: ProjectSession(REG, lambda: 0, call))
         self.addCleanup(panel.close)
@@ -415,11 +418,15 @@ class LiveProjectWindowTests(unittest.TestCase):
             self.assertEqual(operations[-1][0], "create")
             self.assertEqual(click("submit"), "accepted")
             expect(submit).to_have_count(0)
+            self.assertEqual(click("status"), "awaiting")
+            expect(w.locator("[role=alert]")).to_contain_text("Do not resubmit")
+            expect(w.locator("main")).not_to_contain_text("On-site report verified")
+            expect(submit).to_have_count(0)
             self.assertEqual(click("status"), "complete")
             expect(w.locator("main")).to_contain_text("7 files")
             self.assertEqual([a for a, _ in operations],
-                             ["connect", "preview", "preview", "create", "submit", "status"])
-            self.assertNotIn("data", operations[-2][1])
+                             ["connect", "preview", "preview", "create", "submit", "status", "status"])
+            self.assertNotIn("data", operations[-3][1])
             bench.click('[data-target="local"]')
             panel.tick()
             self.assertTrue(w.is_closed())

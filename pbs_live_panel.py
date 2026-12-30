@@ -33,6 +33,7 @@ padding:12px 16px;margin:12px 0;border-radius:6px}small{display:block;margin-top
 _STATES = {
     "accepted": ("已受理", "Accepted"), "queued": ("排队中", "Queued"),
     "running": ("正在计算", "Running"), "finishing": ("正在收尾", "Finishing"),
+    "awaiting": ("等待站内文件", "Waiting for on-site files"),
     "failed": ("作业异常结束", "Job failed"), "complete": ("已核验计算和报告", "Job and report verified"),
     "missing": ("队列记录已不可见", "Scheduler record unavailable"),
     "unknown": ("结果待核实", "Unconfirmed outcome"), "blocked": ("建项待复核", "Review required"),
@@ -92,7 +93,7 @@ def project_panel(s, *, english=False, busy=False, failure=None):
         return "".join(view)
     if pos == 0:
         if step == "expired":
-            view.append('<p class="alert">' + t("会话已过期，重新连接后可核对同一工程。", "Session expired. Reconnect to review the same project.") + '</p>')
+            view.append('<p class="alert" role="alert">' + t("会话已过期，重新连接后可核对同一工程。", "Session expired. Reconnect to review the same project.") + '</p>')
         view += ['<p class="note">', t("验证已登记的站点、权限、队列和软件。连接时不上传结构，不提交作业。",
                                         "Check the registered site, permissions, queue and software. No upload or submission."),
                  '</p><footer>', button("connect", "连接并检测", "Connect and check", True), '</footer>']
@@ -154,8 +155,11 @@ def project_panel(s, *, english=False, busy=False, failure=None):
                      '</label><footer><small>', t("提交后请刷新状态，勿重复提交。", "Refresh status after submitting. Do not resubmit."),
                      '</small>', button("submit", "确认提交", "Submit job", True), '</footer>']
         else:
+            if step == "awaiting":
+                view += ['<p class="alert" role="alert">', t("作业退出码为 0，所需文件尚未全部可读。请稍后刷新，持续缺失时在站内核对。请勿重投。",
+                                                "Exit code 0. Some required files are unavailable. Refresh later. Check persistent gaps on site. Do not resubmit."), '</p>']
             if step in ("unknown", "missing", "blocked", "failed"):
-                view += ['<p class="alert">', t("请在站内核对记录。不要重新提交，队列记录消失不能证明成功。",
+                view += ['<p class="alert" role="alert">', t("请在站内核对记录。不要重新提交，队列记录消失不能证明成功。",
                                                 "Check on-site records. Do not resubmit. A missing queue record does not establish success."), '</p>']
             if step == "complete" or s.get("files"):
                 view += ['<p>', t("站内报告已核验", "On-site report verified"),

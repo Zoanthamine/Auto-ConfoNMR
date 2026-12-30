@@ -13,7 +13,7 @@ from pbs_resources import Policy, preview
 
 LIMIT = 131072
 MODES = ("quick", "refine")
-OBSERVABLE = ("accepted", "queued", "running", "finishing", "complete", "failed",
+OBSERVABLE = ("accepted", "queued", "running", "finishing", "awaiting", "complete", "failed",
               "missing", "unknown", "blocked")
 RESULTS = dict(preview=("review", "frozen", *OBSERVABLE), create=("frozen", "blocked"),
                submit=OBSERVABLE, status=OBSERVABLE)
@@ -91,7 +91,10 @@ class Link:
 def _result(op, raw):
     if (type(raw) is not dict or raw.keys() != {"stage", "proof", "files", "attachments"}
             or raw["stage"] not in RESULTS[op] or not digest(raw["proof"])
-            or not all(_integer(raw[key], 0, 100000) for key in ("files", "attachments"))):
+            or not all(_integer(raw[key], 0, 100000) for key in ("files", "attachments"))
+            or raw["attachments"] > raw["files"]
+            or (raw["stage"] == "complete" and not raw["files"])
+            or (raw["stage"] not in ("complete", "missing") and raw["files"])):
         raise ValueError("Unexpected station response")
     return raw
 
@@ -181,6 +184,8 @@ class ProjectSession:
         self.step = "unknown"
         try:
             response = _result(action, self.call(action, **request))
+            if action == "submit" and response["proof"] != request["proof"]:
+                raise PermissionError("Confirmation does not match this receipt")
             guard()
         except Exception:
             if action == "preview":

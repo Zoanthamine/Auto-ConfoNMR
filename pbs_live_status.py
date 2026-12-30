@@ -1,14 +1,16 @@
 """Observe one approved batch without accepting a path or job id from the GUI."""
+from hashlib import sha256
 import json
 import re
 
 import nmrflow
+import orca7
 import pbs_qstat
 import pbs_receipts
 import pbs_scheduler
 import report_store
 from pbs_site_policy import require
-from runtime_files import _read_member
+from runtime_files import _checked, _read_member
 
 
 def response(stage, proof, files=0, attachments=0):
@@ -29,12 +31,42 @@ def accepted(project, plan):
     return job["job_id"]
 
 
+def _science(p, work, spec, result):
+    """A committed HTML release can become visible before the final NMR receipt."""
+    require(result["candidate"] == spec["candidate"])
+    if spec["mode"] == "quick":
+        require(result["weight_model"] == "gfn2_electronic_energy"
+                and result["dft_selected"] == 0 and not result["nmr_ids"]
+                and len(result["records"]) == result["ensemble_total"] > 0)
+        return
+    cfg = json.loads(_read_member(p, "job.json"))
+    row, = result["records"]
+    name = row["id"]
+    require(cfg["methods"] == ["NMR_fast"] and re.fullmatch(r"c[0-9]{4,}", name)
+            and result["dft_selected"] == 1 and result["nmr_ids"] == [name])
+    folder = work / "conformers" / name / "nmrNMR_fast"
+    log = folder / "nmr.log"
+    require(row["nmr"] == {"NMR_fast": str(log)})
+    for directory in (work / "conformers", folder.parent, folder):
+        _checked(directory, directory=True)
+    for leaf in ("nmr.inp", "nmr.log", "receipt.json"):
+        require(_checked(folder / leaf, directory=False).st_nlink == 1)
+    orca7.read(log, cfg, "NMR_fast", row["geometry"])
+
+
 def _report(p, spec, job):
     cid = spec["candidate"]
     work = p / "过程文件" / cid
+    _checked(work.parent, directory=True)
+    _checked(work, directory=True)
+    _checked(work / "state.json", directory=False)
+    result = json.loads(_read_member(work, "conformers.json"))
     require(nmrflow.candidate_complete(work))
     receipt = json.loads(_read_member(work, "sampling/receipt.json"))
-    require(receipt["source_sha256"] == spec["sha256"])
+    require(receipt["source_sha256"] == spec["sha256"]
+            and sha256(_read_member(p, f"inputs/{cid}.sdf")).hexdigest() == spec["sha256"]
+            and receipt["output_sha256"] == sha256(_read_member(work, "sampling/gfn2.xyz")).hexdigest())
+    _science(p, work, spec, result)
     pointer = json.loads(_read_member(p, "results/latest.json"))
     manifest = report_store.verified(p / "results", pointer)
     auto = json.loads(_read_member(p, "过程文件/automatic_postprocess.json"))
@@ -42,7 +74,10 @@ def _report(p, spec, job):
     require(auto["status"] == "complete" and auto["result"]["version"] == pointer["version"]
             and auto["result"]["status"] == kind and len(manifest["samples"]) == 1
             and not manifest["samples"][0]["paired"] and _read_member(p, "计算总览.html"))
-    log, = (p / "运行日志").glob("run_*.log")
+    logs = list((p / "运行日志").glob("run_*.log"))
+    if not logs:
+        raise FileNotFoundError("Pending worker log")
+    log, = logs
     text = _read_member(p, log.relative_to(p)).decode("utf8", errors="replace")
     require("返回值：0" in text and str(p) in text and job in text and "Workflow stopped" not in text)
     return len(manifest["files"]), len(manifest["attachments"])
@@ -76,6 +111,10 @@ def observe(p, spec, plan, proof):
         return response("failed", proof)
     try:
         counts = _report(p, spec, job)
-    except (OSError, ValueError, TypeError, KeyError):
+    except (OSError, ValueError, TypeError, KeyError) as exc:
+        # _read_member wraps a missing dependency in ValueError. Never conflate
+        # a delayed file with a mismatched digest or a reported job failure.
+        if isinstance(exc, FileNotFoundError) or isinstance(exc.__cause__, FileNotFoundError):
+            return response("awaiting", proof)
         return response("unknown", proof)
     return response("complete", proof, *counts)

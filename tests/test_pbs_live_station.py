@@ -181,3 +181,34 @@ class Evidence(unittest.TestCase):
             self.assertRaises(PermissionError, result, JobState.TERMINAL, ok.replace("me@", "other@"))
             report.side_effect = ValueError
             self.assertEqual(result(JobState.TERMINAL, ok), "unknown")
+            report.side_effect = FileNotFoundError("receipt.json")
+            self.assertEqual(result(JobState.TERMINAL, ok), "awaiting")
+            self.assertEqual(result(JobState.MISSING, ""), "missing")
+            wrapped = ValueError("missing dependency")
+            wrapped.__cause__ = FileNotFoundError("latest.json")
+            report.side_effect = wrapped
+            self.assertEqual(result(JobState.TERMINAL, ok), "awaiting")
+            report.side_effect = None
+            self.assertEqual(result(JobState.TERMINAL, ok), "complete")
+
+    def test_refine_receipt_must_be_visible_and_linked(self):
+        from pbs_live_status import _science
+        tmp = self.enterContext(tempfile.TemporaryDirectory())
+        p = Path(tmp).resolve()
+        work = p / "过程文件/Sample"
+        data = work / "conformers/c0001/nmrNMR_fast"
+        data.mkdir(parents=True)
+        (p / "job.json").write_text('{"methods":["NMR_fast"]}', encoding="utf8")
+        row = dict(id="c0001", geometry=[], nmr={"NMR_fast": str(data / "nmr.log")})
+        result = dict(nmr_ids=["c0001"], dft_selected=1, records=[row], candidate="Sample")
+        spec = dict(mode="refine", candidate="Sample")
+        with patch("pbs_live_status.orca7.read") as parser:
+            for name in ("nmr.inp", "nmr.log", "receipt.json"):
+                self.assertRaises((FileNotFoundError, ValueError), _science, p, work, spec, result)
+                (data / name).write_text("fixture", encoding="utf8")
+            parser.assert_not_called()
+            _science(p, work, spec, result)
+            parser.assert_called_once_with(data / "nmr.log", {"methods":["NMR_fast"]}, "NMR_fast", [])
+            row["nmr"]["NMR_fast"] = str(p / "foreign.log")
+            self.assertRaises(PermissionError, _science, p, work, spec, result)
+            parser.assert_called_once()
