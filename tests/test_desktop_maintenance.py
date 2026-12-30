@@ -183,7 +183,15 @@ app.apply(app.preview()["confirmation"])
         with self.assertRaisesRegex(ValueError, "active_work"):
             self.old.preview()
         self.jobs.return_value = {"instance": "same", "active": 0}
-        self.assertEqual(self.old.preview()["action"], "uninstall")
+        original_plan = self.old.preview()
+        self.assertEqual(original_plan["action"], "uninstall")
+        self.jobs.return_value = {"instance": "different", "active": 0}
+        with self.assertRaisesRegex(ValueError, "active_work"):
+            self.old.preview()
+        self.jobs.return_value = {"instance": "same", "active": 0, "projects": 3}
+        with self.assertRaisesRegex(ValueError, "review"):
+            self.old.apply(original_plan["confirmation"], True)
+        self.assertEqual(self.old.preview()["removal_id"], original_plan["confirmation"])
         self.apply(self.old, True)
         self.assertFalse(list(self.target.glob("removed-*")))
         self.assertEqual(self.old.preview()["action"], "install")

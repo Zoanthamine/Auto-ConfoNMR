@@ -154,11 +154,19 @@ class Desktop:
         if os.path.lexists(self.pending):
             plan = json.loads(base._read(self.pending, 65536))
             body = {k: v for k, v in plan.items() if k != "confirmation"}
-            require(plan["confirmation"] == base._digest(base._encode(body))
+            require("removal_id" not in body and plan["confirmation"] == base._digest(base._encode(body))
                     and plan["scope"] == scope and plan["action"] == "uninstall"
                     and plan["manifest"] == self.key and current in (None, plan["previous"])
                     and linked in (None, plan["link"]), "resume with original carrier")
-            require(self.inspect() == plan["pool"] and plan["pool"]["active"] == 0, "active_work")
+            pool = self.inspect()
+            require(type(pool["active"]) is int and pool["active"] == 0
+                    and pool.get("instance") == plan["pool"].get("instance")
+                    and pool.get("state") == plan["pool"].get("state"), "active_work")
+            if pool != plan["pool"]:
+                # Reconfirm the current observation, but do not lose the name
+                # of an already detached image or rewrite its original receipt.
+                body.update(pool=pool, removal_id=plan["confirmation"])
+                return dict(body, confirmation=base._digest(base._encode(body)))
             return plan
         require(not linked or (current and current["link"] == linked), "shortcut")
         same = current and current["manifest"] == self.key
@@ -209,7 +217,7 @@ class Desktop:
         require(link == plan["link"], "shortcut")
 
     def _remove(self, plan):
-        trash = self.root / ("removed-" + plan["confirmation"])
+        trash = self.root / ("removed-" + plan.get("removal_id", plan["confirmation"]))
         if not os.path.lexists(self.pending):
             self._unchanged(plan)
             base._atomic(self.pending, base._encode(plan))
