@@ -148,18 +148,28 @@ def html(metadata,escape):
     def number(v):
         return '—' if v is None else f'{v:+.3f}'
     output=[]
+    has_experiment=False
     for cid,group in metadata.get('comparison',{}).items():
         output.append('<h4>'+escape(cid)+' · '+escape(group['status'])+'</h4>')
-        output.append('<table><tr><th>方法</th><th>窗口 nm / 点数</th><th>原始 r</th><th>显示 Δλ / r</th><th>探索 Δλ / r</th><th>短波覆盖</th></tr>')
+        theory = (metadata.get('experiment_status') in ('theory_only','unpaired_for_sample')
+                  or group['status']=='仅理论谱')
+        has_experiment |= not theory
+        columns = ('<th>窗口 nm</th>' if theory else
+                   '<th>窗口 nm / 点数</th><th>原始 r</th><th>显示 Δλ / r</th><th>探索 Δλ / r</th>')
+        output.append('<table><tr><th>方法</th>'+columns+'<th>短波覆盖</th></tr>')
         for r in group['metrics']:
-            cells=['M'+r['method']+' '+r['model'],f"{r['min_nm']:g}–{r['max_nm']:g} / {r['n']}",
-                   number(r['raw_r']),f"{r['display_shift_nm']:+g} / "+number(r['display_r']),
-                   ('—' if r['scan_shift_nm'] is None else f"{r['scan_shift_nm']:+g} / "+number(r['scan_r'])),
-                   ('需复核 ' if r['shortwave_warning'] else '')+f"{r['root_edge_nm']:.1f} nm"]
+            cells=['M'+r['method']+' '+r['model'],f"{r['min_nm']:g}–{r['max_nm']:g}"]
+            if not theory:
+                cells[1]+=f" / {r['n']}"
+                cells.extend([number(r['raw_r']),f"{r['display_shift_nm']:+g} / "+number(r['display_r']),
+                              '—' if r['scan_shift_nm'] is None else f"{r['scan_shift_nm']:+g} / "+number(r['scan_r'])])
+            cells.append(('需复核 ' if r['shortwave_warning'] else '')+f"{r['root_edge_nm']:.1f} nm")
             output.append('<tr>'+''.join('<td>'+escape(c)+'</td>' for c in cells)+'</tr>')
         output.append('</table>')
     if output:
         m=metadata['modules'];a=metadata['settings']
         output.insert(0,'<p>'+escape(f"全 TDDFT · SMD({m['ecd_solvent']}) · {m['ecd_states']} 态 · {a['ecd_gauge']} · FWHM {a['ecd_fwhm_ev']} eV · 显示能量倍率 {a['ecd_energy_scale']}")+'</p>')
-        output.append('<p>Δλ 单位 nm，正值红移。探索扫描 ±20 nm，未应用到显示谱。关键峰按显示谱 ±20 nm 内最近实验峰分区，取最强极值，需人工确认峰对应，详见各候选 ecd_cotton_effects.csv（有峰时生成）。短波界限取各构象末态波长最大值。</p>')
+        if has_experiment:
+            output.append('<p>Δλ 单位 nm，正值红移。探索扫描 ±20 nm，未应用到显示谱。关键峰按显示谱 ±20 nm 内最近实验峰分区，取最强极值，需人工确认峰对应，详见各候选 ecd_cotton_effects.csv（有峰时生成）。</p>')
+        output.append('<p>短波界限取各构象末态波长最大值。</p>')
     return ''.join(output)

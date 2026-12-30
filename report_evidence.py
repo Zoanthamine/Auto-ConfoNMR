@@ -279,7 +279,9 @@ def render_sample(project, cfg, sample, folder, inputs, *, source, score_dp5=Non
         waiting = ("已选择纯预测，未读取实验资料。" if sample["prediction"] else
                    "已有实验峰表，尚缺原子归属。" if sample["shift_status"] == "assignment_required"
                    else "未找到实验核磁位移表。")
-        save(folder / "prediction_status.json", dict(waiting=waiting))
+        # Keep intent separate from missing assignments and independent module pairs.
+        save(folder / "prediction_status.json", dict(waiting=waiting, prediction=sample["prediction"],
+                                                     shift_status=sample["shift_status"]))
         status = folder / "comparison_status.json"
         needed = [] if sample["prediction"] else [cfg["assignments"], cfg["experiment"]]
         save(status, dict(json.loads(status.read_bytes()), needed=needed))

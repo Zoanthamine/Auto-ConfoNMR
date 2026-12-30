@@ -44,7 +44,7 @@ def _body(raw, action, decode):
     return value
 
 
-def _public(entry, submit):
+def _public(entry, submit, *, policy, publish):
     import studio_task_view
     view = entry["view"]
     result = {k: view[k] for k in _OBSERVATION}
@@ -55,7 +55,11 @@ def _public(entry, submit):
                                        if k not in ("source_digest", "local_digest")}
     result["attempts"] = [{k: a[k] for k in _ATTEMPT} for a in view["attempts"]]
     result["events"] = [{k: e[k] for k in _EVENT} for e in view["events"]]
-    return studio_task_view.present(result)
+    # A cached release is historical evidence. The current host may have
+    # withdrawn writes or removed the site's entire run policy since then.
+    if delivery:
+        result["delivery"]["enabled"] = policy and publish and delivery.get("enabled") is True
+    return studio_task_view.present(result, report_access=policy)
 
 
 def _subject(action, entry, data, submit):
@@ -290,11 +294,11 @@ class Runs:
                     if not getattr(self.projects, "history_only", False):
                         self._save(name, item)
                     if old and action == "query" and not submitting:
-                        return 200, _public(item, False)
+                        return 200, _public(item, False, policy=factory is not None, publish=self.publish)
                     return _UNAVAILABLE
                 item.update(view=view, online=True, delivery=self._delivery_status(engine, record, view))
                 self._save(name, item)
-                return (202 if submitting else 200), _public(item, submit)
+                return (202 if submitting else 200), _public(item, submit, policy=True, publish=self.publish)
         except PermissionError:
             raise
         except ChannelError as exc:

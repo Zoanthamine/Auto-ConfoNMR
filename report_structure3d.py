@@ -179,7 +179,7 @@ STYLE = """
 .mol-selection-status{font-size:12px;color:#475569;min-height:1.4em}
 .conformer-distribution{border:1px solid var(--border);background:var(--surface-muted);border-radius:var(--radius-card);padding:var(--space-3);margin:var(--space-3) 0}
 .conformer-distribution h3{font-size:14px;margin:0 0 4px}.conformer-distribution p{font-size:12px;color:#64748b;margin:0 0 10px}
-.conf-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:10px}
+.conf-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(230px,100%),1fr));gap:10px}
 .conf-candidate{background:var(--surface);border:1px solid var(--border);border-radius:var(--radius-sm);padding:var(--space-2);font-size:12px}
 .conf-count{float:right;color:#64748b}.conf-row{display:grid;grid-template-columns:90px 1fr 45px;gap:7px;align-items:center;margin-top:6px;font-variant-numeric:tabular-nums}
 .conf-track{height:8px;background:var(--border);border-radius:99px;overflow:hidden}
@@ -237,8 +237,11 @@ SCRIPT = """
       const w=cv.clientWidth,h=cv.clientHeight; if (!w) return;
       cv.width=Math.round(w*dpr); cv.height=Math.round(h*dpr);
       const ctx=cv.getContext('2d'); ctx.scale(dpr,dpr);
-      const note=m.count>1?m.count+' 个有效构象':m.count===1?'单构象':'代表构象';
-      view.title.textContent=m.candidate+' · '+m._frameLabel+' · '+note+(m.shared?'':' · 独立视角');
+      const en=window._reportLang==='en';
+      const note=m.count>1?m.count+(en?' valid conformers':' 个有效构象'):
+        m.count===1?(en?'Single conformer':'单构象'):(en?'Representative conformer':'代表构象');
+      const frameLabel=en?translateReportText(m._frameLabel):m._frameLabel;
+      view.title.textContent=m.candidate+' · '+frameLabel+' · '+note+(m.shared?'':en?' · Independent view':' · 独立视角');
       const a=Math.cos(yaw),b=Math.sin(yaw),c=Math.cos(pitch),s=Math.sin(pitch);
       const scale=Math.min(w,h)*.39*zoom/radius;
       const points=m.atoms.map((atom,index)=>{
@@ -299,6 +302,7 @@ SCRIPT = """
   for (const el of [hydrogens,labels,conformer]) el.addEventListener('change',draw);
   document.getElementById('mol-reset').addEventListener('click',()=>{yaw=-.43;pitch=.59;zoom=1;draw()});
   new ResizeObserver(draw).observe(holder);
+  window.addEventListener('autoconfonmr-lang-changed',draw);
   draw();
 })();
 """

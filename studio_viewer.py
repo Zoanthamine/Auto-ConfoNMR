@@ -28,11 +28,15 @@ _VIEWER = """<!doctype html>
 <title>Auto-ConfoNMR · 已登记报告</title>
 <style>
 body{margin:0;background:#f4f7fb;color:#18324c;font:15px/1.55 system-ui,sans-serif}
-main{height:100dvh;display:flex;flex-direction:column}
+main{height:100vh;height:100dvh;display:flex;flex-direction:column}
 header{display:flex;align-items:baseline;flex-wrap:wrap;gap:.35rem 1.2rem;padding:.85rem 1.5rem;
+ box-sizing:border-box;max-height:50%;overflow:auto;overflow-wrap:anywhere;flex:none;
  background:#fff;border-bottom:1px solid #d6e0ea}
 h1{font-size:1rem;margin:0}#status{color:#305f61}#status.error{color:#9c341d}
-iframe{border:0;width:100%;flex:1}
+iframe{border:0;width:100%;min-height:0;flex:1}
+@media screen and (max-width:520px), screen and (max-height:480px){
+ header{gap:.2rem .75rem;padding:.5rem .75rem}
+}
 </style></head><body><main>
 <header><h1>Auto-ConfoNMR · 已登记报告</h1>
 <span role="status" id="status">请从本机受信应用打开报告。</span></header>

@@ -560,6 +560,36 @@ def _scope_warnings(modules, status, ecd):
                    '窗口内曲线可能来自展宽尾部。')
 
 
+def _prediction_only(preview):
+    # Earlier publications only recorded this message, without an intent flag.
+    return preview.get('prediction') is True or (
+        'prediction' not in preview and preview.get('waiting') == '已选择纯预测，未读取实验资料。')
+
+
+def _report_mode(data):
+    """Return a display label, never infer a comparison from a missing assignment."""
+    if data.get('conformers_only'):
+        return '纯构象任务'
+    preview = data.get('prediction_status')
+    if preview:
+        waiting = preview.get('waiting') if not preview.get('shift_status') else None
+        if _prediction_only(preview):
+            return '纯预测'
+        status = preview.get('shift_status')
+        if status == 'disabled':
+            return '未启用位移比较'
+        if status == 'assignment_required' or waiting == '已有实验峰表，尚缺原子归属。':
+            return '待补归属'
+        if status == 'theory_only' or waiting == '未找到实验核磁位移表。':
+            return '未提供实验位移'
+        return '位移比较未完成'
+    mode = data.get('assignment_mode')
+    if not mode or mode == 'unknown':
+        return '归属模式未记录'
+    return {'explicit_assignments': '已提供归属', 'auto_sorted_unassigned': '自动排序（免归属）',
+            'demo_preview': '演示预览'}.get(mode, '归属模式：' + str(mode))
+
+
 def collect(destination, residuals=None, report=None, warnings=None):
     destination = Path(destination)
     result = _read_json(destination/'comparison_results.json')
@@ -589,7 +619,8 @@ def collect(destination, residuals=None, report=None, warnings=None):
     data['ecd_plots'] = _ecd_plots(modules/'ecd', data['ecd'])
     data['has_spectrum_peaks'] = (destination/_SPECTRUM_PEAKS).is_file()
     status = result or _read_json(destination/'comparison_status.json')
-    data['prediction_status'] = _read_json(destination/'prediction_status.json')
+    # An offline rebuild may find an old preview marker beside completed results.
+    data['prediction_status'] = {} if result else _read_json(destination/'prediction_status.json')
     coverage = status.get('coverage_warnings') or []
     conformer_risks = status.get('conformer_risk_warnings') or []
     data['conformer_risk_warnings'] = list(conformer_risks)
@@ -613,8 +644,8 @@ def collect(destination, residuals=None, report=None, warnings=None):
                     data['sts_residuals'][key, cid] = rows
     data['candidates'] = sorted(candidates)
     data['methods'] = result.get('methods', sorted(data['descriptive']))
-    data['v5_candidates'] = _read_csv(destination/'v5_candidates.csv')
-    data['v5_signals'] = _read_csv(destination/'v5_signals.csv')
+    data['v5_candidates'] = [] if data['prediction_status'] else _read_csv(destination/'v5_candidates.csv')
+    data['v5_signals'] = [] if data['prediction_status'] else _read_csv(destination/'v5_signals.csv')
     data['ann_pra'] = _ann_pra(destination)
     data['coupling_rows'] = _coupling(destination)
     data['j_signal_rows'] = _read_csv(destination/'module_exports/coupling/J_signal_comparison.csv')
@@ -1081,9 +1112,14 @@ def _conformer_section(data, escape):
         model = 'GFN2 电子能（未含热校正）' if electronic else 'DFT 自由能'
         if not electronic:
             if summary.get('optimization_solvation') == 'cpcm':
-                model += ' · CPCM/' + str(summary['optimization_solvent'])
+                model += ' · 优化 CPCM/' + str(summary['optimization_solvent'])
             elif summary.get('optimization_solvation') == 'none':
-                model += ' · 气相'
+                model += ' · 气相优化'
+            sp = (summary.get('orca_solvation') or {}).get('model')
+            if sp == 'CPCM' and summary.get('orca_solvent'):
+                model += ' · 单点 CPCM/' + str(summary['orca_solvent'])
+            elif sp == 'gas':
+                model += ' · 气相单点'
         root = 'module_exports/conformers/' + quote(cid, safe='') + '/'
         coverage_pct = f'{100*summary["selected_coverage"]:.1f}%'
         summary_rows.append([
@@ -1271,6 +1307,15 @@ def _executive_summary(data, escape):
         ('可交换质子', (data.get('exchangeable') or {}).get('warnings') or []),
         ('CH₂ 翻转', (data.get('swaps') or {}).get('warnings') or []),
     ]
+    if data.get('prediction_status'):
+        # Unpaired shifts have no leading candidate. Keep module caveats visible
+        # and include them in the same list used by the copy-summary action.
+        messages = dict.fromkeys(str(m) for _, group in risk_groups for m in group)
+        messages.update(dict.fromkeys(map(str, data.get('warnings', []))))
+        if not messages:
+            return ''
+        items = ''.join(f'<li>{escape(message)}</li>' for message in messages)
+        return f'<div class="priority-risks"><ul>{items}</ul></div>'
     risk_count = sum(len(items) for _, items in risk_groups)
     risk_badges = ''.join('<li><b>{}</b><span>{}</span></li>'.format(
         escape(label), escape(str(message))) for label, items in risk_groups for message in items)
@@ -1321,7 +1366,8 @@ def _step1(data, escape):
         if items:
             cards.append(_details(f'{label}（{len(items)} 条）',
                                   '<ul>'+''.join('<li>'+escape(str(item))+'</li>' for item in items)+'</ul>', escape))
-    return '<section id="step1"><h2>结果概览与预警</h2>'+_executive_summary(data, escape)+''.join(cards)+'</section>'
+    summary = _executive_summary(data, escape)
+    return '<section id="step1"><h2>结果概览与预警</h2>'+summary+''.join(cards)+'</section>'
 
 
 def _summary_card(rows):
@@ -2328,7 +2374,7 @@ def render(data):
     escape = lambda text: html.escape(str(text))
     css = DESIGN_TOKENS + """
 body{font-family:var(--font-ui);margin:0;background:var(--bg);color:var(--ink)}
-header{background:#1d2433;color:#fff;padding:22px 28px}
+header{background:#1d2433;color:#fff;padding:22px 28px;overflow-wrap:anywhere}
 header h1{margin:0 0 6px;font-size:22px}
 header p{margin:2px 0;color:#b9c2d4;font-size:13px}
 main{max-width:1180px;margin:0 auto;padding:22px}
@@ -2482,8 +2528,18 @@ pre{white-space:pre-wrap;font-size:12px}
 .spectrum-figure figcaption{padding-top:var(--space-2);color:var(--muted);font-size:12px;text-align:center}
 .si-only{display:none}
 @media screen and (max-width:860px){
+  header{padding:16px}
+  header h1{font-size:19px}
+  main{padding:12px;overflow-wrap:anywhere}
+  section{padding:14px}
+  .stat-grid{grid-template-columns:repeat(auto-fit,minmax(min(120px,100%),1fr))}
+  .spectrum-controls label,.mol-controls label,.report-picker,.residual-tools label{min-width:0;max-width:100%}
+  .spectrum-controls select,.mol-controls select{min-width:0;max-width:100%;box-sizing:border-box}
+  .report-toolbar{justify-content:flex-start}
+  .report-details,.step3-grid>div{min-width:0;overflow-x:auto}
+  .aux-table table,.report-details table{overflow-wrap:normal}
   .flex{grid-template-columns:minmax(0,1fr)}
-  .report-nav{max-height:30vh;overflow:auto}
+  .report-nav{position:static}
   .residual-link-status{margin-left:0}
 }
 
@@ -2504,7 +2560,7 @@ pre{white-space:pre-wrap;font-size:12px}
   section{padding:0;margin:0 0 9pt}
   h2,h3,.panel-caption{break-after:avoid}
   h2{font-size:12pt;margin-bottom:5pt}
-  main>section:not(:is(#step1,#step2,#step3,#structure3d)),header>p:last-of-type,
+  main>section:not(:is(#step1,#step2,#step3,#structure3d)),header>p+p,#summary-text,
   #step1>details,#step3>ul,#structure3d>:not(.conformer-distribution),
   #step2>.note,.report-nav,.report-toolbar,.report-picker,.step2-controls,.compare-toggle,.panel-compare,.export-csv-btn,.toolbar-inline,.residual-tools,.view-bar,
   .report-details>summary,.ch-strip,.diag-side,.focus-toggle,.atom-halo{display:none!important}
@@ -2721,7 +2777,12 @@ window.addEventListener('beforeprint',function(){
 window.addEventListener('afterprint',function(){
   siOpened.forEach(function(details){details.open=false});siOpened.length=0;
 });
-document.getElementById('print-report').addEventListener('click',function(){window.print()});
+if(window.parent!==window){
+  document.getElementById('print-report').hidden=true;
+  document.getElementById('print-help').hidden=false;
+}else{
+  document.getElementById('print-report').addEventListener('click',function(){window.print()});
+}
 function downloadReportBlob(blob,name){var link=document.createElement('a');link.href=URL.createObjectURL(blob);link.download=name;link.click();setTimeout(function(){URL.revokeObjectURL(link.href)},1000)}
 function tableToCsv(table){
   if(!table)return '';
@@ -2750,9 +2811,16 @@ document.addEventListener('click',function(event){
 });
 var copyBtn=document.getElementById('copy-summary');
 if(copyBtn){
+  var copyTimer, copyText=document.getElementById('summary-text');
+  function resetCopy(){
+    clearTimeout(copyTimer);
+    copyText.hidden=true;
+    copyBtn.textContent=window._reportLang==='en'?'Copy Summary':'复制科研摘要';
+  }
+  window.addEventListener('autoconfonmr-lang-changed',resetCopy);
   copyBtn.addEventListener('click',function(){
     var title=(document.querySelector('header h1')||{}).textContent||'Auto-ConfoNMR 诊断报告';
-    var lead=(document.querySelector('.lead-pill')||{}).textContent||'';
+    var lead=(document.querySelector('.lead-pill,.report-scope')||document.querySelector('header strong')||{}).textContent||'';
     var probs=Array.from(document.querySelectorAll('.probability-card')).map(function(card){
       var b=(card.querySelector('b')||{}).textContent||'';
       var first=(card.querySelector('.prob-row')||{}).innerText||'';
@@ -2764,13 +2832,21 @@ if(copyBtn){
     var risks=Array.from(document.querySelectorAll('.priority-risks li')).map(function(li){
       return '- '+li.innerText.replace(/\\s+/g,' ').trim();
     });
-    var md=['# '+title,lead,probs.join(' | '),metrics.join(' | ')].concat(risks.length?['','### 风险提示'].concat(risks):[]).filter(function(x){return x!==''}).join('\\n');
-    if(navigator.clipboard&&navigator.clipboard.writeText){
+    var heading=window._reportLang==='en'?'### Warnings':'### 风险提示';
+    var md=['# '+title,lead,probs.join(' | '),metrics.join(' | ')].concat(risks.length?['',heading].concat(risks):[]).filter(function(x){return x!==''}).join('\\n');
+    function selectText(){
+      copyText.value=md;
+      copyText.hidden=false;
+      copyText.focus();
+      copyText.select();
+    }
+    resetCopy();
+    if(window.parent===window&&navigator.clipboard&&navigator.clipboard.writeText){
       navigator.clipboard.writeText(md).then(function(){
-        var old=copyBtn.textContent;copyBtn.textContent='已复制摘要 ✓';
-        setTimeout(function(){copyBtn.textContent=old},2000);
-      }).catch(function(){window.prompt('复制科研摘要：',md)});
-    }else{window.prompt('复制科研摘要：',md)}
+        copyBtn.textContent=window._reportLang==='en'?'Summary copied ✓':'已复制摘要 ✓';
+        copyTimer=setTimeout(resetCopy,2000);
+      }).catch(selectText);
+    }else{selectText()}
   });
 }
 document.querySelectorAll('[data-export]').forEach(function(button){
@@ -2891,7 +2967,21 @@ var REPORT_ZH_EN={
   '对比图':'Comparison','单候选 vs 实验谱':'Candidate vs Exp','实验谱':'Experimental',
   '单候选模拟谱':'Single Candidate Sim','同基线叠合（实验谱 vs 候选）':'Overlay Baseline (Exp vs Calc)',
   '可查看「全部候选 + 实验谱」对比，或在「视图」中选择「单候选 vs 实验谱」指定任意候选与实验谱逐一对标（支持同基线叠合）。':'View all candidates against the experimental spectrum, or switch View to Candidate vs Exp with optional baseline overlay.',
-  '下载 spectrum_peaks.csv':'Download spectrum_peaks.csv','跨机便携提示：本报告为 100% 离线单文件；即使脱离原结果文件夹，仍可直接从当前页面导出表格。':'Portable offline file: export tables directly from this page even without the original folder.',
+  '下载 spectrum_peaks.csv':'Download spectrum_peaks.csv',
+  '报告可离线阅读。下载附件时请保留原目录及配套文件。':'Read this report offline. Keep the original folder and associated files to download attachments.',
+  '纯预测':'Prediction only','已提供归属':'Explicit assignments',
+  '请单独打开离线报告打印。':'Open the offline report separately to print.',
+  '选中摘要后复制':'Select and copy the summary',
+  '归属模式未记录':'Assignment mode not recorded','待补归属':'Assignments required',
+  '自动排序（免归属）':'Automatic sorting (unassigned)','演示预览':'Demo preview',
+  '未提供实验位移':'No experimental shifts provided','未启用位移比较':'Shift comparison disabled',
+  '位移比较未完成':'Shift comparison incomplete','位移比较状态':'Shift comparison status',
+  '已选择纯预测，未读取实验资料。':'Prediction only. No experimental data were read.',
+  '已有实验峰表，尚缺原子归属。':'An experimental peak list is available. Atom assignments are missing.',
+  '未找到实验核磁位移表。':'No experimental NMR shift table was found.',
+  '本报告仅展示理论结果，不进行实验排名。':'This report shows predictions without experimental rankings.',
+  '各模块的实验配对状态见对应章节。':'See each module for its experimental pairing status.',
+  '使用视图和候选选项切换已生成的谱图。':'Use the view and candidate controls to switch between available spectra.',
   '从本页导出当前残差 CSV':'Export Current Residuals CSV','从本页导出排序 CSV':'Export Rankings CSV',
   '逐候选误差':'Per-Candidate Errors','位移误差来自该样品的拟合。J 只列已与实验配对的记录。':'Shift errors from this sample fit. J lists paired experimental records only.',
   '证据数据':'Evidence JSON','比较指纹':'Reproducibility Manifest','信号数':'Signals','最大误差':'MaxErr',
@@ -2911,6 +3001,8 @@ var REPORT_ZH_EN={
   '符合模型判据':'Matches model criteria',
   '暂无可用排名':'No ranking available',
   '候选叠图':'Candidate Overlay','原始谱':'Raw Spectrum','归一谱':'Normalized Spectrum','展示谱':'Display Spectrum',
+  '归一化谱':'Normalized Spectrum','显示校正谱':'Display Spectrum','窗口 nm':'Window (nm)',
+  '短波覆盖':'Short-wave coverage','短波界限取各构象末态波长最大值。':'The short-wave limit is the maximum final-state wavelength across conformers.',
   'Bally / DU4 耦合：多样品未配对实验':'Bally / DU4 coupling: unpaired multi-sample experiment',
   '可交换质子':'Exchangeable H','没有可用的概率统计。':'No probability statistics available.',
   '构象风险':'Conformer Risk','模型判为存疑':'Flagged as uncertain by model',
@@ -2961,7 +3053,8 @@ var REPORT_ZH_EN={
 var REPORT_PATTERNS=[
   [/^(NMR_[a-z]+) · 逐信号残差与原子编号（ppm）$/,'$1 · Signal residuals (ppm) and atom numbers'],
   [/^Auto-ConfoNMR 诊断报告 · (.+)$/,'Auto-ConfoNMR Diagnostic Report · $1'],
-  [/^生成时间：(.+?)(?: ｜ 纯构象任务| ｜ 归属模式：(.+?))? ｜ 100% 离线单文件（可跨机独立打开）$/,function(_,t,m){return 'Generated: '+t+(m?' | Assignment mode: '+m:' | Conformers-only')+' | 100% Offline Single File';}],
+  [/^生成时间：(.+)$/,'Generated: $1'],
+  [/^归属模式：(.+)$/,'Assignment mode: $1'],
   [/^结果目录：(.+)$/,'Result directory: $1'],
   [/^领跑候选：(.+)$/,function(_,c){return 'Leading candidate: '+(REPORT_ZH_EN[c]||c);}],
   [/^标定档 (.+?)(?:（历史未记录，按官方档解释）)? · 仅汇总已生成的评分与诊断数据。$/,function(_,c){var isLeg=arguments[0].indexOf('历史未记录')>=0;return 'Calibration: '+(REPORT_ZH_EN[c]||c)+(isLeg?' (not recorded in legacy report; interpreted as Official)':'')+' · Summarizes generated scores and diagnostics only.';}],
@@ -2988,7 +3081,7 @@ var REPORT_PATTERNS=[
   [/^\\[可交换质子预警\\] (\\S+) \\(([^)]+) 连于 ([^)]+)\\)：OH\\/NH\\/SH 质子受氢键与溶剂交换影响大，隐式溶剂 GIAO 偏差常达数 ppm；建议从实验表剔除或开启 exclude_exchangeable_h = true$/,'[Exchangeable H Alert] $1 ($2 bonded to $3): OH/NH/SH shifts are strongly affected by H-bonding/exchange (implicit-solvent GIAO errors can reach several ppm); consider excluding or setting exclude_exchangeable_h = true.'],
   [/^\\[可交换质子预警\\] (.+)$/,function(_,b){return '[Exchangeable H Alert] '+b.replace('螯合酚羟基，接触布居','chelated phenol, occupancy').replace('未确认持续螯合的可交换质子','unconfirmed persistent chelation').replace('所有候选同步排除','excluded across all candidates').replace('保留评分','retained in scoring');}],
   [/^\\[NMR 覆盖率不足\\] (.+)$/,function(_,b){return '[Low NMR Coverage] '+b.replace('实际布居覆盖率','actual population coverage').replace('目标','target');}],
-  [/^(推荐内标|暂定内标) · (.+?) · r$/,function(_,lvl,sig){return (lvl==='推荐内标'?'Recommended Ref':'Provisional Ref')+' · '+sig+' · r';}],
+  [/^(推荐内标|暂定内标) · (.+?) · r$/,function(_,lvl,sig){return (lvl==='推荐内标'?'Recommended Ref':'Provisional Ref')+' · '+sig.replace(/位点未归属/g,'unassigned site')+' · r';}],
   [/^CH₂ 配对策略：(.+?)。(?:已锁定物理归属位点：([^。]+)。)?/,function(_,mode,lock){var mp=mode.replace('严守输入物理归属','strict_assigned (keep input atoms)').replace('兼容旧版几何最小 MAE 交换','min_mae_legacy').replace('按各方法自身计算位移高低独立配对','shift_rank (independent per method)');return 'CH₂ Pairing: '+mp+'.'+(lock?' Locked sites: '+lock+'.':'');}],
   [/^高（Δδ=(.+)）$/,'High (Δδ=$1)'],
   [/^低·降权（(.+)）$/,function(_,d){return 'Low·Demoted ('+d.replace('跨方法/近简并','cross-method/near-degenerate')+')';}],
@@ -3047,8 +3140,17 @@ var REPORT_PATTERNS=[
   ,[/^(NMR_[a-z]+) · 逐信号残差与原子编号（(\\d+) 条）$/,'$1 · Signal residuals & atom IDs ($2 rows)']
   ,[/^展开各候选构象能量与布居明细（共 (\\d+) 个候选）$/,'Expand conformer energies & populations ($1 candidates)']
   ,[/^(.+?) 布居 CSV$/,'$1 populations CSV']
-  ,[/^DFT 自由能 · (CPCM\\/.+|气相)$/,function(_,s){return 'DFT Free Energy · '+(s==='气相'?'Gas Phase':s);}]
-  ,[/^(.+?) · ([\\d.]+) K · (\\d+) 个构象 · 已导出 (\\d+) 个 XYZ，覆盖已计算系综布居 ([\\d.]+%)$/,'$1 · $2 K · $3 conformers · $4 XYZ exported, covering $5 of computed ensemble']
+  ,[/^(.+?) · ([\\d.]+) K · (\\d+) 个构象 · 已导出 (\\d+) 个 XYZ，覆盖已计算系综布居 ([\\d.]+%)$/,function(_,model,t,n,x,p){return modelLabel(model)+' · '+t+' K · '+n+' conformers · '+x+' XYZ exported, covering '+p+' of computed ensemble';}]
+  ,[/^DFT 自由能 · .+$/,modelLabel]
+  ,[/^((?:NMR|ECD) \\d+ · )([^·]+)( · .+)$/,function(_,num,label,rest){return num+(REPORT_ZH_EN[label]||label)+rest;}]
+  ,[/^全 TDDFT · SMD\\((.+)\\) · (\\d+) 态 · (.+) · 显示能量倍率 (.+)$/,'Full TDDFT · SMD($1) · $2 states · $3 · Display energy scale $4']
+  ,[/^(.+?) · 仅理论谱$/,'$1 · Theoretical spectrum only']
+  ,[/^需复核 ([\\d.]+ nm)$/,'Review $1']
+  ,[/^.*位点未归属.*$/,function(s){return s.replace(/位点未归属/g,'unassigned site');}]
+  ,[/^(.+)。跨溶剂项仅作探索性比较。$/,'$1. Cross-solvent comparisons are exploratory only.']
+  ,[/^(.+?) 采样 (\\d+)，入选精修 (\\d+)，合格构象 (\\d+)。性质覆盖率仅针对合格集合。$/,'$1 sampled $2, selected $3, retained $4. Property coverage refers to the retained set only.']
+  ,[/^(\\d+) 组候选与方法存在强耦合风险，一级近似谱可能不准确。$/,'Strong coupling is possible in $1 candidate and method combinations. First-order spectra may be inaccurate.']
+  ,[/^ECD 的 (\\d+) 个原始跃迁中心均在 ([\\d.]+)–([\\d.]+) nm 窗口外。窗口内曲线可能来自展宽尾部。$/,'All $1 original ECD transition centers fall outside the $2–$3 nm window. The visible curve may come from broadened tails.']
   ,[/^性质计算覆盖已计算系综的 ([\\d.]+%)。NOE 使用完整系综权重。$/,'Property calculations cover $1 of computed ensemble. NOE uses full ensemble weights.']
   ,[/^展开 J 耦合理论诊断对（(\\d+) 对）$/,'Expand theoretical diagnostic J pairs ($1 pairs)']
   ,[/^展开 NOE 理论空间距离（(\\d+) 对）$/,'Expand theoretical NOE distances ($1 pairs)']
@@ -3065,6 +3167,9 @@ var REPORT_PATTERNS=[
   ,[/^\\[J中度偏差\\](.*)$/,'[Moderate J Deviation]$1']
 ];
 var _rZhText=new WeakMap(),_rZhAttr=new WeakMap();
+function modelLabel(s){
+  return REPORT_ZH_EN[s]||s.replace('DFT 自由能','DFT Free Energy').replace('气相优化','Gas-phase optimization').replace('优化 CPCM','Optimization CPCM').replace('气相单点','Gas-phase single point').replace('单点 CPCM','Single point CPCM');
+}
 function translateReportText(raw){
   if(!raw)return raw;
   var lead=raw.match(/^\\s*/)[0],trail=raw.match(/\\s*$/)[0],core=raw.slice(lead.length,raw.length-trail.length);
@@ -3137,6 +3242,8 @@ if('ResizeObserver' in window)new ResizeObserver(reportFrameHeight).observe(docu
 setTimeout(reportFrameHeight,100);setTimeout(reportFrameHeight,700);
 """
     conformers_only = data.get('conformers_only', False)
+    mode = _report_mode(data)
+    preview = data.get('prediction_status') if not conformers_only else None
     sections = [('conformers','构象能量与布居')] if conformers_only else [('step1','概览')]
     if not conformers_only and data.get('dp5_scores'):
         sections.append(('dp5','DP5'))
@@ -3148,7 +3255,7 @@ setTimeout(reportFrameHeight,100);setTimeout(reportFrameHeight,700);
         if data.get('conformer_populations'): sections.append(('conformers','构象能量与布居'))
     if data.get('structures_3d'):
         sections.append(('structure3d','3D 结构'))
-    if not conformers_only:
+    if not conformers_only and not preview:
         sections.append(('step2','位点误差'))
     if data.get('stereocheck'): sections.append(('stereocheck','单候选复核'))
     if data.get('population'): sections.append(('popcheck','布居敏感性'))
@@ -3157,8 +3264,11 @@ setTimeout(reportFrameHeight,100);setTimeout(reportFrameHeight,700);
         sections.insert(-1, ('couplings','J／NOE'))
     elif data.get('ch2_audit') or data.get('ch2_crossings'):
         sections.insert(-1, ('couplings','CH₂ 审计'))
-    spectra = _plot_section('spectra', '模拟核磁谱图', data.get('spectra_plots', []), escape,
-                            ('<p class="note">可查看「全部候选 + 实验谱」对比，或在「视图」中选择「单候选 vs 实验谱」指定任意候选与实验谱逐一对标（支持同基线叠合）。'
+    plots = data.get('spectra_plots', [])
+    hint = ('可查看「全部候选 + 实验谱」对比，或在「视图」中选择「单候选 vs 实验谱」指定任意候选与实验谱逐一对标（支持同基线叠合）。'
+            if any(plot['kind'] == 'vs_exp' for plot in plots) else '使用视图和候选选项切换已生成的谱图。')
+    spectra = _plot_section('spectra', '模拟核磁谱图', plots, escape,
+                            ('<p class="note">'+hint
                              + (f' <a href="{_SPECTRUM_PEAKS}">下载 spectrum_peaks.csv</a>' if data.get('has_spectrum_peaks') else '')
                              + '</p>'))
     ecd = _plot_section('ecd', 'TDDFT ECD 光谱', data.get('ecd_plots', []), escape,
@@ -3169,14 +3279,24 @@ setTimeout(reportFrameHeight,100);setTimeout(reportFrameHeight,700);
         sections.insert(-1, ('ecd', 'TDDFT ECD 光谱'))
     body = '<nav class="report-nav" aria-label="报告目录">'+''.join(
         f'<a href="#{anchor}">{label}</a>' for anchor,label in sections)+'</nav>'
-    if data.get('prediction_status'):
-        waiting = escape(data['prediction_status']['waiting'])
-        body += ('<section><h2>实验数据未齐时的计算结果预览</h2><p>'+waiting+'</p>'
-                 '<p>补齐实验峰表与原子归属后，运行 <code>03_compare.sh</code> 更新实验比较。</p></section>')
+    if preview:
+        if _prediction_only(preview):
+            heading = '纯预测'
+            waiting = '已选择纯预测，未读取实验资料。'
+            explanation = '本报告仅展示理论结果，不进行实验排名。'
+        else:
+            heading = '位移比较状态'
+            waiting = {'assignment_required': '已有实验峰表，尚缺原子归属。',
+                       'theory_only': '未找到实验核磁位移表。'}.get(preview.get('shift_status'), mode)
+            if not preview.get('shift_status') and 'prediction' not in preview:
+                waiting = preview.get('waiting') or waiting
+            explanation = '各模块的实验配对状态见对应章节。'
+        body += (f'<section id="step1"><h2>{heading}</h2><p>{escape(waiting)}</p>'
+                 f'<p class="report-scope">{explanation}</p>'+_executive_summary(data, escape)+'</section>')
     if conformers_only:
         body += _conformer_section(data, escape)
     else:
-        body += (_step1(data, escape)+(_dp5_section(data, escape) if data.get('dp5_scores') else '')+_polyol_section(data, escape)
+        body += (('' if preview else _step1(data, escape))+(_dp5_section(data, escape) if data.get('dp5_scores') else '')+_polyol_section(data, escape)
                  +_stereocheck_section(data, escape)+_population_section(data, escape)+_ann_section(data, escape))
         if data['statistics']:
             body += _step3(data, escape)
@@ -3242,11 +3362,11 @@ setTimeout(reportFrameHeight,100);setTimeout(reportFrameHeight,700);
     if not conformers_only and data.get('conformer_populations'):
         body += _conformer_section(data,escape)
     body += render_structures(data.get('structures_3d', []), escape, conformers_only=conformers_only)
-    if not conformers_only:
+    if not conformers_only and not preview:
         body += _step2(data, escape)
     body += _auxiliary(data, escape)+spectra+ecd
     body += '<section id="downloads"><h2>下载与核对</h2>'
-    body += '<p class="portable-note">跨机便携提示：本报告为 100% 离线单文件；即使脱离原结果文件夹，仍可直接从当前页面导出表格。</p>'
+    body += '<p class="portable-note">报告可离线阅读。下载附件时请保留原目录及配套文件。</p>'
     body += '<div class="toolbar-inline">'
     if data.get('residuals'):
         body += '<button type="button" class="export-csv-btn" data-export-table="residuals">从本页导出当前残差 CSV</button>'
@@ -3288,19 +3408,23 @@ setTimeout(reportFrameHeight,100);setTimeout(reportFrameHeight,700);
     body += '</section>'
     warnings = data['warnings']
     extra = ''
-    if warnings:
+    if warnings and not preview:
         extra = '<section>'+_details(f'输入与流程提示（{len(warnings)} 条）',
                     '<ul>'+''.join('<li>'+escape(item)+'</li>' for item in warnings)+'</ul>',escape)+'</section>'
+    # Offline copies travel separately from the project. Do not print a host path.
+    source = str(data.get('source') or '')
+    source_note = (f'<p>结果目录：{escape(source)}</p>'
+                   if source and not re.search(r'[/\\:]', source) else '')
     return ('<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8">'
             '<meta name="viewport" content="width=device-width,initial-scale=1">'
             '<title>诊断报告 · '+escape(data['title'])+'</title><style>'+css+structure_style+'</style></head><body>'
             '<header><h1>Auto-ConfoNMR 诊断报告 · '+escape(data['title'])+'</h1>'
-            '<p>生成时间：'+escape(data['generated'])+
-            (' ｜ 纯构象任务' if conformers_only else ' ｜ 归属模式：'+escape(data['assignment_mode']))+
-            ' ｜ 100% 离线单文件（可跨机独立打开）</p>'
-            '<p>结果目录：'+escape(data['source'])+'</p>'
+            '<p><span>生成时间：'+escape(data['generated'])+'</span> ｜ <strong>'+escape(mode)+'</strong></p>'
+            +source_note+
             '<div class="report-toolbar"><button type="button" id="langToggle" class="lang-toggle" data-lang="zh" aria-label="Switch language">EN / 中文</button><button type="button" id="copy-summary">复制科研摘要</button>'
-            '<button type="button" id="print-report">打印 / 导出 SI PDF</button></div></header><main>'
+            '<button type="button" id="print-report">打印 / 导出 SI PDF</button>'
+            '<span id="print-help" hidden>请单独打开离线报告打印。</span></div>'
+            '<textarea hidden readonly id="summary-text" aria-label="选中摘要后复制" rows="5" style="width:100%;box-sizing:border-box"></textarea></header><main>'
             +body+extra+'</main><script>'+script+structure_script+'</script></body></html>')
 
 

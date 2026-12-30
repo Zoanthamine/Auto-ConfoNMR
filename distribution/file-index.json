@@ -76,8 +76,8 @@
     "sha256": "e38d052894ba43312b17c47e74c12017d41fa77ddbb9619467cb5cc68e43181b"
   },
   "diagnostic_report.py": {
-    "bytes": 206643,
-    "sha256": "039c2e73137c7176a5618ac106d8b1d4d896a3a46de7c880450cae489e6c6475"
+    "bytes": 214512,
+    "sha256": "e38f6730216575ae3a8325a1f21e75aa4f51a7f6861f4acf9dc098d7b8ec24c4"
   },
   "dp5_single.py": {
     "bytes": 18045,
@@ -88,8 +88,8 @@
     "sha256": "3536d1d57edde0228da2638b63cfc6ce73f5436e6c6cdd46a9b304741a539272"
   },
   "ecd_compare.py": {
-    "bytes": 8876,
-    "sha256": "71919846bdcca4a793b5b84c32ac7b5580d2c011def5bde259cbdc52c0c5e59c"
+    "bytes": 9322,
+    "sha256": "8d91c4a481dcf784983d99990e53f71f56b775dcf4e9ed113aa5212061d22660"
   },
   "effective_plan.py": {
     "bytes": 7270,
@@ -448,8 +448,8 @@
     "sha256": "f3b0159b2fb713566079204899c408ebc893b0b65a0501aed5936115ab16c4a1"
   },
   "report_evidence.py": {
-    "bytes": 14100,
-    "sha256": "5aff5f85e99c5245af2bb26d6fdbb322b434fe7e41f84d0003bb4ffa1fd34798"
+    "bytes": 14309,
+    "sha256": "9c18e86c1d4eb016e1914b60ebd18eb7bd026b15c241dec4d1657777884ed89b"
   },
   "report_index.py": {
     "bytes": 5671,
@@ -468,8 +468,8 @@
     "sha256": "91b005ec3e4feac5e122793ab63734ddc577e81bd2bdf54e7692b341ffae90cd"
   },
   "report_structure3d.py": {
-    "bytes": 18841,
-    "sha256": "cb6a3f327b9316106e36e744961f2da4d109c27f4e748d12a4f3c81ae9dc64e2"
+    "bytes": 19143,
+    "sha256": "5539c8fb22ee786e4c6c6115d937d6366ee64b6cbd087a54cc6209af9c922095"
   },
   "report_validation.py": {
     "bytes": 24372,
@@ -736,24 +736,24 @@
     "sha256": "957d1abc3a73f7c573a7d47dfc70f0dd1b15745103e370f36e421a6e3ace81ee"
   },
   "studio_runs.py": {
-    "bytes": 16077,
-    "sha256": "5ccfd602a9b97a8ced7e4fae9bca80808700e95c5c5019236e348240c8d7bea0"
+    "bytes": 16464,
+    "sha256": "1e975127ea631ff517e375041ad40b3b544e64870f9391f45750ff84f637b955"
   },
   "studio_setup.py": {
     "bytes": 6147,
     "sha256": "1ba0f50432f4d39697c148178a390fb3a3dd05bb8e561f5bfac244270a83d038"
   },
   "studio_task_view.py": {
-    "bytes": 4996,
-    "sha256": "f2dcbd52e43a6024c696e7f2429c014b7a29109b364c9be7029961d314ea2779"
+    "bytes": 5184,
+    "sha256": "97c358aecf082a3bd256c0f07de99548a114aa1875f6ac8c0e34691e553b42dd"
   },
   "studio_tasks.py": {
     "bytes": 201,
     "sha256": "2bc0a3a1b5d45c1ac9912c756b1ead3c04322c8883b12a81e2abad0dd2599e4b"
   },
   "studio_viewer.py": {
-    "bytes": 4658,
-    "sha256": "c4292d9a122b98770cdf3de8c332f9125b0a1e37a1998427ee3dfc6625d2f0b6"
+    "bytes": 4887,
+    "sha256": "9222935bd29abb5b218cecbe744c16a571e1a5a3fbd1072b15169e80c1caa762"
   },
   "studio_wizard.py": {
     "bytes": 144,

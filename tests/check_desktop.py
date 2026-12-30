@@ -76,7 +76,7 @@ def observation(root):
         assert "unexpected" not in launches and not any(counts.values())
 
 
-def exercise(root, samples, output, i):
+def exercise(root, samples, output, i, *, local_only=False):
     start = monotonic()
     sys.path.insert(0, str(root / "app"))
     import desktop_bootstrap
@@ -171,7 +171,11 @@ def exercise(root, samples, output, i):
             wizard.locator("#localAssist").screenshot(path=output / f"local-{i}.png")
             wizard.reload()
             expect(wizard.locator("#environment")).to_be_visible()
-            for target in ("pbs", "local"):
+            if local_only:
+                # A second click on the current target focuses the open window.
+                wizard.close()
+            switches = ["local"] if local_only else ["pbs", "local"]
+            for target in switches:
                 page.bring_to_front()
                 page.click(f"[data-target={target}]")
                 page.click("#openEnvironment")
@@ -179,7 +183,10 @@ def exercise(root, samples, output, i):
                 assert wizard.is_closed() and len(wizards)==1
                 wizard = wizards[-1]
                 expect(wizard.locator("#status")).to_contain_text("没有已登记")
-                assert ("远程 PBS" in wizard.inner_text("#recommendation")) == (target == "pbs")
+                if local_only:
+                    expect(wizard.locator("#recommendation")).to_contain_text("已登记")
+                else:
+                    assert ("远程 PBS" in wizard.inner_text("#recommendation")) == (target == "pbs")
             wizard.close()
             page.bring_to_front()
             page.click("#skipSetup")
@@ -225,7 +232,7 @@ def exercise(root, samples, output, i):
             expect(page.locator("#originalBundle")).to_be_visible()
             expect(page.locator("#practiceNotice")).to_have_text("")
             expect(page.locator("#variants .card")).to_have_count(2)
-            targets = ["local", "pbs", "portable", "model"]
+            targets = ["local", "portable", "model"] if local_only else ["local", "pbs", "portable", "model"]
             for target in targets:
                 page.click(f"[data-target={target}]")
                 expect(page.locator("#studioTarget")).to_have_value(target)
@@ -240,7 +247,7 @@ def exercise(root, samples, output, i):
             assert events.count("POST /api/export-zip") == 2
             print("OK",i,window["bounds"],events,flush=True)
             row = dict(window=window["bounds"], headless=False,
-                isolated=True, wizard_reloaded=True, switched=["local","pbs","local"], outside=outside,
+                isolated=True, wizard_reloaded=True, switched=["local", *switches], outside=outside,
                 candidates=2, peaks=0, distinct_cjk_glyphs=4,
                 members={n:hashlib.sha256(s.encode()).hexdigest() for n,s in files.items()},
                 identical=reopened==files, requests=events, errors=errors, observations=observed,
@@ -255,7 +262,7 @@ def exercise(root, samples, output, i):
         json.dump(row, stream, indent=2)
 
 
-def restart(root, samples, output):
+def restart(root, samples, output, *, local_only=False):
     output.mkdir(exist_ok=False, parents=True)
     # Both launches share only this disposable home, never the user's Downloads.
     with tempfile.TemporaryDirectory(prefix="private-smoke-", ignore_cleanup_errors=True) as work:
@@ -267,7 +274,8 @@ def restart(root, samples, output):
                    PYTHONPATH=work, CONDA_PREFIX=work, PLAYWRIGHT_BROWSERS_PATH=work)
         for i in (1, 2):
             subprocess.run([sys.executable, "-ISB", "-X", "utf8", Path(__file__).resolve(),
-                            root, samples, output, str(i)], check=True, cwd=work, env=env)
+                            root, samples, output, str(i), *(["--local-only"] if local_only else [])],
+                           check=True, cwd=work, env=env)
     leftovers = [p.relative_to(work) for p in Path(work).rglob("*") if p.is_file()]
     assert all(os.name == "nt" and re.fullmatch(
                r"AppData/LocalLow/SogouPY/(?:LOG/APP/SGTool_\d+\.log|logs/SGTool/\d+/log\.txt)",p.as_posix())
@@ -283,8 +291,12 @@ def restart(root, samples, output):
 if __name__ == "__main__":
     assert __debug__
     paths = [Path(arg).resolve() for arg in sys.argv[1:4]]
-    if len(sys.argv) == 4:
-        restart(*paths)
+    args = sys.argv[4:]
+    local_only = args[-1:] == ["--local-only"]
+    if local_only:
+        args.pop()
+    if not args:
+        restart(*paths, local_only=local_only)
     else:
-        assert sys.argv[4:] in (["1"], ["2"])
-        exercise(*paths, int(sys.argv[4]))
+        assert args in (["1"], ["2"])
+        exercise(*paths, int(args[0]), local_only=local_only)

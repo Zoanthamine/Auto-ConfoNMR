@@ -20,7 +20,7 @@ def _attempt_actions(row, online, submit):
     }
 
 
-def present(result):
+def present(result, *, report_access=True):
     """A managed request is one admission containing independent candidate attempts."""
     rows = result["attempts"]
     online = result["online"]
@@ -34,9 +34,11 @@ def present(result):
                    "published", "pending", "verified", "transfer_required"} else
                None if delivery.get("enabled") else "read_only")
     attempts = {row["attempt_id"]: _attempt_actions(row, online, result["submit"]) for row in rows}
+    # A verified local mirror remains readable while the compute host is offline.
+    readable = report_access and verified and delivery.get("local") and delivery.get("samples")
     result["actions"] = dict(attempts=attempts, publish=_action(blocked),
                              transfer=_action(blocked or (None if delivery.get("transfer_id") else "no_source")),
-                             open=_action(None if verified and delivery else "no_report"))
+                             open=_action(None if readable else "no_report"))
     result["report_version"] = delivery.get("local") or delivery.get("source")
     result["refreshable"] = online and any(row["state"] != "exited" and not row["uncertain"] for row in rows)
     result["batches"] = [dict(id=result["run_id"], candidates=[row["candidate"] for row in rows],
