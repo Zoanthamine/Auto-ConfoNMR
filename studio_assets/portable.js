@@ -72,7 +72,10 @@ async function importStudioBundle(input,practice=false){
       if(request!==state.importVersion)return;
       if(inspection.ok===false)throw new Error(inspection.error);
     }
-    if(m.solvent)el('solvent').value=m.solvent;
+    el('solvent').value=d.effective_solvent;
+    el('omittedAnalysis').textContent=d.omitted_analysis.join(', ');
+    el('analysisWarning').hidden=!d.omitted_analysis.length;
+    el('clustering_profile').value=m.clustering_profile;
     if(m.charge!==undefined)el('charge').value=m.charge;
     if(m.multiplicity!==undefined)el('multiplicity').value=m.multiplicity;
     if(m.opt_engine)el('opt_engine').value=m.opt_engine;
@@ -90,14 +93,23 @@ async function importStudioBundle(input,practice=false){
     if(m.task_preset&&taskPresets[m.task_preset]){
       el('task_preset').value=m.task_preset;applyTaskPreset(taskPresets[m.task_preset]);
     }else{el('task_preset').value='custom'}
-    if(m.modules){
-      nmrIds.forEach(function(id){el('nmr_'+id).checked=d.effective_methods.includes(id)});
-      moduleIds.forEach(function(id){if(el('mod_'+id))el('mod_'+id).checked=Boolean(m.modules[id])});
-      if(m.modules.conformer_weight)el('conformer_weight').value=m.modules.conformer_weight;
-      if(m.modules.ecd_states)el('ecd_states').value=m.modules.ecd_states;
-      if(m.modules.ecd_solvent)el('ecd_solvent').value=m.modules.ecd_solvent;
-      if(m.modules.ecd_methods)el('ecd_tier').value=m.modules.ecd_methods.join(',');
+    // Keep the sender's order. New selections follow it in normal UI order.
+    state.methodOrder=Array.from(new Set(d.effective_methods.concat(nmrIds)));
+    nmrIds.forEach(function(id){el('nmr_'+id).checked=d.effective_methods.includes(id)});
+    var modules=d.effective_modules;
+    moduleIds.forEach(function(id){el('mod_'+id).checked=modules[id]});
+    el('conformer_weight').value=modules.conformer_weight;
+    el('ecd_states').value=modules.ecd_states;
+    el('ecd_solvent').value=modules.ecd_solvent;
+    // A valid v1 combination may have no matching shortcut in the form.
+    var tier=el('ecd_tier'), value=modules.ecd_methods.join(',');
+    tier.querySelector('option[data-imported]')?.remove();
+    if(!Array.from(tier.options).some(function(o){return o.value===value})){
+      var option=new Option('M'+modules.ecd_methods.join(' + M'),value);
+      option.dataset.imported='true';
+      tier.add(option);
     }
+    tier.value=value;
     updateTaskControls();
     if(d.config_only){
       updatePrepareSummary();

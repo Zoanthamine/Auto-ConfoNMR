@@ -5,10 +5,19 @@
 | 现有材料 | 操作 | 可用内容 |
 |---|---|---|
 | 一个 HTML | 在普通工作台选择或拖入文件 | 页内导航、图表和内嵌数据导出。工作台会提示配套附件不可用 |
-| 完整离线样品目录 | 保留相对位置，直接打开可信的诊断报告 | 原始相对链接和本页导出。旧工作台的目录预览仍限原有白名单 |
+| 完整离线样品目录 | 在普通工作台选择「核对样品目录」。确认来源和文件摘要后，保留相对位置，直接打开可信的诊断报告 | 目录核对显示报告和标准附件的 SHA-256。直接打开原件可用原始相对链接，旧路径预览仍限原有白名单 |
 | 本机受信的已发布工程 | 宿主在独立的[本机控制实例](studio-control.md)登记样品 | 已核验的报告和该样品声明的公开附件 |
 
 只有完整、受信的[发布版本](report-publication.md)才能登记。宿主负责确定所有者、绝对工程目录和样品名，确保项目在本机私有目录内。不要让其他进程改写版本目录或把外部上传的目录当成受信工程。诊断报告能含有科研数据和用户填写的文字。分享报告前仍需核对这些内容。
+
+## 迁移前后核对离线目录
+
+1. 在「报告查看器」点「核对样品目录」，选直接包含 `诊断报告.html` 的单个样品目录。浏览器会请求选择整个目录。工作台在本机读取文件，不上传目录、不登记工程，也不执行报告脚本。
+2. 展开「查看报告和附件的 SHA-256」。在源端和接收端分别核对 HTML 和每个附件的摘要。一个附件的重复链接只计一次。不同候选的同名文件按完整相对路径分列。摘要相同只说明所读字节相同，来源、发布版本与科学结论仍需另核。
+3. 遇到「部分附件需复核」，按原目录补齐缺件，核对大小写、文件与目录重名、Windows 保留名称。只改副本，重新选取目录再核对。单个文件须非空且不超过 32 MiB，HTML 使用 UTF-8。仅检查报告中的静态标准附件链接。其他链接列为跳过，无关文件不参与摘要计算。
+4. 点「仅预览此报告的 HTML」后，工作台才在沙箱内打开刚才读取的 HTML。页内脚本和内嵌导出可用，预览不会接收目录中的附件或下载权限。改选其他报告时，旧目录的核对结果自动清除。
+
+**Offline folder check**　In Report Viewer, choose **Check sample folder** and select one sample folder containing `诊断报告.html` directly. Check the original and destination copies separately. Compare SHA-256 digests for the HTML and each linked standard attachment by relative path. Resolve missing files and case conflicts on a copy. The check reads local files only, skips nonstandard links and runs no report scripts. It verifies neither provenance nor scientific results. Choose **Preview HTML only** to run the report in the existing sandbox with embedded exports. Separate attachments remain unavailable there.
 
 ## 从宿主打开
 

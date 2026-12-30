@@ -50,6 +50,7 @@
   <div class="portable-bar" aria-label="跨电脑便携恢复">
     <label class="chk">批量添加候选 · SDF / PDB<input id="customFiles" type="file" multiple accept=".pdb,.sdf,.mol,.smi,.txt" onchange="uploadCustomFiles(this)"></label>
     <label class="chk">恢复便携包 · ZIP / JSON<input id="importExportFile" type="file" accept=".json,.zip,application/json,application/zip" onchange="importStudioBundle(this)"></label>
+    <div id="analysisWarning" role="status" hidden><strong>以下后处理设置未恢复。请保留原包，再导出将使用预设值。</strong> <code id="omittedAnalysis"></code></div>
   </div>
   <h2 id="studioStep1">1 · 输入结构与识别手性中心和 E/Z 双键</h2>
   <div class="toolbar">
@@ -268,6 +269,13 @@
       <div class="field"><label for="sampling_solvation">CREST 隐式溶剂</label>
         <select id="sampling_solvation"><option value="alpb">alpb（跟随核磁溶剂，默认）</option><option value="none">none（气相采样）</option></select>
       </div>
+      <div class="field"><label for="clustering_profile">构象聚类方案</label>
+        <select id="clustering_profile">
+          <option value="coarse">coarse（默认）</option>
+          <option value="fine">fine（精细聚类）</option>
+          <option value="gfn_coarse">gfn_coarse（仅 GFN 粗聚类）</option>
+        </select>
+      </div>
       <div class="field"><label for="openconf_enabled">OpenConf 补充构象</label>
         <select id="openconf_enabled"><option value="true">开启：用 OpenConf 额外生成 ≤50 个构象，合并进同一构象池补漏（默认）</option><option value="false">关闭：只用 CREST 采样</option></select>
       </div>
@@ -318,7 +326,6 @@
     <span class="hint">可免等计算，直接交互体验红线预警、2D 误差热图与多范式投票</span>
   </div>
   <div id="reportDropzone" class="dropzone">将诊断报告拖放到此处，或选择文件 / 填写路径预览</div>
-  <p class="hint" id="reportNotice" role="status" hidden>单个 HTML 的配套附件不可用。请打开完整离线目录或已登记报告。本页内嵌的导出功能仍可使用。</p>
   <div class="form-grid">
     <div class="field" style="grid-column:span 2"><label for="report">本地诊断报告.html 绝对路径</label><input id="report" placeholder="例如 D:/project/results/comparison_xxx/sample/诊断报告.html"></div>
   </div>
@@ -330,6 +337,24 @@
   </div>
   <div class="field"><label for="reportFile">选择本机 HTML 文件预览</label>
     <input id="reportFile" type="file" accept=".html,text/html" onchange="previewLocalReport(this)"></div>
+  <div class="report-folder">
+    <label class="file-pick-wrap">
+      <input id="reportFolder" type="file" webkitdirectory data-styled-file="1" class="file-input-hidden" onchange="checkReportFolder(this)">
+      <span class="file-pick-btn">核对样品目录</span>
+    </label>
+    <span class="hint">选择直接包含 诊断报告.html 的单个样品目录。只在本机读取报告和引用的标准附件，不上传文件。</span>
+    <div id="reportCheck" hidden>
+      <p><code id="reportFolderName"></code> <strong role="status" id="reportCheckStatus"></strong> <span id="reportTally"></span></p>
+      <details id="reportCheckDetails" hidden>
+        <summary>查看报告和附件的 SHA-256</summary>
+        <code>诊断报告.html</code><code class="digest" id="reportPageDigest"></code>
+        <ol id="reportCheckList"></ol>
+      </details>
+      <p class="hint">请与来源副本逐项比对摘要。目录核对不验证来源，也不授予下载权限。</p>
+      <button type="button" class="ghost" id="reportFolderPreview" hidden>仅预览此报告的 HTML</button>
+    </div>
+  </div>
+  <p class="hint" id="reportNotice" role="status" hidden>单个 HTML 的配套附件不可用。请打开完整离线目录或已登记报告。本页内嵌的导出功能仍可使用。</p>
   <iframe id="reportFrame" sandbox="allow-scripts allow-downloads" referrerpolicy="no-referrer" allowfullscreen class="report-frame" style="display:none" title="诊断报告预览"></iframe>
 </section>
 </main>

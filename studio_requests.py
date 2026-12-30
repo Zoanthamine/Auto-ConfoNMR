@@ -8,7 +8,7 @@ import shlex
 import tempfile
 import zipfile
 from contextlib import nullcontext
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 
 import stereo_enum
 from protocol_options import task_selection
@@ -377,11 +377,10 @@ def api_prepare(payload):
 def api_export_zip(payload):
     """Build a portable, path-independent ZIP bundle ready for any cluster or workstation."""
     bundle = _validate_and_build_bundle({**payload, 'mode': 'zip'}, require_directory=False)
-    raw_name = str(payload.get('package_name') or '').strip()
-    if not raw_name and payload.get('directory'):
-        raw_name = Path(str(payload['directory']).strip()).name
-    from pathlib import PureWindowsPath
-
+    # A Windows sender may export via a Linux host. Never put the parent path
+    # into the download name or the ZIP root, regardless of separator style.
+    name = str(payload.get('package_name') or '').strip() or str(payload.get('directory') or '').strip()
+    raw_name = PureWindowsPath(name).name
     slug = re.sub(r'[^A-Za-z0-9_-]+', '_', raw_name).strip('_')[:250] or 'confonmr_portable'
     if PureWindowsPath(slug).is_reserved():
         slug = '_' + slug
@@ -389,6 +388,8 @@ def api_export_zip(payload):
     with zipfile.ZipFile(buf, 'w', compression=zipfile.ZIP_DEFLATED) as zf:
         def write_entry(rel_path, text):
             info = zipfile.ZipInfo(f'{slug}/{rel_path}')
+            # The permission bits below follow Unix conventions on every host.
+            info.create_system = 3
             info.external_attr = (0o755 if rel_path.endswith('.sh') else 0o644) << 16
             zf.writestr(info, (text if text.endswith('\n') else text+'\n').encode('utf-8'))
 
@@ -404,10 +405,30 @@ def api_export_zip(payload):
     return {'ok': True, 'filename': f'{slug}.zip', 'bytes': buf.getvalue()}
 
 
+def _export_task(data):
+    return task_selection(data.get('task_preset'), data.get('nmr_methods'),
+                          data['modules'], data['module_analysis'])
+
+
 def _effective_methods(data):
     """Older v1 manifests may omit methods or override the preset with a conformers base."""
-    return task_selection(data.get('task_preset'), data.get('nmr_methods'),
-                          data['modules'], data['module_analysis'])['methods']
+    return _export_task(data)['methods']
+
+
+def _form_settings(data):
+    """Resolve legacy partial settings without taking defaults from the previous form."""
+    from solvent_options import canonical_solvent
+
+    task = _export_task(data)
+    modules = task['modules']
+    modules['ecd_solvent'] = canonical_solvent(modules['ecd_solvent'])
+    # Postprocessing references can point to files outside the workbench.
+    # List changed keys only, without adopting settings that have no controls.
+    defaults = task_selection(data.get('task_preset'))['module_analysis']
+    omitted = sorted(k for k, value in task['module_analysis'].items() if value != defaults[k])
+    return dict(effective_methods=task['methods'], effective_modules=modules,
+                omitted_analysis=omitted,
+                effective_solvent=canonical_solvent(data['solvent']))
 
 
 def api_import_export(payload):
@@ -421,7 +442,7 @@ def api_import_export(payload):
         keys = ('format', 'version', 'calibration', *STUDIO_EXPORT_OPTIONS)
         data = {key: data[key] for key in keys if key in data}
         return {'ok': True, 'config_only': True, 'has_structures': False,
-                'effective_methods': _effective_methods(data),
+                **_form_settings(data),
                 'manifest': data, 'candidates': [], 'assignment_rows': []}
     encoded = payload.get('zip_base64')
     if not isinstance(encoded, str) or not encoded or payload.get('config_only'):
@@ -441,12 +462,15 @@ def api_import_export(payload):
         text = files[item.get('sdf', item['input'])]
         variant = stereo_enum.prepare_custom_candidate(cid, text, fmt=fmt)['variant']
         mol = stereo_enum.load_structure(text, fmt=fmt)
+        # The renderer can re-embed a structure or rewrite its headers. Keep
+        # the validated v1 blocks, including the absence of a companion SDF.
+        variant.update(pdb_text=files[item['input']], sdf_text=text if fmt == 'sdf' else None)
         variant.update(_describe_molecule(mol), assignment_svg=_assignment_svg(mol))
         variant['id'] = cid
         candidates.append({'id': cid, 'input': item['input'], 'sdf': item.get('sdf'), 'variant': variant})
     peaks = (manifest['experiment'] or {}).get('rows', [])
     return {'ok': True, 'config_only': False, 'has_structures': True, 'manifest': manifest,
-            'effective_methods': _effective_methods(manifest),
+            **_form_settings(manifest),
             'candidates': candidates, 'assignment_rows': assignments,
             'assignment_status': 'assigned' if assignments else 'pending' if peaks else 'no_peaks'}
 

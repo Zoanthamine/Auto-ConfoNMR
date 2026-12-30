@@ -12,6 +12,7 @@ import zipfile
 from portable_archive import read_zip
 from studio_cases import case_zip
 from studio_export import STUDIO_EXPORT_OPTIONS
+from test_portable_project import portable_payload
 import web_studio as studio
 
 
@@ -55,6 +56,96 @@ def reexport(raw):
 
 
 class TransferTests(unittest.TestCase):
+    def test_zip_makes_the_same_portable_root_for_both_path_styles(self):
+        payload = portable_payload()
+        expected = studio.api_export_zip(dict(payload, package_name="exchange"))
+        self.assertEqual(expected["filename"], "exchange.zip")
+        for key in ("directory", "package_name"):
+            for path in (r"C:\sender\exchange", "/sender/exchange/"):
+                with self.subTest(key=key, path=path):
+                    self.assertEqual(studio.api_export_zip(dict(payload, **{key: path})), expected)
+        with zipfile.ZipFile(io.BytesIO(expected["bytes"])) as archive:
+            for member in archive.infolist():
+                self.assertEqual(member.create_system, 3)
+                self.assertEqual(member.external_attr >> 16, 0o755 if member.filename.endswith(".sh") else 0o644)
+
+    def test_pdb_only_source_keeps_its_original_format_and_text(self):
+        payload = portable_payload()
+        first = payload["candidates"][0]
+        first.pop("sdf_text")
+        first["pdb_text"] = "REMARK   1 ORIGINAL A\n" + first["pdb_text"]
+        original = studio.api_export_zip(payload)["bytes"]
+        restored = read_zip(reexport(original))
+        self.assertNotIn("inputs/A.sdf", restored)
+        self.assertEqual(restored["inputs/A.pdb"], first["pdb_text"])
+        self.assertEqual(restored["assignments.csv"], read_zip(original)["assignments.csv"])
+
+    def test_browser_reopens_custom_order_and_then_clears_it_for_next_package(self):
+        try:
+            from playwright.sync_api import expect, sync_playwright
+        except ModuleNotFoundError as exc:
+            if exc.name != "playwright":
+                raise
+            self.skipTest("install Playwright for the portable Studio browser test")
+
+        server, thread, url = studio.start_server()
+        self.addCleanup(server.server_close)
+        self.addCleanup(thread.join)
+        self.addCleanup(server.shutdown)
+        driver = self.enterContext(sync_playwright())
+        browser = driver.chromium.launch(headless=True)
+        self.addCleanup(browser.close)
+        context = browser.new_context(accept_downloads=True, service_workers="block")
+        self.addCleanup(context.close)
+        context.route("**/*", lambda route: route.continue_() if route.request.url.startswith(url + "/")
+                      else route.abort())
+        page = context.new_page()
+        page.set_default_timeout(10000)
+        errors = []
+        page.on("pageerror", lambda error: errors.append(str(error)))
+        page.goto(url)
+
+        def transfer(data):
+            field = page.locator("#importExportFile")
+            with page.expect_response("**/api/import-export") as response:
+                field.set_input_files(dict(name="sample.zip", mimeType="application/zip", buffer=data))
+            self.assertTrue(response.value.json()["ok"])
+            expect(field).to_have_value("")
+            with page.expect_download() as download:
+                page.locator("#exportZipBtn").click()
+            self.assertFalse(errors)
+            return download.value.path().read_bytes()
+
+        payload = dict(portable_payload(), task_preset="custom", nmr_methods=["NMR_acc", "NMR_fast"],
+                       clustering_profile="fine", modules=dict(ecd=True, ecd_methods=["02", "01"],
+                                                               ecd_solvent="MeCN", ecd_states=31))
+        for candidate in payload["candidates"]:
+            title = "Imported " + candidate["id"]
+            candidate["sdf_text"] = title + "\n" + candidate["sdf_text"].split("\n", 1)[1]
+        source = studio.api_export_zip(payload)["bytes"]
+        restored = transfer(source)
+        self.assertEqual(data_view(restored), data_view(source))
+        config = receive(restored)["manifest"]
+        self.assertEqual(config["clustering_profile"], "fine")
+        self.assertEqual(config["modules"]["ecd_methods"], ["02", "01"])
+        self.assertEqual(config["modules"]["ecd_solvent"], "acetonitrile")
+        self.assertEqual(config["modules"]["ecd_states"], 31)
+        self.assertEqual(transfer(restored), restored)
+        advanced = studio.api_export_zip(dict(payload, module_analysis={"top_n": 137}))["bytes"]
+        exported = transfer(advanced)
+        self.assertTrue(page.locator("#analysisWarning").is_visible())
+        self.assertEqual(page.locator("#omittedAnalysis").text_content(), "top_n")
+        self.assertEqual(exported, restored)
+        ordinary = transfer(case_zip("merged"))
+        self.assertTrue(page.locator("#analysisWarning").is_hidden())
+        self.assertEqual(page.locator("#omittedAnalysis").text_content(), "")
+        config = receive(ordinary)["manifest"]
+        self.assertEqual(config["clustering_profile"], "coarse")
+        self.assertEqual(config["nmr_methods"], ["NMR_fast", "NMR_acc"])
+        self.assertEqual(config["modules"]["ecd_methods"], ["01", "02"])
+        self.assertEqual(config["modules"]["ecd_states"], 50)
+        self.assertEqual(page.locator("#ecd_tier option[data-imported]").count(), 0)
+
     def test_clean_reexport_keeps_full_signal_text_and_candidate_specific_locks(self):
         for case, expected in (("zero", (0, 0)), ("merged", (7, 14)), ("split", (8, 16))):
             with self.subTest(case=case):

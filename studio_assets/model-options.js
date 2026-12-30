@@ -1,11 +1,12 @@
 function taskChoices(){
-  var methods=nmrIds.filter(function(id){return el('nmr_'+id).checked});
+  var methods=(state.methodOrder||nmrIds).filter(function(id){return el('nmr_'+id).checked});
   var modules={base:methods.length?'nmr':'conformers',conformer_weight:el('conformer_weight').value,
     ecd_states:Number(el('ecd_states').value),ecd_solvent:el('ecd_solvent').value,ecd_methods:el('ecd_tier').value.split(',')};
   moduleIds.forEach(function(id){modules[id]=el('mod_'+id).checked});
   return {task_preset:el('task_preset').value,nmr_methods:methods,modules:modules};
 }
 function applyTaskPreset(preset){
+  state.methodOrder=null;
   nmrIds.forEach(function(id){el('nmr_'+id).checked=preset.methods.indexOf(id)>=0});
   moduleIds.forEach(function(id){el('mod_'+id).checked=preset.modules[id]});
   el('conformer_weight').value=preset.modules.conformer_weight;

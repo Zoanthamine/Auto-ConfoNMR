@@ -2,6 +2,7 @@
 
 This checks the packaged application, not a clean OS or an independent user trial.
 """
+from collections import Counter
 from contextlib import contextmanager, ExitStack
 import hashlib
 import json
@@ -111,6 +112,9 @@ def exercise(root, samples, output, i, *, local_only=False):
     with observation(root) as observed:
         events, errors = [], []
         outside = {"failed":0, "responses":0}
+        failures, blocked = Counter(), Counter()
+        def count_abort(kind):
+            blocked[kind] += 1
         def observe(ctx, origin):
             def track(request, key=None):
                 if request.url.startswith(origin + "/"):
@@ -118,11 +122,13 @@ def exercise(root, samples, output, i, *, local_only=False):
                         events.append(request.method + " " + urlsplit(request.url).path)
                 elif key and request.url.startswith(("https://","http://")):
                     outside[key] += 1
+                    if key == "failed":
+                        failures[request.resource_type] += 1
             ctx.on("request", track)
             ctx.on("requestfailed", lambda request: track(request, "failed"))
             ctx.on("response", lambda response: track(response.request, "responses"))
             ctx.on("page", lambda p: p.on("pageerror", lambda e: errors.append(str(e))))
-        with desktop_host.session(exports, observe=observe) as (page, wizards, browser):
+        with desktop_host.session(exports, observe=observe, on_blocked=count_abort) as (page, wizards, browser):
             page.set_default_timeout(13000)
             cdp = browser.new_browser_cdp_session()
             window = cdp.send("Browser.getWindowForTarget", {
@@ -242,6 +248,8 @@ def exercise(root, samples, output, i, *, local_only=False):
             assert len(observed["python_launches"]) == model_start
             assert not errors, errors
             assert not outside["responses"], outside
+            outside.update(aborted_by_type=dict(blocked), failed_by_type=dict(failures))
+            assert blocked == failures, outside
             assert not any(x in line for line in events for x in ("submit","dispatch","/runs","install","connect"))
             assert len(list(exports.glob("*.zip"))) == 2*i + 1
             assert events.count("POST /api/export-zip") == 2

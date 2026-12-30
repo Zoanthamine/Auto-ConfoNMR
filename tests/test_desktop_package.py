@@ -6,7 +6,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 from desktop_bootstrap import checked, library_path, prepare
-from desktop_host import approved, save_export
+from desktop_host import approved, route_local, save_export
 
 
 class DesktopPackage(unittest.TestCase):
@@ -38,6 +38,24 @@ class DesktopPackage(unittest.TestCase):
         probe = Mock(side_effect=[missing, ok])
         self.assertEqual(library_path("browser", self.directory, probe), str(self.directory))
         self.assertEqual(probe.call_args.kwargs["env"]["LD_LIBRARY_PATH"], str(self.directory))
+
+    def test_window_route_counts_aborted_http_types_without_recording_urls(self):
+        origin = "http://127.0.0.1:1241"
+        blocked = []
+        for url, kind, local in [(origin + "/wizard", "document", True),
+                                 (origin + "0/image", "image", False),
+                                 ("https://example.invalid/sample.js?private=yes", "script", False),
+                                 ("file:///example", "document", False)]:
+            route = Mock(request=Mock(url=url, resource_type=kind))
+            route_local(route, origin, blocked.append)
+            self.assertEqual((route.continue_.call_count, route.abort.call_count),
+                             (1, 0) if local else (0, 1))
+        self.assertEqual(blocked, ["image", "script"])
+        broken = Mock(request=Mock(url="https://example.invalid/", resource_type="image"))
+        broken.abort.side_effect = RuntimeError("window closed")
+        with self.assertRaises(RuntimeError):
+            route_local(broken, origin, blocked.append)
+        self.assertEqual(blocked, ["image", "script"])
 
     def test_download_cannot_choose_directory_or_replace_an_old_export(self):
         payload = self.directory / "x"

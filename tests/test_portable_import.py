@@ -194,6 +194,19 @@ class PortableImportTests(unittest.TestCase):
                     self.assertEqual(result["effective_methods"], methods)
                     self.assertNotIn("nmr_methods", result["manifest"])
 
+    def test_legacy_partial_settings_restore_defaults_and_solvent_aliases(self):
+        files = self.altered(lambda m, f: m.update(
+            task_preset="full_evidence", solvent="DMSO-d6", modules={"ecd_solvent": "MeCN"}))
+        for request in (zipped(files), dict(json_text=files["studio_export.json"], config_only=True)):
+            result = studio.api_import_export(request)
+            self.assertEqual(result["effective_solvent"], "dmso")
+            modules = result["effective_modules"]
+            self.assertTrue(modules["coupling"] and modules["ecd"])
+            self.assertEqual(modules["ecd_solvent"], "acetonitrile")
+            self.assertEqual(modules["ecd_methods"], ["01", "02"])
+            self.assertEqual(modules["ecd_states"], 50)
+            self.assertEqual(result["manifest"]["modules"], {"ecd_solvent": "MeCN"})
+
     def test_studio_cannot_create_a_nonportable_candidate_or_archive_name(self):
         payload = portable_payload()
         payload.pop("assignment_rows")

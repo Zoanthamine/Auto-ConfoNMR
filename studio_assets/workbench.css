@@ -71,6 +71,16 @@ pre.attention{border-color:#f4be69;background:#fff7e8;color:#854000}
 .tabs button{background:#e7ebf6;color:#26314a}
 .tabs button.on{background:#3b5bdb;color:#fff}
 /* Report preview and transient feedback */
+.report-folder{margin-top:14px;padding:12px;border:1px solid var(--border);border-radius:8px;overflow-wrap:anywhere}
+.report-folder .file-pick-wrap{margin-right:8px}
+#reportCheck p{margin:8px 0}
+#reportCheck summary{cursor:pointer;color:#254676}
+#reportCheckList{max-height:20rem;overflow:auto;margin:6px 0;padding:0 0 0 28px}
+#reportCheckList li{padding:6px 0;border-top:1px solid var(--border)}
+#reportCheckList code{white-space:normal;overflow-wrap:anywhere}
+#reportCheck .digest{display:block;color:#475569;font-size:12px;white-space:normal;overflow-wrap:anywhere}
+#reportCheckStatus,#reportCheckList b{color:#14655d}
+#reportCheck:is([data-state=error],[data-state=partial]) #reportCheckStatus,#reportCheckList li:not([data-state=ok]) b{color:#914215}
 iframe.report-frame{
   width:100%;height:70vh;min-height:420px;border:1px solid var(--border);
   border-radius:var(--radius-card);background:var(--surface);margin-top:var(--space-3)

@@ -25,6 +25,7 @@ async function buildPrepareBody(requireDir){
     calibration:el('calibration')?.value||'orca7_stx150_schemeC',
     hbond_profile:el('polyolProfile')?.checked?'polyol':'off',
     budget_profile:document.getElementById('budget').value,
+    clustering_profile:el('clustering_profile').value,
     sampling_engine:document.getElementById('sampling_engine').value,
     sampling_solvation:document.getElementById('sampling_solvation').value,
     openconf_enabled:document.getElementById('openconf_enabled').value==='true',

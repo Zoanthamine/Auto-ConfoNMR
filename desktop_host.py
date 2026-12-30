@@ -50,8 +50,19 @@ def approved(source, page, url, owner, target):
             and target in ("model", "portable", "local", "pbs") and identity() == owner)
 
 
+def route_local(route, origin, on_blocked=None):
+    """Keep each window on its own service. Diagnostic hooks only get a resource type."""
+    request = route.request
+    if request.url.startswith(origin + "/"):
+        route.continue_()
+        return
+    route.abort()
+    if on_blocked is not None and request.url.startswith(("http://", "https://")):
+        on_blocked(request.resource_type)
+
+
 @contextmanager
-def session(exports, *, projects=None, observe=None):
+def session(exports, *, projects=None, observe=None, on_blocked=None):
     from playwright.sync_api import sync_playwright
     import web_studio
     import studio_setup
@@ -68,8 +79,7 @@ def session(exports, *, projects=None, observe=None):
             return server
         def context(server):
             ctx = browser.new_context(service_workers="block", no_viewport=True)
-            ctx.route("**/*", lambda route: route.continue_()
-                      if route.request.url.startswith(server.url + "/") else route.abort())
+            ctx.route("**/*", lambda route: route_local(route, server.url, on_blocked))
             if observe is not None:
                 observe(ctx, server.url)
             return ctx
