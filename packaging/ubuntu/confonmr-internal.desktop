@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Auto-ConfoNMR Setup
+Name[zh_CN]=Auto-ConfoNMR 安装与维护
+Comment=Install or maintain your private modelling workbench
+Comment[zh_CN]=安装或维护个人建模工作台
+Exec=/opt/confonmr-internal/setup
+Terminal=false
+Categories=Education;Science;Chemistry;

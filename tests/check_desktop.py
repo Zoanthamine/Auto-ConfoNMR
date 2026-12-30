@@ -164,6 +164,11 @@ def exercise(root, samples, output, i, *, local_only=False):
                 assert windows, "No visible native browser window"
             assert browser.version == meta["chromium"] and window["bounds"]["width"] > 0
             assert page.input_value("#studioTarget") == "model"
+            page.click("#langToggle")
+            expect(page.locator("html")).to_have_attribute("lang", "en")
+            page.click("#langToggle")
+            expect(page.locator("html")).to_have_attribute("lang", "zh-CN")
+            assert observed["python_launches"] == ["playwright"] and not observed["local_actions"]
             page.screenshot(path=output / f"workbench-{i}.png", timeout=35000)
             page.click("#openEnvironment")
             expect(page.locator("#environmentHint")).not_to_have_text("", timeout=13000)
@@ -260,7 +265,8 @@ def exercise(root, samples, output, i, *, local_only=False):
             print("OK",i,window["bounds"],events,flush=True)
             row = dict(window=window["bounds"], headless=False,
                 isolated=True, wizard_reloaded=True, switched=["local", *switches], outside=outside,
-                candidates=2, peaks=0, distinct_cjk_glyphs=4,
+                candidates=2, peaks=0, distinct_cjk_glyphs=4, languages=["en", "zh-CN"],
+                model_child_launches=len(observed["python_launches"]) - model_start,
                 members={n:hashlib.sha256(s.encode()).hexdigest() for n,s in files.items()},
                 identical=reopened==files, requests=events, errors=errors, observations=observed,
                 restored_from_round=1, practice_excluded=7, targets=targets,

@@ -45,7 +45,9 @@ class InventoryTests(unittest.TestCase):
         self.assertNotIn("resources/isostat", snapshot["files"])
         self.assertIn("wsl_entry.py", remote["files"])
         self.assertEqual(set(info.paths.values()) - set(desktop["files"]) - set(remote["files"]),
-                         {"installer.py", "check_population.py", "check_sc03.py", "replay_population.py",
+                         {"installer.py", "packaging/maintain.py", "packaging/ubuntu/build.py",
+                          "packaging/ubuntu/smoke.py", "packaging/windows/build.py", "packaging/windows/probe.py",
+                          "check_population.py", "check_sc03.py", "replay_population.py",
                           "replay_rc2.py", "sts_sensitivity.py", "site_card.py"})
         for name in ("studio_setup.py", "web_studio.py", "task_host.py", "release_summary.py"):
             self.assertIn(name, desktop["files"])

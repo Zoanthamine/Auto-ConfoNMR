@@ -1,0 +1,18 @@
+Package: confonmr-internal
+Version: {version}
+Architecture: amd64
+Section: science
+Priority: optional
+Maintainer: Auto-ConfoNMR internal builds <internal@invalid.example>
+Installed-Size: {size}
+X-ConfoNMR-Commit: {commit}
+X-ConfoNMR-Kit-SHA256: {kit}
+Depends: libc6 (>= 2.35), libc-bin, libatomic1, libstdc++6, libgcc-s1, x11-utils,
+ libgtk-3-0, libglib2.0-0, libnspr4, libnss3, libatk1.0-0, libatk-bridge2.0-0,
+ libdbus-1-3, libcups2, libexpat1, libxcb1, libxkbcommon0, libasound2, libgbm1,
+ libx11-6, libxext6, libcairo2, libpango-1.0-0, libudev1, libxcomposite1,
+ libxdamage1, libxfixes3, libxrandr2, libatspi2.0-0, fontconfig
+Description: Auto-ConfoNMR offline desktop setup (unsigned internal test)
+ Includes private Python, modelling libraries, browser and an optional
+ offline compute kit. Use the Applications menu to review the personal
+ installation. No site access, system activation or compute permission.
