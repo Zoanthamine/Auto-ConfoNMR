@@ -1,5 +1,6 @@
 """Plan experimental inputs by sample, then render from private copies under the caller's lock."""
 from copy import deepcopy
+import html
 import json
 from pathlib import Path
 import re
@@ -188,12 +189,18 @@ def validate_snapshot(inputs, sample, cfg):
 
 
 def check_rendered_sample(folder, paired):
+    from diagnostic_report import sample_marker
     page = _read_member(folder, "诊断报告.html").decode("utf8")
     require(page.startswith("<!DOCTYPE html>") and page.endswith("</body></html>")
             and '<section id="downloads">' in page and '<section id="conformers"' in page,
             "Incomplete diagnostic report")
     inputs = folder.parent / ("_inputs_" + folder.name)
     check = json.loads(_read_member(inputs, "data_check.json"))
+    sample = html.escape(check["sample"])
+    require(sample_marker(folder, digest(inputs / "data_check.json")) in page
+            and f"<title>诊断报告 · {sample}</title>" in page
+            and f"<h1>Auto-ConfoNMR 诊断报告 · {sample}</h1>" in page,
+            "Diagnostic report belongs to a different sample")
     modules = mo.options(json.loads(_read_member(inputs, "job_post.json")))
     # Shift assignments and each module's experimental pairing are independent.
     for module, kind, name, key in (
@@ -267,6 +274,7 @@ def render_sample(project, cfg, sample, folder, inputs, *, source, score_dp5=Non
     # Only the publisher builds a new, staged attachment set. Legacy offline
     # reports and ad-hoc HTML regeneration keep their original relative links.
     report["publish_attachments"] = True
+    report["checked_sha256"] = digest(inputs / "data_check.json")
     if sample["paired"]:
         batch.render_comparison(project, point, output, folder, inputs, report, evidence,
                                 batch.hydrogen_alignment(project, point), require_report=True,

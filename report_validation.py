@@ -273,25 +273,82 @@ def _workbook(path, expected):
                 _check(row, reference[key], key)
 
 
+def _comparison_scope(folder, cfg, output, result):
+    """Bind the scored data to this sample, including unlisted ranking metrics."""
+    inputs = folder.parent / ("_inputs_" + folder.name)
+    checked = _read(inputs / "data_check.json")
+    automatic = checked["shift_status"] == "auto_sorted_unassigned"
+    assignments = folder / "auto_assignments.csv" if automatic else inputs / "assignments.csv"
+    mode = "auto_sorted_unassigned" if automatic else "explicit_assignments"
+    require(checked["shift_status"] in ("paired_experiment", "auto_sorted_unassigned")
+            and result["assignment_mode"] == mode
+            and result["experiment_sha256"] == digest(inputs / "experiment.csv")
+            and result["assignments_sha256"] == digest(assignments), "Mismatched comparison inputs")
+    candidates = [entry["id"] for entry in cfg["candidates"]]
+    sources = _index(result["provenance"], "candidate")
+    require(checked["candidates"] == candidates and set(sources) == {(cid,) for cid in candidates}
+            and all(sources[cid,]["manifest_sha256"] == digest(Path(output) / cid / "conformers.json")
+                    for cid in candidates), "Mismatched comparison candidates")
+    branches = {branch["kind"] + "_" + branch["method"]: branch["kind"] for branch in cfg["postprocessing"]}
+    require(result["methods"] == cfg["methods"] and set(result["descriptive_fits"]) == set(cfg["methods"])
+            and isinstance(result["statistics"], dict)
+            and result["statistics"].keys() == branches.keys(), "Mismatched comparison methods")
+
+    for name, kind in branches.items():
+        entry = result["statistics"][name]
+        require(isinstance(entry, dict) and "probabilities" not in entry and "probabilities_percent" not in entry,
+                "Unexpected legacy ranking: " + name)
+        scores = entry.get("result", {})
+        require(isinstance(scores, dict), "Invalid scores: " + name)
+        if entry["status"] == "single_candidate_absolute_only":
+            require(kind == "sts" and len(candidates) == 1 and set(scores) == set(candidates)
+                    and "Prel_percent" not in scores[candidates[0]], "Unexpected single-candidate ranking")
+            continue
+        if entry["status"] != "exploratory_custom_protocol":
+            require(not scores, "Scores for an unassessed branch: " + name)
+            continue
+        eligible = {n for n, state in entry["nuclei"].items() if state["status"] == "scoreable"}
+        require(eligible and eligible <= {"C", "H"}, "Missing scoreable nucleus: " + name)
+        if kind == "sts":
+            require(eligible == {"C"}, "Unexpected STS nuclei")
+            tables = {"Prel_percent": {cid: row["Prel_percent"] for cid, row in scores.items()}}
+        else:
+            tables = scores["probabilities_percent"]
+            expected = {"combined", *eligible}
+            if kind == "dp4plus":
+                expected = {n + suffix for n in eligible for suffix in ("_scaled", "_unscaled", "_combined")}
+                expected.add("all_combined")
+            require(isinstance(tables, dict) and set(tables) == expected, "Invalid ranking metrics: " + name)
+        for metric, table in tables.items():
+            require(len(candidates) >= 2 and isinstance(table, dict) and set(table) == set(candidates)
+                    and all(type(value) in (int, float) and 0 <= value <= 100 for value in table.values())
+                    and abs(math.fsum(table.values()) - 100) < 1e-8,
+                    f"Invalid candidate probabilities: {name}/{metric}")
+
+
 def _comparison(folder, cfg, states, averages, result, counts):
     """Use method inputs, assignments, raw shielding and scores as independent witnesses."""
     keys = "method candidate signal"
     mapping = _index(_rows(folder / "assignment_snapshot.csv", keys+" atoms nucleus"), keys)
     artifacts = _read(folder / "reproducibility_manifest.json")["comparison_artifact_sha256"]
+    require(artifacts["comparison_results.json"] == digest(folder / "comparison_results.json"),
+            "Changed comparison results")
+    source = folder.parent / ("_inputs_" + folder.name)
+    peaks = list(_rows(source / "experiment.csv", "signal nucleus ppm"))
     if "model_numbering.json" in artifacts or (folder / "model_numbering.json").is_file():
         for name in ("model_numbering.json", "model_experiment.csv", "model_assignments.csv"):
             require(artifacts[name] == digest(folder / name), f"Model snapshot changed: {name}")
         numbering = _read(folder / "model_numbering.json")
         names = numbering["source_signals"]
-        inputs = folder.parent / ("_inputs_" + folder.name)
-        peaks = _rows(inputs / "experiment.csv", "signal nucleus ppm")
-        renamed = (dict(p, signal=names.get(p["signal"], p["signal"])) for p in peaks)
-        _verify(folder / "model_experiment.csv", "signal", _index(renamed, "signal"))
+        peaks = [dict(p, signal=names.get(p["signal"], p["signal"])) for p in peaks]
+        _verify(folder / "model_experiment.csv", "signal", _index(peaks, "signal"))
         # Per-method CH2 ranks can differ. Only the primary method defines this file.
         assignments = _index(_rows(folder / "model_assignments.csv", "candidate signal atoms"), "candidate signal")
         for (method, cid, signal), entry in mapping.items():
             if method == numbering["method"]:
                 require(assignments[cid, signal]["atoms"] == entry["atoms"], "Model assignment changed")
+    excluded = set(result["exchangeable_protons"]["excluded_signals"])
+    active = _index((p for p in peaks if p["signal"] not in excluded), "signal")
     summary, signals = {}, {}
     for method in cfg["methods"]:
         stats = result["statistics"]
@@ -301,7 +358,10 @@ def _comparison(folder, cfg, states, averages, result, counts):
         p = scores.get("probabilities_percent", {})
         model = orca7.parameters(cfg)["dp4"][method]
         inputs = _index(_rows(folder / f"method{method}_comparison_input.csv", "signal nucleus experimental_ppm"), "signal")
-        require(inputs and set(result["descriptive_fits"][method]) == set(states), f"Incomplete comparison: {method}")
+        require(inputs and inputs.keys() == active.keys() and set(result["descriptive_fits"][method]) == set(states),
+                f"Incomplete comparison: {method}")
+        for key, peak in active.items():
+            _check(inputs[key], dict(nucleus=peak["nucleus"], experimental_ppm=_number(peak["ppm"])), key)
         for cid in states:
             info = sts.get("result", {}).get(cid, {})
             summary[method, cid] = dict(
@@ -427,6 +487,7 @@ def validate_report(folder, cfg, output, *, paired=False):
         result = {}
         if paired:
             result = _read(folder / "comparison_results.json")
+            _comparison_scope(folder, cfg, output, result)
             _comparison(folder, cfg, states, averages, result, counts)
         elif modules["base"] == "nmr":
             require(_read(folder / "comparison_status.json")["status"] == "raw_exports_complete_assignment_required"

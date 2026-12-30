@@ -22,6 +22,7 @@ PYTHON = "runtime/bin/python3.12"
 ENTRY = "app/wsl_entry.py"
 OWNER = "Auto-ConfoNMR/compute/v1"
 SHA = r"[0-9a-f]{64}"
+RESERVE = 16 * 1024**2
 MODES = ("model", "xyz-quick", "sdf-quick", "xyz-refine", "sdf-refine")
 REFINE = """shermo openmpi openpyxl et-xmlfile scipy matplotlib packaging contourpy cycler
 fonttools kiwisolver pyparsing python-dateutil tzdata""".split()
@@ -320,6 +321,32 @@ class Compute:
     def _matches(self, row):
         return (row["pin"], row["mode"], row["external_xtb"]) == (self.pin, self.mode, self.external_xtb)
 
+    def _pending(self, row):
+        return self.root / (".previous-" + row["confirmation"] + ".json")
+
+    def _previous(self, scope, active):
+        # A crash after activation can leave previous.json one generation behind.
+        # Even a valid journal entry must match this version's original plan.
+        pending = self._pending(active)
+        previous = _pointer(pending if os.path.lexists(pending) else self.root / "previous.json")
+        _require(previous != active and self._record(previous["version"]) == previous, "no_previous")
+        action = "repair" if self._matches(previous) else "update"
+        body, _ = self._plan(scope, previous, action, self.root / active["version"])
+        _require(_sha(_encode(body)) == active["confirmation"], "no_previous")
+        return previous
+
+    def _finish_previous(self, scope, active):
+        # Writers hold the target lock. Keep the old pointer readable by older
+        # runtimes until the new active.json is durable.
+        pending = self._pending(active)
+        if os.path.lexists(pending):
+            self._previous(scope, active)
+            target = self.root / "previous.json"
+            if os.path.lexists(target):
+                _private(target)
+            os.replace(pending, target)
+            _sync(self.root)
+
     def versions(self):
         _, active = self._state()
         versions = []
@@ -366,6 +393,22 @@ class Compute:
                 action = "repair"
         source = self.root / current["version"] if action == "reuse" else self.bundle
         _require(source is not None, "Missing approved offline compute package")
+        body, files = self._plan(scope, current, action, source)
+        if action != "reuse":
+            # The original plan digest names the immutable copy. A lower cost
+            # requires a new confirmation, but never a new version directory.
+            original = _sha(_encode(body))
+            version = "version-" + original
+            if os.path.lexists(self.root / version):
+                _require(os.path.lexists(self.journal / (version + ".json")), "Unknown compute version directory")
+                _require(self._matches(self._record(version)), "Different pending compute activation")
+                _profile(self.root / version, self.pin, self.selected)
+                _verify(self.root / version, files)
+                body.update(resume_from=original, peak_extra_bytes=RESERVE)
+        return dict(body, confirmation=_sha(_encode(body)))
+
+    def _plan(self, scope, current, action, source):
+        """Original installation plan, also used to bind a rollback to its predecessor."""
         profile, files = _profile(source, self.pin, self.selected)
         size = sum(item["bytes"] for item in files.values()) + (source / "compute.json").stat().st_size
         terms = ["app/LICENSE", "app/LICENSE_NOTICE.md", "tools/notices/Molclus_LICENSE.txt"]
@@ -378,25 +421,13 @@ class Compute:
         present = sorted({v["component"] for v in files.values()})
         if "openmpi" in present:
             terms.append("Open MPI 4.1.8 private local trial")
-        reserve = 16 * 1024**2
         body = dict(scope=scope, action=action, previous=current, mode=self.mode,
                     external_xtb=self.external_xtb, pin=self.pin, components=present,
                     versions={name: profile["versions"][name] for name in present},
                     terms=terms, download_bytes=0, expanded_bytes=size,
-                    peak_extra_bytes=0 if action == "reuse" else size + 4096 * len(files) + reserve,
+                    peak_extra_bytes=0 if action == "reuse" else size + 4096 * len(files) + RESERVE,
                     admin_actions=[], reboot=False, production_release=False, compute_authority=False)
-        if action != "reuse":
-            # The original plan digest names the immutable copy. A lower cost
-            # requires a new confirmation, but never a new version directory.
-            original = _sha(_encode(body))
-            version = "version-" + original
-            if os.path.lexists(self.root / version):
-                _require(os.path.lexists(self.journal / (version + ".json")), "Unknown compute version directory")
-                _require(self._matches(self._record(version)), "Different pending compute activation")
-                _profile(self.root / version, self.pin, self.selected)
-                _verify(self.root / version, files)
-                body.update(resume_from=original, peak_extra_bytes=reserve)
-        return dict(body, confirmation=_sha(_encode(body)))
+        return body, files
 
     def _copy(self, version):
         profile, files = _profile(self.bundle, self.pin, self.selected)
@@ -449,11 +480,23 @@ class Compute:
                 self._copy(version)
             report = self._inspect(row)
             _require(self._state() == (plan["scope"], plan["previous"]), "Changed compute target")
+            previous = plan["previous"]
+            if previous:
+                old = Compute(self.root, None, previous["pin"], mode=previous["mode"],
+                              external_xtb=previous["external_xtb"])
+                old._finish_previous(plan["scope"], previous)
+                if os.path.lexists(self.root / "previous.json"):
+                    _private(self.root / "previous.json")
+                pending = self._pending(row)
+                if os.path.lexists(pending):
+                    _require(_pointer(pending) == previous, "Different pending predecessor")
+                else:
+                    _atomic(pending, previous)
             _idle()
-            if plan["previous"]:
-                _atomic(self.root / "previous.json", plan["previous"])
             _atomic(self.active, row)
             _require(self._state()[1] == row, "Unconfirmed compute activation")
+            if previous:
+                self._finish_previous(plan["scope"], row)
             return report
 
 

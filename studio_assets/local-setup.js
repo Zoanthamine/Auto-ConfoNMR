@@ -45,14 +45,22 @@
       configured:t('已配置 · 计算待实测','Configured · Computation unverified'),unverified:t('已核验组件，仍需诊断','Components checked. Diagnose next.'),
       verified_water_only:t('仅水分子自检通过','Water test only passed'),rollback:t('已回退，请重新核对版本','Rolled back. Recheck versions.'),
       uninstall:t('已卸载激活登记，数据保留','Activation removed. Data kept.')};
-    $('localStatus').textContent=[labels[r.state]||r.state,r.code,r.reason||r.host?.reason].filter(Boolean).join(' · ');
-    $('localStatus').className=r.state==='blocked'?'error':'notice';
+    const blocked=r.state==='blocked'||r.host?.state==='blocked';
+    const next=r.state==='confirm'&&t('点击“检查本机”复核下一步。','Click Check host to review the next step.');
+    $('localStatus').textContent=[labels[r.state]||r.state,r.code,r.reason||r.host?.reason,next].filter(Boolean).join(' · ');
+    $('localStatus').className=blocked?'error':'notice';
     $('localWhat').textContent=prompts[r.action]||'';
     if(r.host){
       const sel=$('localDistro');
       sel.replaceChildren();
-      for(const opt of r.host.options||[]) sel.add(new Option(opt.name+' · WSL '+opt.version,opt.name));
-      if(r.host.can_install) sel.add(new Option(t('独立 Ubuntu 26.04','Separate Ubuntu 26.04'),'new'));
+      if(['select','confirm'].includes(r.host.state)){
+        for(const opt of r.host.options||[]) {
+          if(opt.name!=='new') sel.add(new Option(opt.name+' · WSL '+opt.version,opt.name));
+        }
+        if(r.host.can_install&&!r.host.options.some(opt=>opt.name==='new'))
+          sel.add(new Option(t('独立 Ubuntu 26.04','Separate Ubuntu 26.04'),'new'));
+        if(r.host.pending==='registering') sel.selectedIndex=-1;
+      }
       $('localHost').hidden=!sel.length;
       $('localOptions').hidden=r.host.state!=='ready'||!r.kit;
       if(!r.kit) facts(t('计算包','Compute kit'),t('请使用含 compute.tar.gz 的离线包','Open a kit containing compute.tar.gz'));
@@ -105,6 +113,7 @@
     const {key,...safe}=d;
     $('localData').querySelector('pre').textContent=json(safe);
   }
+  $('localDistro').onchange=()=>localButton('prepare').disabled=!$('localDistro').value;
   for(const button of localButtons) button.onclick=async()=>{
     const owner=current, action=button.dataset.local;
     if(!owner?.token||owner.localBusy||owner.busy) return;
@@ -128,6 +137,7 @@
       if(owner===current) localResult({state:'blocked',reason:t('结果未知，请先复检，勿重复提交。','Unknown result. Recheck before continuing.')});
     }finally{
       owner.localBusy=false;
-      if(owner===current) for(const b of localButtons) b.disabled=b.dataset.local==='confirm';
+      if(owner===current) for(const b of localButtons)
+        b.disabled=b.dataset.local==='confirm'||(b.dataset.local==='prepare'&&!$('localDistro').value);
     }
   };

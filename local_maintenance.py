@@ -18,9 +18,8 @@ def plan(compute, operation, *, previous_pin=None):
         raise ValueError("activation_changed")
     previous = None
     if operation == "rollback":
-        previous = package._pointer(compute.root/"previous.json")
-        if (previous == active or previous["pin"] not in (compute.pin, previous_pin)
-                or compute._record(previous["version"]) != previous):
+        previous = compute._previous(scope, active)
+        if previous["pin"] not in (compute.pin, previous_pin):
             raise ValueError("no_previous")
         old = package.Compute(compute.root, None, previous["pin"], mode=previous["mode"],
                               external_xtb=previous["external_xtb"])
@@ -43,6 +42,12 @@ def apply(compute, operation, confirmation, *, confirmed, previous_pin=None):
         # The journal and the previous pointer survive even if power fails here.
         # A rollback is a single atomic replace. Reinstall can reuse the immutable tree.
         if operation == "rollback":
+            compute._finish_previous(view["scope"], view["active"])
+            latest = pool_state()
+            if latest["active"]:
+                raise ValueError("active_work")
+            if latest != view["pool"]:
+                raise ValueError("activation_changed")
             package._atomic(compute.active, view["previous"])
         else:
             os.replace(compute.active, compute.root/"removed.json")

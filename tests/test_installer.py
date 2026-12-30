@@ -1,6 +1,7 @@
 """User-level files only. No external connection, installer or user profile."""
 import hashlib
 import json
+import multiprocessing
 import os
 from pathlib import Path
 import shutil
@@ -12,6 +13,17 @@ import unittest
 from unittest.mock import patch
 
 import installer as app
+
+
+def _compete(root, source, index, confirmation):
+    with patch.object(app, "_inventory", return_value=(source, index)):
+        try:
+            app.Installer(root).apply(confirmation)
+        except RuntimeError as exc:
+            if "Another installation owns this target" in str(exc):
+                return
+            raise
+    raise AssertionError("Competing installer activated a second copy")
 
 
 class InstallerTests(unittest.TestCase):
@@ -188,6 +200,38 @@ class InstallerTests(unittest.TestCase):
         self.apply(other)
         with self.assertRaises(ValueError):
             client.apply(stale)
+
+    def test_competing_process_cannot_activate_or_replay_same_confirmation(self):
+        first = self.client()
+        original = self.apply(first)
+        previous = first.active.read_bytes()
+        self.add("one", b"upgraded")
+        upgrade = self.client()
+        confirmation = upgrade.preview()["confirmation"]
+        assemble = upgrade._assemble
+
+        def compete():
+            assemble()
+            other = multiprocessing.get_context("spawn").Process(
+                target=_compete, args=(self.root, self.source, self.index, confirmation))
+            other.start()
+            try:
+                other.join(30)
+                self.assertEqual(other.exitcode, 0)
+            finally:
+                if other.is_alive():
+                    other.terminate()
+                    other.join()
+                other.close()
+            self.assertEqual(first.active.read_bytes(), previous)
+
+        with patch.object(upgrade, "_assemble", side_effect=compete):
+            installed = upgrade.apply(confirmation)
+        self.assertEqual((original / "one").read_bytes(), b"first")
+        self.assertEqual((installed / "one").read_bytes(), b"upgraded")
+        with self.assertRaises(ValueError):
+            self.client().apply(confirmation)
+        self.assertEqual(len(list((self.root / "journal").glob("*-active.json"))), 2)
 
     def test_does_not_take_over_unknown_directories_or_linked_cache(self):
         self.root.mkdir(mode=0o700)

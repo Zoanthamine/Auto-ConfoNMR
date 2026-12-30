@@ -9,6 +9,7 @@ missing the heat map degrades to a plain residual table instead of failing.
 from __future__ import annotations
 
 import csv
+import hashlib
 import html
 import json
 import math
@@ -1242,14 +1243,13 @@ def _executive_summary(data, escape):
         probability_cards.append('<div class="executive-metric probability-card"><b>{}</b>{}</div>'.format(
             escape(label), body))
 
-    leading = dp4[2] or sts[2]
+    # The same candidate can lead several branches with different errors.
+    branch, metric, leading = dp4 if dp4[2] else sts
     lead = leading[0] if leading else None
-    absolute = {}
-    if lead:
-        for record in (data.get('absolute') or {}).get('branches', {}).values():
-            if record.get('winner') == lead[0]:
-                absolute = record
-                break
+    branches = (data.get('absolute') or {}).get('branches') or {}
+    absolute = branches.get(branch, {})
+    if not lead or absolute.get('winner') != lead[0] or absolute.get('metric', metric) != metric:
+        absolute = {}
     errors = []
     for nucleus, label in (('C', '¹³C'), ('H', '¹H')):
         mean = absolute.get(nucleus+'_CMAE')
@@ -1258,7 +1258,6 @@ def _executive_summary(data, escape):
             escape(label), escape(_fmt(mean) if mean is not None else '—'),
             escape(_fmt(maximum) if maximum is not None else '—')))
 
-    branches = (data.get('absolute') or {}).get('branches') or {}
     evaluated = [item for item in branches.values()
                  if item.get('status', 'evaluated' if 'red_line_triggered' in item else 'not_evaluated') == 'evaluated']
     if (data.get('absolute') or {}).get('candidate_set_suspect'):
@@ -1324,7 +1323,11 @@ def _executive_summary(data, escape):
         '<div class="priority-risks"><ul>'+risk_badges+'</ul></div></details>'
         if risk_badges else '<div class="priority-risks clear"><b>高优先级风险提示</b><span>当前未发现置顶风险记录。</span></div>'
     )
-    lead_name = escape(lead[0]) if lead else '尚无领跑候选'
+    lead_label = ('领跑候选：' + escape(lead[0])) if lead else '暂无可用排名'
+    if len(data.get('candidates', [])) == 1:
+        lead_label = '单候选不做相对排名'
+        probability_cards.clear()
+        errors.clear()
     checks = ''
     if ann_rows:
         checks += '<div class="executive-metric"><b>ANN-PRA</b><p>'+escape(ann_text)+'</p></div>'
@@ -1332,11 +1335,11 @@ def _executive_summary(data, escape):
         checks += '<div class="executive-metric"><b>DP5</b><p>'+escape(dp5_text)+'</p></div>'
     return ('<div class="executive-summary"><div class="executive-heading"><div><span class="eyebrow">EXECUTIVE SUMMARY</span>'
             '<h3>核心结论总览</h3><p>标定档 {} · 仅汇总已生成的评分与诊断数据。</p></div>'
-            '<span class="lead-pill">领跑候选：{}</span></div>'
+            '<span class="lead-pill">{}</span></div>'
             '<div class="prob-grid">{}</div><div class="executive-grid">{}'
             '<div class="executive-metric lit-summary"><span class="lamp {}">整体可靠性提示（LIT-02）：{}</span></div>'
             '{}</div>{}</div>').format(
-                escape(data.get('calibration', 'official')), lead_name, ''.join(probability_cards), ''.join(errors), lit_class, escape(lit_status),
+                escape(data.get('calibration', 'official')), lead_label, ''.join(probability_cards), ''.join(errors), lit_class, escape(lit_status),
                 checks, risk_html)
 
 
@@ -2980,6 +2983,7 @@ var REPORT_ZH_EN={
   '已有实验峰表，尚缺原子归属。':'An experimental peak list is available. Atom assignments are missing.',
   '未找到实验核磁位移表。':'No experimental NMR shift table was found.',
   '本报告仅展示理论结果，不进行实验排名。':'This report shows predictions without experimental rankings.',
+  '单候选不做相对排名':'Relative rankings require multiple candidates.',
   '各模块的实验配对状态见对应章节。':'See each module for its experimental pairing status.',
   '使用视图和候选选项切换已生成的谱图。':'Use the view and candidate controls to switch between available spectra.',
   '从本页导出当前残差 CSV':'Export Current Residuals CSV','从本页导出排序 CSV':'Export Rankings CSV',
@@ -3250,7 +3254,7 @@ setTimeout(reportFrameHeight,100);setTimeout(reportFrameHeight,700);
     if data['ann_pra']:
         sections.append(('ann-pra','ANN-PRA'))
     if not conformers_only:
-        if data['statistics']: sections.append(('step3','候选排序'))
+        if data['statistics'] and len(data['candidates']) > 1: sections.append(('step3','候选排序'))
         if data.get('v5_candidates'): sections.append(('v5-scores','分档标定'))
         if data.get('conformer_populations'): sections.append(('conformers','构象能量与布居'))
     if data.get('structures_3d'):
@@ -3298,7 +3302,7 @@ setTimeout(reportFrameHeight,100);setTimeout(reportFrameHeight,700);
     else:
         body += (('' if preview else _step1(data, escape))+(_dp5_section(data, escape) if data.get('dp5_scores') else '')+_polyol_section(data, escape)
                  +_stereocheck_section(data, escape)+_population_section(data, escape)+_ann_section(data, escape))
-        if data['statistics']:
+        if data['statistics'] and len(data['candidates']) > 1:
             body += _step3(data, escape)
     if data.get('v5_candidates'):
         def _fmt_v5(row, k):
@@ -3341,11 +3345,12 @@ setTimeout(reportFrameHeight,100);setTimeout(reportFrameHeight,700);
         for row in data['v5_candidates']:
             if row.get('STS_review'):
                 body += '<p class="note">' + escape(row['method']+' · '+row['candidate']+' · '+row['STS_review']) + '</p>'
-        body += grid(
-            data['v5_candidates'],
-            ['档位', '候选', 'DP4+ C (%)', 'DP4+ H (%)', 'DP4+ 合计 (%)', 'STS Prel (%)', 'STS Pmean', 'STS MAE', 'STS RMSD'],
-            'method candidate DP4_C_pct DP4_H_pct DP4_CH_pct STS_Prel_pct STS_Pmean STS_MAE STS_RMSD'.split(),
-        )
+        labels, fields = ['档位', '候选'], ['method', 'candidate']
+        if _can_export_rankings(data):
+            labels.extend(['DP4+ C (%)', 'DP4+ H (%)', 'DP4+ 合计 (%)', 'STS Prel (%)'])
+            fields.extend(['DP4_C_pct', 'DP4_H_pct', 'DP4_CH_pct', 'STS_Prel_pct'])
+        body += grid(data['v5_candidates'], labels + ['STS Pmean', 'STS MAE', 'STS RMSD'],
+                     fields + ['STS_Pmean', 'STS_MAE', 'STS_RMSD'])
         for mid in data['methods']:
             rows = [r for r in data['v5_signals'] if r['method'] == mid]
             if rows:
@@ -3415,7 +3420,7 @@ setTimeout(reportFrameHeight,100);setTimeout(reportFrameHeight,700);
     source = str(data.get('source') or '')
     source_note = (f'<p>结果目录：{escape(source)}</p>'
                    if source and not re.search(r'[/\\:]', source) else '')
-    return ('<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8">'
+    return ('<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8">' + data.get('sample_marker', '') +
             '<meta name="viewport" content="width=device-width,initial-scale=1">'
             '<title>诊断报告 · '+escape(data['title'])+'</title><style>'+css+structure_style+'</style></head><body>'
             '<header><h1>Auto-ConfoNMR 诊断报告 · '+escape(data['title'])+'</h1>'
@@ -3452,6 +3457,20 @@ def registered_links(page: str, keys: dict[str, str], unavailable=frozenset()) -
     return re.sub(r'<p>结果目录：[^<]*</p>', '', ''.join(parts), count=1)
 
 
+def sample_marker(destination, checked_sha256):
+    """Bind a newly staged HTML page to its sample and the outputs it summarizes."""
+    from science_runtime import digest
+    marker = hashlib.sha256(checked_sha256.encode('ascii'))
+    for name in ('comparison_results.json', 'comparison_status.json', 'prediction_status.json',
+                 'module_exports/conformers/summary.json', 'module_exports/coupling/comparison_status.json',
+                 'module_exports/noe/noe_summary.json', 'module_exports/ecd/metadata.json',
+                 'module_exports/spectra/spectrum_protocol.json'):
+        path = destination / name
+        if path.is_file():
+            marker.update((name + '=' + digest(path)).encode('ascii'))
+    return f'<meta name="confonmr-sample" content="{marker.hexdigest()}">'
+
+
 def build(destination, report=None, residuals=None, warnings=None):
     """Write 诊断报告.html next to the comparison outputs and return its path."""
     destination = Path(destination)
@@ -3459,6 +3478,8 @@ def build(destination, report=None, residuals=None, warnings=None):
     if (report or {}).get('publish_attachments'):
         data['publish_summary'] = (destination/'module_exports/conformers/summary.json').is_file()
         data['plot_downloads'] = _publish_plots(destination, data)
+        if report.get('checked_sha256'):
+            data['sample_marker'] = sample_marker(destination, report['checked_sha256'])
     if data['model_shift_rows']:
         csv_path = destination/'model_shift_results.csv'
         csv_tmp = csv_path.with_suffix('.csv.tmp')

@@ -150,6 +150,16 @@ class Maintenance(unittest.TestCase):
         self.assertEqual(len(self.install.versions()["versions"]), 2)
         self.assertEqual(self.install.apply(self.install.preview()["confirmation"], confirmed=True), self.first)
 
+    def test_rollback_rechecks_the_ledger_at_the_switch(self):
+        plan = maintenance.plan(self.new, "rollback")
+        for latest, problem in ((dict(active=1, projects=1), "active_work"),
+                                (dict(active=0, projects=2), "activation_changed")):
+            with self.subTest(latest=latest):
+                self.pool.side_effect = [plan["pool"], latest]
+                with self.assertRaisesRegex(ValueError, problem):
+                    maintenance.apply(self.new, "rollback", plan["confirmation"], confirmed=True)
+                self.assertEqual(self.new.inspect(), self.second)
+
     def test_active_or_unknown_previous_never_switches(self):
         with patch("local_compute._idle", side_effect=ValueError("active_work")):
             with self.assertRaisesRegex(ValueError, "active_work"):

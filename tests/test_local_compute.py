@@ -14,6 +14,7 @@ from unittest.mock import patch
 
 import local_compute as app
 import local_compute_checks as checks
+import local_maintenance as maintenance
 
 
 class SelectionTests(unittest.TestCase):
@@ -244,6 +245,133 @@ class InstallationTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             upgrade.apply(resumed["confirmation"], confirmed=True)
         self.assertEqual(self.install.inspect()["mode"], "sdf-quick")
+
+    def _crash_on_replace(self, install, destination):
+        """Die with the target lock held. The child inherits only fixture probes and ledger."""
+        replace = os.replace
+
+        def interrupt(src, dst):
+            if dst == destination:
+                os._exit(78)
+            return replace(src, dst)
+
+        pid = os.fork()
+        if not pid:
+            try:
+                with patch.object(os, "replace", interrupt):
+                    self.apply(install)
+            finally:
+                os._exit(1)
+        self.assertEqual(os.waitstatus_to_exitcode(os.waitpid(pid, 0)[1]), 78)
+
+    def test_third_activation_crash_keeps_old_and_new_rollback_paths(self):
+        first = self.apply()
+        second = app.Compute(self.root, self.bundle, self.pin, mode="xyz-quick")
+        third = app.Compute(self.root, self.bundle, self.pin, mode="sdf-refine")
+        report = self.apply(second)
+        old = self.root / "previous.json"
+        original = old.read_bytes()
+        before = maintenance.plan(second, "rollback")
+        self.assertEqual(before["previous"]["version"], Path(first["root"]).name)
+        stale = third.preview()
+        self._crash_on_replace(third, third.active)
+        self.assertEqual(old.read_bytes(), original)
+        self.assertEqual(maintenance.plan(second, "rollback"), before)
+        self.assertEqual(second.inspect(), report)
+        with self.assertRaises(ValueError):
+            third.apply(stale["confirmation"], confirmed=True)
+        self._crash_on_replace(third, old)
+        self.assertEqual(old.read_bytes(), original)
+        current = third.inspect()
+        previous = maintenance.plan(third, "rollback")
+        self.assertEqual(previous["previous"], before["active"])
+        with self.assertRaises(ValueError):
+            maintenance.apply(second, "rollback", before["confirmation"], confirmed=True)
+        with self.assertRaises(PermissionError):
+            maintenance.apply(third, "rollback", previous["confirmation"], confirmed=False)
+        self.assertEqual(old.read_bytes(), original)
+        maintenance.apply(third, "rollback", previous["confirmation"], confirmed=True)
+        self.assertEqual(second.inspect(), report)
+        self.assertEqual(app._pointer(old), before["active"])
+        with self.assertRaisesRegex(ValueError, "no_previous"):
+            maintenance.plan(second, "rollback")
+        # Reinstall the same immutable third version without reusing a stale transition.
+        self._crash_on_replace(third, third.active)
+        with patch.object(third, "_copy", side_effect=AssertionError):
+            self.assertEqual(self.apply(third), current)
+        self.assertEqual(maintenance.plan(third, "rollback"), previous)
+        self.assertFalse(list(self.root.glob(".previous-*.json")))
+        self.assertEqual(len(third.versions()["versions"]), 3)
+
+    def test_new_release_requires_the_prior_pin_and_an_idle_ledger(self):
+        before = self.apply()
+        profile = self.bundle / "compute.json"
+        app._atomic(profile, dict(json.loads(profile.read_bytes()), version="next"))
+        newer = app.Compute(self.root, self.bundle, app._sha(profile.read_bytes()))
+        self.assertNotEqual(newer.pin, self.pin)
+        # A new attempt appears while the previous activation is staged.
+        def check():
+            if list(self.root.glob(".previous-*.json")):
+                raise ValueError("active_work")
+        with patch.object(app, "_idle", side_effect=check), self.assertRaisesRegex(ValueError, "active_work"):
+            self.apply(newer)
+        self.assertEqual(self.install.inspect(), before)
+        self._crash_on_replace(newer, self.root / "previous.json")
+        active = newer.inspect()
+        for other in (None, "0"*64):
+            with self.assertRaisesRegex(ValueError, "no_previous"):
+                maintenance.plan(newer, "rollback", previous_pin=other)
+        plan = maintenance.plan(newer, "rollback", previous_pin=self.pin)
+        with self.assertRaisesRegex(ValueError, "no_previous"):
+            maintenance.apply(newer, "rollback", plan["confirmation"], confirmed=True)
+        self.assertEqual(newer.inspect(), active)
+        maintenance.apply(newer, "rollback", plan["confirmation"], confirmed=True, previous_pin=self.pin)
+        self.assertEqual(self.install.inspect(), before)
+
+    def test_pending_rollback_never_falls_back_to_unrelated_verified_version(self):
+        self.apply()
+        second = app.Compute(self.root, self.bundle, self.pin, mode="xyz-quick")
+        third = app.Compute(self.root, self.bundle, self.pin, mode="sdf-refine")
+        self.apply(second)
+        old = self.root / "previous.json"
+        self._crash_on_replace(third, old)
+        active = app._pointer(third.active)
+        pending = third._pending(active)
+        expected = pending.read_bytes()
+        calls = self.probe.call_count
+        # A is intact and journaled but only B was the predecessor of C.
+        for raw in (b"{}", old.read_bytes(), None):
+            with self.subTest(raw=raw):
+                if raw is None:
+                    pending.unlink()
+                else:
+                    pending.write_bytes(raw)
+                with self.assertRaises(ValueError):
+                    maintenance.plan(third, "rollback")
+                self.assertEqual(self.probe.call_count, calls)
+                self.assertEqual(app._pointer(third.active), active)
+        app._atomic(pending, json.loads(expected))
+        self.assertEqual(maintenance.plan(third, "rollback")["previous"], json.loads(expected))
+        uninstall = maintenance.plan(third, "uninstall")
+        maintenance.apply(third, "uninstall", uninstall["confirmation"], confirmed=True)
+        self.assertEqual(self.apply(second)["mode"], "xyz-quick")
+        with self.assertRaisesRegex(ValueError, "no_previous"):
+            maintenance.plan(second, "rollback")
+
+    def test_second_interrupted_upgrade_never_resurrects_earlier_pending_rollback(self):
+        self.apply()
+        second = app.Compute(self.root, self.bundle, self.pin, mode="xyz-quick")
+        third = app.Compute(self.root, self.bundle, self.pin, mode="sdf-refine")
+        self._crash_on_replace(second, self.root / "previous.json")
+        report = second.inspect()
+        self._crash_on_replace(third, third.active)
+        self.assertEqual(maintenance.plan(second, "rollback")["previous"]["mode"], "sdf-quick")
+        self.apply(third)
+        plan = maintenance.plan(third, "rollback")
+        maintenance.apply(third, "rollback", plan["confirmation"], confirmed=True)
+        self.assertEqual(second.inspect(), report)
+        with self.assertRaisesRegex(ValueError, "no_previous"):
+            maintenance.plan(second, "rollback")
 
     def test_uninstalled_runtime_rechecks_retained_ledger(self):
         import ledger_store

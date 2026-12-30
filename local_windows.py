@@ -43,7 +43,7 @@ REASONS = {
     "vmp_unavailable": "虚拟机平台组件不可用。请检查 Windows 组件与重启状态，保留已有发行版。",
     "registration_pending": "WSL 注册信息尚不一致，请等待系统完成后复查。",
     "register": "将注册独立 Ubuntu 26.04，并使用专属首次配置创建普通用户。",
-    "register_unknown": "尚未核实新发行版注册结果，已暂停重复注册。请复查或改选已有实例。",
+    "register_unknown": "新发行版注册结果待核实，已暂停重复注册。请检查本机并明确选择要复核的已有实例。",
     "initialize": "请确认启动新发行版，等待首次配置完成后核实普通用户。",
     "initialization": "账户尚未就绪，请在 Ubuntu 系统窗口完成首次配置后复查或改选。",
     "cloud_failed": "首次配置尚未成功，请保留该实例并检查系统初始化结果。",
@@ -53,7 +53,7 @@ REASONS = {
     "invalid_selection": "请选择列表中的受支持发行版。",
     "unsupported": "仅支持 Ubuntu 22.04、24.04 或 26.04 x86-64 的 WSL2。可改选或并存新装。",
     "unsafe_home": "请改用本人拥有、不可由他人修改且位于发行版根文件系统的主目录。",
-    "changed": "原账号、发行版注册或用户已改变，请核对目标。",
+    "changed": "本机状态或目标已改变，请重新点击“检查本机”并核对目标。",
     "unsafe_acl": "目录权限不符合个人使用要求，请选择新的私有目录。",
     "unsafe_path": "目录或记录存在链接或异常文件，请改用安全位置。",
     "invalid_journal": "恢复记录不完整，请核对原实例。不会重复安装。",
@@ -99,6 +99,9 @@ def probe(row, *, first=False, user=None):
         require(native.USER.fullmatch(user) and user != "root", "changed")
         prefix.extend(["--user", user])
     prefix.append("--exec")
+    # The selected name can be re-registered while another setup window is open.
+    # Recheck before waking a guest as well as after first-boot initialization.
+    _find(native.inventory(), name, row["registration"])
     if first:
         status = _read_guest(prefix, "/usr/bin/cloud-init", "status", "--wait",
                              timeout=600, code="cloud_failed")
@@ -302,8 +305,14 @@ class WindowsSetup:
             return view
         if distro != "new":
             row = _find(facts["options"], distro)
-            if not (item and item["name"] == distro and item["phase"] in ("initialize", "registering")):
+            if not item or item["name"].casefold() != distro.casefold() or item["phase"] == "complete":
                 return _reply("ready", state="ready", target=probe(row))
+            # Our cloud-init file can affect first launch even if another
+            # installer registered this name before our registration step.
+            require(item["name"] == distro and item["phase"] in ("initialize", "registering"),
+                    "cloud_conflict")
+            if item["phase"] == "registering":
+                require(expected is not None, "register_unknown")
             # A pending row in --list must pass the same first-boot checks below.
         elif view["pending"] == "registering":
             return view
@@ -342,7 +351,8 @@ class WindowsSetup:
                 row = _find(facts["options"], name, item["registration"] or None)
                 if item["phase"] != "complete":
                     _verify_cloud(cloud, item)
-                    self._save(item, "initialize", registration=row["registration"])
+                # A timeout is not a receipt. Keep the journal unchanged if
+                # checks on the explicitly reselected instance do not finish.
                 target = probe(row, first=item["phase"] != "complete")
                 # Completed instances keep the original v1 record for rollback.
                 item.pop("cloud_id", None)

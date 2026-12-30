@@ -177,6 +177,59 @@ class Window(unittest.TestCase):
             call("confirm", key=install["key"], confirmed=True)
         self.port.install.assert_not_called()
 
+    def test_windows_inventory_change_requires_another_selection_before_review(self):
+        setup = self.assist.setup = Mock()
+        first = dict(state="select", revision="1", reason="select", can_install=False,
+                     options=[dict(name="Ubuntu", version=2)])
+        setup.resume.return_value = first
+        setup.inspect.return_value = dict(first, revision="2")
+        self.assist.handle(self.token, dict(action="inspect"))
+        request = dict(action="prepare", distro="Ubuntu")
+        with self.assertRaisesRegex(ValueError, "changed"):
+            self.assist.handle(self.token, request)
+        self.assertIsNone(self.assist.pending)
+        setup.prepare.assert_not_called()
+        setup.resume.return_value = setup.inspect.return_value
+        self.assist.handle(self.token, dict(action="inspect"))
+        dialog = self.assist.handle(self.token, request)
+        setup.prepare.return_value = dict(state="ready", target=dict(distro="Ubuntu"))
+        self.assist.handle(self.token, dict(action="confirm", key=dialog["key"], confirmed=True))
+        setup.prepare.assert_called_once_with("Ubuntu", confirmed=True, expected=setup.inspect.return_value)
+        with self.assertRaisesRegex(ValueError, "changed"):
+            self.assist.handle(self.token, request)
+
+    def test_windows_unknown_registration_needs_explicit_selection_in_wizard(self):
+        setup = self.assist.setup = Mock()
+        facts = dict(state="select", revision="1", reason="Check registration", can_install=False,
+                     pending="registering", options=[dict(name="Ubuntu", version=2)])
+        setup.resume.return_value = setup.inspect.return_value = facts
+        setup.prepare.return_value = dict(state="ready", target=dict(distro="Ubuntu"))
+        driver = self.enterContext(sync_playwright())
+        browser = driver.chromium.launch()
+        self.addCleanup(browser.close)
+        page = browser.new_page()
+        page.set_default_timeout(6000)
+        with patch("local_desktop.Assistant", return_value=self.assist):
+            local_desktop.bind(page, self.server, "alice", lambda: "alice")
+        self.enterContext(patch("studio_environment.discover", return_value=dict(
+            platform="windows", target="local", rows=[])))
+        studio_setup.connect(page, self.server, "alice")
+        page.click("#localAssist summary")
+        page.click("[data-local=inspect]")
+        button = page.locator("[data-local=prepare]")
+        expect(button).to_be_visible()
+        expect(button).to_be_disabled()
+        expect(page.locator("#localDistro")).to_have_value("")
+        page.select_option("#localDistro", "Ubuntu")
+        button.click()
+        expect(page.locator("#localSummary")).to_contain_text("Ubuntu")
+        setup.prepare.assert_not_called()
+        page.check("#localConsent")
+        page.click("[data-local=confirm]")
+        expect(page.locator("#localOptions")).to_be_visible()
+        setup.prepare.assert_called_once_with("Ubuntu", confirmed=True, expected=facts)
+        self.port.stage.assert_not_called()
+
     def test_privileged_binding_only_in_wizard_license_and_revoke_on_navigation(self):
         driver = self.enterContext(sync_playwright())
         browser = driver.chromium.launch()

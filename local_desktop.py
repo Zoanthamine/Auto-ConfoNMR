@@ -93,6 +93,7 @@ class Assistant:
         self.destination = self.target = self.record = self.pending = None
         self.epoch = 0
         self.token = None
+        self.host_revision = None
 
     def guard(self, token):
         require(self.identify() == self.owner, "changed")
@@ -106,6 +107,7 @@ class Assistant:
     def inspect(self):
         status = (self.setup.resume() if self.setup else
                   dict(state="ready", reason="Ubuntu Linux", options=[]))
+        self.host_revision = status.get("revision")
         return dict(state="inspect", host=status, model="ready", verification="unverified",
                     kit={k:v for k,v in self.kit.items() if k != "archive"} if self.kit else None,
                     saved=(self.state/"station.json").is_file())
@@ -180,6 +182,7 @@ class Assistant:
         if self.token != token:
             self.epoch += 1
             self.token = token
+            self.host_revision = None
             self.destination = self.target = self.record = self.pending = None
         pending, self.pending = self.pending, None
         op = request["action"]
@@ -205,11 +208,15 @@ class Assistant:
         if op == "prepare" and self.setup:
             name = request["distro"]
             facts = self.setup.inspect()
+            # Do not silently replace a selection with a same-name registration
+            # that appeared between inventory and opening the review dialog.
+            require(self.host_revision and self.host_revision == facts.get("revision"), "changed")
             require(facts["state"] in ("select","confirm") and (
                 (name == "new" and facts["can_install"]) or
-                any(x["name"] == name for x in facts["options"])), "invalid_selection")
+                (name != "new" and any(x["name"] == name for x in facts["options"]))), "invalid_selection")
 
             def prepare():
+                self.host_revision = None
                 result = self.setup.prepare(name, confirmed=True, expected=facts)
                 self.destination = result.get("target")
                 self.target = self.record = None

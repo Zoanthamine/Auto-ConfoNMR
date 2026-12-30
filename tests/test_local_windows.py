@@ -253,6 +253,78 @@ class Preparation(unittest.TestCase):
         self.assertEqual(self.prepare(name)["code"], "cloud_conflict")
         self.guest.assert_not_called()
 
+    def test_unrelated_registration_before_intent_cannot_start_with_our_cloud_file(self):
+        path = self.interrupt_registration()
+        before = self.desktop.record.read_bytes()
+        with patch.object(setup, "probe") as probe:
+            for name in (path.stem, path.stem.upper()):
+                self.facts["options"] = [instance(name)]
+                view = self.desktop.inspect()
+                for selected in (name, "new"):
+                    result = self.desktop.prepare(selected, confirmed=True, expected=view)
+                    self.assertEqual(result["code"], "cloud_conflict")
+            probe.assert_not_called()
+        self.assertEqual(self.desktop.record.read_bytes(), before)
+        self.assertEqual(path.read_bytes(), setup.CLOUD)
+        self.register.assert_not_called()
+
+    def test_lost_reply_requires_review_and_first_boot_before_binding_registration(self):
+        path = self.interrupt_registration(committed=True)
+        row = instance(path.stem)
+        self.facts["options"] = [row]
+        before = self.desktop.record.read_bytes()
+        view = self.desktop.inspect()
+        with patch.object(setup, "probe", side_effect=native.Blocked("cloud_failed")) as probe:
+            self.assertEqual(self.prepare(path.stem)["code"], "register_unknown")
+            probe.assert_not_called()
+            result = self.desktop.prepare(path.stem, confirmed=True, expected=view)
+            self.assertEqual(result["code"], "cloud_failed")
+            probe.assert_called_once_with(row, first=True)
+            self.assertEqual(self.desktop.record.read_bytes(), before)
+            self.assertEqual(self.desktop.resume()["code"], "register_unknown")
+            row["registration"] = "e"*64
+            result = self.desktop.prepare(path.stem, confirmed=True, expected=view)
+            self.assertEqual(result["code"], "changed")
+            self.assertEqual(probe.call_count, 1)
+        with patch.object(setup, "probe", return_value={"uid": 1000}) as probe:
+            result = self.desktop.prepare(path.stem, confirmed=True, expected=self.desktop.inspect())
+            self.assertEqual(result["state"], "ready")
+            probe.assert_called_once_with(row, first=True)
+        saved = json.loads(self.desktop.record.read_bytes())
+        self.assertEqual((saved["phase"], saved["registration"]), ("complete", row["registration"]))
+        self.assertFalse(self.system.called or self.register.called or self.guest.called)
+
+    def test_competing_windows_cannot_replay_a_registration(self):
+        second = setup.WindowsSetup(self.root)
+        reviewed = second.inspect()
+        results = []
+
+        def overlapping(name):
+            # One window has recorded its intent but not yet received a reply.
+            results.append(second.prepare("new", confirmed=True, expected=reviewed))
+            results.append(second.prepare("new", confirmed=True, expected=second.inspect()))
+            return self.register_instance(name)
+
+        self.register.side_effect = overlapping
+        self.assertEqual(self.desktop.prepare("new", confirmed=True, expected=reviewed)["code"],
+                         "initialize")
+        self.assertEqual([result["code"] for result in results], ["changed", "register_unknown"])
+        self.assertEqual(second.prepare("new", confirmed=True, expected=reviewed)["code"], "changed")
+        self.assertEqual(self.register.call_count, 1)
+        self.assertEqual(second.resume()["pending"], "initialize")
+        self.guest.assert_not_called()
+
+    def test_registration_changes_after_review_before_guest_wakes(self):
+        path = self.interrupt_registration(committed=True)
+        self.facts["options"] = [instance(path.stem)]
+        before = self.desktop.record.read_bytes()
+        reviewed = self.desktop.inspect()
+        with patch.object(native, "inventory", return_value=[instance(path.stem, registration="e"*64)]):
+            result = self.desktop.prepare(path.stem, confirmed=True, expected=reviewed)
+        self.assertEqual(result["code"], "changed")
+        self.assertEqual(self.desktop.record.read_bytes(), before)
+        self.assertFalse(self.guest.called or self.system.called or self.register.called)
+
     def test_reserved_choice_cannot_trigger_installer_instead_of_existing_instance(self):
         self.facts["options"].append(instance("new"))
         self.assertEqual(self.prepare("new")["code"], "invalid_selection")
