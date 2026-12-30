@@ -397,13 +397,27 @@ class TaskBrowser(projects.Fixture):
         expect(report).to_have_url(self.server.url + "/viewer?unexpected")
         self.assertTrue(report.evaluate("opener===null && typeof openReport==='function' && !window.called"))
 
+    def test_submit_only_host_cannot_publish_or_transfer_a_writable_snapshot(self):
+        version = "release_" + "1" * 32
+        delivery = dict(enabled=True, source=version, local=None, remote=True,
+                        transfer_id="2" * 32, samples=[], state="transfer_required")
+        view = self.completed(delivery)
+        self.assertTrue(view["submit"])
+        self.assertFalse(view["delivery"]["enabled"])
+        for action in ("publish", "transfer"):
+            self.assertFalse(view["actions"][action]["enabled"])
+            expect(self.page.locator("#" + action)).to_be_disabled()
+
     def test_remote_republish_and_transfer_require_separate_versioned_consent(self):
+        # A writable delivery fixture also needs a current host grant.
+        self.enterContext(patch.object(self.control._runs["alice"], "publish", True))
         page = self.page
         version, identifier = "release_" + "1" * 32, "2" * 32
         delivery = dict(enabled=True, source=version, local=None, remote=True, transfer_id=identifier,
                         samples=[], state="transfer_required")
         view = self.completed(delivery)
         before = list(self.engine.calls)
+        self.assertFalse(view["actions"]["open"]["enabled"])
         expect(page.locator("#openReport")).to_be_disabled()
         expect(page.locator("#publish")).to_have_text("重新发布")
         expect(page.locator("#transfer")).to_be_enabled()
@@ -413,7 +427,9 @@ class TaskBrowser(projects.Fixture):
             request = route.request
             writes.append((request.url.removeprefix(self.server.url), request.post_data_json))
             if request.url.endswith("/transfer"):
+                from studio_task_view import present
                 view["delivery"].update(state="verified", local=version, samples=["one"])
+                present(view)
             route.fulfill(json=view)
 
         page.route("**/api/runs/*/publish", deliver)
