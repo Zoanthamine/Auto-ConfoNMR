@@ -49,6 +49,11 @@ sites keep the default behavior. Use a new project after changing either option.
   `Variable_List`. If the site requires `PBS_SERVER`, set its hostname in
   the login environment before preview, submission and inspection. The submitter
   passes that binding to the worker. Keep the normal queue and resource rules.
+  Once completed jobs have left the queue, this Torque mode also recognizes
+  status 153 with empty stdout and only `qstat: Unknown Job Id Error <full-id>`
+  on stderr, for the exact queried identifier. An active listing still blocks
+  the guard. A missing record does not establish success. Retain the matched
+  terminal record, worker exit status and report evidence at the site.
 * For a private shared volume without exclusive directory rename, set the
   top-level key `"pbs_publication": "private_reserved"` only if the volume
   supports exclusive mkdir and hard links. Use an existing private parent

@@ -47,6 +47,24 @@ class SchedulerContract(unittest.TestCase):
         self.retry_race = False
         self.user = "operator"
 
+    def test_expired_torque_job_respects_the_live_roster_and_never_dispatches(self):
+        self.site["scheduler"]["torque_execution_queues"] = ["execution"]
+        self.config.write_text(json.dumps(self.site), encoding="utf8")
+        self.append("42.test")
+        before = files(self.project)
+        gone = subprocess.CompletedProcess([], 153, "", "qstat: Unknown Job Id Error 42.test\n")
+        self.run.side_effect = [subprocess.CompletedProcess([], 0, "", ""), gone]
+        adapter.guard(self.project)
+        self.assertEqual([c.args[0] for c in self.run.call_args_list],
+                         [["qstat", "-u", "operator"], ["qstat", "-f", "-1", "42.test"]])
+        self.run.reset_mock()
+        self.run.side_effect = [subprocess.CompletedProcess([], 0, "42.test n operator 00:00 R q\n", "")]
+        with self.assertRaisesRegex(ValueError, "已有作业活动中"):
+            adapter.guard(self.project)
+        self.assertEqual(self.run.call_count, 1)
+        self.assertEqual(self.run.call_args.args[0], ["qstat", "-u", "operator"])
+        self.assertEqual(files(self.project), before)
+
     def test_torque_server_rejected_before_intent(self):
         self.site["scheduler"]["torque_execution_queues"] = ["execution"]
         self.config.write_text(json.dumps(self.site), encoding="utf8")

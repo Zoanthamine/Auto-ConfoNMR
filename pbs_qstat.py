@@ -122,13 +122,19 @@ def _is_continuation(attribute, previous, indent, line):
             or (attribute == "Variable_List" and previous.startswith("\t") and "=" in previous))
 
 
-def classify_job(job_id, returncode, stdout, stderr):
+def classify_job(job_id, returncode, stdout, stderr, *, torque=False):
     """Only an unambiguous terminal or missing job can release a guard."""
     if (not valid_job_id(job_id) or type(returncode) is not int or returncode < 0
             or not isinstance(stdout, str) or not isinstance(stderr, str)):
         return JobState.UNKNOWN
     out, err = stdout, stderr
     if returncode:
+        # The registered Torque client reports expired history on stderr
+        # with an extra "Error" token. Missing history says nothing about exit.
+        if torque and returncode == 153 and out == "":
+            message = f"qstat: Unknown Job Id Error {job_id}"
+            if err in (message, message + "\n"):
+                return JobState.MISSING
         # Never join split words across streams or ignore a second diagnostic.
         messages = [line.strip() for stream in (out, err) for line in stream.splitlines() if line.strip()]
         if len(messages) == 1:
@@ -216,4 +222,4 @@ def query_job(job, *, run, executable="qstat", env=None, unfolded=False):
     # attribute up front; never re-query or discard diagnostics on failure.
     argv = [executable, "-f", "-1", job] if unfolded else [executable, "-f", job]
     result = run(argv, capture_output=True, text=True, timeout=15, **options)
-    return classify_job(job, result.returncode, result.stdout, result.stderr), result
+    return classify_job(job, result.returncode, result.stdout, result.stderr, torque=unfolded), result
