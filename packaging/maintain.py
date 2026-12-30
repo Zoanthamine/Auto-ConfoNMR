@@ -224,6 +224,9 @@ class Desktop:
 
     def _remove(self, plan):
         trash = self.root / ("removed-" + plan.get("removal_id", plan["confirmation"]))
+        if os.path.lexists(trash):
+            require(os.path.lexists(self.pending) and not os.path.lexists(self.image)
+                    and not os.path.lexists(self.active), "unowned")
         if not os.path.lexists(self.pending):
             self._unchanged(plan)
             base._atomic(self.pending, base._encode(plan))

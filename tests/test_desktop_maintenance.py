@@ -138,6 +138,14 @@ app.apply(app.preview()["confirmation"])
 
     def test_unowned_content_and_link_block_removal(self):
         self.apply(self.old)
+        consent = self.old.preview(True)["confirmation"]
+        occupied = self.target / ("removed-" + consent)
+        occupied.mkdir()
+        with self.assertRaisesRegex(ValueError, "unowned"):
+            self.old.apply(consent, True)
+        self.assertFalse(self.old.pending.exists())
+        self.assertEqual(self.old.preview()["action"], "reuse")
+        self.assertTrue(occupied.is_dir())
         empty = self.old.image / "user-directory"
         empty.mkdir()
         with self.assertRaisesRegex(ValueError, "unowned"):
