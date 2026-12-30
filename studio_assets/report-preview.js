@@ -1,10 +1,14 @@
-// A slower folder scan or FileReader cannot replace a newer preview.
+// A slow read must not replace a newer selection or its preview.
 var reportSelection=0;
 {{report-zip.js}}
-function beginReport(){
+function closeReportPreview(){
   var frame=el('reportFrame');
+  frame.classList.remove('fullscreen-fallback');
   frame.removeAttribute('src');frame.removeAttribute('srcdoc');frame.style.display='none';
   el('reportNotice').hidden=true;
+}
+function beginReport(){
+  closeReportPreview();
   el('reportCheck').hidden=true;el('reportCheck').removeAttribute('data-state');
   el('reportFolderName').textContent='';el('reportTally').textContent='';el('reportPageDigest').textContent='';
   el('reportZipReview').hidden=true;
@@ -14,6 +18,10 @@ function beginReport(){
   el('reportCheckList').replaceChildren();
   el('reportCheckDetails').hidden=true;el('reportCheckDetails').open=false;
   el('reportFolderPreview').hidden=true;el('reportFolderPreview').onclick=null;
+  el('reportFolderPreview').disabled=false;
+  el('reportPageTitle').hidden=el('reportPageHint').hidden=true;
+  el('reportFullTitle').hidden=el('reportFullName').hidden=el('reportFullHint').hidden=false;
+  el('saveInventory').hidden=false;el('saveInventory').disabled=true;
   el('reportInventory').hidden=el('bundledInventory').hidden=true;
   el('saveInventory').onclick=el('sourceInventory').onchange=null;
   el('sourceInventory').value='';
@@ -44,21 +52,54 @@ function loadDemoReport(){
   beginReport();
   var f=document.getElementById('reportFrame');f.removeAttribute('srcdoc');f.src='/demo-report';f.style.display='block';
 }
-function previewReportFileObject(file){
-  if(!file)return;
-  var selection=beginReport();
-  if(!/\.html$/i.test(file.name)||file.size>32*1024*1024){showToast('请选择 32 MiB 以内的 HTML 文件');return}
-  var reader=new FileReader();
-  reader.onload=function(){
-    if(selection!==reportSelection)return;
-    showReportHtml(reader.result);
-    showToast('已载入离线报告：'+file.name,'success');
+function offerReportPreview(selection,html){
+  const button=el('reportFolderPreview');
+  button.onclick=()=>{
+    if(selection===reportSelection&&!button.disabled)showReportHtml(html);
   };
-  reader.onerror=function(){if(selection===reportSelection)showToast('无法读取本机报告文件')};
-  reader.readAsText(file,'UTF-8');
+  button.hidden=false;
 }
-function previewLocalReport(input){
-  previewReportFileObject(input.files&&input.files[0]);
+async function checkReportPage(files,input){
+  if(!files.length)return;
+  const selection=beginReport(),file=files.length===1?files[0]:null;
+  if(input)input.value='';
+  if(!file||!/\.html$/i.test(file.name)||!file.size||file.size>32*1024*1024){
+    reportStatus('error','请选择一个非空的 HTML 文件，限 32 MiB。');return;
+  }
+  el('reportFolderName').textContent=file.name;
+  reportStatus('checking','正在核对单页…');
+  try{
+    const bytes=await file.arrayBuffer();
+    if(selection!==reportSelection)return;
+    const html=new TextDecoder('utf-8',{fatal:true}).decode(bytes);
+    const hex=await reportDigest(bytes);
+    if(selection!==reportSelection)return;
+    el('reportFullTitle').hidden=el('reportFullName').hidden=el('reportFullHint').hidden=true;
+    el('reportPageTitle').hidden=el('reportPageHint').hidden=false;
+    el('reportPageDigest').textContent=hex;
+    el('reportCheckDetails').hidden=false;el('reportCheckDetails').open=true;
+    el('saveInventory').hidden=true;
+    reportStatus('page','已读取 HTML，未核对附件。');
+    offerReportPreview(selection,html);
+    // Compare only the original bytes. Never resolve links or use the
+    // selected file name to choose another entry in a source inventory.
+    const button=el('reportFolderPreview');
+    offerSourceInventory(selection,expected=>{
+      const reference=expected.get('诊断报告.html');
+      if(hex===reference){
+        inventoryStatus('inventory','page-match','单页与来源清单一致。附件未核对。');
+        button.disabled=false;
+      }else{
+        inventoryStatus('inventory','different','单页与来源清单不一致，请向发送方核实。',
+          [reportCheckRow('诊断报告.html','changed',reference)]);
+      }
+    },()=>{
+      closeReportPreview();
+      button.disabled=true;
+    });
+  }catch{
+    if(selection===reportSelection)reportStatus('error','无法读取单页，请检查文件和 UTF-8 编码。');
+  }
 }
 // Offline copies are not registered releases. Only check conventional paths
 // from report_index._attachments. Do not serve files, load links or run HTML.
@@ -196,9 +237,7 @@ async function checkBundledInventory(selection,entry,observed,skipped){
   }
 }
 function offerReportInventory(selection,observed,skipped,canSave){
-  var save=el('saveInventory'),picker=el('sourceInventory'),revision=0;
-  el('reportInventory').hidden=false;
-  save.disabled=true;
+  var save=el('saveInventory');
   if(canSave&&!skipped&&[...observed.values()].every(entry=>entry.state==='ok')){
     var lines=[...observed.keys()].sort().map(path=>observed.get(path).hex+'  '+path+'\n');
     var blob=new Blob(lines,{type:'text/plain;charset=utf-8'});
@@ -209,17 +248,24 @@ function offerReportInventory(selection,observed,skipped,canSave){
       };
     }else inventoryStatus('inventory','error','清单超过 2 MiB，无法保存。');
   }
+  offerSourceInventory(selection,expected=>compareReportInventory(expected,observed,skipped));
+}
+function offerSourceInventory(selection,compare,onStart){
+  const picker=el('sourceInventory');
+  let revision=0;
+  el('reportInventory').hidden=false;
   picker.onchange=async()=>{
     var file=picker.files[0];
     if(!file||selection!==reportSelection)return;
     picker.value='';
     var request=++revision;
+    if(onStart)onStart();
     inventoryStatus('inventory','checking','正在比对清单…');
     try{
       if(!file.size||file.size>reportInventoryLimit)throw Error();
       var bytes=await file.arrayBuffer();
       if(selection!==reportSelection||request!==revision)return;
-      compareReportInventory(parseReportInventory(bytes),observed,skipped);
+      compare(parseReportInventory(bytes));
     }catch{
       if(selection===reportSelection&&request===revision)
         inventoryStatus('inventory','error','清单无效或无法读取，请使用不超过 2 MiB 的原始清单。');
@@ -276,11 +322,7 @@ async function scanReport(selection,folder,archiveNames){
     var bundled=folder.find('report.sha256');
     var canSave=bundled.state==='missing'||await checkBundledInventory(selection,bundled,observed,skipped);
     if(selection!==reportSelection)return;
-    if(!archiveNames){
-      var button=el('reportFolderPreview');
-      button.onclick=()=>{if(selection===reportSelection)showReportHtml(html)};
-      button.hidden=false;
-    }
+    if(!archiveNames)offerReportPreview(selection,html);
     offerReportInventory(selection,observed,skipped,canSave);
     if(archiveNames&&!canSave)reportStatus('partial','报告、附件或清单需复核');
     else if(read!==names.size)reportStatus('partial','部分附件需复核');
@@ -294,8 +336,7 @@ if(reportDrop){
   ['dragenter','dragover'].forEach(function(ev){reportDrop.addEventListener(ev,function(e){e.preventDefault();reportDrop.classList.add('dragover')})});
   ['dragleave','drop'].forEach(function(ev){reportDrop.addEventListener(ev,function(e){e.preventDefault();reportDrop.classList.remove('dragover')})});
   reportDrop.addEventListener('drop',function(e){
-    var file=e.dataTransfer&&e.dataTransfer.files&&e.dataTransfer.files[0];
-    previewReportFileObject(file);
+    if(e.dataTransfer)checkReportPage(e.dataTransfer.files);
   });
 }
 document.getElementById('tab1').onclick=function(){

@@ -349,7 +349,7 @@
     <button type="button" onclick="loadDemoReport()">加载示例诊断报告（预览 2D 残差热图）</button>
     <span class="hint">可免等计算，直接交互体验红线预警、2D 误差热图与多范式投票</span>
   </div>
-  <div id="reportDropzone" class="dropzone">将诊断报告拖放到此处，或选择文件 / 填写路径预览</div>
+  <div id="reportDropzone" class="dropzone">拖入一个 HTML 文件核对摘要。确认来源后再预览。</div>
   <div class="form-grid">
     <div class="field" style="grid-column:span 2"><label for="report">本地诊断报告.html 绝对路径</label><input id="report" placeholder="例如 D:/project/results/comparison_xxx/sample/诊断报告.html"></div>
   </div>
@@ -357,11 +357,15 @@
     <button class="ghost" type="button" onclick="embedReport()">在下方内嵌预览</button>
     <button class="ghost" type="button" onclick="openReport()">在新标签页打开</button>
     <button class="ghost" id="reportFullscreen" type="button" onclick="toggleReportFullscreen()">全屏查看</button>
-    <span class="hint">生成的 诊断报告.html 本身也是 100% 离线单文件，双击文件同样可打开</span>
   </div>
-  <div class="field"><label for="reportFile">选择本机 HTML 文件预览</label>
-    <input id="reportFile" type="file" accept=".html,text/html" onchange="previewLocalReport(this)"></div>
   <div class="report-folder">
+    <div class="inventory-actions">
+      <label class="file-pick-wrap">
+        <input id="reportFile" type="file" accept=".html,text/html" data-styled-file="1" class="file-input-hidden" onchange="checkReportPage(this.files, this)">
+        <span class="file-pick-btn">核对单个 HTML</span>
+      </label>
+      <span class="hint">只读本机文件，限 32 MiB。核对时不运行脚本，不读取附件。</span>
+    </div>
     <div class="inventory-actions">
       <label class="file-pick-wrap">
         <input id="reportZip" type="file" accept=".zip,application/zip" data-styled-file="1" class="file-input-hidden" onchange="checkReportZip(this)">
@@ -384,8 +388,8 @@
       </div>
       <p><code id="reportFolderName"></code> <strong role="status" id="reportCheckStatus"></strong> <span id="reportTally"></span></p>
       <details id="reportCheckDetails" hidden>
-        <summary>查看报告和附件的 SHA-256</summary>
-        <code>诊断报告.html</code><code class="digest" id="reportPageDigest"></code>
+        <summary><span id="reportFullTitle">查看报告和附件的 SHA-256</span><span id="reportPageTitle" hidden>单页 SHA-256</span></summary>
+        <code id="reportFullName">诊断报告.html</code><code class="digest" id="reportPageDigest"></code>
         <ol id="reportCheckList"></ol>
       </details>
       <div id="bundledInventory" hidden>
@@ -394,7 +398,8 @@
         <p class="hint">随包清单只能核对包内文件是否一致。请另行取得可信的来源清单，独立比对。</p>
       </div>
       <div id="reportInventory" hidden>
-        <p class="hint">可另选来源清单，与本次读取的 HTML 和链接附件独立比对。文件变动后请重新选择原包或目录。</p>
+        <p class="hint" id="reportFullHint">可另选来源清单，与本次读取的 HTML 和链接附件独立比对。文件变动后请重新选择原包或目录。</p>
+        <p class="hint" id="reportPageHint" hidden>另选可信来源的 report.sha256，仅比对其中的「诊断报告.html」。文件变动后请重选。预览会在沙箱内运行页面脚本。</p>
         <div class="inventory-actions">
           <button type="button" class="ghost" id="saveInventory">保存摘要清单</button>
           <label class="file-pick-wrap">

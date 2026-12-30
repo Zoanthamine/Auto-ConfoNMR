@@ -155,11 +155,12 @@ class FolderInventory(unittest.TestCase):
         expect(self.save).to_be_enabled()
         self.page.locator("#reportFile").set_input_files(
             dict(name="invalid.txt", mimeType="text/plain", buffer=b"not a report"))
-        expect(self.page.locator("#reportCheck")).to_be_hidden()
+        expect(self.page.locator("#reportCheck")).to_have_attribute("data-state", "error")
         expect(self.bundled).to_be_empty()
         self.check("match")
         self.page.locator("#reportFile").set_input_files(
             dict(name="single.html", mimeType="text/html", buffer=b"<p>New</p>"))
+        self.page.locator("#reportFolderPreview").click()
         expect(self.page.frame_locator("#reportFrame").locator("p")).to_have_text("New")
         expect(self.page.locator("#bundledInventory")).to_be_hidden()
         expect(self.bundled).to_be_empty()

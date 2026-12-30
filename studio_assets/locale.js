@@ -45,7 +45,7 @@ var STUDIO_ZH_EN={
   '正在读取数据，请稍候':'Reading inputs. Please wait.',
   '请选择练习 ZIP。':'Choose a practice ZIP.',
   '查看示例峰表':'View example peaks','示例仅供阅读，不写入项目。':'Read-only example, excluded from your project.',
-  '将诊断报告拖放到此处，或选择文件 / 填写路径预览':'Drop the HTML report here, choose a file or enter its path.',
+  '拖入一个 HTML 文件核对摘要。确认来源后再预览。':'Drop one HTML file to check its digest. Confirm the source before previewing.',
   '单个 HTML 的配套附件不可用。请打开完整离线目录或已登记报告。本页内嵌的导出功能仍可使用。':'Attachments are unavailable for a single HTML file. Open the full offline folder or a registered report. Embedded exports still work.',
   '备用档 NMR_ctrl · revTPSS/pcSseg-1':'Optional NMR_ctrl · revTPSS/pcSseg-1',
   '常规计算只需 fast 和 acc。备用档已标定，默认关闭。':'Use fast and acc for routine work. The calibrated control is off by default.',
@@ -208,7 +208,19 @@ var STUDIO_ZH_EN={
   '诊断报告预览':'Diagnostic Report Preview',
   '将任意电脑拷来的':'Drop any offline',
   '拖放到此处，或从下方选择文件 / 填写路径预览':'here, or choose a file / enter path below',
-  '选择本机 HTML 文件预览':'Choose local HTML file to preview',
+  '输入已变更，请核对后重新导入。':'Inputs changed. Review them before importing again.',
+  '输入已变更，请核对后重新导出或建项。':'Inputs changed. Review them before exporting or creating a project again.',
+  '以下结果对应更改前的输入，请先核对原目录。':'This result uses the previous inputs. Check the original folder first.',
+  '核对单个 HTML':'Check single HTML',
+  '只读本机文件，限 32 MiB。核对时不运行脚本，不读取附件。':'Read one local file up to 32 MiB. The check runs no scripts and reads no attachments.',
+  '单页 SHA-256':'HTML SHA-256',
+  '另选可信来源的 report.sha256，仅比对其中的「诊断报告.html」。文件变动后请重选。预览会在沙箱内运行页面脚本。':'Choose a trusted report.sha256 separately. Only the 诊断报告.html entry is compared. Reselect after changes. Preview runs page scripts in a sandbox.',
+  '请选择一个非空的 HTML 文件，限 32 MiB。':'Choose one nonempty HTML file up to 32 MiB.',
+  '正在核对单页…':'Checking HTML…',
+  '已读取 HTML，未核对附件。':'Only the HTML was read. Attachments were not checked.',
+  '单页与来源清单一致。附件未核对。':'HTML matches the source inventory. Attachments were not checked.',
+  '单页与来源清单不一致，请向发送方核实。':'HTML differs from the source inventory. Check with the sender.',
+  '无法读取单页，请检查文件和 UTF-8 编码。':'Cannot read the HTML. Check the file and its UTF-8 encoding.',
   '核对样品目录':'Check sample folder',
   '核对样品 ZIP':'Check sample ZIP',
   '选择 Studio 导出的单样品原包，限 32 MiB。仅在本机核对，不解压、不打开报告。':'Choose an original single-sample Studio ZIP up to 32 MiB. Checks run locally without extracting files or opening the report.',
@@ -395,6 +407,12 @@ function formatClusterCommands(raw,lang){
     return /^# /.test(line)?translateStudioText(line):line;
   }).join('\n');
 }
+function showFileSelection(input,filename){
+  const name=input.closest('.file-pick-wrap')?.querySelector('.file-pick-name');
+  if(!name)return;
+  name.toggleAttribute('data-no-i18n',Boolean(filename));
+  name.textContent=filename||'未选择任何文件';
+}
 function enhanceFileInputs(){
   document.querySelectorAll('input[type="file"]').forEach(function(input){
     if(input.dataset.styledFile==='1')return;
@@ -411,15 +429,8 @@ function enhanceFileInputs(){
     }
     input.addEventListener('change',function(){
       var files=input.files;
-      if(files&&files.length){
-        name.setAttribute('data-no-i18n','1');
-        name.textContent=files.length===1?files[0].name:(files.length+' files');
-      }else{
-        name.removeAttribute('data-no-i18n');
-        var zh='未选择任何文件';
-        _sZhText.set(name.firstChild||name,zh);
-        name.textContent=(typeof window!=='undefined'&&window._studioLang==='en')?translateStudioText(zh):zh;
-      }
+      if(!files?.length&&input.matches('#practiceZip,#importExportFile'))return restoreBundleLabels();
+      showFileSelection(input,files?.length>1?files.length+' files':files?.[0]?.name);
     });
   });
 }

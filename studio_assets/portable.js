@@ -1,30 +1,71 @@
+function restoreBundleLabels(){
+  for(const input of [el('practiceZip'),el('importExportFile')]){
+    showFileSelection(input,state.loadedBundle?.input===input?state.loadedBundle.name:'');
+  }
+}
+// Edits include dynamically rendered candidate, assignment and atom-map rows.
+// Listen in capture so a file's own change handler starts on the new revision.
+function changeStudioDraft(replacement){
+  state.draftVersion++;
+  if(!state.importing)return;
+  if(state.importing!==replacement)state.importing.value='';
+  state.importing=null;
+  restoreBundleLabels();
+  if(!replacement)showToast('输入已变更，请核对后重新导入。','warning');
+  updatePrepareSummary();
+}
+for(const eventName of ['input','change']){
+  el('pane1').addEventListener(eventName,event=>{
+    const field=event.target;
+    if(field.closest('#compareBundles')||field.matches('#practiceZip,#importExportFile'))return;
+    if(field.type==='file'&&(eventName!=='change'||!field.files.length))return;
+    changeStudioDraft();
+  },true);
+}
+el('pane1').addEventListener('click',event=>{
+  const button=event.target.closest('button');
+  if(!button||button.matches('#prepareBtn,#exportZipBtn,#originalBundle,#downloadExperiment,#downloadAssignments,#subtabGrid,#subtabImport'))return;
+  if(button.matches('[data-target],#skipSetup,#clearTarget,#variants button,#linkedList button,[onclick]')&&
+     !['copyClusterCommands()','fillNmrExample()'].includes(button.getAttribute('onclick')))changeStudioDraft();
+},true);
+const draftChangedMessage='输入已变更，请核对后重新导出或建项。';
 async function prepare(){
   if(state.preparing)return;
+  const version=state.draftVersion;
+  let sent=false;
   var out=el('prepareout');updatePrepareSummary();
   state.preparing=true;el('prepareBtn').disabled=true;el('exportZipBtn').disabled=true;updatePrepareSummary();
   out.textContent='正在检查输入并生成项目文件…';
   try{
     var body=await buildPrepareBody(true);
+    if(version!==state.draftVersion)return;
+    sent=true;
     var result=await post('/api/prepare',body);
     if(result.ok===false)throw new Error(result.error);
     out.textContent='完成：'+result.directory+'\n后续命令：'+result.command+'\n\n'+(result.inputs||[]).join('\n');
     if(result.cluster_commands){
       out.textContent+='\n\n本次生成包的完整集群执行清单：\n'+result.cluster_commands;
     }
-    showToast('导出 / 建项配置已完成。','success');
+    if(version===state.draftVersion)showToast('导出 / 建项配置已完成。','success');
   }catch(error){
-    out.textContent='失败：'+error.message;showToast(friendlyError(error.message),'error');
+    out.textContent='失败：'+error.message;
+    if(version===state.draftVersion)showToast(friendlyError(error.message),'error');
   }finally{
+    // A directory write already sent can still have completed. Keep its receipt.
+    if(version!==state.draftVersion)
+      out.textContent=sent?'以下结果对应更改前的输入，请先核对原目录。\n'+out.textContent:draftChangedMessage;
     state.preparing=false;el('prepareBtn').disabled=false;el('exportZipBtn').disabled=false;updatePrepareSummary();
   }
 }
 async function exportPortableZip(){
   if(state.preparing)return;
+  const version=state.draftVersion;
   var out=el('prepareout');updatePrepareSummary();
   state.preparing=true;el('prepareBtn').disabled=true;el('exportZipBtn').disabled=true;updatePrepareSummary();
   out.textContent='正在打包跨机便携迁移包 (.zip)…';
   try{
     var body=await buildPrepareBody(false);
+    if(version!==state.draftVersion)return;
     var dirVal=el('dir').value.trim();
     if(dirVal)body.package_name=dirVal.split(/[\\/]+/).filter(Boolean).pop()||'';
     var resp=await fetch('/api/export-zip',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
@@ -34,12 +75,16 @@ async function exportPortableZip(){
     }
     var disp=resp.headers.get('Content-Disposition')||'', m=disp.match(/filename="([^"]+)"/);
     var fname=(m&&m[1])||'confonmr_portable.zip';
-    downloadBlob(fname,await resp.blob());
+    var blob=await resp.blob();
+    if(version!==state.draftVersion)return;
+    downloadBlob(fname,blob);
     out.textContent='已生成跨机便携迁移包：'+fname+'\n'+targetHints[el('studioTarget').value];
     showToast('已开始下载便携迁移包 '+fname,'success');
   }catch(error){
+    if(version!==state.draftVersion)return;
     out.textContent='打包失败：'+error.message;showToast(friendlyError(error.message),'error');
   }finally{
+    if(version!==state.draftVersion)out.textContent=draftChangedMessage;
     state.preparing=false;el('prepareBtn').disabled=false;el('exportZipBtn').disabled=false;updatePrepareSummary();
   }
 }
@@ -111,9 +156,12 @@ function portableBody(buffer){
 
 async function importStudioBundle(input,practice=false){
   var file=input.files&&input.files[0];if(!file)return;
-  if(practice&&!/\.zip$/i.test(file.name)){input.value='';showToast('请选择练习 ZIP。','warning');return}
-  var request=++state.importVersion;
-  state.importing=true;updatePrepareSummary();
+  changeStudioDraft(input);
+  if(practice&&!/\.zip$/i.test(file.name)){
+    input.value='';showToast('请选择练习 ZIP。','warning');restoreBundleLabels();return;
+  }
+  var request=state.draftVersion;
+  state.importing=input;updatePrepareSummary();
   try{
     var body={};
     if(/\.zip$/i.test(file.name)){
@@ -124,8 +172,9 @@ async function importStudioBundle(input,practice=false){
       body.config_only=true;
       body.json_text=await file.text();
     }
+    if(request!==state.draftVersion)return;
     var d=await post('/api/import-export',body);
-    if(request!==state.importVersion)return;
+    if(request!==state.draftVersion)return;
     if(d.ok===false)throw new Error(d.error);
     var m=d.manifest||{};
     if(d.effective_methods.some(function(id){return !nmrIds.includes(id)}))throw new Error('Unknown V5 NMR method.');
@@ -134,7 +183,7 @@ async function importStudioBundle(input,practice=false){
       var variants=d.candidates.map(function(c){return c.variant}), first=variants[0];
       var source=first.sdf_text||first.pdb_text||first.smiles;
       var inspection=await post('/api/inspect',{structure:source,show_h_numbers:el('showh').checked,show_ch_notes:el('showch').checked});
-      if(request!==state.importVersion)return;
+      if(request!==state.draftVersion)return;
       if(inspection.ok===false)throw new Error(inspection.error);
     }
     el('solvent').value=d.effective_solvent;
@@ -181,11 +230,17 @@ async function importStudioBundle(input,practice=false){
       showToast('已仅载入建项配置，未恢复结构、峰表或归属。','success');
       return;
     }
-    state.sourceVersion++;state.structureVersion++;state.inspectRequest++;
+    state.sourceVersion++;state.structureVersion++;state.inspectRequest++;state.enumRequest++;
     state.pendingCandidates=new Set();
-    el('customName').value=el('customStruct').value=el('molfile').value='';
+    el('customName').value=el('customStruct').value='';
+    // Clearing a file input programmatically does not refresh its visible label.
+    for(const id of ['molfile','customFiles','nmrCsv']){
+      el(id).value='';
+      showFileSelection(el(id),'');
+    }
     state.readingCsv=false;state.gridSource=null;state.observations=[];
     state.originalBundle=practice?null:new File([buf],file.name,{type:'application/zip'});
+    state.loadedBundle={input,name:file.name};
     el('demoPeaks').hidden=true;
     state.enumVariants=[];state.customVariants=[];
     el('smiles').value=source;state.assignmentInput='';
@@ -193,7 +248,7 @@ async function importStudioBundle(input,practice=false){
     state.customVariants=variants.map(function(v,idx){v.selected=true;v.is_reference=idx===0;return v});
     el('charge').value=m.charge;renderVariants();
     el('assignmentMode').value='assigned';switchStep3Tab('grid');
-    el('nmrout').textContent='';el('nmrCsv').value='';
+    el('nmrout').textContent='';
     showInline('assignmentFeedback','');showInline('csvFeedback','');
     state.csvRows=null;state.experimentRows=null;el('nmr').value='';renderCsvPreview([]);
     el('nmrSummary').textContent='未提供实验峰';
@@ -212,12 +267,15 @@ async function importStudioBundle(input,practice=false){
       }
     }
     updatePrepareSummary();
-    state.importing=false;
+    state.importing=null;
     var result=experimentPreview(selectedVariants());
     if(!result.error)showToast('已从 '+(file.name||'导出包')+' 恢复建项配置。','success');
   }catch(error){
-    if(request===state.importVersion)showToast('导入恢复失败：'+error.message,'error');
+    if(request===state.draftVersion)showToast('导入恢复失败：'+error.message,'error');
   }finally{
-    if(request===state.importVersion){input.value='';state.importing=false;updatePrepareSummary()}
+    if(request===state.draftVersion){
+      input.value='';state.importing=null;updatePrepareSummary();
+      restoreBundleLabels();
+    }
   }
 }

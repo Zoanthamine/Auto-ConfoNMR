@@ -201,7 +201,10 @@ function renderAlignment(){
   });
   checkAlignment(v);
 }
-async function suggestAtomMap(){
+function suggestAtomMap(){
+  return readCandidates(readAtomMap);
+}
+async function readAtomMap(current){
   var v=mapCandidates()[Number(el('alignCandidate').value)],source=state.assignmentInput, version=state.alignmentVersion;
   if(!v||source!==structure())return;
   showInline('alignFeedback','正在匹配最大公共子结构…');
@@ -216,14 +219,20 @@ async function suggestAtomMap(){
     });
     renderAlignment();updatePrepareSummary();
     showToast((d.timed_out?'MCS 超时 · ':'')+'匹配 '+d.matched_atoms+'/'+d.reference_heavy_atoms+' 个重原子，新增 '+filled+' 处建议；请人工复核。','warning');
-  }catch(error){showInline('alignFeedback',error.message,'error')}
+  }catch(error){
+    if(current()&&version===state.alignmentVersion&&source===structure()&&v===mapCandidates()[Number(el('alignCandidate').value)])
+      showInline('alignFeedback',error.message,'error')
+  }
 }
-async function backfillNmr(sorted){
+function backfillNmr(sorted){
+  return readCandidates(()=>fillNmrGrid(sorted));
+}
+async function fillNmrGrid(sorted){
   if(!state.assignmentRows.length||structure()!==state.assignmentInput){showToast('请先渲染当前主结构');return}
   var input=el('nmr').value,version=state.alignmentVersion;
   try{
     var peaks=input.trim()?await readNmr(input):(state.csvRows||[]);
-    if(input!==el('nmr').value||version!==state.alignmentVersion||structure()!==state.assignmentInput)return;
+    if(!peaks||input!==el('nmr').value||version!==state.alignmentVersion||structure()!==state.assignmentInput)return;
     if(!peaks.length)throw new Error('请先粘贴 SI 文本或上传 experiment.csv');
     if(peaks===state.gridSource&&state.observations.some(function(obs){return obs.bindings})&&
        state.observations.every(function(obs){return !obs.row||state.assignmentRows.includes(obs.row)})){

@@ -147,7 +147,7 @@ function updatePrepareSummary(){
   var structureOnly=el('assignmentMode').value==='structure';
   showInline('assignmentStatus',data.error?data.error+'。请修正归属，或明确选择仅结构。':
     structureOnly?'仅导出结构，本次不包含实验数据。':'',data.error?'error':'');
-  el('originalBundle').hidden=!state.originalBundle;
+  el('originalBundle').hidden=!state.originalBundle||Boolean(state.importing);
   renderMethodsPlan(data);
   var summary=['候选：'+(chosen.length?chosen.map(function(v){var d=(v.hbond_donors!==undefined||v.rotatable_bonds!==undefined)?v:(state.structureDescriptors||{});return v.id+'（HBD '+(d.hbond_donors||0)+' / 可旋转键 '+(d.rotatable_bonds||0)+'）'}).join('；'):'未选择'),
     '溶剂：'+el('solvent').value+' · 几何优化溶剂：'+el('opt_solvation').value.toUpperCase()+' · 引擎：'+el('opt_engine').value,
@@ -377,6 +377,9 @@ function applyInspection(input,d,sameStructure){
   renderLinkedGroups();updatePrepareSummary();
 }
 function inspect(){
+  return readCandidates(inspectStructure);
+}
+function inspectStructure(){
   var input=structure();
   var request=++state.inspectRequest;
   var sameStructure=(input===state.structure);
@@ -395,7 +398,9 @@ function inspect(){
     if(d.ok===false){showToast(friendlyError(d.error));showInline('info',friendlyError(d.error),'error');return}
     applyInspection(input,d,sameStructure);
   }).catch(function(error){
-    if(request===state.inspectRequest){el('info').textContent='结构检查失败：'+error.message;showToast(friendlyError(error.message),'error')}
+    if(request===state.inspectRequest&&version===state.structureVersion&&input===structure()){
+      el('info').textContent='结构检查失败：'+error.message;showToast(friendlyError(error.message),'error')
+    }
   });
 }
 function pickNonBridgehead(){
@@ -449,13 +454,16 @@ function renderVariants(){
   updateTaskControls();updatePrepareSummary();
 }
 function enumerate(){
+  return readCandidates(enumerateCandidates);
+}
+function enumerateCandidates(){
   if(!state.picked.length&&!state.linkedGroups.length&&!state.pickedBonds.length){
     showToast('请勾选存疑手性中心或 E/Z 双键，或添加联动翻转组');return
   }
   var version=state.structureVersion;
   if(structure()!==state.structure){showToast('请先检查新结构');return}
   var request=++state.enumRequest;
-  post('/api/enumerate',{structure:state.structure,centers:state.picked,linked_groups:state.linkedGroups,
+  return post('/api/enumerate',{structure:state.structure,centers:state.picked,linked_groups:state.linkedGroups,
     double_bonds:state.pickedBonds}).then(function(d){
     if(request!==state.enumRequest||version!==state.structureVersion||structure()!==state.structure)return;
     if(d.ok===false){showToast(friendlyError(d.error));return}
@@ -464,10 +472,14 @@ function enumerate(){
     var strained=(d.filtered_strained&&d.filtered_strained.length)?('；已过滤 '+d.filtered_strained.length+' 个高张力/不可能构型'):'';
     document.getElementById('enuminfo').innerText='生成 '+d.variants.length+' 个合理非对映异构体'+strained;
   }).catch(function(error){
-    if(request===state.enumRequest)el('enuminfo').textContent='候选生成失败：'+error.message;
+    if(request===state.enumRequest&&version===state.structureVersion&&structure()===state.structure)
+      el('enuminfo').textContent='候选生成失败：'+error.message;
   });
 }
-async function addReferenceCandidate(){
+function addReferenceCandidate(){
+  return readCandidates(readReferenceCandidate);
+}
+async function readReferenceCandidate(current){
   var source=structure(),version=state.structureVersion;
   if(!source||source!==state.inspected){showToast('请先渲染当前主结构');return}
   if(state.customVariants.some(function(v){return v.is_reference}))return;
@@ -477,7 +489,9 @@ async function addReferenceCandidate(){
     if(result.ok===false)throw new Error(result.error);
     if(source!==structure()||version!==state.structureVersion||state.customVariants.some(function(v){return v.is_reference}))return;
     result.variant.is_reference=true;state.customVariants.unshift(result.variant);renderVariants();
-  }catch(error){showToast(friendlyError(error.message),'error')}
+  }catch(error){
+    if(current()&&source===structure()&&version===state.structureVersion)showToast(friendlyError(error.message),'error')
+  }
 }
 // A full ZIP replacement starts a new set. Old reads cannot append candidates
 // to that set, clear its fields, or re-enable export during another upload.
@@ -589,10 +603,11 @@ async function loadNmrCsv(input){
 }
 async function readNmr(text){
   var request=++state.sourceVersion;state.readingCsv=false;
+  const version=state.draftVersion;
   var out=el('nmrout');
   try{
     var d=await post('/api/parse-nmr',{text:text});
-    if(request!==state.sourceVersion)throw new Error('核磁输入已变更');
+    if(request!==state.sourceVersion||version!==state.draftVersion)return null;
     if(d.ok===false)throw new Error(d.error);
     var warnings=d.warnings||[];
     var heading=warnings.length?'解析提示\n'+warnings.join('\n')+'\n\n':'';
@@ -602,14 +617,17 @@ async function readNmr(text){
     state.experimentRows=d.rows;state.csvRows=null;renderCsvPreview([]);showInline('csvFeedback','文本峰表解析通过。','success');
     updatePrepareSummary();return d.rows;
   }catch(error){
-    if(request!==state.sourceVersion)throw error;
+    if(request!==state.sourceVersion||version!==state.draftVersion)return null;
     out.classList.add('attention');state.experimentRows=null;
     el('nmrSummary').textContent='解析失败：'+error.message;
     out.textContent='解析失败，请修正核磁文本\n'+error.message;
     showInline('csvFeedback',friendlyError(error.message),'error');updatePrepareSummary();throw error;
   }
 }
-async function parseNmr(){
+function parseNmr(){
+  return readCandidates(parseDraftNmr);
+}
+async function parseDraftNmr(){
   try{await readNmr(el('nmr').value)}
   catch(error){showToast(friendlyError(error.message),'error')}
 }

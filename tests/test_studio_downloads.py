@@ -153,6 +153,8 @@ class DownloadTests(unittest.TestCase):
             dataTransfer.items.add(new File([html], 'report.html', {type:'text/html'}));
             zone.dispatchEvent(new DragEvent('drop', {dataTransfer, bubbles:true, cancelable:true}));
         }""")
+        expect(page.locator("#reportFrame")).to_be_hidden()
+        page.locator("#reportFolderPreview").click()
         frame = page.frame_locator("#reportFrame")
         frame.locator("#ok").click()
         expect(frame.locator("#ok")).to_have_text("42")

@@ -84,10 +84,11 @@ pre.attention{border-color:#f4be69;background:#fff7e8;color:#854000}
 #reportCheck code{white-space:normal;overflow-wrap:anywhere}
 #reportInventory,#bundledInventory{border-top:1px solid var(--border);margin:10px 0}
 .inventory-actions{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
-#reportCheck [role=status][data-state=match]{color:#14655d}
+#reportCheck [role=status]:is([data-state=match],[data-state=page-match]){color:#14655d}
 #reportCheck [role=status]:is([data-state=error],[data-state=different]),#inventoryDiff b,#bundledInventoryDiff b{color:#914215}
 #reportCheck .digest{display:block;color:#475569;font-size:12px;white-space:normal;overflow-wrap:anywhere}
 #reportCheckStatus,#reportCheckList b{color:#14655d}
+#reportCheck[data-state=page] #reportCheckStatus{color:#254676}
 #reportCheck:is([data-state=error],[data-state=partial]) #reportCheckStatus,#reportCheckList li:not([data-state=ok]) b{color:#914215}
 iframe.report-frame{
   width:100%;height:70vh;min-height:420px;border:1px solid var(--border);

@@ -8,7 +8,9 @@ async function buildPrepareBody(requireDir){
   if(!updateOptimizationFeedback())throw new Error('当前优化器不支持 CPCM，请修正溶剂设置。');
   var candidates=chosen.map(function(v){return {id:candidateId(v),pdb_text:v.pdb_text,sdf_text:v.sdf_text}});
   var nmrText=el('nmr').value;
-  if(el('assignmentMode').value==='unassigned'&&nmrText.trim()&&!state.experimentRows)await readNmr(nmrText);
+  if(el('assignmentMode').value==='unassigned'&&nmrText.trim()&&!state.experimentRows){
+    if(!await readNmr(nmrText))throw new Error(draftChangedMessage);
+  }
   var typed=experimentPayload(chosen),rows=typed.experiment_rows;
   if(el('nmr').value!==nmrText)throw new Error('核磁文本已修改，请重新执行导出或建项');
   if(chosen.some(function(v){return !v.is_custom||v.is_reference})&&structure()!==state.structure){

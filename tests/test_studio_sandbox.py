@@ -137,11 +137,15 @@ class ReportTests(unittest.TestCase):
             dataTransfer.items.add(new File([html], 'preview.html', {type:'text/html'}));
             zone.dispatchEvent(new DragEvent('drop', {dataTransfer, bubbles:true, cancelable:true}));
         }""", self.html)
+        expect(self.page.locator("#reportFrame")).to_be_hidden()
+        self.page.locator("#reportFolderPreview").click()
         self.isolated(self.page.frame_locator("#reportFrame"))
 
     def test_file_picker_uses_same_sandbox(self):
         self.page.locator("#reportFile").set_input_files(
             dict(name="report.html", mimeType="text/html", buffer=self.html.encode()))
+        expect(self.page.locator("#reportFrame")).to_be_hidden()
+        self.page.locator("#reportFolderPreview").click()
         self.isolated(self.page.frame_locator("#reportFrame"))
 
     def sample_folder(self, links, files):
@@ -275,10 +279,12 @@ class ReportTests(unittest.TestCase):
             else:
                 self.page.locator("#reportFile").set_input_files(
                     dict(name="new.html", mimeType="text/html", buffer=b"<p>New</p>"))
+                expect(self.page.locator("#reportCheck")).to_have_attribute("data-state", "page")
             self.page.evaluate("finish()")
             expect(self.page.locator("#inventoryStatus")).to_have_attribute(
                 "data-state", "match" if change == "retry" else "")
-        expect(self.page.locator("#reportInventory")).to_be_hidden()
+        expect(self.page.locator("#reportInventory")).to_be_visible()
+        expect(self.page.locator("#saveInventory")).to_be_hidden()
 
     def test_folder_incomplete_links_and_retry_do_not_read_unrelated_files(self):
         links = ["model_experiment.csv", "dp5_single.json", "weighted_shielding.csv",
@@ -338,10 +344,11 @@ class ReportTests(unittest.TestCase):
         self.assertTrue(self.page.evaluate("typeof window.finishRead === 'function'"))
         self.page.locator("#reportFile").set_input_files(
             dict(name="new.html", mimeType="text/html", buffer=b"<h1>New report</h1>"))
+        self.page.locator("#reportFolderPreview").click()
         expect(self.page.frame_locator("#reportFrame").locator("h1")).to_have_text("New report")
         self.page.evaluate("finishRead()")
         self.page.evaluate("() => crypto.subtle.digest('SHA-256',new ArrayBuffer(1))")
-        expect(self.page.locator("#reportCheck")).to_be_hidden()
+        expect(self.page.locator("#reportCheck")).to_have_attribute("data-state", "page")
         expect(self.page.locator("#reportCheckList li")).to_have_count(0)
         expect(self.page.frame_locator("#reportFrame").locator("h1")).to_have_text("New report")
 
