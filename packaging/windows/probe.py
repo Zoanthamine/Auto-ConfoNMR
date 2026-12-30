@@ -69,7 +69,23 @@ def windows(proc, scratch):
     return result
 
 
-def frame(hwnd, dest):
+def frame(hwnd, dest, *, transient=False):
+    # A visible HWND can precede the first WM_PAINT. Never retain a blank
+    # frame. A progress window can also close between enumeration and paint.
+    deadline = time.monotonic() + 2
+    while True:
+        try:
+            _capture(hwnd, dest)
+            return True
+        except AssertionError:
+            if transient and not ui.IsWindow(hwnd):
+                return False
+            if time.monotonic() >= deadline:
+                raise
+            time.sleep(.05)
+
+
+def _capture(hwnd, dest):
     # Print only the target HWND, never a screenshot of the user's desktop.
     rect = w.RECT()
     assert ui.GetWindowRect(hwnd, c.byref(rect))
@@ -106,8 +122,7 @@ def replay(program, output, home, label, actions, expected=0):
         for title, hwnd in windows(proc, scratch).items():
             if title == "INTERNAL-TEST":
                 stage = "copy" if events else "progress"
-                if stage not in seen:
-                    frame(hwnd, output / f"{label}-{stage}.png")
+                if stage not in seen and frame(hwnd, output / f"{label}-{stage}.png", transient=True):
                     seen.add(stage)
                 continue
             if title not in ("Setup", "Ready", "Repair", "Installer", "Remove"):
@@ -164,6 +179,10 @@ def studio(image, home, samples, output):
                         root / "tests/check_desktop.py", image, samples, output / "studio", "--local-only"],
                        env=env, cwd=home, stdout=log, stderr=subprocess.STDOUT, check=True, timeout=300)
     result = json.loads((output / "studio/result.json").read_bytes())
+    with (output / "reports.log").open("xb") as log:
+        subprocess.run([image / "runtime/python.exe", "-ISB", "-X", "utf8",
+                        root / "tests/check_first_report.py", image, output / "reports"],
+                       env=env, cwd=home, stdout=log, stderr=subprocess.STDOUT, check=True, timeout=600)
     assert result["process_restarts"] == 1 and len(result["rounds"]) == 2
     for row in result["rounds"]:
         assert row["candidates"] == 2 and row["peaks"] == 0 and row["practice_excluded"] == 7

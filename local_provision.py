@@ -15,7 +15,8 @@ from resource_budget import CPU_LIMITS, MEMORY_LIMITS, GIB, plan_budget
 import site_doctor
 from site_probes import fingerprint, orca_environment
 
-MODES = {"sdf-quick":"quick", "xyz-quick":"quick-xyz", "sdf-refine":"refine", "xyz-refine":"refine-xyz"}
+MODES = {"sdf-quick":"quick", "xyz-quick":"quick-xyz", "sdf-refine":"refine", "xyz-refine":"refine-xyz",
+         "sdf-core-refine":"refine", "xyz-core-refine":"refine-xyz"}
 WATER = dict(cores=4, memory_bytes=4*GIB, orca_maxcore_mb=768)
 
 

@@ -14,6 +14,7 @@
     "candidate_refinement.py",
     "cluster_config.py",
     "comparison_audit.py",
+    "component_cache.py",
     "conformer_exports.py",
     "coupling.py",
     "coupling_methods.py",
@@ -109,6 +110,7 @@
     "project_views.py",
     "protocol_options.py",
     "publication_case.py",
+    "quick_upgrade.py",
     "release_summary.py",
     "report_curves.py",
     "report_delivery.py",
@@ -192,6 +194,7 @@
     "studio_viewer.py",
     "studio_wizard.py",
     "submit.sh",
+    "supply_verify.py",
     "task_host.py",
     "task_page.py",
     "task_query.py",
@@ -214,7 +217,7 @@
   "role": "desktop",
   "schema": 1,
   "tree": {
-    "bytes": 2995681,
-    "sha256": "67b47b81db033884c0a7161c1a977a91f61917778b800252bd7091b0114963bd"
+    "bytes": 3019303,
+    "sha256": "d2e49cfbf4a647766219bfa1e9c53249e4a0cd1e63ab8727b20a3d88834ee5e7"
   }
 }

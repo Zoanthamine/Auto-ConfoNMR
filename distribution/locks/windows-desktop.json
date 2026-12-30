@@ -84,8 +84,24 @@
       "distribution": "bundle",
       "license": "LICENSE + LICENSE_NOTICE.md",
       "observed": {
-        "bytes": 2995681,
-        "sha256": "67b47b81db033884c0a7161c1a977a91f61917778b800252bd7091b0114963bd"
+        "bytes": 3019303,
+        "sha256": "d2e49cfbf4a647766219bfa1e9c53249e4a0cd1e63ab8727b20a3d88834ee5e7"
+      },
+      "review": {
+        "acquisition": "disabled",
+        "affected": [
+          "model",
+          "population"
+        ],
+        "bytes": 3019303,
+        "fallback": "keep previous verified version, recheck matching offline kit",
+        "license_basis": "LICENSE + LICENSE_NOTICE.md",
+        "measurement": "observed",
+        "pending": [],
+        "platform": "windows-desktop",
+        "route": "bundle",
+        "scope": "qualification evidence only, consult the actual INTERNAL-TEST image for installed versions",
+        "sha256": "d2e49cfbf4a647766219bfa1e9c53249e4a0cd1e63ab8727b20a3d88834ee5e7"
       },
       "rollback": null,
       "source": "manifests/desktop.json",
@@ -106,6 +122,24 @@
       "distribution": "approved-fetch",
       "license": null,
       "observed": null,
+      "review": {
+        "acquisition": "disabled",
+        "affected": [
+          "model"
+        ],
+        "bytes": null,
+        "fallback": "keep previous verified version, recheck matching offline kit",
+        "license_basis": "pending verification, redistribution disabled",
+        "measurement": null,
+        "pending": [
+          "bytes",
+          "sha256"
+        ],
+        "platform": "windows-desktop",
+        "route": "pending",
+        "scope": "qualification evidence only, consult the actual INTERNAL-TEST image for installed versions",
+        "sha256": null
+      },
       "rollback": null,
       "source": "Playwright browsers.json revision 1260",
       "verification": "full graphical browser, third-party notices, runtime libraries and visible window",
@@ -127,6 +161,22 @@
       "distribution": "approved-fetch",
       "license": "bzip2-1.0.8",
       "observed": null,
+      "review": {
+        "acquisition": "disabled",
+        "affected": [
+          "model",
+          "population"
+        ],
+        "bytes": 91870,
+        "fallback": "keep previous verified version, recheck matching offline kit",
+        "license_basis": "bzip2-1.0.8",
+        "measurement": "artifact",
+        "pending": [],
+        "platform": "windows-desktop",
+        "route": "pending",
+        "scope": "qualification evidence only, consult the actual INTERNAL-TEST image for installed versions",
+        "sha256": "4e30c9bfd4501555b0859c863e95ea044290babf3bf190b9d4fb38b06cf15c3c"
+      },
       "rollback": null,
       "source": "https://repo.anaconda.com/pkgs/main/win-64/bzip2-1.0.8-h2bbff1b_6.conda",
       "verification": "exact cached archive SHA-256, size and package metadata",
@@ -147,6 +197,22 @@
       "distribution": "approved-fetch",
       "license": "MPL-2.0",
       "observed": null,
+      "review": {
+        "acquisition": "disabled",
+        "affected": [
+          "model",
+          "population"
+        ],
+        "bytes": 112639,
+        "fallback": "keep previous verified version, recheck matching offline kit",
+        "license_basis": "MPL-2.0",
+        "measurement": "artifact",
+        "pending": [],
+        "platform": "windows-desktop",
+        "route": "pending",
+        "scope": "qualification evidence only, consult the actual INTERNAL-TEST image for installed versions",
+        "sha256": "ad1a1f7e1a2021603c1c03d3a6dfaf1101124a673629332578fd69e420212676"
+      },
       "rollback": null,
       "source": "https://repo.anaconda.com/pkgs/main/noarch/ca-certificates-2026.12.3-h382c6e5_0.conda",
       "verification": "exact cached archive SHA-256, size and package metadata",
@@ -169,6 +235,22 @@
       "distribution": "approved-fetch",
       "license": "MIT",
       "observed": null,
+      "review": {
+        "acquisition": "disabled",
+        "affected": [
+          "model",
+          "population"
+        ],
+        "bytes": 135781,
+        "fallback": "keep previous verified version, recheck matching offline kit",
+        "license_basis": "MIT",
+        "measurement": "artifact",
+        "pending": [],
+        "platform": "windows-desktop",
+        "route": "pending",
+        "scope": "qualification evidence only, consult the actual INTERNAL-TEST image for installed versions",
+        "sha256": "aed34f647116abad1bd3e5d49c542efa0a43c3be0468aa9e72eea06693299844"
+      },
       "rollback": null,
       "source": "https://repo.anaconda.com/pkgs/main/win-64/libexpat-2.10.0-hd7fb8db_0.conda",
       "verification": "exact cached archive SHA-256, size and package metadata",
@@ -191,6 +273,22 @@
       "distribution": "approved-fetch",
       "license": "MIT",
       "observed": null,
+      "review": {
+        "acquisition": "disabled",
+        "affected": [
+          "model",
+          "population"
+        ],
+        "bytes": 120818,
+        "fallback": "keep previous verified version, recheck matching offline kit",
+        "license_basis": "MIT",
+        "measurement": "artifact",
+        "pending": [],
+        "platform": "windows-desktop",
+        "route": "pending",
+        "scope": "qualification evidence only, consult the actual INTERNAL-TEST image for installed versions",
+        "sha256": "52fa61549a14619aa53c0ae875f6d969fd97c92edffce64bfd7277e2557a726e"
+      },
       "rollback": null,
       "source": "https://repo.anaconda.com/pkgs/main/win-64/libffi-3.4.8-h42d73b9_3.conda",
       "verification": "exact cached archive SHA-256, size and package metadata",
@@ -213,6 +311,22 @@
       "distribution": "approved-fetch",
       "license": "Zlib",
       "observed": null,
+      "review": {
+        "acquisition": "disabled",
+        "affected": [
+          "model",
+          "population"
+        ],
+        "bytes": 64908,
+        "fallback": "keep previous verified version, recheck matching offline kit",
+        "license_basis": "Zlib",
+        "measurement": "artifact",
+        "pending": [],
+        "platform": "windows-desktop",
+        "route": "pending",
+        "scope": "qualification evidence only, consult the actual INTERNAL-TEST image for installed versions",
+        "sha256": "ee9ff49405717b96ec8d9b586beaaf96b741ffc4d37df6623f1d599ab8bdbb14"
+      },
       "rollback": null,
       "source": "https://repo.anaconda.com/pkgs/main/win-64/libzlib-1.3.2-h1c6eee0_0.conda",
       "verification": "exact cached archive SHA-256, size and package metadata",
@@ -236,6 +350,22 @@
       "distribution": "approved-fetch",
       "license": "Apache-2.0",
       "observed": null,
+      "review": {
+        "acquisition": "disabled",
+        "affected": [
+          "model",
+          "population"
+        ],
+        "bytes": 9301007,
+        "fallback": "keep previous verified version, recheck matching offline kit",
+        "license_basis": "Apache-2.0",
+        "measurement": "artifact",
+        "pending": [],
+        "platform": "windows-desktop",
+        "route": "pending",
+        "scope": "qualification evidence only, consult the actual INTERNAL-TEST image for installed versions",
+        "sha256": "eaed11c095bee73e2a7bd5a0fb81393618d136d3e743dea5bf8b793b0366b3f9"
+      },
       "rollback": null,
       "source": "https://repo.anaconda.com/pkgs/main/win-64/openssl-3.5.10-hbb43b14_0.conda",
       "verification": "exact cached archive SHA-256, size and package metadata",
@@ -256,6 +386,22 @@
       "distribution": "approved-fetch",
       "license": "Apache-2.0 or BSD-2-Clause",
       "observed": null,
+      "review": {
+        "acquisition": "disabled",
+        "affected": [
+          "model",
+          "population"
+        ],
+        "bytes": 382815,
+        "fallback": "keep previous verified version, recheck matching offline kit",
+        "license_basis": "Apache-2.0 or BSD-2-Clause",
+        "measurement": "artifact",
+        "pending": [],
+        "platform": "windows-desktop",
+        "route": "pending",
+        "scope": "qualification evidence only, consult the actual INTERNAL-TEST image for installed versions",
+        "sha256": "672296beed81491ed3245f92d3527fad5d905772357471e69bd1a85486d5a504"
+      },
       "rollback": null,
       "source": "https://repo.anaconda.com/pkgs/main/win-64/packaging-26.3-py312haa95532_0.conda",
       "verification": "exact cached archive SHA-256, size and package metadata",
@@ -278,6 +424,22 @@
       "distribution": "approved-fetch",
       "license": "MIT",
       "observed": null,
+      "review": {
+        "acquisition": "disabled",
+        "affected": [
+          "model",
+          "population"
+        ],
+        "bytes": 1197394,
+        "fallback": "keep previous verified version, recheck matching offline kit",
+        "license_basis": "MIT",
+        "measurement": "artifact",
+        "pending": [],
+        "platform": "windows-desktop",
+        "route": "pending",
+        "scope": "qualification evidence only, consult the actual INTERNAL-TEST image for installed versions",
+        "sha256": "b795a5520306bf54aa8d0ae86531c6035881f31169a35066b3e0fb1eb9ca8740"
+      },
       "rollback": null,
       "source": "https://repo.anaconda.com/pkgs/main/noarch/pip-26.2.2-pyhc872135_0.conda",
       "verification": "exact cached archive SHA-256, size and package metadata",
@@ -298,6 +460,22 @@
       "distribution": "approved-fetch",
       "license": "MIT",
       "observed": null,
+      "review": {
+        "acquisition": "disabled",
+        "affected": [
+          "model",
+          "population"
+        ],
+        "bytes": 1362789,
+        "fallback": "keep previous verified version, recheck matching offline kit",
+        "license_basis": "MIT",
+        "measurement": "artifact",
+        "pending": [],
+        "platform": "windows-desktop",
+        "route": "pending",
+        "scope": "qualification evidence only, consult the actual INTERNAL-TEST image for installed versions",
+        "sha256": "6e496641dc77a8d99dac05f77a7284b658cc14aeb247ff391cf979f0ba535d41"
+      },
       "rollback": null,
       "source": "https://repo.anaconda.com/pkgs/main/win-64/setuptools-84.2.1-py312haa95532_0.conda",
       "verification": "exact cached archive SHA-256, size and package metadata",
@@ -320,6 +498,22 @@
       "distribution": "approved-fetch",
       "license": "blessing",
       "observed": null,
+      "review": {
+        "acquisition": "disabled",
+        "affected": [
+          "model",
+          "population"
+        ],
+        "bytes": 990496,
+        "fallback": "keep previous verified version, recheck matching offline kit",
+        "license_basis": "blessing",
+        "measurement": "artifact",
+        "pending": [],
+        "platform": "windows-desktop",
+        "route": "pending",
+        "scope": "qualification evidence only, consult the actual INTERNAL-TEST image for installed versions",
+        "sha256": "ad16ab11e8ad65c402e5bf844d7b3517e50ec659a816754f1f3582fd65c3df28"
+      },
       "rollback": null,
       "source": "https://repo.anaconda.com/pkgs/main/win-64/sqlite-3.54.1-hee5a0db_0.conda",
       "verification": "exact cached archive SHA-256, size and package metadata",
@@ -343,6 +537,22 @@
       "distribution": "approved-fetch",
       "license": "TCL",
       "observed": null,
+      "review": {
+        "acquisition": "disabled",
+        "affected": [
+          "model",
+          "population"
+        ],
+        "bytes": 3700492,
+        "fallback": "keep previous verified version, recheck matching offline kit",
+        "license_basis": "TCL",
+        "measurement": "artifact",
+        "pending": [],
+        "platform": "windows-desktop",
+        "route": "pending",
+        "scope": "qualification evidence only, consult the actual INTERNAL-TEST image for installed versions",
+        "sha256": "2f7e9d06b513bcabce6d9ae195e45ccf94fd249edfefc591a5430a9f6f92a7fa"
+      },
       "rollback": null,
       "source": "https://repo.anaconda.com/pkgs/main/win-64/tk-8.6.15-hf199647_0.conda",
       "verification": "exact cached archive SHA-256, size and package metadata",
@@ -361,6 +571,22 @@
       "distribution": "approved-fetch",
       "license": "CC-PDDC OR BSD-3-Clause",
       "observed": null,
+      "review": {
+        "acquisition": "disabled",
+        "affected": [
+          "model",
+          "population"
+        ],
+        "bytes": 119652,
+        "fallback": "keep previous verified version, recheck matching offline kit",
+        "license_basis": "CC-PDDC OR BSD-3-Clause",
+        "measurement": "artifact",
+        "pending": [],
+        "platform": "windows-desktop",
+        "route": "pending",
+        "scope": "qualification evidence only, consult the actual INTERNAL-TEST image for installed versions",
+        "sha256": "52adc4b0a9cce2ffb8ad319d54b7c940ae7961f7caf7ce6851eec4b3f542c368"
+      },
       "rollback": null,
       "source": "https://repo.anaconda.com/pkgs/main/noarch/tzdata-2026c-he532380_0.conda",
       "verification": "exact cached archive SHA-256, size and package metadata",
@@ -379,6 +605,22 @@
       "distribution": "approved-fetch",
       "license": "LicenseRef-MicrosoftWindowsSDK10",
       "observed": null,
+      "review": {
+        "acquisition": "disabled",
+        "affected": [
+          "model",
+          "population"
+        ],
+        "bytes": 634816,
+        "fallback": "keep previous verified version, recheck matching offline kit",
+        "license_basis": "LicenseRef-MicrosoftWindowsSDK10",
+        "measurement": "artifact",
+        "pending": [],
+        "platform": "windows-desktop",
+        "route": "pending",
+        "scope": "qualification evidence only, consult the actual INTERNAL-TEST image for installed versions",
+        "sha256": "9dfca4fb23f20e62a48b9c52e2fdf4d0d34bb31eb6a930c2195fcd10651b3cc3"
+      },
       "rollback": null,
       "source": "https://repo.anaconda.com/pkgs/main/win-64/ucrt-10.0.22621.0-haa95532_0.conda",
       "verification": "exact cached archive SHA-256, size and package metadata",
@@ -399,6 +641,22 @@
       "distribution": "approved-fetch",
       "license": "BSD-3-Clause",
       "observed": null,
+      "review": {
+        "acquisition": "disabled",
+        "affected": [
+          "model",
+          "population"
+        ],
+        "bytes": 16822,
+        "fallback": "keep previous verified version, recheck matching offline kit",
+        "license_basis": "BSD-3-Clause",
+        "measurement": "artifact",
+        "pending": [],
+        "platform": "windows-desktop",
+        "route": "pending",
+        "scope": "qualification evidence only, consult the actual INTERNAL-TEST image for installed versions",
+        "sha256": "81f68bd3f7e74032547fc3c2b1d7d914b2688cc11f2470625c5c65d49d1474bd"
+      },
       "rollback": null,
       "source": "https://repo.anaconda.com/pkgs/main/win-64/vc-14.3-h2df5915_12.conda",
       "verification": "exact cached archive SHA-256, size and package metadata",
@@ -419,6 +677,22 @@
       "distribution": "approved-fetch",
       "license": "LicenseRef-MicrosoftVisualCpp2015-2022Runtime",
       "observed": null,
+      "review": {
+        "acquisition": "disabled",
+        "affected": [
+          "model",
+          "population"
+        ],
+        "bytes": 679595,
+        "fallback": "keep previous verified version, recheck matching offline kit",
+        "license_basis": "LicenseRef-MicrosoftVisualCpp2015-2022Runtime",
+        "measurement": "artifact",
+        "pending": [],
+        "platform": "windows-desktop",
+        "route": "pending",
+        "scope": "qualification evidence only, consult the actual INTERNAL-TEST image for installed versions",
+        "sha256": "492ba65a50d99120e047469057f5eaddd3043cf17a18761653d1b3ae5d9d6c84"
+      },
       "rollback": null,
       "source": "https://repo.anaconda.com/pkgs/main/win-64/vc14_runtime-14.44.35208-h4927774_12.conda",
       "verification": "exact cached archive SHA-256, size and package metadata",
@@ -439,6 +713,22 @@
       "distribution": "approved-fetch",
       "license": "BSD-3-Clause",
       "observed": null,
+      "review": {
+        "acquisition": "disabled",
+        "affected": [
+          "model",
+          "population"
+        ],
+        "bytes": 16841,
+        "fallback": "keep previous verified version, recheck matching offline kit",
+        "license_basis": "BSD-3-Clause",
+        "measurement": "artifact",
+        "pending": [],
+        "platform": "windows-desktop",
+        "route": "pending",
+        "scope": "qualification evidence only, consult the actual INTERNAL-TEST image for installed versions",
+        "sha256": "5b484a4b7df0133f60fd9e12dcf1926f868eaa34a2c3ddad8475169a1a99d9fa"
+      },
       "rollback": null,
       "source": "https://repo.anaconda.com/pkgs/main/win-64/vs2015_runtime-14.44.35208-ha6b5a95_12.conda",
       "verification": "exact cached archive SHA-256, size and package metadata",
@@ -460,6 +750,22 @@
       "distribution": "approved-fetch",
       "license": "MIT",
       "observed": null,
+      "review": {
+        "acquisition": "disabled",
+        "affected": [
+          "model",
+          "population"
+        ],
+        "bytes": 101991,
+        "fallback": "keep previous verified version, recheck matching offline kit",
+        "license_basis": "MIT",
+        "measurement": "artifact",
+        "pending": [],
+        "platform": "windows-desktop",
+        "route": "pending",
+        "scope": "qualification evidence only, consult the actual INTERNAL-TEST image for installed versions",
+        "sha256": "eb0ea27ca4d6ad27b980ae44245e4646a12f1605d39b30f47576dac2544a9233"
+      },
       "rollback": null,
       "source": "https://repo.anaconda.com/pkgs/main/win-64/wheel-0.48.0-py312haa95532_0.conda",
       "verification": "exact cached archive SHA-256, size and package metadata",
@@ -482,6 +788,22 @@
       "distribution": "approved-fetch",
       "license": "LGPL-2.1-or-later and GPL-2.0-or-later and 0BSD",
       "observed": null,
+      "review": {
+        "acquisition": "disabled",
+        "affected": [
+          "model",
+          "population"
+        ],
+        "bytes": 273475,
+        "fallback": "keep previous verified version, recheck matching offline kit",
+        "license_basis": "LGPL-2.1-or-later and GPL-2.0-or-later and 0BSD",
+        "measurement": "artifact",
+        "pending": [],
+        "platform": "windows-desktop",
+        "route": "pending",
+        "scope": "qualification evidence only, consult the actual INTERNAL-TEST image for installed versions",
+        "sha256": "786d5df4b6f0097eeef2c07c642119a80b8b97ed062fd956707d2810bd15428a"
+      },
       "rollback": null,
       "source": "https://repo.anaconda.com/pkgs/main/win-64/xz-5.8.4-hb851c79_0.conda",
       "verification": "exact cached archive SHA-256, size and package metadata",
@@ -505,6 +827,22 @@
       "distribution": "approved-fetch",
       "license": "Zlib",
       "observed": null,
+      "review": {
+        "acquisition": "disabled",
+        "affected": [
+          "model",
+          "population"
+        ],
+        "bytes": 847370,
+        "fallback": "keep previous verified version, recheck matching offline kit",
+        "license_basis": "Zlib",
+        "measurement": "artifact",
+        "pending": [],
+        "platform": "windows-desktop",
+        "route": "pending",
+        "scope": "qualification evidence only, consult the actual INTERNAL-TEST image for installed versions",
+        "sha256": "538f7c9b5ed6fa388c51bd499c736fd474826bcd7f2908456e9d2050b486e476"
+      },
       "rollback": null,
       "source": "https://repo.anaconda.com/pkgs/main/win-64/zlib-1.3.2-h1c6eee0_0.conda",
       "verification": "exact cached archive SHA-256, size and package metadata",
@@ -525,6 +863,21 @@
       "observed": {
         "bytes": 626223,
         "files": 25,
+        "sha256": "f403eb4ae4000b2171ffd23d1d922787270aaf7096781bad86d715c09e245af3"
+      },
+      "review": {
+        "acquisition": "disabled",
+        "affected": [
+          "model"
+        ],
+        "bytes": 626223,
+        "fallback": "keep previous verified version, recheck matching offline kit",
+        "license_basis": "BSD-3-Clause",
+        "measurement": "observed",
+        "pending": [],
+        "platform": "windows-desktop",
+        "route": "pending",
+        "scope": "qualification evidence only, consult the actual INTERNAL-TEST image for installed versions",
         "sha256": "f403eb4ae4000b2171ffd23d1d922787270aaf7096781bad86d715c09e245af3"
       },
       "rollback": null,
@@ -551,6 +904,21 @@
         "files": 7,
         "sha256": "e24481ac0f413369cd95639a5edae0ea1a7b1a26fa848c806f8b2417a6025363"
       },
+      "review": {
+        "acquisition": "disabled",
+        "affected": [
+          "model"
+        ],
+        "bytes": 22088,
+        "fallback": "keep previous verified version, recheck matching offline kit",
+        "license_basis": "see METADATA and bundled license files",
+        "measurement": "observed",
+        "pending": [],
+        "platform": "windows-desktop",
+        "route": "pending",
+        "scope": "qualification evidence only, consult the actual INTERNAL-TEST image for installed versions",
+        "sha256": "e24481ac0f413369cd95639a5edae0ea1a7b1a26fa848c806f8b2417a6025363"
+      },
       "rollback": null,
       "source": "https://pypi.org/project/cycler/0.12.1/",
       "tags": [
@@ -573,6 +941,21 @@
       "observed": {
         "bytes": 58366,
         "files": 10,
+        "sha256": "a74c4513f66599d09ffe9d8117adf659a2e85885721a6344c04b327bb14936de"
+      },
+      "review": {
+        "acquisition": "disabled",
+        "affected": [
+          "model"
+        ],
+        "bytes": 58366,
+        "fallback": "keep previous verified version, recheck matching offline kit",
+        "license_basis": "MIT",
+        "measurement": "observed",
+        "pending": [],
+        "platform": "windows-desktop",
+        "route": "pending",
+        "scope": "qualification evidence only, consult the actual INTERNAL-TEST image for installed versions",
         "sha256": "a74c4513f66599d09ffe9d8117adf659a2e85885721a6344c04b327bb14936de"
       },
       "rollback": null,
@@ -599,6 +982,21 @@
         "files": 383,
         "sha256": "66ab8582adf043649cd974972ae0099e5854946187200699357f859c2ada7bdf"
       },
+      "review": {
+        "acquisition": "disabled",
+        "affected": [
+          "model"
+        ],
+        "bytes": 14563556,
+        "fallback": "keep previous verified version, recheck matching offline kit",
+        "license_basis": "MIT",
+        "measurement": "observed",
+        "pending": [],
+        "platform": "windows-desktop",
+        "route": "pending",
+        "scope": "qualification evidence only, consult the actual INTERNAL-TEST image for installed versions",
+        "sha256": "66ab8582adf043649cd974972ae0099e5854946187200699357f859c2ada7bdf"
+      },
       "rollback": null,
       "source": "https://pypi.org/project/fonttools/4.69.1/",
       "tags": [
@@ -623,6 +1021,21 @@
         "files": 98,
         "sha256": "64a7d6183f0e8e7e93f7d13d9214736323ac343a8b36f716fd6edcc9f00f20a5"
       },
+      "review": {
+        "acquisition": "disabled",
+        "affected": [
+          "model"
+        ],
+        "bytes": 846530,
+        "fallback": "keep previous verified version, recheck matching offline kit",
+        "license_basis": "MIT AND PSF-2.0",
+        "measurement": "observed",
+        "pending": [],
+        "platform": "windows-desktop",
+        "route": "pending",
+        "scope": "qualification evidence only, consult the actual INTERNAL-TEST image for installed versions",
+        "sha256": "64a7d6183f0e8e7e93f7d13d9214736323ac343a8b36f716fd6edcc9f00f20a5"
+      },
       "rollback": null,
       "source": "https://pypi.org/project/greenlet/3.5.6/",
       "tags": [
@@ -641,6 +1054,26 @@
       "distribution": "local-only",
       "license": null,
       "observed": null,
+      "review": {
+        "acquisition": "disabled",
+        "affected": [
+          "model",
+          "population"
+        ],
+        "bytes": null,
+        "fallback": "keep previous verified version, recheck matching offline kit",
+        "license_basis": "pending verification, redistribution disabled",
+        "measurement": null,
+        "pending": [
+          "version",
+          "bytes",
+          "sha256"
+        ],
+        "platform": "windows-desktop",
+        "route": "verify-local",
+        "scope": "qualification evidence only, consult the actual INTERNAL-TEST image for installed versions",
+        "sha256": null
+      },
       "rollback": null,
       "source": "target operating system",
       "verification": "system library versions, architecture, CPU and filesystem features",
@@ -660,6 +1093,21 @@
       "observed": {
         "bytes": 171511,
         "files": 10,
+        "sha256": "97a9131881d13344cd5dbf693d7f0cdb6411a0ca555b606b6f2db746847a34d4"
+      },
+      "review": {
+        "acquisition": "disabled",
+        "affected": [
+          "model"
+        ],
+        "bytes": 171511,
+        "fallback": "keep previous verified version, recheck matching offline kit",
+        "license_basis": "see METADATA and bundled license files",
+        "measurement": "observed",
+        "pending": [],
+        "platform": "windows-desktop",
+        "route": "pending",
+        "scope": "qualification evidence only, consult the actual INTERNAL-TEST image for installed versions",
         "sha256": "97a9131881d13344cd5dbf693d7f0cdb6411a0ca555b606b6f2db746847a34d4"
       },
       "rollback": null,
@@ -695,6 +1143,21 @@
         "files": 602,
         "sha256": "7795d3eb4803fa531a926943e23fe014228e1c775957dea80b4ad179d048a7b1"
       },
+      "review": {
+        "acquisition": "disabled",
+        "affected": [
+          "model"
+        ],
+        "bytes": 23248780,
+        "fallback": "keep previous verified version, recheck matching offline kit",
+        "license_basis": "see METADATA and bundled license files",
+        "measurement": "observed",
+        "pending": [],
+        "platform": "windows-desktop",
+        "route": "pending",
+        "scope": "qualification evidence only, consult the actual INTERNAL-TEST image for installed versions",
+        "sha256": "7795d3eb4803fa531a926943e23fe014228e1c775957dea80b4ad179d048a7b1"
+      },
       "rollback": null,
       "source": "https://pypi.org/project/matplotlib/3.11.2/",
       "tags": [
@@ -717,6 +1180,22 @@
       "observed": {
         "bytes": 41875684,
         "files": 946,
+        "sha256": "1cbe5bdeb4f7743702fcd44827db641e632732e286bbfdc196ee8ad9e2fd5adb"
+      },
+      "review": {
+        "acquisition": "disabled",
+        "affected": [
+          "model",
+          "population"
+        ],
+        "bytes": 41875684,
+        "fallback": "keep previous verified version, recheck matching offline kit",
+        "license_basis": "BSD-3-Clause AND 0BSD AND MIT AND Zlib AND CC0-1.0",
+        "measurement": "observed",
+        "pending": [],
+        "platform": "windows-desktop",
+        "route": "pending",
+        "scope": "qualification evidence only, consult the actual INTERNAL-TEST image for installed versions",
         "sha256": "1cbe5bdeb4f7743702fcd44827db641e632732e286bbfdc196ee8ad9e2fd5adb"
       },
       "rollback": null,
@@ -744,6 +1223,21 @@
         "files": 196,
         "sha256": "e50f7a414fcffd7326055f5693b15ee183f1849a927b458115aec2e5a578f4b5"
       },
+      "review": {
+        "acquisition": "disabled",
+        "affected": [
+          "model"
+        ],
+        "bytes": 847318,
+        "fallback": "keep previous verified version, recheck matching offline kit",
+        "license_basis": "MIT",
+        "measurement": "observed",
+        "pending": [],
+        "platform": "windows-desktop",
+        "route": "pending",
+        "scope": "qualification evidence only, consult the actual INTERNAL-TEST image for installed versions",
+        "sha256": "e50f7a414fcffd7326055f5693b15ee183f1849a927b458115aec2e5a578f4b5"
+      },
       "rollback": null,
       "source": "https://pypi.org/project/openpyxl/3.1.5/",
       "tags": [
@@ -769,6 +1263,21 @@
         "files": 28,
         "sha256": "e6060f618bde0b10195043e63a27c90e0df5b3ea8a748353281d10aef53feb21"
       },
+      "review": {
+        "acquisition": "disabled",
+        "affected": [
+          "model"
+        ],
+        "bytes": 496840,
+        "fallback": "keep previous verified version, recheck matching offline kit",
+        "license_basis": "Apache-2.0 OR BSD-2-Clause",
+        "measurement": "observed",
+        "pending": [],
+        "platform": "windows-desktop",
+        "route": "pending",
+        "scope": "qualification evidence only, consult the actual INTERNAL-TEST image for installed versions",
+        "sha256": "e6060f618bde0b10195043e63a27c90e0df5b3ea8a748353281d10aef53feb21"
+      },
       "rollback": null,
       "source": "https://pypi.org/project/packaging/26.3/",
       "tags": [
@@ -791,6 +1300,22 @@
       "observed": {
         "bytes": 14875487,
         "files": 120,
+        "sha256": "543dd790d54e67c80c5c5460850308b7abd3cc6301f6403dd4f59a3e3537c015"
+      },
+      "review": {
+        "acquisition": "disabled",
+        "affected": [
+          "model",
+          "population"
+        ],
+        "bytes": 14875487,
+        "fallback": "keep previous verified version, recheck matching offline kit",
+        "license_basis": "MIT-CMU",
+        "measurement": "observed",
+        "pending": [],
+        "platform": "windows-desktop",
+        "route": "pending",
+        "scope": "qualification evidence only, consult the actual INTERNAL-TEST image for installed versions",
         "sha256": "543dd790d54e67c80c5c5460850308b7abd3cc6301f6403dd4f59a3e3537c015"
       },
       "rollback": null,
@@ -818,6 +1343,21 @@
         "files": 241,
         "sha256": "3a45e734c7d8c96fa0c71fdd0d0e6c86f222d5426277917749cc5267938e2c2f"
       },
+      "review": {
+        "acquisition": "disabled",
+        "affected": [
+          "model"
+        ],
+        "bytes": 118064185,
+        "fallback": "keep previous verified version, recheck matching offline kit",
+        "license_basis": "Apache-2.0",
+        "measurement": "observed",
+        "pending": [],
+        "platform": "windows-desktop",
+        "route": "pending",
+        "scope": "qualification evidence only, consult the actual INTERNAL-TEST image for installed versions",
+        "sha256": "3a45e734c7d8c96fa0c71fdd0d0e6c86f222d5426277917749cc5267938e2c2f"
+      },
       "rollback": null,
       "source": "https://pypi.org/project/playwright/1.66.1/",
       "tags": [
@@ -840,6 +1380,21 @@
       "observed": {
         "bytes": 473136,
         "files": 23,
+        "sha256": "8de7899e1d383c38695bc4fa59594ee8e4744f142f1ec4c9fbe465725eff4db1"
+      },
+      "review": {
+        "acquisition": "disabled",
+        "affected": [
+          "model"
+        ],
+        "bytes": 473136,
+        "fallback": "keep previous verified version, recheck matching offline kit",
+        "license_basis": "MIT",
+        "measurement": "observed",
+        "pending": [],
+        "platform": "windows-desktop",
+        "route": "pending",
+        "scope": "qualification evidence only, consult the actual INTERNAL-TEST image for installed versions",
         "sha256": "8de7899e1d383c38695bc4fa59594ee8e4744f142f1ec4c9fbe465725eff4db1"
       },
       "rollback": null,
@@ -881,6 +1436,22 @@
         "format": "PE-amd64",
         "sha256": "8ca4da526986e93e627ee6bff1fc1f8a2bccfca5f5e393b15ad7689c44614f09"
       },
+      "review": {
+        "acquisition": "disabled",
+        "affected": [
+          "model",
+          "population"
+        ],
+        "bytes": 15434761,
+        "fallback": "keep previous verified version, recheck matching offline kit",
+        "license_basis": "PSF-2.0",
+        "measurement": "artifact",
+        "pending": [],
+        "platform": "windows-desktop",
+        "route": "pending",
+        "scope": "qualification evidence only, consult the actual INTERNAL-TEST image for installed versions",
+        "sha256": "d8f8769c151b812ace5e4a8e3a73b972af6b21d8b302f892e4f684c28adbcce0"
+      },
       "rollback": null,
       "source": "https://repo.anaconda.com/pkgs/main/win-64/python-3.12.16-hd7b1df3_0.conda",
       "verification": "exact cached archive SHA-256, size and package metadata",
@@ -901,6 +1472,21 @@
       "observed": {
         "bytes": 322197,
         "files": 26,
+        "sha256": "3c488d67cc636e0294277ce5213c15445a5d76b77e05a683d0c55af035da6a2c"
+      },
+      "review": {
+        "acquisition": "disabled",
+        "affected": [
+          "model"
+        ],
+        "bytes": 322197,
+        "fallback": "keep previous verified version, recheck matching offline kit",
+        "license_basis": "BSD-3-Clause",
+        "measurement": "observed",
+        "pending": [],
+        "platform": "windows-desktop",
+        "route": "pending",
+        "scope": "qualification evidence only, consult the actual INTERNAL-TEST image for installed versions",
         "sha256": "3c488d67cc636e0294277ce5213c15445a5d76b77e05a683d0c55af035da6a2c"
       },
       "rollback": null,
@@ -929,6 +1515,22 @@
         "files": 951,
         "sha256": "599161c0a14cea5d15d19184b2ef8ce5852d450cc8e54e999b7ccf0583ceff33"
       },
+      "review": {
+        "acquisition": "disabled",
+        "affected": [
+          "model",
+          "population"
+        ],
+        "bytes": 60132448,
+        "fallback": "keep previous verified version, recheck matching offline kit",
+        "license_basis": "BSD-3-Clause",
+        "measurement": "observed",
+        "pending": [],
+        "platform": "windows-desktop",
+        "route": "pending",
+        "scope": "qualification evidence only, consult the actual INTERNAL-TEST image for installed versions",
+        "sha256": "599161c0a14cea5d15d19184b2ef8ce5852d450cc8e54e999b7ccf0583ceff33"
+      },
       "rollback": null,
       "source": "https://pypi.org/project/rdkit/2026.9.3/",
       "tags": [
@@ -954,6 +1556,21 @@
         "files": 1536,
         "sha256": "b45bebdd0f4425c0bf6b02be0dec19a9dc803e107eed3bf9ba0df544641f4744"
       },
+      "review": {
+        "acquisition": "disabled",
+        "affected": [
+          "population"
+        ],
+        "bytes": 107845294,
+        "fallback": "keep previous verified version, recheck matching offline kit",
+        "license_basis": "see METADATA and bundled license files",
+        "measurement": "observed",
+        "pending": [],
+        "platform": "windows-desktop",
+        "route": "pending",
+        "scope": "qualification evidence only, consult the actual INTERNAL-TEST image for installed versions",
+        "sha256": "b45bebdd0f4425c0bf6b02be0dec19a9dc803e107eed3bf9ba0df544641f4744"
+      },
       "rollback": null,
       "source": "https://pypi.org/project/scipy/1.18.1/",
       "tags": [
@@ -976,6 +1593,21 @@
       "observed": {
         "bytes": 527743,
         "files": 633,
+        "sha256": "6d1df09678fabc2305a32595e735ecaefc48d0098c9127cfb97f0239a7a3df97"
+      },
+      "review": {
+        "acquisition": "disabled",
+        "affected": [
+          "model"
+        ],
+        "bytes": 527743,
+        "fallback": "keep previous verified version, recheck matching offline kit",
+        "license_basis": "Apache-2.0",
+        "measurement": "observed",
+        "pending": [],
+        "platform": "windows-desktop",
+        "route": "pending",
+        "scope": "qualification evidence only, consult the actual INTERNAL-TEST image for installed versions",
         "sha256": "6d1df09678fabc2305a32595e735ecaefc48d0098c9127cfb97f0239a7a3df97"
       },
       "rollback": null,

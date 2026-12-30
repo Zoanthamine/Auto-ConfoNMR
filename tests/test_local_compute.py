@@ -107,6 +107,18 @@ class InstallationTests(unittest.TestCase):
         use = install or self.install
         return use.apply(use.preview()["confirmation"], confirmed=True)
 
+    def test_missing_ecd_dependency_does_not_disable_core_refinement(self):
+        (self.bundle / "tools/matplotlib").unlink()
+        core = app.Compute(self.root, self.bundle, self.pin, mode="xyz-core-refine")
+        result = self.apply(core)
+        self.assertFalse(set(result["components"]) & set(app.ECD))
+        self.assertIn("openmpi", result["components"])
+        self.assertNotIn("crest", result["components"])
+        full = app.Compute(self.root, self.bundle, self.pin, mode="xyz-refine")
+        with self.assertRaises((ValueError, OSError)):
+            self.apply(full)
+        self.assertEqual(core.preview()["action"], "reuse")
+
     def test_explicit_selection_and_offline_reuse(self):
         view = self.install.preview()
         self.assertFalse(self.root.exists())

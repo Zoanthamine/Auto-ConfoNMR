@@ -10,11 +10,16 @@
     $('grantSubmit').disabled=$('grantPublish').disabled=false;
     for(const b of localButtons) b.disabled=b.dataset.local==='confirm';
     $('localMode').selectedIndex=0;
+    $('localAnalysis').hidden=true;
+    for(const el of $('localOptions').querySelectorAll('input,select')) el.disabled=false;
     $('localXtb').disabled=false;
   }
   $('localMode').onchange=()=>{
     const xtb=$('localXtb');
-    xtb.disabled=$('localMode').value.startsWith('xyz');
+    const mode=$('localMode').value;
+    xtb.disabled=!mode.startsWith('sdf-');
+    $('localAnalysis').hidden=!mode.endsWith('refine')&&mode!=='quick-upgrade';
+    if($('localAnalysis').hidden) for(const el of $('localAnalysis').querySelectorAll('input')) el.checked=false;
     if(xtb.disabled) xtb.checked=false;
   };
   $('localConsent').onchange=()=>localButton('confirm').disabled=!$('localConsent').checked;
@@ -51,6 +56,8 @@
     };
     box.replaceChildren();
     $('localReview').hidden=!review;
+    for(const el of $('localOptions').querySelectorAll('input,select'))
+      el.disabled=review||(el.id==='localXtb'&&!$('localMode').value.startsWith('sdf-'));
     $('localConsent').checked=false;
     current.localKey=review?r.key:null;
     const reactivating=r.action==='install'&&d.action==='reactivate';
@@ -68,7 +75,8 @@
       uninstall:t('仅移除当前激活登记，保留版本、缓存、工程、报告、台账、原包、许可和发行版。','Remove activation only. Keep versions, cache, projects, reports, ledger, archives, licenses and distributions.'),
       rollback:t('切换至已复检的旧版本，保留新版本及所有数据。','Activate the verified previous version. Keep all data.')
     };
-    const labels={inspect:t('建模可用 · 计算待实测','Model ready · Compute unverified'),review:t('等待确认','Awaiting confirmation'),
+    const labels={model:t('仅使用桌面组件，不安装计算工具','Desktop only. No compute tools installed.'),
+      inspect:t('建模可用 · 计算待实测','Model ready · Compute unverified'),review:t('等待确认','Awaiting confirmation'),
       stopped:t('本窗口已停止提交、重试、报告写入和镜像。已有作业未取消，可按原权限查询或取消。请核对在途请求，勿重发。',
         'Submission, retry, report writing and mirroring are off in this window. Existing jobs remain. Check or cancel them with prior access. Verify pending requests before any retry.'),
       configured:t('已配置 · 计算待实测','Configured · Computation unverified'),unverified:t('已核验组件，仍需诊断','Components checked. Diagnose next.'),
@@ -113,6 +121,15 @@
     if(d.target) facts(t('目标','Target'),d.target.distro||d.target);
     if(d.destination) facts(t('位置','Location'),d.destination.distro||d.destination);
     if(d.mode) facts(t('模式','Mode'),d.mode);
+    if(d.needs_ensemble) facts(t('构象来源','Conformer source'),
+      t('选择本机原目录中已完成快筛的 job.json，或完整 GFN2 JSON。确认后在私有目录保存转换结果。建项需配套 SDF，不重复采样。','Choose job.json in the original native quick project or a complete GFN2 JSON. Confirm to save converted data privately. Supply matching SDF files. No resampling.'));
+    if(d.source) facts(t('来源','Source'),d.source);
+    if(d.download_bytes!==undefined) facts(t('下载量','Download'),mb(d.download_bytes));
+    if(d.cache_bytes) facts(t('原包缓存上限','Archive cache allowance'),mb(d.cache_bytes));
+    if(d.reuse?.length) facts(t('已登记，复检后复用','Registered, recheck before reuse'),d.reuse.join(' · '));
+    if(d.missing?.length) facts(t('待准备或从缓存核验','Prepare or verify in cache'),d.missing.join(' · '));
+    if(d.user_supplied?.length) facts(t('另行确认已有许可或自备','Licensed installation or user import'),d.user_supplied.join(' · '));
+    if(d.templates?.length) facts(t('所需模板','Required templates'),d.templates.join(' · '));
     const operations={
       install:t('安装新版本','Install a new version'),update:t('升级','Upgrade'),
       repair:t('修复','Repair'),reuse:t('复检当前版本','Recheck active version'),
@@ -166,11 +183,13 @@
     if(!owner?.token||(owner.localBusy&&!owner.localBusy.refreshing)||
        ((owner.localBusy||owner.busy)&&action!=='stop')) return;
     const operation=owner.localBusy={};
+    for(const el of $('localOptions').querySelectorAll('input,select')) el.disabled=true;
     for(const b of localButtons) b.disabled=true;
     $('localStatus').textContent=t('正在处理，请勿重复操作…','Working. Do not repeat this step…');
     try{
       const result=await window.localSetup(owner.token,{action,key:owner.localKey,confirmed:action==='confirm'&&$('localConsent').checked,
         distro:$('localDistro').value,mode:$('localMode').value,xtb:$('localXtb').checked,
+        modules:Object.fromEntries([...$('localAnalysis').querySelectorAll('input:checked')].map(el=>[el.dataset.module,true])),
         submit:$('grantSubmit').checked,publish:$('grantPublish').checked});
       if(owner!==current) return;
       localResult(result);

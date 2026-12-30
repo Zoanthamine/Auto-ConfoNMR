@@ -48,6 +48,45 @@ def _same_pool(current, other):
             and current["record"]["ledger"] == other["record"]["ledger"])
 
 
+def requirements(choice, xtb, modules):
+    """Use the same task requirements as the project and the target runtime."""
+    from site_doctor import task_needs
+    tasks = {"model": "model", "sdf-quick": "quick", "xyz-refine": "refine-xyz",
+             "sdf-refine": "refine", "quick-upgrade": "refine-xyz"}
+    require(choice in tasks and type(modules) is dict and
+            set(modules) <= {"ecd", "noe", "spectra", "coupling"}, "target")
+    mode = "xyz-refine" if choice == "quick-upgrade" else choice
+    needs = task_needs(tasks[choice], modules, with_sdf=mode.startswith("xyz"),
+                       project_report=mode != "model")
+    if mode.endswith("-refine") and "matplotlib" not in needs["packages"]:
+        mode = mode.replace("-refine", "-core-refine")
+    components = local_compute.components(mode, xtb)
+    if mode != "model":
+        require(set(needs["packages"] + needs["tools"]) <= set(components) | {"orca"}, "missing_kit")
+    return dict(choice=choice, mode=mode, modules=modules, templates=list(needs["templates"]),
+                components=components, needs_ensemble=mode.startswith("xyz"),
+                user_supplied=["ORCA 7.0.0"] if "orca" in needs["tools"] else [],
+                download_bytes=0, compute_authority=False, production_release=False)
+
+
+def existing(state, target):
+    """A registration can suggest reuse. Only the target can approve its files."""
+    path = state / "station.json"
+    if not os.path.lexists(path):
+        return []
+    private_directory(state)
+    saved = _station(path)
+    spec = saved["spec"]
+    if saved["destination"] != target.destination or spec["pin"] != target.spec["pin"]:
+        return []
+    try:
+        if target.active_python() != saved["record"]["python"]:
+            return []
+    except (OSError, ValueError, RuntimeError):
+        return []
+    return local_compute.components(spec["mode"], spec["external_xtb"])
+
+
 def _save_station(path, data):
     # Keep one previous activation alongside the latest one. An interrupted rollback
     # cannot leave a separate desktop pointer out of sync with the Linux journal.
@@ -242,7 +281,16 @@ class Assistant:
             return self.review(token, op, dict(distro=name, phase=facts.get("pending"),
                                                reason=facts["reason"]), prepare)
         if op == "stage":
-            target = local_port.Target(self.kit, self.destination, self.state, request["mode"], request["xtb"])
+            need = requirements(request["mode"], request["xtb"], request.get("modules", {}))
+            if need["mode"] == "model":
+                return dict(state="model", **need, peak_extra_bytes=0,
+                            reuse=["python", "rdkit", "playwright", "chromium"], missing=[])
+            require(self.kit, "missing_kit")
+            target = local_port.Target(self.kit, self.destination, self.state, need["mode"], request["xtb"])
+            known = set(existing(self.state, target))
+            selected = set(need["components"])
+            need.update(reuse=sorted(selected & known), missing=sorted(selected - known),
+                        source="compute.tar.gz", cache_bytes=self.kit["bytes"] + (16 << 20))
 
             def stage():
                 plan = target.stage()
@@ -259,9 +307,10 @@ class Assistant:
 
                 return self.review(token, "install", plan, install)
 
-            return self.review(token, op, dict(target=self.destination or "Linux", **target.spec,
+            return self.review(token, op, dict(target=self.destination or "Linux", **need,
+                external_xtb=request["xtb"], pin=self.kit["pin"],
                 archive="compute.tar.gz", bytes=self.kit["bytes"], expanded=self.kit["expanded"],
-                sha256=self.kit["sha256"], components=local_compute.components(request["mode"], request["xtb"])), stage)
+                sha256=self.kit["sha256"]), stage)
         target, record = self.target, self.record
         require(target is not None, "missing_kit")
         if op in ("reuse", "choose"):
@@ -334,22 +383,35 @@ class Assistant:
                                grants=grants, request=record["request"], storage=record["storage"]), authorize)
         plan = target.verify(record)
         if op == "ensemble":
+            import quick_upgrade
             import verified_ensemble
             from portable_archive import MAX_ZIP_BYTES
             require(record["mode"].startswith("xyz-"), "target")
             path = local_port.choose_archive(ensemble=True)
             require(checked(path).st_size <= MAX_ZIP_BYTES, "archive_size")
-            with path.open("rb") as stream:
-                digest = hashlib.file_digest(stream, "sha256").hexdigest()
-            content = verified_ensemble.load(path, digest)
+            if path.name == "job.json":
+                content, freeze = quick_upgrade.read(path)
+                digest = content["sha256"]
+            else:
+                freeze = None
+                with path.open("rb") as stream:
+                    digest = hashlib.file_digest(stream, "sha256").hexdigest()
+                content = verified_ensemble.load(path, digest)
             ids = [item["id"] for item in json.loads(content["text"])["candidates"]]
 
             def register():
-                verified_ensemble.load(path, digest)
-                target.ensembles = {"gfn2-"+digest[:12]:dict(path=str(path), sha256=digest)}
+                if freeze:
+                    dest = quick_upgrade.register(path, content, freeze, private_directory(self.state))
+                else:
+                    verified_ensemble.load(path, digest)
+                    dest = path
+                target.ensembles = {"gfn2-"+digest[:12]:dict(path=str(dest), sha256=digest)}
                 return self.configure(token, target, record, OFF)
 
-            return self.review(token, op, dict(file=path.name, sha256=digest, candidates=ids), register)
+            details = dict(file=path.name, sha256=digest, candidates=ids)
+            if freeze:
+                details["freeze_id"] = freeze
+            return self.review(token, op, details, register)
         if op == "water":
             require(record["mode"].endswith("refine"), "missing_orca")
             detail = dict(host=target.destination or "Linux", orca=plan["site"]["software"]["orca"],

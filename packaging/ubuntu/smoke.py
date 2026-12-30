@@ -191,6 +191,10 @@ def exercise(launcher, home, samples, out):
                         ROOT / "tests/check_desktop.py", image, samples, out / "gui", "--local-only"],
                        env=env, cwd=home, timeout=240, check=True, stdout=log, stderr=log)
     gui = json.loads((out / "gui/result.json").read_bytes())
+    with (out / "reports.log").open("xb") as log:
+        subprocess.run([image / "runtime/bin/python3.12", "-ISB", "-X", "utf8",
+                        ROOT / "tests/check_first_report.py", image, out / "reports"],
+                       env=env, cwd=home, timeout=600, check=True, stdout=log, stderr=log)
     assert len(gui["rounds"]) == 2 and gui["process_restarts"] == 1
     for row in gui["rounds"]:
         assert row["identical"] and row["candidates"] == 2 and row["peaks"] == 0

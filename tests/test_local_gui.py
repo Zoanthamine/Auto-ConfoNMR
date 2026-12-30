@@ -158,6 +158,76 @@ class Window(unittest.TestCase):
                 self.assist.handle(self.token, request)
                 self.assertEqual(path.read_bytes(), before)
 
+    def test_task_preview_reuse_scope_and_model_skip(self):
+        def review(mode, modules=None):
+            return self.assist.handle(self.token, dict(action="stage", mode=mode, xtb=False,
+                                                        modules=modules or {}))
+        with patch("local_port.Target") as create:
+            result = review("model")
+            create.assert_not_called()
+        self.assertEqual(result["components"], [])
+        self.assertFalse(result["compute_authority"])
+        for mode in ("sdf-quick", "sdf-refine", "xyz-refine", "quick-upgrade"):
+            with self.subTest(mode=mode):
+                r = review(mode)["details"]
+                self.assertEqual(r["needs_ensemble"], mode in ("quick-upgrade", "xyz-refine"))
+                self.assertEqual("crest" in r["components"], mode.startswith("sdf"))
+                self.assertEqual("obabel" in r["components"], mode.startswith("sdf"))
+                self.assertEqual(bool(r["user_supplied"]), mode != "sdf-quick")
+                self.assertEqual("openmpi" in r["components"], mode != "sdf-quick")
+                self.assertEqual(r["missing"], r["components"])
+                self.assertEqual(r["download_bytes"], 0)
+                self.assertNotIn("orca", r["components"])
+        ecd = review("quick-upgrade", {"ecd": True})["details"]
+        self.assertIn("matplotlib", ecd["components"])
+        self.assertNotIn("matplotlib", review("quick-upgrade")["details"]["components"])
+        self.assertTrue(any("ecd" in t for t in ecd["templates"]))
+        with self.assertRaises(ValueError):
+            review("sdf-quick", {"ecd": True})
+        self.port.stage.assert_not_called()
+        self.port.install.assert_not_called()
+        self.assertFalse(self.state.exists())
+        self.state.mkdir(mode=0o700)
+        (self.state / "station.json").touch()
+        self.port.active_python.return_value = "registered"
+        saved = dict(destination=None, spec=dict(self.port.spec, mode="sdf-quick"),
+                     record=dict(python="registered"))
+        with patch("local_desktop._station", return_value=saved), patch("local_desktop.private_directory"):
+            info = review("sdf-refine")["details"]
+            self.assertIn("crest", info["reuse"])
+            self.assertNotIn("crest", info["missing"])
+            self.assertIn("shermo", info["missing"])
+            saved["destination"] = {"distro": "wrong"}
+            self.assertFalse(review("sdf-refine")["details"]["reuse"])
+            self.port.active_python.assert_called_once()
+
+    def test_upgrade_gui_explains_no_sampling_and_separate_license(self):
+        driver = self.enterContext(sync_playwright())
+        browser = driver.chromium.launch()
+        self.addCleanup(browser.close)
+        page = browser.new_page()
+        page.set_default_timeout(6000)
+        with patch("local_desktop.Assistant", return_value=self.assist):
+            local_desktop.bind(page, self.server, "alice", lambda: "alice")
+        self.enterContext(patch("studio_environment.discover", return_value=dict(
+            platform="ubuntu", target="local", rows=[])))
+        studio_setup.connect(page, self.server, "alice")
+        page.click("#localAssist summary")
+        page.click("[data-local=inspect]")
+        page.select_option("#localMode", "quick-upgrade")
+        page.check("[data-module=ecd]")
+        expect(page.locator("#localXtb")).to_be_disabled()
+        page.click("[data-local=stage]")
+        for text in ("不重复采样", "0.0 MiB", "ORCA 7.0.0", "ecd.inp", "compute.tar.gz"):
+            expect(page.locator("#localSummary")).to_contain_text(text)
+        expect(page.locator("#localMode")).to_be_disabled()
+        page.click("[data-local=cancel]")
+        page.select_option("#localMode", "model")
+        page.click("[data-local=stage]")
+        expect(page.locator("#localStatus")).to_contain_text("仅使用桌面组件")
+        expect(page.locator("#localReview")).to_be_hidden()
+        self.port.stage.assert_not_called()
+
     def test_no_writes_without_same_session_and_unused_consent(self):
         def call(op, **kw):
             return self.assist.handle(self.token,dict(action=op,**kw))

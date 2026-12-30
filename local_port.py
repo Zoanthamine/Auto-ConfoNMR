@@ -9,10 +9,11 @@ import shutil
 import subprocess
 import tempfile
 
+import component_cache
 import local_compute
 import local_provision
 from local_windows_channel import WindowsTarget
-from local_windows_native import checked, private_directory, require
+from local_windows_native import private_directory, require
 import personal_site
 
 
@@ -55,12 +56,13 @@ def package():
     root = Path(__file__).resolve().parents[1]
     if not (root/"desktop.json").exists():
         return None
-    kit = json.loads((root/"desktop.json").read_bytes()).get("compute")
+    desktop = json.loads((root/"desktop.json").read_bytes())
+    kit = desktop.get("compute")
     if not kit:
         return None
     require(all(re.fullmatch(r"[0-9a-f]{64}", kit[k]) for k in ("pin", "sha256"))
             and 0 < kit["expanded"] <= 2 << 30 and 0 < kit["bytes"] <= 1 << 30, "archive_size")
-    return dict(kit, archive=root/"compute.tar.gz")
+    return dict(kit, archive=root/"compute.tar.gz", version=desktop["version"])
 
 
 class Target:
@@ -74,6 +76,7 @@ class Target:
         if not self.peer:
             self.base = local_provision.linux_home()/".local/share/Auto-ConfoNMR"
         self.cache = None
+        self._authority = None
         self.ensembles = {}
 
     def volumes(self, storage):
@@ -90,12 +93,37 @@ class Target:
         require(active and active["pin"] == self.spec["pin"], "site_changed")
         return str(compute.root/active["version"]/local_compute.PYTHON)
 
+    def _source(self):
+        # The packaged host only offers its own offline image. No page or
+        # session fields choose an origin, verifier or transport.
+        return "bundled", None
+
+    def _review(self):
+        origin, source = self._source()
+        target = "wsl-compute" if self.peer else "ubuntu-compute"
+        return component_cache.compute_authority(target, self.kit, source=source, origin=origin)
+
+    def _authorize(self):
+        require(self._authority == self._review(), "changed")
+
+    def _archive(self):
+        origin, source = self._source()
+        target = "wsl-compute" if self.peer else "ubuntu-compute"
+        return component_cache.compute_archive(self.state, target, self.kit, source=source, origin=origin)
+
     def stage(self):
+        self._authority = None
+        authority = self._review()
+        plan = self._stage()
+        require(authority == self._review(), "changed")
+        self._authority = authority
+        return plan
+
+    def _stage(self):
         kit = self.kit
-        archive = kit["archive"]
         private_directory(self.state, create=True)
         if self.peer:
-            require(checked(archive).st_size == kit["bytes"], "archive_size")
+            archive = self._archive()
             result = self.peer.bootstrap(archive, sha256=kit["sha256"], **self.spec)
             self.volumes(dict(work=kit["expanded"]+kit["bytes"]+result["peak_extra_bytes"],
                               output=1 << 30, scratch=4 << 30))
@@ -119,7 +147,7 @@ class Target:
             except (OSError, RuntimeError, ValueError):
                 continue
         if self.cache is None:
-            require(archive.is_file() and checked(archive).st_size == kit["bytes"], "missing_kit")
+            archive = self._archive()
             require(shutil.disk_usage(self.base).free >= kit["expanded"]+128*1024**2, "low_space")
             with tempfile.TemporaryDirectory(dir=self.base) as tmp:
                 stage = local_compute.extract_archive(archive, Path(tmp)/"bundle", kit["sha256"])
@@ -132,13 +160,16 @@ class Target:
         return plan
 
     def install(self, plan):
+        self._authorize()
         if self.peer:
             cost = self.kit["expanded"] + self.kit["bytes"] + plan["peak_extra_bytes"]
             self.volumes(dict(work=cost, output=1 << 30, scratch=4 << 30))
-            return self.peer.bootstrap(self.kit["archive"], sha256=self.kit["sha256"], **self.spec,
+            archive = self._archive()
+            self._authorize()
+            return self.peer.bootstrap(archive, sha256=self.kit["sha256"], **self.spec,
                                        action="apply", confirmation=plan["confirmation"])
         compute = local_compute.Compute(self.base/"compute", self.cache, **self.spec)
-        return compute.apply(plan["confirmation"], confirmed=True)
+        return compute.apply(plan["confirmation"], confirmed=True, authorize=self._authorize)
 
     def invoke(self, action, **kwargs):
         data = dict(self.spec, **kwargs)

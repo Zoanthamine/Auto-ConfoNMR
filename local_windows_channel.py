@@ -18,7 +18,7 @@ from wsl_storage import _disk_directory, _volume, windows_volumes
 LIMIT = 128 << 10
 MANIFEST_LIMIT = 8 << 20
 ACTIONS = {"inspect", "plan", "apply", "verify", "water", "history", "maintain"}
-MODES = {"xyz-quick", "sdf-quick", "xyz-refine", "sdf-refine"}
+MODES = {"xyz-quick", "sdf-quick", "xyz-refine", "sdf-refine", "xyz-core-refine", "sdf-core-refine"}
 PYTHON = "runtime/bin/python3.12"
 INSTALLER = "app/local_compute.py"
 

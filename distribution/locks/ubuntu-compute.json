@@ -130,8 +130,30 @@
       "distribution": "bundle",
       "license": "LICENSE + LICENSE_NOTICE.md",
       "observed": {
-        "bytes": 2293800,
-        "sha256": "4cfc950e30b3b454a4fa5dbec1d64376ef850e7849b26d845147303087f2cf90"
+        "bytes": 2294352,
+        "sha256": "3418e2f5ae2fa7e4dfa839d8d4bcabd3e2937c70a688b6e8f81d465938149191"
+      },
+      "review": {
+        "acquisition": "disabled",
+        "affected": [
+          "population",
+          "sdf-quick",
+          "sdf-refine",
+          "xyz-ecd",
+          "xyz-free-energy",
+          "xyz-j",
+          "xyz-noe-spectrum",
+          "xyz-refine"
+        ],
+        "bytes": 2294352,
+        "fallback": "keep previous verified version, recheck matching offline kit",
+        "license_basis": "LICENSE + LICENSE_NOTICE.md",
+        "measurement": "observed",
+        "pending": [],
+        "platform": "ubuntu-compute",
+        "route": "bundle",
+        "scope": "qualification evidence only, consult the actual INTERNAL-TEST image for installed versions",
+        "sha256": "3418e2f5ae2fa7e4dfa839d8d4bcabd3e2937c70a688b6e8f81d465938149191"
       },
       "rollback": null,
       "source": "manifests/remote.json",
@@ -151,6 +173,24 @@
       "distribution": "approved-fetch",
       "license": null,
       "observed": null,
+      "review": {
+        "acquisition": "disabled",
+        "affected": [
+          "xyz-ecd"
+        ],
+        "bytes": null,
+        "fallback": "keep previous verified version, recheck matching offline kit",
+        "license_basis": "pending verification, redistribution disabled",
+        "measurement": null,
+        "pending": [
+          "bytes",
+          "sha256"
+        ],
+        "platform": "ubuntu-compute",
+        "route": "pending",
+        "scope": "qualification evidence only, consult the actual INTERNAL-TEST image for installed versions",
+        "sha256": null
+      },
       "rollback": null,
       "source": "https://pypi.org/project/contourpy/1.4.0/",
       "tags": [],
@@ -172,6 +212,22 @@
         "bytes": 58561984,
         "sha256": "201db7940796c4af3652245ba7c8e1a4234767f4e19223772fbd83098d5f2142"
       },
+      "review": {
+        "acquisition": "disabled",
+        "affected": [
+          "sdf-quick",
+          "sdf-refine"
+        ],
+        "bytes": 58561984,
+        "fallback": "keep previous verified version, recheck matching offline kit",
+        "license_basis": "pending verification, redistribution disabled",
+        "measurement": "observed",
+        "pending": [],
+        "platform": "ubuntu-compute",
+        "route": "verify-local",
+        "scope": "qualification evidence only, consult the actual INTERNAL-TEST image for installed versions",
+        "sha256": "201db7940796c4af3652245ba7c8e1a4234767f4e19223772fbd83098d5f2142"
+      },
       "rollback": null,
       "source": "existing Linux installation",
       "verification": "CREST binary, version and linked libraries",
@@ -189,6 +245,24 @@
       "distribution": "approved-fetch",
       "license": null,
       "observed": null,
+      "review": {
+        "acquisition": "disabled",
+        "affected": [
+          "xyz-ecd"
+        ],
+        "bytes": null,
+        "fallback": "keep previous verified version, recheck matching offline kit",
+        "license_basis": "pending verification, redistribution disabled",
+        "measurement": null,
+        "pending": [
+          "bytes",
+          "sha256"
+        ],
+        "platform": "ubuntu-compute",
+        "route": "pending",
+        "scope": "qualification evidence only, consult the actual INTERNAL-TEST image for installed versions",
+        "sha256": null
+      },
       "rollback": null,
       "source": "https://pypi.org/project/cycler/0.12.1/",
       "tags": [],
@@ -207,6 +281,28 @@
       "distribution": "approved-fetch",
       "license": null,
       "observed": null,
+      "review": {
+        "acquisition": "disabled",
+        "affected": [
+          "sdf-refine",
+          "xyz-ecd",
+          "xyz-j",
+          "xyz-noe-spectrum",
+          "xyz-refine"
+        ],
+        "bytes": null,
+        "fallback": "keep previous verified version, recheck matching offline kit",
+        "license_basis": "pending verification, redistribution disabled",
+        "measurement": null,
+        "pending": [
+          "bytes",
+          "sha256"
+        ],
+        "platform": "ubuntu-compute",
+        "route": "pending",
+        "scope": "qualification evidence only, consult the actual INTERNAL-TEST image for installed versions",
+        "sha256": null
+      },
       "rollback": null,
       "source": "https://pypi.org/project/et-xmlfile/2.0.0/",
       "tags": [],
@@ -225,6 +321,24 @@
       "distribution": "approved-fetch",
       "license": null,
       "observed": null,
+      "review": {
+        "acquisition": "disabled",
+        "affected": [
+          "xyz-ecd"
+        ],
+        "bytes": null,
+        "fallback": "keep previous verified version, recheck matching offline kit",
+        "license_basis": "pending verification, redistribution disabled",
+        "measurement": null,
+        "pending": [
+          "bytes",
+          "sha256"
+        ],
+        "platform": "ubuntu-compute",
+        "route": "pending",
+        "scope": "qualification evidence only, consult the actual INTERNAL-TEST image for installed versions",
+        "sha256": null
+      },
       "rollback": null,
       "source": "https://pypi.org/project/fonttools/4.69.1/",
       "tags": [],
@@ -241,6 +355,32 @@
       "distribution": "local-only",
       "license": null,
       "observed": null,
+      "review": {
+        "acquisition": "disabled",
+        "affected": [
+          "population",
+          "sdf-quick",
+          "sdf-refine",
+          "xyz-ecd",
+          "xyz-free-energy",
+          "xyz-j",
+          "xyz-noe-spectrum",
+          "xyz-refine"
+        ],
+        "bytes": null,
+        "fallback": "keep previous verified version, recheck matching offline kit",
+        "license_basis": "pending verification, redistribution disabled",
+        "measurement": null,
+        "pending": [
+          "version",
+          "bytes",
+          "sha256"
+        ],
+        "platform": "ubuntu-compute",
+        "route": "verify-local",
+        "scope": "qualification evidence only, consult the actual INTERNAL-TEST image for installed versions",
+        "sha256": null
+      },
       "rollback": null,
       "source": "target operating system",
       "verification": "system library versions, architecture, CPU and filesystem features",
@@ -267,6 +407,29 @@
         "format": "ELF-x86_64",
         "sha256": "1605925c66bcbe8ea555b2c66d1d013744547e8c7fbd95c3e4eaf2a535d2bd28"
       },
+      "review": {
+        "acquisition": "disabled",
+        "affected": [
+          "sdf-quick",
+          "sdf-refine",
+          "xyz-ecd",
+          "xyz-free-energy",
+          "xyz-j",
+          "xyz-noe-spectrum",
+          "xyz-refine"
+        ],
+        "bytes": 2818965,
+        "fallback": "keep previous verified version, recheck matching offline kit",
+        "license_basis": "confonmr-resources/notices/Molclus_LICENSE.txt",
+        "measurement": "observed",
+        "pending": [
+          "version"
+        ],
+        "platform": "ubuntu-compute",
+        "route": "verify-local",
+        "scope": "qualification evidence only, consult the actual INTERNAL-TEST image for installed versions",
+        "sha256": "1605925c66bcbe8ea555b2c66d1d013744547e8c7fbd95c3e4eaf2a535d2bd28"
+      },
       "rollback": null,
       "source": "confonmr-resources/isostat",
       "verification": "version, source, copy rights, execute bit and libraries",
@@ -284,6 +447,24 @@
       "distribution": "approved-fetch",
       "license": null,
       "observed": null,
+      "review": {
+        "acquisition": "disabled",
+        "affected": [
+          "xyz-ecd"
+        ],
+        "bytes": null,
+        "fallback": "keep previous verified version, recheck matching offline kit",
+        "license_basis": "pending verification, redistribution disabled",
+        "measurement": null,
+        "pending": [
+          "bytes",
+          "sha256"
+        ],
+        "platform": "ubuntu-compute",
+        "route": "pending",
+        "scope": "qualification evidence only, consult the actual INTERNAL-TEST image for installed versions",
+        "sha256": null
+      },
       "rollback": null,
       "source": "https://pypi.org/project/kiwisolver/1.5.1/",
       "tags": [],
@@ -311,6 +492,24 @@
       "distribution": "approved-fetch",
       "license": null,
       "observed": null,
+      "review": {
+        "acquisition": "disabled",
+        "affected": [
+          "xyz-ecd"
+        ],
+        "bytes": null,
+        "fallback": "keep previous verified version, recheck matching offline kit",
+        "license_basis": "pending verification, redistribution disabled",
+        "measurement": null,
+        "pending": [
+          "bytes",
+          "sha256"
+        ],
+        "platform": "ubuntu-compute",
+        "route": "pending",
+        "scope": "qualification evidence only, consult the actual INTERNAL-TEST image for installed versions",
+        "sha256": null
+      },
       "rollback": null,
       "source": "https://pypi.org/project/matplotlib/3.11.2/",
       "tags": [],
@@ -329,6 +528,31 @@
       "distribution": "approved-fetch",
       "license": null,
       "observed": null,
+      "review": {
+        "acquisition": "disabled",
+        "affected": [
+          "population",
+          "sdf-quick",
+          "sdf-refine",
+          "xyz-ecd",
+          "xyz-free-energy",
+          "xyz-j",
+          "xyz-noe-spectrum",
+          "xyz-refine"
+        ],
+        "bytes": null,
+        "fallback": "keep previous verified version, recheck matching offline kit",
+        "license_basis": "pending verification, redistribution disabled",
+        "measurement": null,
+        "pending": [
+          "bytes",
+          "sha256"
+        ],
+        "platform": "ubuntu-compute",
+        "route": "pending",
+        "scope": "qualification evidence only, consult the actual INTERNAL-TEST image for installed versions",
+        "sha256": null
+      },
       "rollback": null,
       "source": "https://pypi.org/project/numpy/2.5.5/",
       "tags": [],
@@ -350,6 +574,24 @@
       "observed": {
         "sha256": "ec1abb4cb7f31d4b7f2e7255200f793508b4b6c87e84735e849eb804e23987b2"
       },
+      "review": {
+        "acquisition": "disabled",
+        "affected": [
+          "sdf-quick",
+          "sdf-refine"
+        ],
+        "bytes": null,
+        "fallback": "keep previous verified version, recheck matching offline kit",
+        "license_basis": "pending verification, redistribution disabled",
+        "measurement": "observed",
+        "pending": [
+          "bytes"
+        ],
+        "platform": "ubuntu-compute",
+        "route": "verify-local",
+        "scope": "qualification evidence only, consult the actual INTERNAL-TEST image for installed versions",
+        "sha256": "ec1abb4cb7f31d4b7f2e7255200f793508b4b6c87e84735e849eb804e23987b2"
+      },
       "rollback": null,
       "source": "existing Linux installation",
       "verification": "CLI version, actual ELF, SDF/MOL2/XYZ format plugins and data",
@@ -367,6 +609,25 @@
       "distribution": "approved-fetch",
       "license": null,
       "observed": null,
+      "review": {
+        "acquisition": "disabled",
+        "affected": [
+          "sdf-quick",
+          "sdf-refine"
+        ],
+        "bytes": null,
+        "fallback": "keep previous verified version, recheck matching offline kit",
+        "license_basis": "pending verification, redistribution disabled",
+        "measurement": null,
+        "pending": [
+          "bytes",
+          "sha256"
+        ],
+        "platform": "ubuntu-compute",
+        "route": "pending",
+        "scope": "qualification evidence only, consult the actual INTERNAL-TEST image for installed versions",
+        "sha256": null
+      },
       "rollback": null,
       "source": "https://pypi.org/project/openbabel-wheel/3.1.1.23/",
       "tags": [],
@@ -385,6 +646,27 @@
       "distribution": "local-only",
       "license": null,
       "observed": null,
+      "review": {
+        "acquisition": "disabled",
+        "affected": [
+          "sdf-quick",
+          "sdf-refine"
+        ],
+        "bytes": null,
+        "fallback": "keep previous verified version, recheck matching offline kit",
+        "license_basis": "pending verification, redistribution disabled",
+        "measurement": null,
+        "pending": [
+          "version",
+          "source",
+          "bytes",
+          "sha256"
+        ],
+        "platform": "ubuntu-compute",
+        "route": "verify-local",
+        "scope": "qualification evidence only, consult the actual INTERNAL-TEST image for installed versions",
+        "sha256": null
+      },
       "rollback": null,
       "source": null,
       "verification": "optional module identity and RDKit FreeSASA support",
@@ -405,6 +687,28 @@
         "sha256": "4135e6e388e8a35924e53dee9ee9825023c3a452bb2ef8bdc1130ceafb66dc56",
         "source_sha256": "466f68e3132a1dc02710cc2011fafced8336d98359fa2dae4dddcfd5719f12a9"
       },
+      "review": {
+        "acquisition": "disabled",
+        "affected": [
+          "sdf-refine",
+          "xyz-ecd",
+          "xyz-free-energy",
+          "xyz-j",
+          "xyz-noe-spectrum",
+          "xyz-refine"
+        ],
+        "bytes": null,
+        "fallback": "keep previous verified version, recheck matching offline kit",
+        "license_basis": "pending verification, redistribution disabled",
+        "measurement": "observed",
+        "pending": [
+          "bytes"
+        ],
+        "platform": "ubuntu-compute",
+        "route": "verify-local",
+        "scope": "qualification evidence only, consult the actual INTERNAL-TEST image for installed versions",
+        "sha256": "4135e6e388e8a35924e53dee9ee9825023c3a452bb2ef8bdc1130ceafb66dc56"
+      },
       "rollback": null,
       "source": "existing Linux installation",
       "verification": "mpirun, worker links, libmpi paths and communication under separate approval",
@@ -423,6 +727,28 @@
       "distribution": "approved-fetch",
       "license": null,
       "observed": null,
+      "review": {
+        "acquisition": "disabled",
+        "affected": [
+          "sdf-refine",
+          "xyz-ecd",
+          "xyz-j",
+          "xyz-noe-spectrum",
+          "xyz-refine"
+        ],
+        "bytes": null,
+        "fallback": "keep previous verified version, recheck matching offline kit",
+        "license_basis": "pending verification, redistribution disabled",
+        "measurement": null,
+        "pending": [
+          "bytes",
+          "sha256"
+        ],
+        "platform": "ubuntu-compute",
+        "route": "pending",
+        "scope": "qualification evidence only, consult the actual INTERNAL-TEST image for installed versions",
+        "sha256": null
+      },
       "rollback": null,
       "source": "https://pypi.org/project/openpyxl/3.1.5/",
       "tags": [],
@@ -443,6 +769,29 @@
       "distribution": "user-import",
       "license": "vendor entitlement required",
       "observed": null,
+      "review": {
+        "acquisition": "disabled",
+        "affected": [
+          "sdf-refine",
+          "xyz-ecd",
+          "xyz-free-energy",
+          "xyz-j",
+          "xyz-noe-spectrum",
+          "xyz-refine"
+        ],
+        "bytes": null,
+        "fallback": "use modelling or sampling until a licensed local import is verified",
+        "license_basis": "vendor entitlement required",
+        "measurement": null,
+        "pending": [
+          "bytes",
+          "sha256"
+        ],
+        "platform": "ubuntu-compute",
+        "route": "user-import",
+        "scope": "qualification evidence only, consult the actual INTERNAL-TEST image for installed versions",
+        "sha256": null
+      },
       "rollback": null,
       "source": "authorized existing installation or user-owned local archive only",
       "verification": "owner permission, Linux AVX2 build, matching launcher and worker links",
@@ -460,6 +809,24 @@
       "distribution": "approved-fetch",
       "license": null,
       "observed": null,
+      "review": {
+        "acquisition": "disabled",
+        "affected": [
+          "xyz-ecd"
+        ],
+        "bytes": null,
+        "fallback": "keep previous verified version, recheck matching offline kit",
+        "license_basis": "pending verification, redistribution disabled",
+        "measurement": null,
+        "pending": [
+          "bytes",
+          "sha256"
+        ],
+        "platform": "ubuntu-compute",
+        "route": "pending",
+        "scope": "qualification evidence only, consult the actual INTERNAL-TEST image for installed versions",
+        "sha256": null
+      },
       "rollback": null,
       "source": "https://pypi.org/project/packaging/26.4/",
       "tags": [],
@@ -478,6 +845,31 @@
       "distribution": "approved-fetch",
       "license": null,
       "observed": null,
+      "review": {
+        "acquisition": "disabled",
+        "affected": [
+          "population",
+          "sdf-quick",
+          "sdf-refine",
+          "xyz-ecd",
+          "xyz-free-energy",
+          "xyz-j",
+          "xyz-noe-spectrum",
+          "xyz-refine"
+        ],
+        "bytes": null,
+        "fallback": "keep previous verified version, recheck matching offline kit",
+        "license_basis": "pending verification, redistribution disabled",
+        "measurement": null,
+        "pending": [
+          "bytes",
+          "sha256"
+        ],
+        "platform": "ubuntu-compute",
+        "route": "pending",
+        "scope": "qualification evidence only, consult the actual INTERNAL-TEST image for installed versions",
+        "sha256": null
+      },
       "rollback": null,
       "source": "https://pypi.org/project/pillow/13.0.0/",
       "tags": [],
@@ -496,6 +888,24 @@
       "distribution": "approved-fetch",
       "license": null,
       "observed": null,
+      "review": {
+        "acquisition": "disabled",
+        "affected": [
+          "xyz-ecd"
+        ],
+        "bytes": null,
+        "fallback": "keep previous verified version, recheck matching offline kit",
+        "license_basis": "pending verification, redistribution disabled",
+        "measurement": null,
+        "pending": [
+          "bytes",
+          "sha256"
+        ],
+        "platform": "ubuntu-compute",
+        "route": "pending",
+        "scope": "qualification evidence only, consult the actual INTERNAL-TEST image for installed versions",
+        "sha256": null
+      },
       "rollback": null,
       "source": "https://pypi.org/project/pyparsing/3.3.4/",
       "tags": [],
@@ -516,6 +926,30 @@
       "observed": {
         "sha256": "9a073c8d6862d78257f05069dbc1b426903e394403c0666d28a8ed2a33839976"
       },
+      "review": {
+        "acquisition": "disabled",
+        "affected": [
+          "population",
+          "sdf-quick",
+          "sdf-refine",
+          "xyz-ecd",
+          "xyz-free-energy",
+          "xyz-j",
+          "xyz-noe-spectrum",
+          "xyz-refine"
+        ],
+        "bytes": null,
+        "fallback": "keep previous verified version, recheck matching offline kit",
+        "license_basis": "pending verification, redistribution disabled",
+        "measurement": "observed",
+        "pending": [
+          "bytes"
+        ],
+        "platform": "ubuntu-compute",
+        "route": "pending",
+        "scope": "qualification evidence only, consult the actual INTERNAL-TEST image for installed versions",
+        "sha256": "9a073c8d6862d78257f05069dbc1b426903e394403c0666d28a8ed2a33839976"
+      },
       "rollback": null,
       "source": "native historical interpreter",
       "verification": "CPython 3.12 ABI and shared libraries",
@@ -534,6 +968,24 @@
       "distribution": "approved-fetch",
       "license": null,
       "observed": null,
+      "review": {
+        "acquisition": "disabled",
+        "affected": [
+          "xyz-ecd"
+        ],
+        "bytes": null,
+        "fallback": "keep previous verified version, recheck matching offline kit",
+        "license_basis": "pending verification, redistribution disabled",
+        "measurement": null,
+        "pending": [
+          "bytes",
+          "sha256"
+        ],
+        "platform": "ubuntu-compute",
+        "route": "pending",
+        "scope": "qualification evidence only, consult the actual INTERNAL-TEST image for installed versions",
+        "sha256": null
+      },
       "rollback": null,
       "source": "https://pypi.org/project/python-dateutil/4.0.0/",
       "tags": [],
@@ -554,6 +1006,31 @@
       "distribution": "approved-fetch",
       "license": null,
       "observed": null,
+      "review": {
+        "acquisition": "disabled",
+        "affected": [
+          "population",
+          "sdf-quick",
+          "sdf-refine",
+          "xyz-ecd",
+          "xyz-free-energy",
+          "xyz-j",
+          "xyz-noe-spectrum",
+          "xyz-refine"
+        ],
+        "bytes": null,
+        "fallback": "keep previous verified version, recheck matching offline kit",
+        "license_basis": "pending verification, redistribution disabled",
+        "measurement": null,
+        "pending": [
+          "bytes",
+          "sha256"
+        ],
+        "platform": "ubuntu-compute",
+        "route": "pending",
+        "scope": "qualification evidence only, consult the actual INTERNAL-TEST image for installed versions",
+        "sha256": null
+      },
       "rollback": null,
       "source": "https://pypi.org/project/rdkit/2026.9.3/",
       "tags": [],
@@ -573,6 +1050,24 @@
       "distribution": "approved-fetch",
       "license": null,
       "observed": null,
+      "review": {
+        "acquisition": "disabled",
+        "affected": [
+          "population"
+        ],
+        "bytes": null,
+        "fallback": "keep previous verified version, recheck matching offline kit",
+        "license_basis": "pending verification, redistribution disabled",
+        "measurement": null,
+        "pending": [
+          "bytes",
+          "sha256"
+        ],
+        "platform": "ubuntu-compute",
+        "route": "pending",
+        "scope": "qualification evidence only, consult the actual INTERNAL-TEST image for installed versions",
+        "sha256": null
+      },
       "rollback": null,
       "source": "https://pypi.org/project/scipy/1.18.1/",
       "tags": [],
@@ -598,6 +1093,26 @@
         "format": "ELF-x86_64",
         "sha256": "b44856c727610120fde10865714ef2c11783a4d929ca6274cf59d122be6991d4"
       },
+      "review": {
+        "acquisition": "disabled",
+        "affected": [
+          "sdf-refine",
+          "xyz-ecd",
+          "xyz-free-energy",
+          "xyz-j",
+          "xyz-noe-spectrum",
+          "xyz-refine"
+        ],
+        "bytes": 1511931,
+        "fallback": "keep previous verified version, recheck matching offline kit",
+        "license_basis": "confonmr-resources/notices/Shermo_LICENSE.txt",
+        "measurement": "observed",
+        "pending": [],
+        "platform": "ubuntu-compute",
+        "route": "verify-local",
+        "scope": "qualification evidence only, consult the actual INTERNAL-TEST image for installed versions",
+        "sha256": "b44856c727610120fde10865714ef2c11783a4d929ca6274cf59d122be6991d4"
+      },
       "rollback": null,
       "source": "confonmr-resources/bin/Shermo",
       "verification": "origin, terms, citation, settings and libraries",
@@ -615,6 +1130,24 @@
       "distribution": "approved-fetch",
       "license": null,
       "observed": null,
+      "review": {
+        "acquisition": "disabled",
+        "affected": [
+          "xyz-ecd"
+        ],
+        "bytes": null,
+        "fallback": "keep previous verified version, recheck matching offline kit",
+        "license_basis": "pending verification, redistribution disabled",
+        "measurement": null,
+        "pending": [
+          "bytes",
+          "sha256"
+        ],
+        "platform": "ubuntu-compute",
+        "route": "pending",
+        "scope": "qualification evidence only, consult the actual INTERNAL-TEST image for installed versions",
+        "sha256": null
+      },
       "rollback": null,
       "source": "https://pypi.org/project/tzdata/2026.6/",
       "tags": [],
@@ -655,6 +1188,22 @@
       "observed": {
         "bytes": 55484128,
         "format": "ELF-x86_64",
+        "sha256": "3a4fb07254a1097076d6eb4526330621505f5677bf4fcb6165e835a8d940c5f4"
+      },
+      "review": {
+        "acquisition": "disabled",
+        "affected": [
+          "sdf-quick",
+          "sdf-refine"
+        ],
+        "bytes": 55484128,
+        "fallback": "keep previous verified version, recheck matching offline kit",
+        "license_basis": "confonmr-resources/licenses/xtb-6.6.1/",
+        "measurement": "observed",
+        "pending": [],
+        "platform": "ubuntu-compute",
+        "route": "verify-local",
+        "scope": "qualification evidence only, consult the actual INTERNAL-TEST image for installed versions",
         "sha256": "3a4fb07254a1097076d6eb4526330621505f5677bf4fcb6165e835a8d940c5f4"
       },
       "rollback": null,

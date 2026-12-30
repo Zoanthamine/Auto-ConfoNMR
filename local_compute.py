@@ -23,8 +23,10 @@ ENTRY = "app/wsl_entry.py"
 OWNER = "Auto-ConfoNMR/compute/v1"
 SHA = r"[0-9a-f]{64}"
 RESERVE = 16 * 1024**2
-MODES = ("model", "xyz-quick", "sdf-quick", "xyz-refine", "sdf-refine")
-REFINE = """shermo openmpi openpyxl et-xmlfile scipy matplotlib packaging contourpy cycler
+MODES = ("model", "xyz-quick", "sdf-quick", "xyz-refine", "sdf-refine",
+         "xyz-core-refine", "sdf-core-refine")
+REFINE = "shermo openmpi openpyxl et-xmlfile scipy".split()
+ECD = """matplotlib packaging contourpy cycler
 fonttools kiwisolver pyparsing python-dateutil tzdata""".split()
 TOOLS = dict(isostat="tools/isostat", crest="tools/crest", obabel="tools/obabel",
              shermo="tools/bin/Shermo", xtb="tools/bin/xtb")
@@ -43,6 +45,10 @@ def components(mode, external_xtb=False):
         selected.append("xtb")
     if mode.endswith("-refine"):
         selected.extend(REFINE)  # ORCA/MPI are checked under separate authorization.
+        # Older receipts name the complete profile. Do not reinterpret them
+        # as smaller installations or change the set checked on rollback.
+        if mode in ("xyz-refine", "sdf-refine"):
+            selected.extend(ECD)
     return sorted(selected)
 
 
@@ -474,7 +480,7 @@ class Compute:
         _sync(stage)
         _publish(stage, self.root / version)
 
-    def apply(self, confirmation, *, confirmed=False):
+    def apply(self, confirmation, *, confirmed=False, authorize=None):
         if confirmed is not True:
             raise PermissionError("Review the selected components and terms before installing")
         plan = self.preview()
@@ -487,7 +493,10 @@ class Compute:
         with _lock(self.root):
             _require(self.preview() == plan, "Compute installation changed during confirmation")
             if plan["action"] == "reuse":
-                return self.inspect()
+                report = self.inspect()
+                if authorize is not None:
+                    authorize()
+                return report
             # Removing activation preserves the ledger and its outstanding work.
             pool = _idle()
             if "retained_pool" in plan:
@@ -523,6 +532,8 @@ class Compute:
                     _atomic(pending, previous)
             _require(_idle() == pool and self._state() == (plan["scope"], previous)
                      and self._removed() == plan.get("removed"), "activation_changed")
+            if authorize is not None:
+                authorize()
             _atomic(self.active, row)
             _require(self._state()[1] == row, "Unconfirmed compute activation")
             if previous:

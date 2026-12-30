@@ -30,6 +30,7 @@ studio_engine site_service site_adapters native_task_reader release_summary stud
 studio_reports studio_runs studio_setup studio_tasks studio_viewer studio_wizard task_host
 task_page task_query web_studio wsl_channel wsl_jobs wsl_mirror wsl_storage
 desktop_host desktop_bootstrap studio_pages studio_environment studio_requests studio_task_view report_delivery
+component_cache supply_verify quick_upgrade
 local_desktop local_port local_windows local_windows_channel local_windows_native
 pbs_access pbs_environment pbs_resources pbs_project pbs_dispatch pbs_monitor
 pbs_release pbs_delivery pbs_wizard pbs_panel
@@ -273,6 +274,22 @@ def platform_lock(target, documents, observations, assets, cases):
                 closure.add(key)
                 pending.extend(rows[key]["dependencies"])
         groups[name] = sorted(closure)
+    for key, row in rows.items():
+        # Qualification records must not be promoted to a release pin. The
+        # observed executable/tree can differ from the redistributable archive.
+        basis = "artifact" if row["artifact"] else "observed" if row["observed"] else None
+        evidence = row[basis] if basis else {}
+        row["review"] = dict(
+            platform=target, measurement=basis, bytes=evidence.get("bytes"), sha256=evidence.get("sha256"),
+            license_basis=row["license"] or "pending verification, redistribution disabled",
+            affected=sorted(k for k, names in groups.items() if key in names or key in cases[k].get("conditional", {})),
+            scope="qualification evidence only, consult the actual INTERNAL-TEST image for installed versions",
+            pending=[field for field, value in (("version", row["version"]), ("source", row["source"]),
+                     ("bytes", evidence.get("bytes")), ("sha256", evidence.get("sha256"))) if value is None],
+            fallback=("use modelling or sampling until a licensed local import is verified"
+                      if key == "orca" else "keep previous verified version, recheck matching offline kit"),
+            acquisition="disabled", route={"approved-fetch": "pending", "user-import": "user-import",
+                "bundle": "bundle", "local-only": "verify-local"}[row["distribution"]])
     return dict(schema=1, target=target, architecture="x86_64", platform=host,
                 download_enabled=False, status="blocked-candidate", rollback="retain previous verified installation",
                 components=rows, capabilities=groups)

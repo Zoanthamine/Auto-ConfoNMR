@@ -133,6 +133,20 @@ for name in sys.argv[1:]:
                 self.assertLessEqual(set(row["dependencies"]), rows.keys())
                 self.assertTrue(row["blockers"])
                 self.assertIn("rollback", row)
+                review = row["review"]
+                self.assertEqual(review["platform"], target)
+                self.assertEqual(review["acquisition"], "disabled")
+                self.assertTrue(review["license_basis"] and review["fallback"])
+                self.assertEqual(review["affected"], sorted(
+                    k for k, names in lock["capabilities"].items() if key in names
+                    or (key in ("xtb", "openconf") and k in ("sdf-quick", "sdf-refine"))))
+                measured = row["artifact"] or row["observed"] or {}
+                self.assertEqual(set(review["pending"]), {field for field in ("version", "source", "bytes", "sha256")
+                                                          if {**row, **measured}.get(field) is None})
+                for field in ("bytes", "sha256"):
+                    self.assertEqual(review[field], measured.get(field))
+                if key == "orca":
+                    self.assertEqual(review["route"], "user-import")
                 self.assertNotIn("latest", str(row).lower())
                 self.assertNotIn("chromium-headless-shell", rows)
             if target.endswith("compute"):

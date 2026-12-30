@@ -22,7 +22,16 @@
 <label><span data-en="Required capability">所需能力</span><select id="localMode">
 <option value="sdf-quick" data-en="Sample SDF · No ORCA">SDF 快筛 · 无需 ORCA</option>
 <option value="sdf-refine" data-en="Sample and refine">SDF 采样与精修</option>
-<option value="xyz-refine" data-en="Refine existing XYZ">已有 XYZ 精修</option></select></label>
+<option value="xyz-refine" data-en="Refine existing XYZ">已有 XYZ 精修</option>
+<option value="quick-upgrade" data-en="Upgrade a verified quick screen">快筛后补精修（完整构象集）</option>
+<option value="model" data-en="Model only">仅建模</option></select></label>
+<div id="localAnalysis" hidden>
+<label><input type="checkbox" data-module="ecd"> ECD</label>
+<label><input type="checkbox" data-module="coupling"> J</label>
+<label><input type="checkbox" data-module="noe"> NOE</label>
+<label><input type="checkbox" data-module="spectra"> <span data-en="Spectra">谱图</span></label>
+<p data-en="ECD adds plotting libraries. J, NOE and spectra use shared components. Select scientific settings separately in your project.">ECD 会增加绘图库。J、NOE 与谱图使用共用组件。科学参数在项目中另行选择。</p>
+</div>
 <label><input type="checkbox" id="localXtb"> <span data-en="External xTB for sampling">采样需外部 xTB</span></label>
 <button data-local="stage" data-en="Review offline setup, repair or reactivation">复核离线安装、修复或重新激活</button>
 </div>
@@ -36,7 +45,7 @@
 <button data-local="uninstall" data-en="Remove registration">预览卸载登记</button>
 </div>
 <div id="localGrants" hidden>
-<button data-local="ensemble" data-en="Register a verified XYZ set for this session">本次登记完整 XYZ 来源</button>
+<button data-local="ensemble" data-en="Select quick job.json or complete GFN2 JSON">选择快筛工程 job.json 或完整 GFN2 JSON</button>
 <p data-en="Review and confirm changes for this window. Stopping permissions preserves existing jobs and their history.">勾选后需复核并确认才生效。停止权限会保留已有作业和历史。</p>
 <label><input id="grantSubmit" type="checkbox"> <span data-en="Allow submission and retry">允许提交与重试</span></label>
 <label><input id="grantPublish" type="checkbox"> <span data-en="Allow report writing and mirroring">允许写报告与镜像</span></label>

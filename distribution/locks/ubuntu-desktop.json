@@ -46,8 +46,24 @@
       "distribution": "bundle",
       "license": "LICENSE + LICENSE_NOTICE.md",
       "observed": {
-        "bytes": 2995681,
-        "sha256": "67b47b81db033884c0a7161c1a977a91f61917778b800252bd7091b0114963bd"
+        "bytes": 3019303,
+        "sha256": "d2e49cfbf4a647766219bfa1e9c53249e4a0cd1e63ab8727b20a3d88834ee5e7"
+      },
+      "review": {
+        "acquisition": "disabled",
+        "affected": [
+          "model",
+          "population"
+        ],
+        "bytes": 3019303,
+        "fallback": "keep previous verified version, recheck matching offline kit",
+        "license_basis": "LICENSE + LICENSE_NOTICE.md",
+        "measurement": "observed",
+        "pending": [],
+        "platform": "ubuntu-desktop",
+        "route": "bundle",
+        "scope": "qualification evidence only, consult the actual INTERNAL-TEST image for installed versions",
+        "sha256": "d2e49cfbf4a647766219bfa1e9c53249e4a0cd1e63ab8727b20a3d88834ee5e7"
       },
       "rollback": null,
       "source": "manifests/desktop.json",
@@ -68,6 +84,24 @@
       "distribution": "approved-fetch",
       "license": null,
       "observed": null,
+      "review": {
+        "acquisition": "disabled",
+        "affected": [
+          "model"
+        ],
+        "bytes": null,
+        "fallback": "keep previous verified version, recheck matching offline kit",
+        "license_basis": "pending verification, redistribution disabled",
+        "measurement": null,
+        "pending": [
+          "bytes",
+          "sha256"
+        ],
+        "platform": "ubuntu-desktop",
+        "route": "pending",
+        "scope": "qualification evidence only, consult the actual INTERNAL-TEST image for installed versions",
+        "sha256": null
+      },
       "rollback": null,
       "source": "Playwright browsers.json revision 1260",
       "verification": "full graphical browser, third-party notices, runtime libraries and visible window",
@@ -86,6 +120,24 @@
       "distribution": "approved-fetch",
       "license": null,
       "observed": null,
+      "review": {
+        "acquisition": "disabled",
+        "affected": [
+          "model"
+        ],
+        "bytes": null,
+        "fallback": "keep previous verified version, recheck matching offline kit",
+        "license_basis": "pending verification, redistribution disabled",
+        "measurement": null,
+        "pending": [
+          "bytes",
+          "sha256"
+        ],
+        "platform": "ubuntu-desktop",
+        "route": "pending",
+        "scope": "qualification evidence only, consult the actual INTERNAL-TEST image for installed versions",
+        "sha256": null
+      },
       "rollback": null,
       "source": "https://pypi.org/project/contourpy/1.4.0/",
       "tags": [],
@@ -104,6 +156,24 @@
       "distribution": "approved-fetch",
       "license": null,
       "observed": null,
+      "review": {
+        "acquisition": "disabled",
+        "affected": [
+          "model"
+        ],
+        "bytes": null,
+        "fallback": "keep previous verified version, recheck matching offline kit",
+        "license_basis": "pending verification, redistribution disabled",
+        "measurement": null,
+        "pending": [
+          "bytes",
+          "sha256"
+        ],
+        "platform": "ubuntu-desktop",
+        "route": "pending",
+        "scope": "qualification evidence only, consult the actual INTERNAL-TEST image for installed versions",
+        "sha256": null
+      },
       "rollback": null,
       "source": "https://pypi.org/project/cycler/0.12.1/",
       "tags": [],
@@ -122,6 +192,24 @@
       "distribution": "approved-fetch",
       "license": null,
       "observed": null,
+      "review": {
+        "acquisition": "disabled",
+        "affected": [
+          "model"
+        ],
+        "bytes": null,
+        "fallback": "keep previous verified version, recheck matching offline kit",
+        "license_basis": "pending verification, redistribution disabled",
+        "measurement": null,
+        "pending": [
+          "bytes",
+          "sha256"
+        ],
+        "platform": "ubuntu-desktop",
+        "route": "pending",
+        "scope": "qualification evidence only, consult the actual INTERNAL-TEST image for installed versions",
+        "sha256": null
+      },
       "rollback": null,
       "source": "https://pypi.org/project/et-xmlfile/2.0.0/",
       "tags": [],
@@ -140,6 +228,24 @@
       "distribution": "approved-fetch",
       "license": null,
       "observed": null,
+      "review": {
+        "acquisition": "disabled",
+        "affected": [
+          "model"
+        ],
+        "bytes": null,
+        "fallback": "keep previous verified version, recheck matching offline kit",
+        "license_basis": "pending verification, redistribution disabled",
+        "measurement": null,
+        "pending": [
+          "bytes",
+          "sha256"
+        ],
+        "platform": "ubuntu-desktop",
+        "route": "pending",
+        "scope": "qualification evidence only, consult the actual INTERNAL-TEST image for installed versions",
+        "sha256": null
+      },
       "rollback": null,
       "source": "https://pypi.org/project/fonttools/4.69.1/",
       "tags": [],
@@ -158,6 +264,24 @@
       "distribution": "approved-fetch",
       "license": null,
       "observed": null,
+      "review": {
+        "acquisition": "disabled",
+        "affected": [
+          "model"
+        ],
+        "bytes": null,
+        "fallback": "keep previous verified version, recheck matching offline kit",
+        "license_basis": "pending verification, redistribution disabled",
+        "measurement": null,
+        "pending": [
+          "bytes",
+          "sha256"
+        ],
+        "platform": "ubuntu-desktop",
+        "route": "pending",
+        "scope": "qualification evidence only, consult the actual INTERNAL-TEST image for installed versions",
+        "sha256": null
+      },
       "rollback": null,
       "source": "https://pypi.org/project/greenlet/3.5.6/",
       "tags": [],
@@ -174,6 +298,26 @@
       "distribution": "local-only",
       "license": null,
       "observed": null,
+      "review": {
+        "acquisition": "disabled",
+        "affected": [
+          "model",
+          "population"
+        ],
+        "bytes": null,
+        "fallback": "keep previous verified version, recheck matching offline kit",
+        "license_basis": "pending verification, redistribution disabled",
+        "measurement": null,
+        "pending": [
+          "version",
+          "bytes",
+          "sha256"
+        ],
+        "platform": "ubuntu-desktop",
+        "route": "verify-local",
+        "scope": "qualification evidence only, consult the actual INTERNAL-TEST image for installed versions",
+        "sha256": null
+      },
       "rollback": null,
       "source": "target operating system",
       "verification": "system library versions, architecture, CPU and filesystem features",
@@ -191,6 +335,24 @@
       "distribution": "approved-fetch",
       "license": null,
       "observed": null,
+      "review": {
+        "acquisition": "disabled",
+        "affected": [
+          "model"
+        ],
+        "bytes": null,
+        "fallback": "keep previous verified version, recheck matching offline kit",
+        "license_basis": "pending verification, redistribution disabled",
+        "measurement": null,
+        "pending": [
+          "bytes",
+          "sha256"
+        ],
+        "platform": "ubuntu-desktop",
+        "route": "pending",
+        "scope": "qualification evidence only, consult the actual INTERNAL-TEST image for installed versions",
+        "sha256": null
+      },
       "rollback": null,
       "source": "https://pypi.org/project/kiwisolver/1.5.1/",
       "tags": [],
@@ -218,6 +380,24 @@
       "distribution": "approved-fetch",
       "license": null,
       "observed": null,
+      "review": {
+        "acquisition": "disabled",
+        "affected": [
+          "model"
+        ],
+        "bytes": null,
+        "fallback": "keep previous verified version, recheck matching offline kit",
+        "license_basis": "pending verification, redistribution disabled",
+        "measurement": null,
+        "pending": [
+          "bytes",
+          "sha256"
+        ],
+        "platform": "ubuntu-desktop",
+        "route": "pending",
+        "scope": "qualification evidence only, consult the actual INTERNAL-TEST image for installed versions",
+        "sha256": null
+      },
       "rollback": null,
       "source": "https://pypi.org/project/matplotlib/3.11.2/",
       "tags": [],
@@ -236,6 +416,25 @@
       "distribution": "approved-fetch",
       "license": null,
       "observed": null,
+      "review": {
+        "acquisition": "disabled",
+        "affected": [
+          "model",
+          "population"
+        ],
+        "bytes": null,
+        "fallback": "keep previous verified version, recheck matching offline kit",
+        "license_basis": "pending verification, redistribution disabled",
+        "measurement": null,
+        "pending": [
+          "bytes",
+          "sha256"
+        ],
+        "platform": "ubuntu-desktop",
+        "route": "pending",
+        "scope": "qualification evidence only, consult the actual INTERNAL-TEST image for installed versions",
+        "sha256": null
+      },
       "rollback": null,
       "source": "https://pypi.org/project/numpy/2.5.5/",
       "tags": [],
@@ -255,6 +454,24 @@
       "distribution": "approved-fetch",
       "license": null,
       "observed": null,
+      "review": {
+        "acquisition": "disabled",
+        "affected": [
+          "model"
+        ],
+        "bytes": null,
+        "fallback": "keep previous verified version, recheck matching offline kit",
+        "license_basis": "pending verification, redistribution disabled",
+        "measurement": null,
+        "pending": [
+          "bytes",
+          "sha256"
+        ],
+        "platform": "ubuntu-desktop",
+        "route": "pending",
+        "scope": "qualification evidence only, consult the actual INTERNAL-TEST image for installed versions",
+        "sha256": null
+      },
       "rollback": null,
       "source": "https://pypi.org/project/openpyxl/3.1.5/",
       "tags": [],
@@ -273,6 +490,24 @@
       "distribution": "approved-fetch",
       "license": null,
       "observed": null,
+      "review": {
+        "acquisition": "disabled",
+        "affected": [
+          "model"
+        ],
+        "bytes": null,
+        "fallback": "keep previous verified version, recheck matching offline kit",
+        "license_basis": "pending verification, redistribution disabled",
+        "measurement": null,
+        "pending": [
+          "bytes",
+          "sha256"
+        ],
+        "platform": "ubuntu-desktop",
+        "route": "pending",
+        "scope": "qualification evidence only, consult the actual INTERNAL-TEST image for installed versions",
+        "sha256": null
+      },
       "rollback": null,
       "source": "https://pypi.org/project/packaging/26.4/",
       "tags": [],
@@ -291,6 +526,25 @@
       "distribution": "approved-fetch",
       "license": null,
       "observed": null,
+      "review": {
+        "acquisition": "disabled",
+        "affected": [
+          "model",
+          "population"
+        ],
+        "bytes": null,
+        "fallback": "keep previous verified version, recheck matching offline kit",
+        "license_basis": "pending verification, redistribution disabled",
+        "measurement": null,
+        "pending": [
+          "bytes",
+          "sha256"
+        ],
+        "platform": "ubuntu-desktop",
+        "route": "pending",
+        "scope": "qualification evidence only, consult the actual INTERNAL-TEST image for installed versions",
+        "sha256": null
+      },
       "rollback": null,
       "source": "https://pypi.org/project/pillow/13.0.0/",
       "tags": [],
@@ -310,6 +564,24 @@
       "distribution": "approved-fetch",
       "license": null,
       "observed": null,
+      "review": {
+        "acquisition": "disabled",
+        "affected": [
+          "model"
+        ],
+        "bytes": null,
+        "fallback": "keep previous verified version, recheck matching offline kit",
+        "license_basis": "pending verification, redistribution disabled",
+        "measurement": null,
+        "pending": [
+          "bytes",
+          "sha256"
+        ],
+        "platform": "ubuntu-desktop",
+        "route": "pending",
+        "scope": "qualification evidence only, consult the actual INTERNAL-TEST image for installed versions",
+        "sha256": null
+      },
       "rollback": null,
       "source": "https://pypi.org/project/playwright/1.66.1/",
       "tags": [],
@@ -328,6 +600,24 @@
       "distribution": "approved-fetch",
       "license": null,
       "observed": null,
+      "review": {
+        "acquisition": "disabled",
+        "affected": [
+          "model"
+        ],
+        "bytes": null,
+        "fallback": "keep previous verified version, recheck matching offline kit",
+        "license_basis": "pending verification, redistribution disabled",
+        "measurement": null,
+        "pending": [
+          "bytes",
+          "sha256"
+        ],
+        "platform": "ubuntu-desktop",
+        "route": "pending",
+        "scope": "qualification evidence only, consult the actual INTERNAL-TEST image for installed versions",
+        "sha256": null
+      },
       "rollback": null,
       "source": "https://pypi.org/project/pyparsing/3.3.4/",
       "tags": [],
@@ -348,6 +638,24 @@
       "observed": {
         "sha256": "9a073c8d6862d78257f05069dbc1b426903e394403c0666d28a8ed2a33839976"
       },
+      "review": {
+        "acquisition": "disabled",
+        "affected": [
+          "model",
+          "population"
+        ],
+        "bytes": null,
+        "fallback": "keep previous verified version, recheck matching offline kit",
+        "license_basis": "pending verification, redistribution disabled",
+        "measurement": "observed",
+        "pending": [
+          "bytes"
+        ],
+        "platform": "ubuntu-desktop",
+        "route": "pending",
+        "scope": "qualification evidence only, consult the actual INTERNAL-TEST image for installed versions",
+        "sha256": "9a073c8d6862d78257f05069dbc1b426903e394403c0666d28a8ed2a33839976"
+      },
       "rollback": null,
       "source": "native historical interpreter",
       "verification": "CPython 3.12 ABI and shared libraries",
@@ -366,6 +674,24 @@
       "distribution": "approved-fetch",
       "license": null,
       "observed": null,
+      "review": {
+        "acquisition": "disabled",
+        "affected": [
+          "model"
+        ],
+        "bytes": null,
+        "fallback": "keep previous verified version, recheck matching offline kit",
+        "license_basis": "pending verification, redistribution disabled",
+        "measurement": null,
+        "pending": [
+          "bytes",
+          "sha256"
+        ],
+        "platform": "ubuntu-desktop",
+        "route": "pending",
+        "scope": "qualification evidence only, consult the actual INTERNAL-TEST image for installed versions",
+        "sha256": null
+      },
       "rollback": null,
       "source": "https://pypi.org/project/python-dateutil/4.0.0/",
       "tags": [],
@@ -386,6 +712,25 @@
       "distribution": "approved-fetch",
       "license": null,
       "observed": null,
+      "review": {
+        "acquisition": "disabled",
+        "affected": [
+          "model",
+          "population"
+        ],
+        "bytes": null,
+        "fallback": "keep previous verified version, recheck matching offline kit",
+        "license_basis": "pending verification, redistribution disabled",
+        "measurement": null,
+        "pending": [
+          "bytes",
+          "sha256"
+        ],
+        "platform": "ubuntu-desktop",
+        "route": "pending",
+        "scope": "qualification evidence only, consult the actual INTERNAL-TEST image for installed versions",
+        "sha256": null
+      },
       "rollback": null,
       "source": "https://pypi.org/project/rdkit/2026.9.3/",
       "tags": [],
@@ -405,6 +750,24 @@
       "distribution": "approved-fetch",
       "license": null,
       "observed": null,
+      "review": {
+        "acquisition": "disabled",
+        "affected": [
+          "population"
+        ],
+        "bytes": null,
+        "fallback": "keep previous verified version, recheck matching offline kit",
+        "license_basis": "pending verification, redistribution disabled",
+        "measurement": null,
+        "pending": [
+          "bytes",
+          "sha256"
+        ],
+        "platform": "ubuntu-desktop",
+        "route": "pending",
+        "scope": "qualification evidence only, consult the actual INTERNAL-TEST image for installed versions",
+        "sha256": null
+      },
       "rollback": null,
       "source": "https://pypi.org/project/scipy/1.18.1/",
       "tags": [],
@@ -423,6 +786,24 @@
       "distribution": "approved-fetch",
       "license": null,
       "observed": null,
+      "review": {
+        "acquisition": "disabled",
+        "affected": [
+          "model"
+        ],
+        "bytes": null,
+        "fallback": "keep previous verified version, recheck matching offline kit",
+        "license_basis": "pending verification, redistribution disabled",
+        "measurement": null,
+        "pending": [
+          "bytes",
+          "sha256"
+        ],
+        "platform": "ubuntu-desktop",
+        "route": "pending",
+        "scope": "qualification evidence only, consult the actual INTERNAL-TEST image for installed versions",
+        "sha256": null
+      },
       "rollback": null,
       "source": "https://pypi.org/project/tzdata/2026.6/",
       "tags": [],
