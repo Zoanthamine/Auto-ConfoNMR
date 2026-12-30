@@ -308,8 +308,8 @@
     "sha256": "3aaadf7fa9e8e07248462f2b102668e3f6953d6d6282b8880fdf73234de4c9b7"
   },
   "pbs_live_panel.py": {
-    "bytes": 12553,
-    "sha256": "07f7039f2a7106f6a340527edba281e31c84cdfeeb31b00a93b900b9d8750817"
+    "bytes": 13116,
+    "sha256": "5c34da8df8bfb5efb6a11bd8019d9f8163250897d299ffd51e0bb2cc1e65702b"
   },
   "pbs_live_ssh.py": {
     "bytes": 2439,

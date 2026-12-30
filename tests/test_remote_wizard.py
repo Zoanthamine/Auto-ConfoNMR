@@ -372,25 +372,31 @@ class LiveProjectWindowTests(unittest.TestCase):
                 self.assertFalse(w.is_closed())
                 return panel.model.view()["step"]
 
-            def pick(data):
+            def pick(data, mode="refine"):
                 w.set_input_files("#structure", dict(name="private.sdf", mimeType="chemical/x-mdl-sdfile",
                                                       buffer=data))
                 w.fill("#candidate", "Sample")
-                w.select_option("#mode", "refine")
+                w.select_option("#mode", mode)
                 return click("preview")
 
             self.assertEqual(click("connect"), "edit")
             self.assertEqual(pick(b"bad data"), "edit")
             expect(w.locator("[role=alert]")).to_have_count(1)
             sdf = fixture()
-            self.assertEqual(pick(sdf), "review")
+            self.assertEqual(pick(sdf, "quick"), "review")
+            expect(w.locator("main")).to_contain_text("全部采样构象")
+            expect(w.locator("main")).not_to_contain_text("最多 4 个")
             self.assertNotIn("data", operations[-1][1])
             self.assertNotIn("private.sdf", w.content())
             self.assertNotIn(sha256(sdf).hexdigest(), w.content())
             self.assertEqual(click("language"), "review")
             expect(w.locator("main")).to_contain_text("0.667 core-hours")
+            expect(w.locator("main")).to_contain_text("all sampled conformers")
             self.assertEqual(click("back"), "edit")
             self.assertEqual(pick(sdf), "review")
+            expect(w.locator("main")).to_contain_text("refine up to 1 conformer")
+            expect(w.locator("main")).to_contain_text("PBE0/pcSseg-1")
+            expect(w.locator("main")).to_contain_text("3000 MB × 2 = 6000 MB")
             self.assertEqual(click("create"), "frozen")
             self.assertEqual(operations[-1][1]["data"], sdf)
             submit = w.locator('[data-action="submit"]')

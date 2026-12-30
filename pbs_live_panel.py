@@ -57,8 +57,8 @@ def project_panel(s, *, english=False, busy=False, failure=None):
     steps = (("连接", "Connect"), ("建项", "Project"), ("资源预览", "Resources"),
              ("确认提交", "Confirm"), ("作业状态", "Status"))
     title = t(*steps[pos]) if step not in _STATES else t(*_STATES[step])
-    modes = {"quick": t("构象快筛 · 最多 4 个构象", "Quick screen · up to 4 conformers"),
-             "refine": t("NMR_fast 精修 · 1 个构象", "NMR_fast refinement · 1 conformer")}
+    modes = {"quick": t("构象快筛 · 全部采样构象", "Quick screen · all sampled conformers"),
+             "refine": t("NMR_fast · 最多精修 1 个构象", "NMR_fast · refine up to 1 conformer")}
     view = [f'<!doctype html><html lang="{lang}"><meta charset="utf-8">',
             '<meta name="viewport" content="width=device-width,initial-scale=1">',
             """<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">""",
@@ -120,6 +120,11 @@ def project_panel(s, *, english=False, busy=False, failure=None):
         r = s["resources"]
         view += ['<p class="note">', modes[s["mode"]], ' · CHCl₃ · CREST GFN2-xTB / ALPB</p>']
         if pos < 4:
+            protocol = (t("按 GFN2 电子能加权，不做 DFT 精修。", "GFN2 electronic weights, no DFT.")
+                        if s["mode"] == "quick" else
+                        t("B97-3c 优化与频率，wB97M-V 单点，PBE0/pcSseg-1 位移预测。",
+                          "B97-3c optimization and frequencies, wB97M-V energy, PBE0/pcSseg-1 shift prediction."))
+            view += ['<small>', t("电荷 0 · 单重态 · ", "Charge 0 · singlet · "), protocol, '</small>']
             cards = [(str(r["cores"])+" CPU", t("1 个节点 · 1 个作业", "1 node · 1 job")),
                      (str(r["memory_gb"])+" GiB", t("程序内存预算", "Application budget")),
                      (e(r["walltime"]), t("最长运行时间", "Wall time limit"))]
@@ -134,8 +139,9 @@ def project_panel(s, *, english=False, busy=False, failure=None):
                     (t("结构摘要", "Structure digest"), f'{e(s["tag"])} · {s["size"]} B')]
             for name, value in rows:
                 view.append(f'<tr><th>{name}</th><td>{value}</td></tr>')
-            view += ['</table><small>', t("内存为程序预算，节点需另留超过 4 GiB。实际分配在计算节点复核。",
-                                          "Application budget plus over 4 GiB headroom. The worker checks the actual allocation."), '</small>']
+            view += ['</table><small>', t("登记的节点内存", "Registered node memory"), f' {s["node_gib"]} GiB · ',
+                     t("程序预算外须留超过 4 GiB。实际分配在计算节点复核。",
+                       "Reserve over 4 GiB beyond the budget. The worker checks actual allocation."), '</small>']
         if pos == 2:
             view += ['<p>', t("下一步上传此 SDF，在站内创建私有工程并执行预检。此时不会提交作业。",
                                "Next, upload this SDF, freeze a private project and run checks. No job is submitted."),
