@@ -40,6 +40,9 @@ jobs:
           with open(os.environ["GITHUB_ENV"], "a", encoding="utf-8") as env:
               for key in ("TMPDIR", "TEMP", "TMP"):
                   print(f"{key}={root}", file=env)
+              # A fixture may replace HOME. Share only the installed browser
+              # binaries between installation and the isolated test profiles.
+              print(f"PLAYWRIGHT_BROWSERS_PATH={root / 'pw-browsers'}", file=env)
       - name: Compare private directory permissions on an empty Windows fixture
         if: runner.os == 'Windows'
         run: python -IB -X utf8 tests/ci_private_directory.py

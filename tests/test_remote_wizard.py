@@ -19,9 +19,11 @@ from simlab.project_flow import bundle
 class RemoteWizardTests(unittest.TestCase):
     def test_unbound_desktop_only_reviews_pbs(self):
         home = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
-        self.enterContext(patch.dict(os.environ, {"HOME": str(home), "USERPROFILE": str(home)}))
         local = self.enterContext(patch("local_desktop.bind", side_effect=AssertionError("local setup")))
-        with desktop_host.session(home / "exports", headless=True) as (bench, windows, _):
+        # Resolve the installed browser before replacing the home directory.
+        # Playwright gives this session a fresh disposable browser profile.
+        with (desktop_host.session(home / "exports", headless=True) as (bench, windows, _),
+              patch.dict(os.environ, {"HOME": str(home), "USERPROFILE": str(home)})):
             bench.click('[data-target="pbs"]')
             bench.click("#openEnvironment")
             expect(bench.locator("#environmentHint")).to_contain_text("独立窗口")
@@ -32,7 +34,9 @@ class RemoteWizardTests(unittest.TestCase):
             self.assertFalse(wizard.locator('[data-action="connect"]').count())
             local.assert_not_called()
             if os.getenv("PBS_VIEW_EVIDENCE"):
-                wizard.screenshot(path=Path(os.environ["PBS_VIEW_EVIDENCE"]) / "unbound.png", full_page=True)
+                evidence = Path(os.environ["PBS_VIEW_EVIDENCE"])
+                evidence.mkdir(parents=True, exist_ok=True)
+                wizard.screenshot(path=evidence / "unbound.png", full_page=True)
 
     def start(self, **options):
         self.out = None
