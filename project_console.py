@@ -98,7 +98,8 @@ def render_pbs(template: str, project: Path) -> str:
 
 
 def prepare(project,structures,charge=0,multiplicity=1,cap=None,nmr_profile='orca7',clustering_profile='coarse',modules=None,module_analysis=None,solvent='chloroform',budget_profile='rigid',opt_engine='orca_b97_3c',opt_solvation='none',sampling_engine='crest_gff_gfn2',sampling_solvation='alpb',openconf_enabled=True,gfn2_energy_window_kcal=None,experiment=None,task_preset=None,nmr_methods=None,*,pdb_companions=(),assignments=None,studio_commands=None,
-            hbond_profile='off',hbond_reserve_slots=None,sp_freq_window_kcal=None,calibration=calibration_profiles.DEFAULT):
+            hbond_profile='off',hbond_reserve_slots=None,sp_freq_window_kcal=None,calibration=calibration_profiles.DEFAULT,
+            _pbs_target=None):
     if nmr_profile not in NMR_PROFILES or clustering_profile not in CLUSTERS:raise ValueError('无效方案，尚未建立项目')
     final = destination(project, ROOT)
     structures=[Path(p).resolve() for p in structures]
@@ -118,7 +119,7 @@ def prepare(project,structures,charge=0,multiplicity=1,cap=None,nmr_profile='orc
     if len(structures)==1 and needs_workbooks:
         checks = [name for key, name in (('dp5', 'DP5'), ('ann_pra', 'ANN-PRA')) if task['modules'][key]]
         print('单候选报告会列出可用的位移误差。已选独立质检为 '+('、'.join(checks) or '无')+'。')
-    site=load_site()
+    site=load_site() if _pbs_target is None else _pbs_target.configuration(final)
     missing=missing_resources(site,needs_workbooks)
     if missing:raise ValueError('外部资源缺少：'+', '.join(missing))
     with staged_project(final) as project:
@@ -136,6 +137,8 @@ def prepare(project,structures,charge=0,multiplicity=1,cap=None,nmr_profile='orc
         cfg=json.loads((project/'job.json').read_text(encoding='utf-8'))
         cfg['software'] = dict(site['software'])
         cfg = project_config(cfg, task)
+        if _pbs_target is not None:
+            cfg.update(_pbs_target.budget())
         atomic_text(project/'job.json',json.dumps(cfg,ensure_ascii=False,indent=2)+'\n')
         atomic_text(project/'project.ini',settings_text(cfg))
         publish_overview(project, cfg)
@@ -177,12 +180,14 @@ def prepare(project,structures,charge=0,multiplicity=1,cap=None,nmr_profile='orc
         if studio_commands is not None:
             atomic_text(project/'studio_cluster_steps.txt', studio_commands)
         version = (wf / 'VERSION').read_text(encoding='utf-8-sig').strip()
+        if _pbs_target is not None:
+            _pbs_target.seal(project, final)
     print(f'\nConfoNMR {version} 项目已建好：'+str(final)
           +'\n先核对 project.ini 和 计算方案.md，再运行 01_submit.sh 提交。'
           +'\n实验 CSV 可稍后补齐。操作步骤见 使用说明.md。')
 
 
-def prepare_from_export(project, export_path, *, calibration=None):
+def prepare_from_export(project, export_path, *, calibration=None, _pbs_target=None):
     """Prepare from the exact files validated by the Studio importer."""
     from portable_archive import read_directory
     from studio_export import STUDIO_EXPORT_OPTIONS, read_export
@@ -200,6 +205,7 @@ def prepare_from_export(project, export_path, *, calibration=None):
         if data['experiment'] and data['experiment']['rows'] and not assignments:
             print('实验峰待配对：未提供 assignments.csv')
         return prepare(project, structures, pdb_companions=companions,
+                       _pbs_target=_pbs_target,
                        experiment=folder/'experiment.csv' if data['experiment'] else None,
                        assignments=folder/'assignments.csv' if assignments else None,
                        calibration=calibration or data.get('calibration', calibration_profiles.DEFAULT),

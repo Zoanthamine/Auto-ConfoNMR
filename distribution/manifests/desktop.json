@@ -66,9 +66,19 @@
     "noe.py",
     "orca7.py",
     "orca_smoke.py",
+    "pbs_access.py",
+    "pbs_delivery.py",
+    "pbs_dispatch.py",
+    "pbs_environment.py",
+    "pbs_monitor.py",
+    "pbs_panel.py",
+    "pbs_project.py",
     "pbs_qstat.py",
     "pbs_receipts.py",
+    "pbs_release.py",
+    "pbs_resources.py",
     "pbs_scheduler.py",
+    "pbs_wizard.py",
     "personal_site.py",
     "plan_protocol.py",
     "polyol.py",
@@ -190,7 +200,7 @@
   "role": "desktop",
   "schema": 1,
   "tree": {
-    "bytes": 2767372,
-    "sha256": "05d591089483d9e0449a6659c22c44550b08f5e77111eaf0e72d4797676eb98f"
+    "bytes": 2866216,
+    "sha256": "a7ace39bffabeb361155a2d9dacec0de5de5b0459fd3c7042da125c99544c087"
   }
 }

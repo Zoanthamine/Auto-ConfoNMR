@@ -30,6 +30,8 @@ studio_reports studio_runs studio_setup studio_tasks studio_viewer studio_wizard
 task_page task_query web_studio wsl_channel wsl_jobs wsl_mirror wsl_storage
 desktop_host desktop_bootstrap studio_pages studio_environment studio_requests studio_task_view report_delivery
 local_desktop local_port local_windows local_windows_channel local_windows_native
+pbs_access pbs_environment pbs_resources pbs_project pbs_dispatch pbs_monitor
+pbs_release pbs_delivery pbs_wizard pbs_panel
 """
 PAGES = """
 assignments.js destination.js locale.js model-options.js model-payload.js model-state.js

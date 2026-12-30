@@ -18,7 +18,7 @@ import tempfile
 
 
 # Generated from the reviewed desktop allowlist, independently of the payload.
-DESKTOP_PIN = "8c6c371e32f8f88202dfd56e57479268039b1232b7eac4f934030bf944a946b6"
+DESKTOP_PIN = "b97dbcacdae2d40b1945b3e405ddba44eed1543db2c9dad6094da81e8041c112"
 OWNED = "Auto-ConfoNMR/private-install/v1"
 
 

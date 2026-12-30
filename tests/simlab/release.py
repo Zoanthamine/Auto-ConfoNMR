@@ -78,10 +78,15 @@ def replay():
     from test_pbs_submission import site_config
 
     evidence = {}
+    clients = {"pbs_" + name + ".py" for name in (
+        "access", "environment", "resources", "project", "dispatch", "monitor",
+        "release", "delivery", "wizard", "panel")}
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         for role in ROLES:
             expected = manifest(role)
+            if clients.intersection(expected) != (clients if role == "desktop" else set()):
+                raise ValueError("PBS client allocation differs from the reviewed inventory")
             package = root / role
             for name in expected:
                 dest = package / name

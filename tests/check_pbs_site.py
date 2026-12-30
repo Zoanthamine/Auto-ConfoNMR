@@ -56,7 +56,7 @@ def check_manifest(project, workflow):
         require(actual[str(Path(name))] == hashlib.sha256(_read_member(pc.ROOT, name)).hexdigest())
 
 
-def main(argv):
+def main(argv, *, registered_config=None):
     if len(argv) != 1:
         print("Usage: python -I -B tests/check_pbs_site.py PROJECT")
         return 2
@@ -74,7 +74,7 @@ def main(argv):
         homes = [shlex.split(line) for line in script.splitlines() if line.startswith("readonly WORKFLOW_HOME=")]
         require(homes == [["readonly", "WORKFLOW_HOME=" + str(workflow)]])
         stage = "site"
-        site = cluster_config.load_site(pc.ROOT / "config/cluster.json")
+        site = cluster_config.load_site(registered_config or pc.ROOT / "config/cluster.json")
         for name in cluster_config.EXTERNAL_RESOURCES:
             require(_read_member(workflow, "resources/" + name)
                     == _read_member(Path(site["resource_bundle"]), name))
