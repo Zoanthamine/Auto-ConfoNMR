@@ -2,6 +2,8 @@
 import re, json, math, itertools, hashlib
 from pathlib import Path
 
+from science_runtime import digest, run_orca, save, current
+
 ROOT = Path(__file__).resolve().parent / 'profiles' / 'v5_orca7'
 
 
@@ -128,24 +130,25 @@ def values(log, cfg, method, geom):
 
 
 def read(log,cfg,method,geom):
-    from nmrflow import digest
     log = Path(log)
     inp = log.with_suffix('.inp')
     receipt = json.loads((log.parent/'receipt.json').read_bytes())
-    require(receipt['stage']==method and receipt['input_sha256']==digest(inp)
-            and receipt['output_sha256']==digest(log) and inp.read_bytes()==deck(cfg,method,geom).encode(),
+    require(isinstance(receipt, dict) and receipt.get('stage') == method
+            and receipt.get('status') == 'complete' and receipt.get('engine') == REG['engine']
+            and receipt.get('input_sha256') == digest(inp)
+            and receipt.get('output_sha256') == digest(log) and inp.read_bytes()==deck(cfg,method,geom).encode(),
             'Stale or mismatched ORCA receipt '+str(log))
     return values(log,cfg,method,geom)
 
 
 def run(directory,cfg,method,geom):
-    from nmrflow import run_orca,save,digest
-    directory.mkdir(parents=True,exist_ok=True)
     inp,log,receipt = (directory/name for name in ('nmr.inp','nmr.log','receipt.json'))
     if receipt.exists():
         read(log,cfg,method,geom)
     else:
         require(not log.exists(), "Unfinished ORCA property, archive before retry: "+str(log))
+        current().check(cfg, directory)
+        directory.mkdir(parents=True,exist_ok=True)
         inp.write_bytes(deck(cfg,method,geom).encode())
         run_orca(cfg,inp,directory,log)
         values(log,cfg,method,geom)

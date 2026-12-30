@@ -62,6 +62,12 @@ jobs:
         run: python -m unittest discover -s tests -p "test_freeze*.py" -v
       - name: Check local ledger contention, reservations and simulated crash recovery
         run: python -m unittest discover -s tests -p "test_ledger*.py" -v
+      - name: Check execution identity and platform boundaries
+        run: python -m unittest discover -s tests -p "test_execution_scope.py" -v
+      - name: Check the isolated desktop host and legacy readers
+        run: python -m unittest discover -s tests -p "test_desktop*.py" -v
+      - name: Check desktop setup, sessions and receipt rendering
+        run: python -m unittest discover -s tests -p "test_studio_desktop.py" -v
       - name: Test isolated managed candidates, cancellation and restart
         run: python -m unittest discover -s tests -p "test_managed*.py" -v
       - name: Check candidate evidence, isolation and explicit retry

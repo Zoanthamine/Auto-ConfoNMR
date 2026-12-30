@@ -10,6 +10,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 import nmrflow
+import workflow_execution as execution
 from simlab import nodes, node_environment, node_reports, node_runner, node_task
 
 
@@ -188,8 +189,8 @@ class GuardTests(unittest.TestCase):
                 with (self.subTest(job=job, source=source), patch.dict(os.environ, env, clear=True),
                       patch.object(nmrflow, "run_candidate") as worker,
                       self.assertRaisesRegex(ValueError, reason)):
-                    nmrflow.execute("run", dict(cfg, source=source), root / "results",
-                                    root, candidate_ids=["A"])
+                    execution.run_pbs(root / "job.json", dict(cfg, source=source, output=str(root / "results")),
+                                      None, ["A"], event=None, automatic=False)
                 worker.assert_not_called()
                 self.assertFalse((root / "results").exists())
 

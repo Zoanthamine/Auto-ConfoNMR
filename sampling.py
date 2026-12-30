@@ -6,14 +6,9 @@ import os
 from pathlib import Path
 import re
 import shutil
-import subprocess
-import sys
 
+from science_runtime import AuthorizationError, current
 from nmrflow import (
-    _ManagedFailure,
-    _local,
-    _local_report,
-    _local_sampling,
     _resources,
     command,
     digest,
@@ -311,24 +306,7 @@ _OPENCONF_SUBPROCESS_SCRIPT = (
 
 
 def _run_openconf(work, args):
-    local = _local.get()
-    prefix = [sys.executable, '-IB', '-c'] if local else [sys.executable, '-c']
-    if local:
-        # Record the tool identity, never the embedded program text.
-        details = dict(argv=[*prefix, '<OpenConf>'], cwd=str(work), log=str(work/'openconf_report.json'))
-        _local_report('started', **details)
-    try:
-        proc = subprocess.run([*prefix, _OPENCONF_SUBPROCESS_SCRIPT, *args],
-                              cwd=work if local else None, capture_output=True, text=True, timeout=300)
-    except (OSError, subprocess.TimeoutExpired) as exc:
-        if not local:
-            raise
-        _local_report('finished', **details, returncode=None, error=type(exc).__name__)
-        # TimeoutExpired includes the full command in its message.
-        raise RuntimeError('OpenConf subprocess failed: '+type(exc).__name__) from None
-    if local:
-        _local_report('finished', **details, returncode=proc.returncode)
-    return proc
+    return current().openconf(work, args)
 
 
 def openconf_candidates(source, mol2, geom, cfg, work):
@@ -348,6 +326,7 @@ def openconf_candidates(source, mol2, geom, cfg, work):
         'warning': None,
     }
     work = Path(work)
+    current().check_sampling(source, cfg, work)
     raw_xyz = work / 'openconf_raw.xyz'
     reference = work / 'openconf_reference.rdkit'
     try:
@@ -385,7 +364,7 @@ def openconf_candidates(source, mol2, geom, cfg, work):
         out_xyz.write_text(''.join(xyz_text(g, c) for c, g in kept), encoding='utf-8')
         save(work / 'openconf_report.json', report)
         return kept, report
-    except _ManagedFailure:
+    except AuthorizationError:
         raise
     except Exception as exc:
         report['status'] = 'fallback_to_crest'
@@ -583,7 +562,7 @@ def _refine_pools(work, crest_blocks, crest_source, oc_blocks, oc_report, geom, 
     if oc_blocks:
         try:
             oc, rejected = refine('gfn2_openconf', oc_blocks)
-        except (ValueError, OSError, subprocess.SubprocessError) as exc:
+        except (ValueError, OSError) as exc:
             _openconf_mdopt_fallback(work, oc_report, exc)
         else:
             tagged.extend(('OpenConf', c, g) for c, g in oc)
@@ -697,7 +676,6 @@ def sample(source, cfg, work):
             'sampling_fallback_min_ratio must be in [0, 1] or null')
     sdf = sdf_reference(source)
     reference_identity = {'sdf_sha256': digest(sdf)} if sdf is not None and sdf != source else {}
-    work.mkdir(parents=True, exist_ok=True)
     receipt, final = work / 'receipt.json', work / 'gfn2.xyz'
     if receipt.exists():
         saved = json.loads(receipt.read_text(encoding='utf-8'))
@@ -710,10 +688,8 @@ def sample(source, cfg, work):
         xyz_read(final)
         return final
 
-    require(
-        bool(os.environ.get('PBS_JOBID')) or _local_sampling(source, cfg, work),
-        'CREST sampling requires a compute allocation',
-    )
+    current().check_sampling(source, cfg, work)
+    work.mkdir(parents=True, exist_ok=True)
     require(
         not (work / 'input.xyz').exists(),
         'Incomplete sampling; preserve old directory and use a new run_id',
@@ -818,7 +794,7 @@ def sample(source, cfg, work):
                     fallback_reason = reason
                 else:
                     raise ValueError(reason)
-        except (ValueError, OSError, subprocess.SubprocessError) as exc:
+        except (ValueError, OSError) as exc:
             if not auto_fallback:
                 raise
             fallback_used = True

@@ -29,6 +29,21 @@ class DependencyTests(unittest.TestCase):
                         check(inspect_sources(self.root), self.layers, [], [], set())
                     self.put(source + ".py", "")
 
+    def test_script_only_composition_is_exact_and_frozen(self):
+        self.layers.update(nmrflow="application", workflow_cli="host")
+        self.put("workflow_cli.py", "def launch(): pass")
+        code = "if __name__ == '__main__':\n    from workflow_cli import launch\n    launch()"
+        self.put("nmrflow.py", code)
+        info = inspect_sources(self.root)
+        check(info, self.layers, [], [], set())
+        with self.assertRaisesRegex(ValueError, "workflow_cli.py"):
+            runtime_closure(info, {"nmrflow.py"})
+        for bad in (code.replace("==", "!="), code + "\n    launch()", "import workflow_cli\n" + code,
+                    "def run():\n    import workflow_cli\n" + code):
+            self.put("nmrflow.py", bad)
+            with self.assertRaisesRegex(ValueError, "nmrflow -> workflow_cli"):
+                check(inspect_sources(self.root), self.layers, [], [], set())
+
     def test_unclassified_module_and_unreviewed_dynamic_loader(self):
         self.put("addon/__init__.py", "")
         with self.assertRaisesRegex(ValueError, "unclassified.*addon"):

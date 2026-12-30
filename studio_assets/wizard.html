@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Auto-ConfoNMR · 建项确认</title>
+<style>{{wizard.css}}</style></head><body>
+<header><div class="row"><strong class="brand"><svg width="32" height="28" viewBox="0 0 32 28" aria-hidden="true">
+<path d="M0 20H6L9 8 12 20H16L19 2 22 20H26L28 13 30 20H32" fill="none" stroke="#8de0cc" stroke-width="2"/>
+</svg>Auto-ConfoNMR</strong><button id="langToggle">English</button></div></header>
+<main>
+<div class="row intro"><div><h1 id="heading" data-en="Review your project">建项确认</h1>
+<p id="subheading" class="muted" data-en="Create a frozen snapshot. No resource reservation or job submission.">仅创建工程快照，不预留资源，不提交作业。</p></div>
+<p id="status" class="notice" role="status" data-en="Open this page from the trusted local app.">请从受信本机应用打开。</p></div>
+{{environment.html}}
+<fieldset id="controls" disabled>
+<div class="layout"><div>
+<section class="stack">
+<h2><small>01</small><span data-en="Site check">站点检查</span></h2>
+<div class="pair">
+<label><span data-en="Registered site">已登记站点</span><select id="site"></select></label>
+<label><span data-en="Check for">探测用途</span><select id="task">
+<option value="quick" data-en="Quick sampling">新快筛</option>
+<option value="refine" data-en="Refinement">采样与精修</option>
+<option id="xyzTask" value="refine-xyz" hidden data-en="Refine existing XYZ">已有 XYZ 精修</option>
+<option value="model" data-en="Modeling">建模与导出</option></select></label></div>
+<div id="ensembleOptions" hidden>
+<label><span data-en="Conformer source">构象来源</span>
+<select id="ensemble"><option value="" data-en="New sampling from the ZIP">从便携包新采样</option></select></label>
+<p class="muted" data-en="Choose a registered set to skip sampling. Supply the ZIP with matching SDF files and refinement settings.">选择已登记的完整构象集可跳过采样。请同时提供含同名 SDF 和精修设置的便携包。</p>
+</div>
+<button id="probe" data-en="Check again">轻量探测 / 复查</button>
+<p class="muted" data-en="Check tools for the selected task on the target. Trial calculations require separate approval.">按用途检查目标站点的工具。试算需另行确认。</p>
+<div id="checks" role="status"></div>
+</section>
+<section class="stack">
+<h2><small>02</small><span data-en="Resources per candidate">每个候选的预算</span></h2>
+<div class="pair">
+<label><span data-en="CPU cores">核数</span><input id="cores" type="number" min="1" required></label>
+<label><span data-en="Memory (GiB)">内存 (GiB)</span><input id="memory" type="number" min="1" required></label>
+<label><span data-en="MaxCore (MB/process)">MaxCore (MB/进程)</span><input id="maxcore" type="number" min="1" required></label>
+<label><span data-en="Concurrent groups">并发组数</span><input id="concurrent" type="number" min="1" required></label>
+</div>
+<details><summary data-en="Site limits (bytes and cores)">站点上限（字节与核数）</summary><pre id="limits"></pre></details>
+<div class="row"><button id="save" data-en="Save preference">保存偏好</button>
+<button id="clear" data-en="Clear preference">清除偏好</button></div>
+<p class="muted" data-en="Only the site and budget are saved. Clearing them preserves all snapshots.">仅保存站点与预算。清除偏好不影响已有快照。</p>
+</section>
+</div>
+<section class="review stack">
+<h2><small>03</small><span data-en="Review the effective plan">核对有效计划</span></h2>
+<label><span data-en="Studio export (.zip, up to 8 MiB)">Studio 便携包（.zip，最大 8 MiB）</span>
+<input type="file" accept=".zip,application/zip" id="bundle"></label>
+<button class="primary" id="plan" data-en="Preview plan">检查并预览计划</button>
+<p id="changed" class="warning" hidden data-en="Inputs changed. Preview again or check for conflicts before creation.">输入已更改。请重新预览，或在建项时核对冲突。</p>
+<div id="summary" class="stack"></div>
+<p class="muted" data-en="Preview to see sources, effective settings and differences.">预览后可核对候选来源、有效参数与差异。</p>
+<div id="differences" role="alert"></div>
+<div id="consents" class="stack" hidden>
+<label><input id="acceptChanges" type="checkbox"><span data-en="I accept the scientific changes listed above.">我同意上列科学参数调整。</span></label>
+<label><input id="acceptConcurrency" type="checkbox"><span data-en="I approve the concurrent groups and combined budget.">我同意多组并发与总预算。</span></label>
+<label><input id="acceptExperiment" type="checkbox"><span data-en="I verified that the peaks are real measurements for this project.">我已核对峰表来自本项目实测，未混入练习数据。</span></label>
+<label><input id="confirm" type="checkbox"><span data-en="I confirm this plan and want to create the project.">我已核对这份计划，确认创建工程。</span></label>
+<button class="primary wide" id="create" disabled data-en="Create snapshot">创建工程快照</button>
+</div>
+</section></div>
+<section class="open row"><h2 data-en="Open saved summary">核对已有快照</h2>
+<label><span data-en="Project ID">工程 ID</span><input id="projectId" autocomplete="off" spellcheck="false" maxlength="32"></label>
+<button id="reopen" data-en="Open summary">重新打开摘要</button></section>
+</fieldset>{{tasks.html}}</main>
+<script>{{wizard.js}}</script></body></html>

@@ -9,6 +9,15 @@ import project_console as pc, nmrflow as nf, orca7 as o, postprocess as pp
 import module_options, coupling, spectrum, experiment_batch, diagnostic_report
 import solvent_options, protocol_options
 import openpyxl
+import science_runtime
+from workflow_execution import _Candidate
+
+
+def fixture_runtime(cfg, candidate):
+    port = _Candidate(Path(cfg['output']).parent, cfg, candidate,
+                      resources=nf.ROOT/'resources', event=None, check_tool=None)
+    return science_runtime._bind(port)
+
 
 def fixture(argv,directory,log,env=None):
     assert argv[0]==sys.executable and argv[1]=='nmr.inp'
@@ -46,7 +55,7 @@ def simulate_ecd(base,cfg,geom):
     logs={}
     for m in ['01','02']:
         d=base/('ecd'+m)
-        with patch.object(nf,'command',side_effect=run):
+        with patch.object(science_runtime.current(),'command',side_effect=run):
             nf.orca_ecd(nf.ROOT/'resources'/('07_orca_tem'+m+'_ecd.inp'),geom,cfg,d)
         logs[m]=str(next(d.glob('*.log')))
     return logs
@@ -144,12 +153,14 @@ def make_project(root,full=False):
                 geom=[[a.GetSymbol(),*list(mol.GetConformer().GetAtomPosition(a.GetIdx()))] for a in mol.GetAtoms()]
             conf='c000'+str(index)
             base=out/cid/'conformers'/conf
-            with patch.object(nf,'command',side_effect=fixture):
+            with fixture_runtime(cfg, candidate), patch.object(science_runtime.current(),'command',side_effect=fixture):
                 nmr={m:o.run(base/('nmr'+m),cfg,m,geom) for m in cfg['methods']}
                 j=o.run(base/'coupling',cfg,'JHH_fast',geom)
                 assert o.run(base/'coupling',cfg,'JHH_fast',geom)==j
             records.append(dict(id=conf,weight=weight,nmr_weight=weight,nmr=nmr,geometry=geom,coupling={'coupling':j},gibbs_hartree=-100.-math.log(weight)*.00198720425864083*cfg['shermo']['T']/627.509474))
-            if full: records[-1]['ecd']=simulate_ecd(base,cfg,geom)
+            if full:
+                with fixture_runtime(cfg, candidate):
+                    records[-1]['ecd']=simulate_ecd(base,cfg,geom)
         nf.save(out/cid/'conformers.json',dict(candidate=cid,config=cfg,nmr_ids=['c0001','c0002'],records=records,coverage_within_computed_ensemble=1.,ensemble_total=2,dft_selected=2))
         nf.complete_candidate(out/cid,dict(config=cfg,candidate=candidate))
     (project/'experiment.csv').write_text('\n'.join(exp)+'\n')

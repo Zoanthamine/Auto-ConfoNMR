@@ -7,12 +7,18 @@ from managed_service import JobPort
 
 class Engine:
     """Only the host binds a port, identity and storage policy, never a request."""
-    def __init__(self, site, project_id, freeze_id, *, output_bytes, scratch_bytes, port: JobPort = None):
+    def __init__(self, site, project_id, freeze_id, *, output_bytes, scratch_bytes, port: JobPort = None,
+                 reports=None):
         self.site = site
         self.scope = dict(project=project_id, freeze_id=freeze_id)
         self.storage = dict(output_bytes=output_bytes, scratch_bytes=scratch_bytes)
         require(all(number(n) for n in self.storage.values()))
         self._port = site.jobs() if port is None else port
+        self._reports = reports
+
+    def reports(self):
+        factory = self.site.reports if self._reports is None else self._reports
+        return factory(**self.scope)
 
     def call(self, action, *, key, run_id, instance, after, **options):
         require(isinstance(action, str))

@@ -40,7 +40,9 @@ def publish(project, digit, *, extra=None):
         (folder / "诊断报告.html").write_text(page, encoding="utf8")
         rows.append(dict(sample=sample, folder=sample, report=sample + "/诊断报告.html",
                          result=f"results/{version}/{sample}", inputs=f"results/{version}/_inputs_{sample}"))
-    inputs = dict(candidates={"A": {}}, samples=[dict(sample=r["sample"]) for r in rows])
+    inputs = dict(authority="pbs", freeze_id=None, config=dict(candidates=[dict(id="A")]),
+                  candidates={"A": dict(manifest="a"*64, artifacts="b"*64, input_sha256="c"*64)},
+                  samples=[dict(sample=r["sample"]) for r in rows])
     manifest = dict(schema=1, version=version, inputs=inputs, input_sha256=report_store.fingerprint(inputs),
                     samples=rows, files=report_store.inventory(root),
                     attachments={"attachment-1": "one/" + FILE, "attachment-2": "two/" + FILE})
@@ -136,6 +138,28 @@ class AttachmentTests(unittest.TestCase):
         self.assertEqual(self.get(new + "/files/" + key), (200, b"oneb"))
         self.assertEqual(self.get(self.url), (200, b"onea"))
         self.denied(self.base + "/files/" + key)
+
+    def test_route_must_be_selected_independently_and_cannot_upgrade_legacy_or_replay(self):
+        pointer = self.root.parent / "latest.json"
+        path = self.root / "manifest.json"
+        original = json.loads(path.read_bytes())
+        for authority in (None, "unknown", "managed", "replay"):
+            with self.subTest(authority=authority):
+                inputs = dict(original["inputs"], authority=authority)
+                if authority is None:
+                    del inputs["authority"]
+                manifest = dict(original, inputs=inputs, input_sha256=report_store.fingerprint(inputs))
+                raw = (report_store.encoded(manifest) + "\n").encode()
+                path.write_bytes(raw)
+                pointer.write_text(report_store.encoded(dict(version=manifest["version"],
+                    input_sha256=manifest["input_sha256"], manifest_sha256=hashlib.sha256(raw).hexdigest())))
+                self.assertEqual(report_store.latest(self.project), manifest)
+                with self.assertRaises(ValueError):
+                    self.control.register_report("alice", self.project, "one")
+        rid = self.control.register_report("alice", self.project, "one", authority="replay")
+        self.assertEqual(self.get("/api/reports/" + rid)[0], 200)
+        other = [self.headers[0], ("Authorization", "Bearer " + self.control.issue("bob"))]
+        self.denied("/api/reports/" + rid, other)
 
     def test_replaced_report_links_block_old_downloads(self):
         (self.folder / "诊断报告.html").write_bytes(b'<a href="weighted_shielding.csv">changed</a>')

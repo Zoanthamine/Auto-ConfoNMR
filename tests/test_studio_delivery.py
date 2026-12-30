@@ -116,6 +116,13 @@ class Delivery(DeliveryFixture):
             self.assertEqual(mirror["local"], version)
         root = WslProject(channel, self.project.name, self.plan_freeze).root
         self.assertEqual(report_store.latest(root), report_store.latest(self.project))
+        request = dict(confirm=True, expected_version=version, sample=mirror["samples"][0])
+        with patch.object(channel, "_control", side_effect=OSError("offline")) as remote:
+            self.assertFalse(self.call(self.path)["online"])
+            remote.reset_mock()
+            self.call(self.path + "/open", dict(request, sample="unlisted"), status=409)
+            self.call(self.path + "/open", request)
+            remote.assert_not_called()
         self.assertEqual(self.before, self.counts())
 
     def test_closed_host_can_reopen_snapshot_without_authorizing_any_job(self):
@@ -157,6 +164,37 @@ class Delivery(DeliveryFixture):
         self.call(self.path)
         for bad in (dict(confirm=False), dict(prediction=False), dict(expected_version="release_" + "1"*32)):
             self.call(route, dict(request, **bad), status=409)
+        self.assertFalse((self.project / "results/latest.json").exists())
+        self.assertEqual(self.before, self.counts())
+
+    def test_zero_peaks_are_prediction_only_even_outside_http_and_cannot_be_replayed(self):
+        import managed_reports
+        self.admit()
+        self.complete()
+        evidence = self.root / "synthetic"
+        evidence.mkdir()
+        (evidence / "experiment.csv").write_text("signal,nucleus,ppm\nC1,C,12\n")
+        with self.assertRaisesRegex(ValueError, "local"):
+            managed_reports.replay(self.project, data_dir=evidence)
+        for options in ({}, {"data_dir": evidence}, {"prediction": True, "data_dir": evidence}):
+            with self.subTest(options=options), self.assertRaisesRegex(ValueError, "prediction-only"):
+                managed_reports.publish_local(self.ledger, self.run_id, site=self.site, **options)
+        self.assertFalse((self.project / "results/latest.json").exists())
+        self.assertEqual(self.before, self.counts())
+
+    def test_lost_managed_receipt_and_foreign_script_do_not_become_pbs(self):
+        import managed_reports
+        import report_publication
+        import project_console
+        self.admit()
+        self.complete()
+        (self.project / "local-freeze.json").unlink()
+        workflow = self.project / "workflow"
+        (workflow / "run_nmr.pbs").write_bytes(b"# fixture")
+        project_console.manifest(self.project, workflow)
+        for entry in (managed_reports.replay, lambda root: report_publication.publish_pbs(root, {})):
+            with self.assertRaisesRegex(ValueError, "local"):
+                entry(self.project)
         self.assertFalse((self.project / "results/latest.json").exists())
         self.assertEqual(self.before, self.counts())
 

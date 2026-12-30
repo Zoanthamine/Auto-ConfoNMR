@@ -11,8 +11,11 @@ from unittest.mock import patch
 from rdkit import Chem
 
 import nmrflow as v5
+from workflow_execution import _Candidate
+import science_runtime
 import sampling  # Bind the native command before refinement tests replace v5.command.
 from managed_host_case import fixed_tool
+from approved_worker import run_frozen
 from test_freeze_local import LocalCase, snapshot
 
 
@@ -39,7 +42,7 @@ class SamplingTests(LocalCase):
               patch.object(sys, "argv", ["test", "run", str(job), "--candidate", "A"]),
               patch.dict(sys.modules, openconf=None),
               patch("subprocess.run", side_effect=tool)):
-            v5._managed_main(job, "A", lambda *a, **k: None, freeze_id=self.freeze_id)
+            run_frozen(job, "A", lambda *a, **k: None, freeze_id=self.freeze_id)
 
     def test_quick_read_only(self):
         before = snapshot(self.project)
@@ -193,9 +196,12 @@ class RefinedTests(unittest.TestCase):
         v5.save(self.job, self.cfg)
         cfg = v5.resolve_calculation_paths(self.cfg, self.project)
         self.calls.clear()
-        with (patch("nmrflow._resources", return_value=self.resources),
-              patch("nmrflow.command", self.command), patch("nmrflow.run_orca", self.orca)):
-            v5.run_candidate(cfg["candidates"][0], cfg, self.folder, self.project)
+        candidate = cfg["candidates"][0]
+        port = _Candidate(self.project, cfg, candidate, resources=self.resources,
+                          event=None, check_tool=None)
+        with (science_runtime._bind(port), patch.object(port, "run_orca", self.orca),
+              patch("nmrflow.command", self.command)):
+            return v5.run_candidate(candidate, cfg, self.folder, self.project)
 
     def test_direct_xyz_has_no_sampling_receipt_and_all_properties(self):
         self.calculate()

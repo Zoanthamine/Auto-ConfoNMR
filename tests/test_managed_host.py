@@ -19,7 +19,7 @@ class HostTests(LocalCase):
         super().setUp()
         self.state = self.root / "private"
         self.enterContext(patch("ledger_store._directory", return_value=self.state))
-        self.ledger = Ledger.initialize(LIMITS)
+        self.ledger = Ledger.initialize(LIMITS, max_groups=2)
 
     def test_unknown_run_has_no_process(self):
         import managed_host

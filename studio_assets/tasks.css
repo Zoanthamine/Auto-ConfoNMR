@@ -1,0 +1,17 @@
+.tasks-head{margin:18px 0;justify-content:space-between}
+#tasks .row h2{margin:0}#tasks code{display:block}
+#tasks .task-layout{display:grid;gap:18px;grid-template-columns:minmax(230px,1fr) minmax(0,2fr)}
+#tasks .task-layout>div{min-width:0}
+#runList{max-height:390px;overflow:auto}
+#runList button{display:block;width:100%;text-align:left;font-weight:500;font-size:13px}
+#runList button[aria-current=true]{border-color:#096e68;background:#e4f4ef}
+.attempt{border:1px solid #dbe5e7;border-radius:10px;padding:14px}
+.attempt strong{font-size:16px}.attempt p{margin:5px 0}
+.attempt .row{justify-content:space-between}.attempt button{padding:6px 11px}
+#runEvents{max-height:290px;overflow:auto}#runEvents li{margin:8px 0}
+#delivery{border-top:1px solid #dbe5e7;padding-top:14px}
+#delivery .row label{min-width:0;flex:1 1 190px}
+@media(max-width:790px){#tasks .task-layout{grid-template-columns:100%}}
+.batch{padding:9px 12px;border-left:3px solid #12786f;background:#f4f8f9;font-size:14px}
+.batch+.batch{margin-top:8px}
+.batch p{margin:5px 0}

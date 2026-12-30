@@ -31,7 +31,7 @@
         },
         {
           "name": "confonmr:observed-sha256",
-          "value": "e1fb89be9ef79c2f1bfeecaf9da87d09b99d7cd36d4bbbb8b68530fee7c9a1d1"
+          "value": "70fc48b45a45bc794600606e4ff52addddd21fc5156724e067e8aa299a8a8aa3"
         }
       ],
       "type": "application",
@@ -55,7 +55,7 @@
         },
         {
           "name": "confonmr:blocked",
-          "value": "no-approved-signed-release,full-browser-missing,distribution-review-required"
+          "value": "no-approved-signed-release,release-browser-not-approved,distribution-review-required"
         },
         {
           "name": "confonmr:source",
@@ -1498,7 +1498,7 @@
         },
         {
           "name": "confonmr:observed-sha256",
-          "value": "e1fb89be9ef79c2f1bfeecaf9da87d09b99d7cd36d4bbbb8b68530fee7c9a1d1"
+          "value": "70fc48b45a45bc794600606e4ff52addddd21fc5156724e067e8aa299a8a8aa3"
         }
       ],
       "type": "application",
@@ -1522,7 +1522,7 @@
         },
         {
           "name": "confonmr:blocked",
-          "value": "no-approved-signed-release,full-browser-missing,distribution-review-required"
+          "value": "no-approved-signed-release,release-browser-not-approved,distribution-review-required"
         },
         {
           "name": "confonmr:source",
@@ -2097,7 +2097,7 @@
         },
         {
           "name": "confonmr:observed-sha256",
-          "value": "c89deb6610fb66cc790bb83f9b2020307c9ecfc7b42c87ff2bc39d7e322817d5"
+          "value": "4767bc1edfe720b3ede00f22da1df793dde9adcbd5f26632472a3a34fd89558a"
         }
       ],
       "type": "application",
@@ -2898,7 +2898,7 @@
         },
         {
           "name": "confonmr:observed-sha256",
-          "value": "c89deb6610fb66cc790bb83f9b2020307c9ecfc7b42c87ff2bc39d7e322817d5"
+          "value": "4767bc1edfe720b3ede00f22da1df793dde9adcbd5f26632472a3a34fd89558a"
         }
       ],
       "type": "application",

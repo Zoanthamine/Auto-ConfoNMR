@@ -10,6 +10,7 @@ from unittest.mock import patch
 import nmrflow as v5
 import sampling
 from managed_host_case import fixed_tool
+from approved_worker import run_frozen
 from test_freeze_local import LocalCase, snapshot
 from test_recovery_evidence import inspect
 
@@ -48,7 +49,7 @@ class OpenConfTests(LocalCase):
               patch.object(sys, "argv", ["test", "run", str(job), "--candidate", "A"]),
               patch.object(sampling, "_run_openconf", side_effect=generate),
               patch("subprocess.run", side_effect=tool)):
-            v5._managed_main(job, "A", lambda *a, **k: None, freeze_id=receipt["freeze_id"])
+            run_frozen(job, "A", lambda *a, **k: None, freeze_id=receipt["freeze_id"])
         data = json.loads(self.summary.read_bytes())
         self.assertEqual(data["source_summary"]["openconf"]["status"], mode)
         before = snapshot(self.folder)

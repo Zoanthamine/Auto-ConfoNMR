@@ -121,6 +121,26 @@ class Runs(projects.Fixture):
         self.call(self.detail, status=409)
         self.engine.call.assert_called_once()
 
+    def test_read_only_rejects_first_request_without_creating_files(self):
+        closed = self.another()
+        before = set(self.state.iterdir())
+        self.call("runs", self.intent, **closed, status=409)
+        self.assertEqual(set(self.state.iterdir()), before)
+        self.engine.call.assert_not_called()
+
+    def test_rollback_current_owner_can_cancel_without_admission_or_publication(self):
+        self.call("runs", self.intent, status=202)
+        closed = self.another()
+        self.call(self.detail, **closed)
+        calls = self.engine.call.call_count
+        self.call("runs", self.intent, **closed, status=409)
+        self.call(self.detail + "/retry", self.subject, **closed, status=409)
+        self.call(self.detail + "/cancel", dict(self.subject, version=20), **closed, status=409)
+        self.assertEqual(self.engine.call.call_count, calls)
+        self.call(self.detail + "/cancel", self.subject, **closed)
+        self.assertEqual(self.engine.call.call_args.args[0], "cancel")
+        self.assertEqual(self.engine.call.call_count, calls + 1)
+
     def test_unreadable_peer_does_not_block_lookup_and_counts_never_reverse(self):
         from site_probes import fingerprint
         peer = self.state / (fingerprint("alice") + "-run-" + "f"*64 + ".json")

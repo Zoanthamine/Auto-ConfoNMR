@@ -1,0 +1,146 @@
+async function prepare(){
+  if(state.preparing)return;
+  var out=el('prepareout');updatePrepareSummary();
+  state.preparing=true;el('prepareBtn').disabled=true;el('exportZipBtn').disabled=true;updatePrepareSummary();
+  out.textContent='正在检查输入并生成项目文件…';
+  try{
+    var body=await buildPrepareBody(true);
+    var result=await post('/api/prepare',body);
+    if(result.ok===false)throw new Error(result.error);
+    out.textContent='完成：'+result.directory+'\n后续命令：'+result.command+'\n\n'+(result.inputs||[]).join('\n');
+    if(result.cluster_commands){
+      out.textContent+='\n\n本次生成包的完整集群执行清单：\n'+result.cluster_commands;
+    }
+    showToast('导出 / 建项配置已完成。','success');
+  }catch(error){
+    out.textContent='失败：'+error.message;showToast(friendlyError(error.message),'error');
+  }finally{
+    state.preparing=false;el('prepareBtn').disabled=false;el('exportZipBtn').disabled=false;updatePrepareSummary();
+  }
+}
+async function exportPortableZip(){
+  if(state.preparing)return;
+  var out=el('prepareout');updatePrepareSummary();
+  state.preparing=true;el('prepareBtn').disabled=true;el('exportZipBtn').disabled=true;updatePrepareSummary();
+  out.textContent='正在打包跨机便携迁移包 (.zip)…';
+  try{
+    var body=await buildPrepareBody(false);
+    var dirVal=el('dir').value.trim();
+    if(dirVal)body.package_name=dirVal.split(/[\\/]+/).filter(Boolean).pop()||'';
+    var resp=await fetch('/api/export-zip',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+    if(!resp.ok){
+      var err=await resp.json().catch(function(){return {error:'打包失败'}});
+      throw new Error(err.error||'打包失败');
+    }
+    var disp=resp.headers.get('Content-Disposition')||'', m=disp.match(/filename="([^"]+)"/);
+    var fname=(m&&m[1])||'confonmr_portable.zip';
+    downloadBlob(fname,await resp.blob());
+    out.textContent='已生成跨机便携迁移包：'+fname+'\n'+targetHints[el('studioTarget').value];
+    showToast('已开始下载便携迁移包 '+fname,'success');
+  }catch(error){
+    out.textContent='打包失败：'+error.message;showToast(friendlyError(error.message),'error');
+  }finally{
+    state.preparing=false;el('prepareBtn').disabled=false;el('exportZipBtn').disabled=false;updatePrepareSummary();
+  }
+}
+async function importStudioBundle(input,practice=false){
+  var file=input.files&&input.files[0];if(!file)return;
+  if(practice&&!/\.zip$/i.test(file.name)){input.value='';showToast('请选择练习 ZIP。','warning');return}
+  var request=++state.importVersion;
+  state.importing=true;updatePrepareSummary();
+  try{
+    var body={};
+    if(/\.zip$/i.test(file.name)){
+      var buf=await file.arrayBuffer(), bytes=new Uint8Array(buf), bin='';
+      for(var i=0;i<bytes.length;i++)bin+=String.fromCharCode(bytes[i]);
+      body.zip_base64=btoa(bin);
+    }else{
+      if(!confirm('仅载入建项配置？当前结构、峰表与归属将保持不变。完整恢复请选择 ZIP。'))return;
+      body.config_only=true;
+      body.json_text=await file.text();
+    }
+    var d=await post('/api/import-export',body);
+    if(request!==state.importVersion)return;
+    if(d.ok===false)throw new Error(d.error);
+    var m=d.manifest||{};
+    if(d.effective_methods.some(function(id){return !nmrIds.includes(id)}))throw new Error('Unknown V5 NMR method.');
+    // Inspect first so an invalid reference cannot replace a working experiment.
+    if(!d.config_only){
+      var variants=d.candidates.map(function(c){return c.variant}), first=variants[0];
+      var source=first.sdf_text||first.pdb_text||first.smiles;
+      var inspection=await post('/api/inspect',{structure:source,show_h_numbers:el('showh').checked,show_ch_notes:el('showch').checked});
+      if(request!==state.importVersion)return;
+      if(inspection.ok===false)throw new Error(inspection.error);
+    }
+    if(m.solvent)el('solvent').value=m.solvent;
+    if(m.charge!==undefined)el('charge').value=m.charge;
+    if(m.multiplicity!==undefined)el('multiplicity').value=m.multiplicity;
+    if(m.opt_engine)el('opt_engine').value=m.opt_engine;
+    if(m.opt_solvation)el('opt_solvation').value=m.opt_solvation;
+    if(m.budget_profile){el('budget').value=m.budget_profile;onBudgetChange();}
+    el('cap').value=m.cap!=null?m.cap:'';
+    el('gfn2_win').value=m.gfn2_energy_window_kcal!=null?m.gfn2_energy_window_kcal:'';
+    if(m.sampling_engine)el('sampling_engine').value=m.sampling_engine;
+    if(m.sampling_solvation)el('sampling_solvation').value=m.sampling_solvation;
+    if(m.openconf_enabled!==undefined)el('openconf_enabled').value=String(Boolean(m.openconf_enabled));
+    if(el('calibration'))el('calibration').value=m.calibration||'orca7_stx150_schemeC';
+    if(el('polyolProfile'))el('polyolProfile').checked=m.hbond_profile==='polyol';
+    if(el('hbondSlots'))el('hbondSlots').value=m.hbond_reserve_slots!=null?m.hbond_reserve_slots:'';
+    if(el('hbondSpWindow'))el('hbondSpWindow').value=m.sp_freq_window_kcal!=null?m.sp_freq_window_kcal:'';
+    if(m.task_preset&&taskPresets[m.task_preset]){
+      el('task_preset').value=m.task_preset;applyTaskPreset(taskPresets[m.task_preset]);
+    }else{el('task_preset').value='custom'}
+    if(m.modules){
+      nmrIds.forEach(function(id){el('nmr_'+id).checked=d.effective_methods.includes(id)});
+      moduleIds.forEach(function(id){if(el('mod_'+id))el('mod_'+id).checked=Boolean(m.modules[id])});
+      if(m.modules.conformer_weight)el('conformer_weight').value=m.modules.conformer_weight;
+      if(m.modules.ecd_states)el('ecd_states').value=m.modules.ecd_states;
+      if(m.modules.ecd_solvent)el('ecd_solvent').value=m.modules.ecd_solvent;
+      if(m.modules.ecd_methods)el('ecd_tier').value=m.modules.ecd_methods.join(',');
+    }
+    updateTaskControls();
+    if(d.config_only){
+      updatePrepareSummary();
+      showToast('已仅载入建项配置，未恢复结构、峰表或归属。','success');
+      return;
+    }
+    state.sourceVersion++;state.structureVersion++;state.inspectRequest++;
+    state.pendingCandidates=new Set();
+    el('customName').value=el('customStruct').value=el('molfile').value='';
+    state.readingCsv=false;state.gridSource=null;state.observations=[];
+    state.originalBundle=practice?null:new File([buf],file.name,{type:'application/zip'});
+    el('demoPeaks').hidden=true;
+    state.enumVariants=[];state.customVariants=[];
+    el('smiles').value=source;state.assignmentInput='';
+    applyInspection(structure(),inspection,false);
+    state.customVariants=variants.map(function(v,idx){v.selected=true;v.is_reference=idx===0;return v});
+    el('charge').value=m.charge;renderVariants();
+    el('assignmentMode').value='assigned';switchStep3Tab('grid');
+    el('nmrout').textContent='';el('nmrCsv').value='';
+    showInline('assignmentFeedback','');showInline('csvFeedback','');
+    state.csvRows=null;state.experimentRows=null;el('nmr').value='';renderCsvPreview([]);
+    el('nmrSummary').textContent='未提供实验峰';
+    var expRows=(m.experiment&&m.experiment.rows)||[];
+    el('practiceNotice').textContent=practice?'练习包已排除实验峰数 · '+expRows.length:'';
+    if(practice)expRows=[];
+    if(expRows.length){
+      state.csvRows=expRows;state.experimentRows=expRows;renderCsvPreview(expRows);
+      el('nmrSummary').textContent='已恢复 '+expRows.length+' 条实验峰'+(d.assignment_status==='pending'?'，待配对':'');
+      if(d.assignment_rows.length){
+        el('assignmentMode').value='assigned';
+        state.gridSource=expRows;
+        restoreAssignments(expRows,d.assignment_rows,variants);
+      }else{
+        el('assignmentMode').value='unassigned';
+      }
+    }
+    updatePrepareSummary();
+    state.importing=false;
+    var result=experimentPreview(selectedVariants());
+    if(!result.error)showToast('已从 '+(file.name||'导出包')+' 恢复建项配置。','success');
+  }catch(error){
+    if(request===state.importVersion)showToast('导入恢复失败：'+error.message,'error');
+  }finally{
+    if(request===state.importVersion){input.value='';state.importing=false;updatePrepareSummary()}
+  }
+}

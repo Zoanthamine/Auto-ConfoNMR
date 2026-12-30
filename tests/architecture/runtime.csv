@@ -50,6 +50,7 @@ project_views.py,yes,yes
 protocol_options.py,yes,yes
 report_curves.py,yes,yes
 report_evidence.py,yes,yes
+report_origin.py,yes,yes
 report_publication.py,yes,yes
 report_store.py,yes,yes
 report_structure3d.py,yes,yes
@@ -66,6 +67,7 @@ run_nmr.pbs,no,yes
 runtime_files.py,yes,yes
 sampling.py,yes,yes
 sc03_core.py,yes,yes
+science_runtime.py,yes,yes
 solvent_options.py,yes,yes
 spectrum.py,yes,yes
 spectrum_scaling.json,yes,yes
@@ -77,4 +79,7 @@ studio_export.py,yes,yes
 submit.sh,no,yes
 task_requirements.py,yes,yes
 v5_workbook.py,yes,yes
+workflow_cli.py,yes,yes
+workflow_execution.py,yes,yes
+workflow_lock.py,yes,yes
 workflow_log.py,yes,yes

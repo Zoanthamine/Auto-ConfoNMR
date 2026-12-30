@@ -68,8 +68,10 @@ class LocalControl:
         self._lock = Lock()
         self._closed = False
 
-    def issue(self, owner, *, ttl=900):
+    def issue(self, owner, *, ttl=900, environment=None):
         _check_owner(owner)
+        if environment is not None and not callable(environment):
+            raise ValueError("The desktop supplies a read-only catalogue")
         if type(ttl) is not int or not 1 <= ttl <= 900:
             raise ValueError("Expected a lifetime of 1 to 900 seconds")
         with self._lock:
@@ -78,8 +80,13 @@ class LocalControl:
             now = monotonic()
             self._sessions = {key: pair for key, pair in self._sessions.items() if now < pair[1]}
             token = secrets.token_hex(32)
-            self._sessions[token] = (owner, now + ttl)
+            self._sessions[token] = (owner, now + ttl, environment)
             return token
+
+    def revoke(self, token):
+        """The desktop discards its previous grant on navigation or close."""
+        with self._lock:
+            self._sessions.pop(token, None)
 
     def enable_projects(self, owner, projects):
         """Opt in only for a host-selected principal and set of trusted sites."""
@@ -100,16 +107,26 @@ class LocalControl:
             self._runs[owner] = Runs(self._projects[owner], engines, submit, publish,
                                      lambda report: self._register(owner, "report", report))
 
+    def enable_receipts(self, owner, reader, request, *, groups=None):
+        """Alternative to job control. A read-only port has no mutation handler."""
+        from studio_task_view import Receipts
+        _check_owner(owner)
+        panel = Receipts(owner, reader, request, groups if groups is not None else {})
+        with self._lock:
+            if self._closed or owner in self._runs:
+                raise ValueError("Cannot enable receipt history")
+            self._runs[owner] = panel
+
     def register(self, owner, kind):
         _check_owner(owner)
         if kind not in ("site", "project", "run", "report"):
             raise ValueError("Unknown resource kind")
         return self._register(owner, kind)
 
-    def register_report(self, owner, project, sample):
+    def register_report(self, owner, project, sample, *, authority="pbs"):
         """Trusted host only. Verify and pin one published sample outside the session lock."""
         _check_owner(owner)
-        return self._register(owner, "report", RegisteredReport(project, sample))
+        return self._register(owner, "report", RegisteredReport(project, sample, authority=authority))
 
     def _register(self, owner, kind, report=None):
         with self._lock:
@@ -188,7 +205,13 @@ class LocalControl:
                      or (method == "GET" and (path == "/api/sites" or _PROJECT.fullmatch(path))))
             runs = ((method == "POST" and _RUN_WRITE.fullmatch(path))
                     or (method == "GET" and _RUN_READ.fullmatch(path)))
-            if setup or runs:
+            environment = method == "GET" and path == "/api/environment"
+            if environment:
+                if session[2] is None:
+                    return _UNKNOWN
+                owner = session[0]
+                projects, tasks = owner in self._projects, owner in self._runs
+            elif setup or runs:
                 projects = (self._runs if runs else self._projects).get(session[0])
                 if projects is None:
                     return _UNKNOWN
@@ -200,6 +223,15 @@ class LocalControl:
                 report = self._reports.get(rid)
                 if report is None or self._resources[rid][0] != session[0]:
                     return _UNKNOWN
+        if environment:
+            try:
+                result = dict(session[2](), projects=projects, tasks=tasks)
+            except (OSError, ValueError, RuntimeError):
+                return 503, {"error": "unavailable"}
+            with self._lock:
+                if self._sessions.get(token) != session or monotonic() >= session[1]:
+                    return _FORBIDDEN
+            return 200, result
         if setup or runs:
             return self._project_request(handler, projects, session, token)
         try:

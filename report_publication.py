@@ -1,16 +1,15 @@
 """Publish through the full-project V5 gate. No scheduler, dispatch or compute calls."""
-from contextlib import contextmanager, ExitStack
 from copy import deepcopy
 import json
 from pathlib import Path
 import re
 import sys
-import time
 
 import module_options
 import nmrflow as v5
 from project_config_reader import read_project, require_pbs_project
 from project_views import atomic_text
+from report_origin import require_origin
 import report_store as store
 from runtime_files import _checked, _read_member, runtime_paths, verify_report_runtime
 
@@ -19,22 +18,6 @@ def render_resources():
     root = Path(__file__).resolve().parent
     return {name: v5.digest(root / name) for name in sorted(runtime_paths(pbs=False))
             if name.endswith((".json", ".py")) or name == "VERSION"}
-
-
-@contextmanager
-def _locked(output, candidates, *, reclaim):
-    # Only retry entry. Retrying an exception from a renderer could publish twice.
-    deadline = time.monotonic() + 30
-    with ExitStack() as locks:
-        while True:
-            try:
-                handles = locks.enter_context(v5.postprocess_lock(output, candidates, reclaim=reclaim))
-                break
-            except v5.GateBusy:
-                if time.monotonic() >= deadline:
-                    raise
-                time.sleep(.1)
-        yield handles
 
 
 def _job(project):
@@ -152,7 +135,7 @@ def _views(project, cfg, manifest, *, callback):
 
 
 def _publish(project, mode, *, requested=None, verify=None, freeze_id=None, data_dir=None, prediction=False,
-             callback=False, analysis=None, batch_settings=None, read_settings):
+             callback=False, analysis=None, batch_settings=None, read_settings, publication_lock):
     import report_evidence
 
     project = Path(project).resolve()
@@ -162,7 +145,7 @@ def _publish(project, mode, *, requested=None, verify=None, freeze_id=None, data
         requested = v5.resolve_calculation_paths(deepcopy(requested), project)
         v5.require(v5.calculation_config(requested) == v5.calculation_config(job),
                    "Requested calculation differs from full project")
-    with _locked(output, job["candidates"], reclaim=mode == "pbs") as handles:
+    with publication_lock(output, job["candidates"], complete=v5.candidate_complete, reclaim=mode == "pbs") as handles:
         _, base, settings = read_settings(project)
         resolved = v5.resolve_calculation_paths(base, project)
         cfg = requested if requested is not None and not callback else resolved
@@ -174,14 +157,17 @@ def _publish(project, mode, *, requested=None, verify=None, freeze_id=None, data
 
         def snapshot():
             if mode == "pbs":
+                require_pbs_project(project)
                 verify_report_runtime(project)
             deps = _dependencies(project, cfg, handles, verify)
             _, current, ini = read_settings(project)
             v5.require(current == base and ini == settings, "Project settings changed")
             samples = report_evidence.plan(evidence_root, cfg, batch_settings or ini, prediction=prediction)
-            return dict(schema=1, candidates=deps, authority=mode, prediction=prediction,
-                        config=cfg, resources=render_resources(), samples=samples,
-                        freeze_id=freeze_id)
+            inputs = dict(schema=1, candidates=deps, authority=mode, prediction=prediction,
+                          config=cfg, resources=render_resources(), samples=samples,
+                          freeze_id=freeze_id)
+            require_origin(inputs, mode, freeze_id=freeze_id)
+            return inputs
 
         def render(stage, final, samples):
             return _render(project, cfg, stage, final, samples)
@@ -199,4 +185,5 @@ def publish_pbs(project, cfg, *, prediction=False, callback=False, settings=None
     """Internal adapter, after the manual queue guard or at the end of a PBS batch."""
     require_pbs_project(project)
     return _publish(project, "pbs", requested=cfg, prediction=prediction, callback=callback,
-                    batch_settings=deepcopy(settings), read_settings=project_reader())
+                    batch_settings=deepcopy(settings), read_settings=project_reader(),
+                    publication_lock=store.publication_lock)

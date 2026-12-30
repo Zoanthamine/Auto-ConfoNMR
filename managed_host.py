@@ -86,6 +86,7 @@ def _serve(ledger, *, instance, epoch, aid, site, estimates):
                 manager._expect(db, aid, "queued")
                 active = _active(db)
                 limits = json.loads(db.execute("SELECT limits FROM pool").fetchone()[0])
+                limits.setdefault("max_groups", 1)
             charges = resources.costs(frozen, **estimates)
             active.append(dict(attempt_id=aid, project=row["project"], state="reserved",
                                uncertain=False, volumes=volume_costs(charges), budget=frozen["budget"]))

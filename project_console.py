@@ -258,7 +258,8 @@ def sync(project,write=True,*,submission_locked=False,append_methods=(),dp5=None
 
 
 def _sync(project,write,append_methods=(),dp5=None,*,frozen=False,queue_checked=False):
-    from nmrflow import project_rules, candidate_locks, output_lock
+    from nmrflow import project_rules
+    from workflow_lock import candidate_locks, output_lock
     if frozen and write:
         raise ValueError("Frozen local settings are read-only")
     if not write:
@@ -354,7 +355,7 @@ def queue_guard(project):
 
 @contextmanager
 def _submission_gate(project):
-    from nmrflow import output_lock, GateBusy, _guard_owner
+    from workflow_lock import output_lock, GateBusy, _guard_owner
     gate = Path(project) / '运行日志/提交互斥'
     with ExitStack() as stack:
         try:

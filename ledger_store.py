@@ -229,6 +229,43 @@ class Store:
             db.execute(f"PRAGMA user_version={VERSION}")
             db.commit()
 
+    def backup(self):
+        """Take a consistent, non-activating private copy before an explicit migration.
+
+        No source path, restore target or SQL is supplied by an application request.
+        The copy is not an active ledger. Only a finished copy has a receipt.
+        """
+        if self.read_only:
+            raise ValueError("Read-only ledger cannot request a backup")
+        self._check_root()
+        dest = self.root / ("backup-" + uuid4().hex)
+        dest.mkdir(mode=0o700)
+        _private(dest, directory=True)
+        path = dest / "history.sqlite3"
+        with self.transaction(read_only=True) as source:
+            schema = version(source)
+            with path.open("xb"):
+                pass
+            path.chmod(0o600)
+            _private(path)
+            with closing(sqlite3.connect(path)) as target:
+                source.backup(target)
+                if (version(target) != schema or target.execute("PRAGMA quick_check").fetchone()[0] != "ok"
+                        or target.execute("PRAGMA foreign_key_check").fetchone()
+                        or target.execute("SELECT instance,owner FROM pool").fetchone() !=
+                        (self.instance, self.owner)):
+                    raise ValueError("Failed to validate ledger copy")
+            seq = source.execute("SELECT COALESCE(max(seq),0) FROM events").fetchone()[0]
+        with path.open("rb") as stream:
+            digest = hashlib.file_digest(stream, "sha256").hexdigest()
+        _checkpoint("backup.before_receipt")
+        with (dest / "receipt.json").open("x", encoding="ascii") as out:
+            out.write(encode(dict(instance=self.instance, owner=self.owner, schema=schema,
+                                  last_event=seq, sha256=digest)))
+            out.flush()
+            os.fsync(out.fileno())
+        return dest
+
     def upgrade(self):
         """Explicit opt-in. The transaction validates the original store first."""
         with self.transaction("upgrade") as db:

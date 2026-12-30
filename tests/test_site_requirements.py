@@ -11,6 +11,8 @@ import unittest
 from unittest.mock import patch
 
 import nmrflow
+import science_runtime
+from workflow_execution import _Candidate
 from module_options import options
 from protocol_options import apply_choices
 
@@ -116,6 +118,11 @@ class WorkflowCheckTests(unittest.TestCase):
             # Intercept every driver call before a process can start. The job
             # keeps its original software entry even when a wrapper is used.
             cfg = self.cfg
+            cfg["output"] = str(self.root)
+            port = _Candidate(self.root, cfg, cfg["candidates"][0], resources=self.resources,
+                              event=None, check_tool=None)
+            self.enterContext(science_runtime._bind(port))
+            self.enterContext(patch.object(port, "command", nmrflow.command))
             self.enterContext(patch.object(nmrflow, "orca_input", return_value=""))
             self.enterContext(patch.object(nmrflow, "orca_opt_freq_input", return_value=""))
             self.enterContext(patch("module_options.ecd_orca_text", return_value=""))
@@ -127,7 +134,7 @@ class WorkflowCheckTests(unittest.TestCase):
             ):
                 with self.subTest(stage=stage):
                     with self.assertRaisesRegex(AssertionError, "tool invoked"):
-                        run(self.root / stage)
+                        run(port.run / stage)
                     args, kwargs = nmrflow.command.call_args
                     self.assertEqual(args[0][0], str(wrapper))
                     self.assertIn(str(wrapper.parent), kwargs["env"]["PATH"])

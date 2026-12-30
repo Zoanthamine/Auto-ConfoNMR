@@ -1,4 +1,16 @@
 module,logical_id,layer,legacy_cycle,legacy_targets
+desktop_bootstrap,desktop_bootstrap,host,,
+desktop_host,desktop_host,host,,
+report_delivery,report_delivery,host,,
+report_origin,report_origin,domain,,
+science_runtime,science_runtime,domain,,
+studio_environment,studio_environment,adapter,,
+studio_pages,studio_pages,entry,,
+studio_requests,studio_requests,host,,
+studio_task_view,studio_task_view,application,,
+workflow_cli,workflow_cli,host,,
+workflow_execution,workflow_execution,adapter,,
+workflow_lock,workflow_lock,adapter,,
 ann_pra,ann_pra,domain,1,annpra_nmr annpra_tables calibration_profiles module_options nmr_assignment nmrflow postprocess project_views protocol_options solvent_options spectrum
 annpra_nmr,annpra_nmr,domain,1,calibration_profiles nmrflow postprocess
 annpra_tables,annpra_tables,domain,1,spectrum
@@ -76,7 +88,7 @@ report_structure3d,report_structure3d,domain,,
 report_validation,report_validation,domain,1,coupling coupling_methods diagnostic_report isomer_align module_options nmrflow noe orca7 report_curves report_evidence
 resource_budget,resource_budget,domain,,
 runtime_files,runtime_files,adapter,,
-sampling,sampling,adapter,1,nmr_assignment nmrflow protocol_options solvent_options
+sampling,sampling,application,1,nmr_assignment nmrflow protocol_options solvent_options
 sc03_core,sc03_core,domain,,
 site_adapters,site_adapters,adapter,,
 site_card,site_card,domain,,
@@ -106,7 +118,7 @@ task_query,task_query,application,,
 task_requirements,task_requirements,domain,,
 v5_workbook,v5_workbook,domain,1,nmrflow orca7 postprocess
 verified_ensemble,verified_ensemble,application,,
-web_studio,web_studio,entry,,
+web_studio,web_studio,host,,
 workflow_log,workflow_log,adapter,,
 wsl_channel,wsl_channel,adapter,,
 wsl_control,wsl_control,adapter,3,wsl_delivery wsl_protocol

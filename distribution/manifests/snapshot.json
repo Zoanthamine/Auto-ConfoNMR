@@ -51,6 +51,7 @@
     "protocol_options.py",
     "report_curves.py",
     "report_evidence.py",
+    "report_origin.py",
     "report_publication.py",
     "report_store.py",
     "report_structure3d.py",
@@ -66,6 +67,7 @@
     "runtime_files.py",
     "sampling.py",
     "sc03_core.py",
+    "science_runtime.py",
     "solvent_options.py",
     "spectrum.py",
     "spectrum_scaling.json",
@@ -76,6 +78,9 @@
     "studio_export.py",
     "task_requirements.py",
     "v5_workbook.py",
+    "workflow_cli.py",
+    "workflow_execution.py",
+    "workflow_lock.py",
     "workflow_log.py"
   ],
   "pbs_extra": [
@@ -95,7 +100,7 @@
     "resources/isostat"
   ],
   "tree": {
-    "bytes": 1892988,
-    "sha256": "dcd9d1eda7d0a0fa6bde896a8bf64e58a10e1d4b0047878bd95a82713b0be9bd"
+    "bytes": 1903374,
+    "sha256": "bc1fd78035a9ef0a71a858bfba495b0123316888d26334d48d895e845650f506"
   }
 }

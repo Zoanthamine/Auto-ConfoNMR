@@ -12,19 +12,9 @@ import tempfile
 import time
 from urllib.parse import quote
 from project_config_reader import load_config
+from science_runtime import publish_directory
 from module_options import options
 from progress_status import snapshot, read_json
-
-
-def publish_directory(source, target, *, replace=False):
-    """Retry Windows sharing conflicts. Only atomic file writes allow replacement."""
-    for attempt in range(6):
-        try:
-            return source.replace(target) if replace else source.rename(target)
-        except PermissionError:
-            if os.name != 'nt' or attempt == 5 or (not replace and target.exists()):
-                raise
-            time.sleep(0.05 * 2**attempt)
 
 
 def atomic_text(path, text):

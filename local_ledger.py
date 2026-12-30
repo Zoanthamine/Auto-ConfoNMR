@@ -142,10 +142,14 @@ class Ledger:
     """Open an existing user ledger. Opening for queries never takes over supervision."""
 
     @classmethod
-    def initialize(cls, limits):
+    def initialize(cls, limits, *, max_groups=1):
+        """Only provisioning can raise the shared limit, never a project or page."""
         from ledger_capacity import validate_limits
         limits = deepcopy(limits)
         validate_limits(limits)
+        if type(max_groups) is not int or not 1 <= max_groups <= limits['affinity_cores']:
+            raise ValueError("Invalid user pool group limit")
+        limits["max_groups"] = max_groups
         store.Store(initialize=limits)
         return cls()
 
@@ -236,6 +240,10 @@ class Ledger:
     def reservations(self):
         with self._store.transaction() as db:
             return _active(db)
+
+    def backup(self):
+        """Explicit local operator action. Never installs or activates an older store."""
+        return self._store.backup()
 
     def supervise(self):
         """Explicit takeover fences the previous supervisor, including stale workers."""

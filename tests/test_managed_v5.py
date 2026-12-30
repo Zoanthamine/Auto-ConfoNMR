@@ -10,8 +10,10 @@ from unittest.mock import patch
 from rdkit import Chem
 
 import nmrflow
+import workflow_lock as gates
 import sampling
 from local_ledger import Conflict
+from approved_worker import run_frozen
 from test_freeze_local import LocalCase, snapshot
 
 
@@ -41,7 +43,7 @@ class ManagedV5Tests(LocalCase):
         self.events.append((kind, details))
 
     def entry(self, candidate="A"):
-        nmrflow._managed_main(self.config, candidate, self.event, freeze_id=self.freeze_id)
+        run_frozen(self.config, candidate, self.event, freeze_id=self.freeze_id)
 
     def test_single_candidate_quick_uses_frozen_helper_and_private_events(self):
         mol = Chem.MolFromMolFile(str(self.project / "inputs/A.sdf"), removeHs=False)
@@ -99,7 +101,7 @@ class ManagedV5Tests(LocalCase):
         self.guard.mkdir(parents=True)
         (self.guard / "owner.json").write_text('{"pid":42}')
         before = snapshot(self.output)
-        with patch("nmrflow.reclaim_stale_guard", side_effect=AssertionError("reclaim")):
+        with patch.object(gates, "reclaim_stale_guard", side_effect=AssertionError("reclaim")):
             with self.assertRaises(ValueError):
                 self.entry()
         self.assertEqual(snapshot(self.output), before)
@@ -135,7 +137,7 @@ class ManagedV5Tests(LocalCase):
 
     def test_recheck_approved_identity_and_exact_bytes_before_locking(self):
         with self.assertRaises(ValueError):
-            nmrflow._managed_main(self.config, "A", self.event, freeze_id="f" * 64)
+            run_frozen(self.config, "A", self.event, freeze_id="f" * 64)
         for name in ("job.json", "inputs/A.sdf", "workflow/resources/isostat"):
             with self.subTest(name=name):
                 path = self.project / name
@@ -226,7 +228,7 @@ class ManagedV5Tests(LocalCase):
         with (patch("nmrflow.run_candidate", self.openconf_stage),
               patch("subprocess.run", side_effect=AssertionError("unexpected call")) as tool,
               self.assertRaisesRegex(Conflict, "lost authorization")):
-            nmrflow._managed_main(self.config, "A", deny, freeze_id=self.freeze_id)
+            run_frozen(self.config, "A", deny, freeze_id=self.freeze_id)
         tool.assert_not_called()
         self.assertFalse((self.output / "A/sampling/openconf_report.json").exists())
 
@@ -239,4 +241,4 @@ class ManagedV5Tests(LocalCase):
         with (patch("nmrflow.run_candidate", self.openconf_stage),
               patch("subprocess.run", return_value=failed),
               self.assertRaisesRegex(OSError, "lost ledger")):
-            nmrflow._managed_main(self.config, "A", fail_finish, freeze_id=self.freeze_id)
+            run_frozen(self.config, "A", fail_finish, freeze_id=self.freeze_id)

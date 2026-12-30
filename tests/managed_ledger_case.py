@@ -19,12 +19,15 @@ def launch(row, site):
 
 if __name__ == "__main__":
     run = sys.argv[1]
-    with patch("ledger_store._directory", return_value=Path.cwd() / "state"), \
+    shared = sys.argv[2:] == ["sibling"]
+    base = Path.cwd().parent if shared else Path.cwd()
+    with patch("ledger_store._directory", return_value=base / "state"), \
             patch("local_ledger.verified_project", side_effect=verified), \
             patch("managed_jobs._spawn", side_effect=launch):
         ledger = Ledger()
         aid = ledger.attempts(run)[0]["attempt_id"]
-        manager = ledger.supervise()
+        from ledger_dispatch import Supervisor
+        manager = Supervisor(ledger._store, join=True) if shared else ledger.supervise()
         worker = managed_unit.current(ledger._store.instance, aid)
         manager.reserve(aid, **NOW)
         manager.register(aid, worker)

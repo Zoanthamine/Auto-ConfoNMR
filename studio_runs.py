@@ -51,14 +51,17 @@ def _body(raw, action):
 
 
 def _public(entry, submit):
+    import studio_task_view
     view = entry["view"]
     result = {k: view[k] for k in _OBSERVATION}
     result.update({k: entry[k] for k in ("project_id", "key", "site", "peaks", "online")})
     result["submit"] = submit
-    result["delivery"] = entry.get("delivery")
+    delivery = entry.get("delivery")
+    result["delivery"] = delivery and {k: v for k, v in delivery.items()
+                                       if k not in ("source_digest", "local_digest")}
     result["attempts"] = [{k: a[k] for k in _ATTEMPT} for a in view["attempts"]]
     result["events"] = [{k: e[k] for k in _EVENT} for e in view["events"]]
-    return result
+    return studio_task_view.present(result)
 
 
 def _subject(action, entry, data, submit):
@@ -90,20 +93,21 @@ class Runs:
 
     def _deliver(self, engine, record, action, item, data, guard):
         from studio_delivery import Delivery
-        require(item["online"] and item["view"], "conflict")
+        require(item["view"] and item["view"]["assessment"] == "succeeded", "conflict")
+        current = item.get("delivery") or {}
         delivery = Delivery(engine, record)
         if action == "open":
-            report = delivery.report(data)
+            require(current.get("local") == data["expected_version"]
+                    and data["sample"] in current.get("samples", ()), "conflict")
+            report = delivery.report(data, digest=current.get("local_digest"))
             guard()
             return 200, dict(report_id=self.register(report))
-        current = item.get("delivery") or {}
-        require(self.publish and item["view"]["assessment"] == "succeeded"
+        require(item["online"] and self.publish
                 and current.get("state") not in (None, "unavailable")
                 and data["expected_version"] == current["source"], "conflict")
         if action == "transfer":
             require(delivery.remote and current.get("transfer_id"), "conflict")
-            guard()
-            delivery.remote.transfer(data["expected_version"])
+            delivery.transfer(data["expected_version"], guard, digest=current.get("source_digest"))
             return
         require(record["peaks"] or data["prediction"], "conflict")
         guard()
@@ -117,7 +121,7 @@ class Runs:
             status = Delivery(engine, record).status(self.publish)
             if status["remote"] and status["source"]:
                 status["transfer_id"] = fingerprint(["transfer", view["run_id"], record["freeze_id"],
-                                                     status["source"]])[:32]
+                                                     status["source"], status["source_digest"]])[:32]
             return status
         except (ValueError, OSError, TypeError, KeyError, RuntimeError):
             return dict(enabled=False, remote=False, source=None, local=None,
@@ -182,8 +186,10 @@ class Runs:
             data = _body(raw, action)
             run = None
             if action == "admit":
-                _, intent = self._intent(prefix, data["project_id"])
+                record, intent = self._intent(prefix, data["project_id"])
                 require(all(intent[k] == data[k] for k in _ADMIT - {"confirm"}), "conflict")
+                # A disabled first admission must not even create the per-key lock.
+                require(self.engines.get(record["site"]) and self._can_submit(record), "conflict")
                 key = intent["key"]
             elif route.startswith("/api/runs/key/"):
                 key = route.split("/")[-1]
@@ -199,6 +205,7 @@ class Runs:
             path = self.root / (prefix + "run-" + key + ".json")
             if action != "admit" and not os.path.lexists(path):
                 return _NOT_FOUND
+            guard()
             with locked(path.with_suffix(".lock")):
                 guard()
                 try:

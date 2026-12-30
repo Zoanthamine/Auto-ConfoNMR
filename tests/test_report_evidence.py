@@ -187,7 +187,7 @@ class RenderingTests(unittest.TestCase):
         self.folder = self.root / "report"
         self.inputs = self.root / "inputs"
         self.enterContext(patch("nmrflow.run_orca", side_effect=AssertionError("recalculation")))
-        self.enterContext(patch("nmrflow.postprocess_lock", side_effect=AssertionError("nested lock")))
+        self.enterContext(patch("workflow_lock.postprocess_lock", side_effect=AssertionError("nested lock")))
         self.enterContext(patch("ecd.plot"))
 
     def plan(self, **options):

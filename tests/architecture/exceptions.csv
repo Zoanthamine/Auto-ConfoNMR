@@ -2,7 +2,6 @@ source,target,owner,reason,remove,expires
 ann_pra,nmrflow,science,legacy workflow utilities shared by scientific readers,A11,A11
 ann_pra,project_views,reports,legacy presentation and atomic output helpers are shared,A11,A11
 annpra_nmr,nmrflow,science,legacy workflow utilities shared by scientific readers,A11,A11
-candidate_evidence,sampling,science,scientific evidence and platform helpers still coupled,A11,A11
 candidate_identity,nmrflow,science,legacy workflow utilities shared by scientific readers,A11,A11
 candidate_identity,runtime_files,science,scientific evidence and platform helpers still coupled,A11,A11
 candidate_identity,sampling,science,scientific evidence and platform helpers still coupled,A11,A11
@@ -43,19 +42,9 @@ managed_v5,managed_host,jobs,existing worker identity and recovery protocol,A11,
 managed_views,project_views,reports,legacy presentation and atomic output helpers are shared,A11,A11
 model_numbering,nmrflow,science,legacy workflow utilities shared by scientific readers,A11,A11
 module_options,nmrflow,science,legacy workflow utilities shared by scientific readers,A11,A11
-nmrflow,project_console,execution,workflow combines execution permits with process control,A08,A08
-nmrflow,project_staging,science,scientific evidence and platform helpers still coupled,A11,A11
-nmrflow,project_views,reports,legacy presentation and atomic output helpers are shared,A11,A11
-nmrflow,runtime_files,science,scientific evidence and platform helpers still coupled,A11,A11
-nmrflow,sampling,execution,workflow combines execution permits with process control,A08,A08
-nmrflow,site_probes,execution,workflow combines execution permits with process control,A08,A08
-nmrflow,socket,science,scientific evidence and platform helpers still coupled,A11,A11
-nmrflow,subprocess,execution,workflow combines execution permits with process control,A08,A08
 noe,experiment_batch,science,scientific evidence and platform helpers still coupled,A11,A11
 noe,nmrflow,science,legacy workflow utilities shared by scientific readers,A11,A11
 noe,project_views,reports,legacy presentation and atomic output helpers are shared,A11,A11
-orca7,nmrflow,science,ORCA file and process helpers owned by the workflow,A07,A07
-plan_protocol,sampling,science,scientific evidence and platform helpers still coupled,A11,A11
 postprocess,dp5_single,science,scientific evidence and platform helpers still coupled,A11,A11
 postprocess,nmrflow,science,legacy workflow utilities shared by scientific readers,A11,A11
 postprocess,project_views,reports,legacy presentation and atomic output helpers are shared,A11,A11
@@ -73,14 +62,10 @@ report_evidence,runtime_files,reports,legacy version storage and source checks,A
 report_publication,project_views,reports,legacy presentation and atomic output helpers are shared,A11,A11
 report_publication,report_store,reports,legacy version storage and source checks,A11,A11
 report_publication,runtime_files,reports,legacy version storage and source checks,A11,A11
-report_publication,sampling,reports,legacy version storage and source checks,A11,A11
 report_store,project_views,reports,legacy presentation and atomic output helpers are shared,A11,A11
 report_validation,nmrflow,science,legacy workflow utilities shared by scientific readers,A11,A11
 spectrum,nmrflow,science,legacy workflow utilities shared by scientific readers,A11,A11
 spectrum,project_views,reports,legacy presentation and atomic output helpers are shared,A11,A11
-studio_delivery,report_store,reports,legacy version storage and source checks,A11,A11
-studio_delivery,studio_reports,reports,legacy version storage and source checks,A11,A11
-studio_delivery,wsl_jobs,reports,delivery still bound to WSL and native publication,A09,A09
 studio_export,portable_archive,studio,desktop control still depends on installation services,A11,A11
 studio_reports,report_store,reports,legacy version storage and source checks,A11,A11
 studio_reports,runtime_files,reports,legacy version storage and source checks,A11,A11
@@ -92,10 +77,6 @@ v5_workbook,nmrflow,science,legacy workflow utilities shared by scientific reade
 verified_ensemble,personal_site,projects,legacy project staging and identity checks,A11,A11
 verified_ensemble,portable_archive,projects,legacy project staging and identity checks,A11,A11
 verified_ensemble,runtime_files,projects,legacy project staging and identity checks,A11,A11
-verified_ensemble,sampling,projects,legacy project staging and identity checks,A11,A11
 verified_ensemble,site_probes,projects,legacy project staging and identity checks,A11,A11
-web_studio,portable_archive,studio,legacy modelling and desktop composition share the UI,A10,A10
-web_studio,project_console,studio,legacy modelling and desktop composition share the UI,A10,A10
-web_studio,socket,studio,legacy modelling and desktop composition share the UI,A10,A10
 wsl_jobs,project_views,reports,legacy presentation and atomic output helpers are shared,A11,A11
 wsl_mirror,project_views,reports,legacy presentation and atomic output helpers are shared,A11,A11

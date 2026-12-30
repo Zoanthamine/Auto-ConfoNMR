@@ -4,13 +4,24 @@
     "model": [
       "application",
       "chromium",
+      "contourpy",
+      "cycler",
+      "et-xmlfile",
+      "fonttools",
       "greenlet",
       "host",
+      "kiwisolver",
+      "matplotlib",
       "numpy",
+      "openpyxl",
+      "packaging",
       "pillow",
       "playwright",
+      "pyparsing",
       "python",
-      "rdkit"
+      "python-dateutil",
+      "rdkit",
+      "tzdata"
     ],
     "population": [
       "application",
@@ -35,8 +46,8 @@
       "distribution": "bundle",
       "license": "LICENSE + LICENSE_NOTICE.md",
       "observed": {
-        "bytes": 2523617,
-        "sha256": "e1fb89be9ef79c2f1bfeecaf9da87d09b99d7cd36d4bbbb8b68530fee7c9a1d1"
+        "bytes": 2596316,
+        "sha256": "70fc48b45a45bc794600606e4ff52addddd21fc5156724e067e8aa299a8a8aa3"
       },
       "rollback": null,
       "source": "manifests/desktop.json",
@@ -47,7 +58,7 @@
       "artifact": null,
       "blockers": [
         "no-approved-signed-release",
-        "full-browser-missing",
+        "release-browser-not-approved",
         "distribution-review-required"
       ],
       "dependencies": [

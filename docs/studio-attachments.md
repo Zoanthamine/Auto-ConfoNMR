@@ -12,6 +12,8 @@
 
 ## 从宿主打开
 
+下例适用于已发布的 PBS 样品。若宿主已经独立核实来源为获准的历史离线回放，登记时应指定 `authority="replay"`。托管样品由任务面板按冻结凭证、版本和样品登记。缺少来源的旧版本仍可按原权限离线查看，不能借由新的登记获得取件权限。
+
 下面的 Python 示例接收已核实的参数，用独立 Chromium 上下文核对一次预览。需要测试环境的 [Playwright 和 Chromium](../tests/README.md#studio-browser-round-trips)。实际交互时，宿主可以在关闭上下文前让用户查看和保存文件。不要在传递凭证的页面开启跟踪、录制或请求日志。
 
 ~~~python
@@ -43,7 +45,7 @@ def check_preview(owner, project, sample):
         server.server_close()
 ~~~
 
-普通的 `register(owner, "report")` 只登记类别。控制服务没有签发或登记的 HTTP 接口，也不会提交、执行或重发作业。凭证只通过宿主与外层查看器之间的内存通道传递。不要把它放在链接、报告、Cookie 或磁盘上。
+普通的 `register(owner, "report")` 只登记类别。查看器没有签发会话或任意登记目录的 HTTP 接口。凭证只通过宿主与外层查看器之间的内存通道传递。不要把它放在链接、报告、Cookie 或磁盘上。
 
 ## 一次下载经过哪些检查
 

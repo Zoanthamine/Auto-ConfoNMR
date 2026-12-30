@@ -15,10 +15,11 @@ LOCAL_RECEIPT = "local-freeze.json"
 
 
 def local_project_at(project):
-    # A missing or damaged receipt must not turn a frozen local job into PBS.
+    # A missing receipt plus a copied PBS script cannot reclassify a managed snapshot.
     root = Path(project)
     return os.path.lexists(root / LOCAL_RECEIPT) or (
-        (root / "workflow/nmrflow.py").is_file() and not (root / "workflow/run_nmr.pbs").is_file()
+        (root / "workflow/nmrflow.py").is_file()
+        and (os.path.lexists(root / "plan.json") or not (root / "workflow/run_nmr.pbs").is_file())
     )
 
 

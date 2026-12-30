@@ -24,8 +24,8 @@ DRIVERS = {"sqlite3", "subprocess", "socket", "paramiko", "asyncssh", "multiproc
            "os.popen", "qsub", "qstat", "qdel"}
 # Existing adapter -> application edge is ALSO scheduled for removal (V5 A05).
 REMOVE = {("wsl_control", "studio_engine")}
-# Only the managed worker loaded by the trusted installation uses these.
-HOST_ONLY = {("nmrflow", fn, "site_probes") for fn in ("_managed_main", "run_orca")}
+# Script entry is frozen too, but not executed by importing the science module.
+CLI = ast.parse("if __name__ == '__main__':\n    from workflow_cli import launch\n    launch()").body[0]
 # Non-literal calls cannot establish a local import by inspection. Pin expression and scope.
 DYNAMIC = {
     ("dp5_single", "score", "spec_from_file_location", "'goodman_dp5', upstream / 'DP5.py'"),
@@ -42,6 +42,7 @@ class Sources:
     static: dict
     imports: dict
     dynamic: list
+    scripts: dict
 
     def graph(self, imports):
         return {src: sorted(targets & self.paths.keys()) for src, targets in imports.items()}
@@ -150,17 +151,23 @@ def inspect_sources(root):
         if name in paths:
             raise ValueError("Ambiguous module: " + name)
         paths[name] = relative.as_posix()
-    info = Sources(paths, {}, {}, {}, [])
+    info = Sources(paths, {}, {}, {}, [], {})
     for src, path in paths.items():
         tree = ast.parse((root / path).read_bytes(), filename=path)
         package = src if path.endswith("/__init__.py") else src.rpartition(".")[0]
         direct, static = set(), set()
+        boot = None
+        if src == "nmrflow" and tree.body and ast.dump(tree.body[-1]) == ast.dump(CLI):
+            boot = tree.body[-1].body[0]
+            info.scripts[src] = {"workflow_cli"}
 
         def expand(name):
             parts = name.split(".")
             return {".".join(parts[:i]) for i in range(1, len(parts) + 1)} - {src}
 
         for node, dest in dependencies(tree, package, paths):
+            if node is boot:
+                continue
             static.update(expand(dest))
             if node in tree.body:
                 direct.update(expand(dest))
@@ -242,11 +249,7 @@ def runtime_closure(info, files):
     for src, path in info.paths.items():
         if path not in files:
             continue
-        deps = info.imports[src].copy()
-        for source, context, _, _, dest in info.dynamic:
-            if src == source and (src, context, dest) in HOST_ONLY and dest not in info.static[src]:
-                if all((s, c, d) in HOST_ONLY for s, c, _, _, d in info.dynamic if (s, d) == (src, dest)):
-                    deps.discard(dest)
+        deps = info.imports[src] | info.scripts.get(src, set())
         for dep in deps & info.paths.keys():
             if info.paths[dep] not in files:
                 missing.add(info.paths[dep])
@@ -257,6 +260,7 @@ def runtime_closure(info, files):
 def report(info):
     top, static, complete = (info.graph(graph) for graph in (info.direct, info.static, info.imports))
     return dict(paths=info.paths, direct=top, including_lazy=static, dynamic=info.dynamic,
+                script_only={k: sorted(v) for k, v in info.scripts.items()},
                 direct_edges=sum(map(len, top.values())), all_static_edges=sum(map(len, static.values())),
                 nmrflow_direct=sum("nmrflow" in deps for deps in top.values()),
                 nmrflow_static=sum("nmrflow" in deps for deps in static.values()),

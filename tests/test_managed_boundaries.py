@@ -95,7 +95,7 @@ class BoundaryTests(LedgerCase):
         argv = ["managed_v5.py", "run", str(self.project / "job.json"), "--candidate", "A"]
         with patch("os.getppid", return_value=self.owner.pid, create=True), \
                 patch("sys.stdin", io.StringIO(self.aid)), patch("sys.argv", argv), \
-                patch("nmrflow._managed_main", side_effect=v5), self.assertRaises(Conflict):
+                patch("managed_v5._frozen", side_effect=v5), self.assertRaises(Conflict):
             managed_v5._main()
         history = jobs.history(self.db, self.run_id)
         self.assertEqual([e["kind"] for e in history[-2:]], ["cancel", "tool_withheld"])
@@ -106,3 +106,24 @@ class BoundaryTests(LedgerCase):
         row = jobs.status(self.db, self.run_id)[0]
         self.assertFalse(row["receipt"]["v5_authorized"])
         self.assertNotEqual(row["outcome"], "verifying")
+
+
+    def test_only_matching_parent_can_claim_the_exact_approved_worker_once(self):
+        self.manager.reserve(self.aid, **NOW)
+        self.manager.register(self.aid, self.owner)
+        token = self.manager.grant(self.aid, self.owner, **NOW)
+        self.manager._consume(self.aid, self.owner, token, managed=True, **NOW)
+        jobs.Session(self.manager, self.aid, self.owner)._claim_entry()
+        args = managed_v5._argv(self.project, "A")
+        with patch("os.getppid", return_value=self.owner.pid + 10, create=True):
+            with self.assertRaises(Conflict):
+                managed_v5._enter(self.db, self.aid, args)
+        with patch("os.getppid", return_value=self.owner.pid, create=True):
+            for wrong in (managed_v5._argv(self.project, "B"), managed_v5._argv(self.other, "A"),
+                          [*args, "--force"]):
+                with self.subTest(args=wrong), self.assertRaises(Conflict):
+                    managed_v5._enter(self.db, self.aid, wrong)
+            managed_v5._enter(self.db, self.aid, args)
+            with self.assertRaises(Conflict):
+                managed_v5._enter(self.db, self.aid, args)
+        self.spawn.assert_not_called()

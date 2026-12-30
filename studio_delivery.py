@@ -1,9 +1,5 @@
 """Bind the Studio report viewer and managed publisher to one verified snapshot."""
-import os
-from pathlib import Path
-
-import report_store
-from studio_reports import RegisteredReport
+import report_origin
 from managed_contract import ChannelError, require
 
 
@@ -11,30 +7,29 @@ class Delivery:
     def __init__(self, engine, record):
         self.scope = dict(project=record["project_id"], freeze_id=record["freeze_id"])
         require(engine.scope == self.scope, "conflict")
-        if engine.site.backend == "local":
-            self.engine = engine
-            self.site = engine.site.load()
-            self.root = Path(self.site["work_root"]) / self.scope["project"]
-            self.remote = None
-        else:
-            from wsl_jobs import WslProject
-            self.remote = WslProject(engine.site.channel, self.scope["project"], self.scope["freeze_id"])
-            self.root = self.remote.root
+        ports = engine.reports()
+        self.versions = ports.versions
+        self.remote = ports.transfer
+        self.publish_request = engine.publish
+        self.candidates = {row["id"] for row in record["plan"]["source"]["candidates"]}
 
-    def latest(self):
-        if not os.path.lexists(self.root / "results/latest.json"):
-            return None
-        manifest = report_store.latest(self.root)
-        require(manifest["inputs"]["authority"] == "managed"
-                and manifest["inputs"]["freeze_id"] == self.scope["freeze_id"], "conflict")
+    def _verified(self, manifest):
+        try:
+            report_origin.require_origin(manifest["inputs"], "managed", freeze_id=self.scope["freeze_id"])
+            require(self.candidates == set(manifest["inputs"]["candidates"])
+                    and report_origin.fingerprint(manifest["inputs"]) == manifest["input_sha256"], "conflict")
+        except (KeyError, TypeError, ValueError) as exc:
+            raise ChannelError("conflict") from exc
         return manifest
 
     def status(self, enabled):
-        local = self.latest()
+        local = self.versions.latest()
+        if local is not None:
+            self._verified(local)
         source = local
         if self.remote:
             try:
-                source = self.remote.manifest()
+                source = self._verified(self.remote.manifest())
             except ChannelError as exc:
                 if exc.code != "invalid_report":
                     raise
@@ -43,6 +38,8 @@ class Delivery:
                 source = None
         return dict(enabled=enabled, remote=bool(self.remote), transfer_id=None,
                     source=source and source["version"], local=local and local["version"],
+                    source_digest=source and report_origin.fingerprint(source),
+                    local_digest=local and report_origin.fingerprint(local),
                     samples=[s["sample"] for s in local["samples"]] if local else [],
                     state="pending" if not source else "published" if not self.remote
                     else "verified" if source == local else "transfer_required")
@@ -50,13 +47,19 @@ class Delivery:
     def publish(self, key, view, data):
         body = dict(key=key, run_id=view["run_id"], instance=view["instance"], after=0,
                     expected_version=data["expected_version"], prediction=data["prediction"])
-        if self.remote:
-            return self.remote._call("publish", **body)
-        return self.engine.publish(**body)
+        return self.publish_request(**body)
 
-    def report(self, data):
+    def transfer(self, version, guard, *, digest):
+        require(self.remote is not None, "conflict")
+        guard()
+        source = self._verified(self.remote.manifest())
+        require(source["version"] == version and report_origin.fingerprint(source) == digest, "stale_release")
+        guard()
+        return self.remote.transfer(version, guard=guard, expected=source)
+
+    def report(self, data, *, digest):
         try:
-            return RegisteredReport(self.root, data["sample"], version=data["expected_version"],
-                                    freeze_id=self.scope["freeze_id"])
-        except (KeyError, ValueError, OSError) as exc:
+            return self.versions.open(data["sample"], version=data["expected_version"],
+                                      freeze_id=self.scope["freeze_id"], digest=digest)
+        except (KeyError, TypeError, ValueError, OSError) as exc:
             raise ChannelError("conflict") from exc

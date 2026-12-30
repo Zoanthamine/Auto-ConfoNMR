@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 
 import portable_archive
+from report_origin import require_origin
 import report_store as store
 from runtime_files import _checked
 from site_probes import fingerprint
@@ -35,8 +36,8 @@ def validate(manifest, freeze):
     require(number(manifest["schema"]) and manifest["schema"] == 1
             and matches(RELEASE, manifest["version"]))
     inputs = manifest["inputs"]
-    require(isinstance(inputs, dict) and inputs.get("authority") == "managed"
-            and inputs.get("freeze_id") == freeze and store.fingerprint(inputs) == manifest["input_sha256"])
+    require_origin(inputs, "managed", freeze_id=freeze)
+    require(store.fingerprint(inputs) == manifest["input_sha256"])
     files = manifest["files"]
     require(isinstance(files, dict) and 0 < len(files) <= MAX_MEMBERS)
     seen = {}
@@ -49,8 +50,13 @@ def validate(manifest, freeze):
         require(matches(SHA, item["sha256"]) and number(item["size"], 0))
     require(isinstance(manifest["samples"], list) and manifest["samples"]
             and isinstance(manifest["attachments"], dict))
+    names = set()
     for sample in manifest["samples"]:
-        require(isinstance(sample, dict) and sample["report"] in files)
+        require(isinstance(sample, dict) and isinstance(sample.get("sample"), str)
+                and sample["sample"].casefold() not in names and sample["report"] in files
+                and sample["report"] == sample["sample"] + "/诊断报告.html")
+        names.add(sample["sample"].casefold())
+    require([s["sample"] for s in manifest["samples"]] == [s["sample"] for s in inputs["samples"]])
     require(all(name in files for name in manifest["attachments"].values()))
 
 

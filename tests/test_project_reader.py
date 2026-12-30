@@ -8,6 +8,7 @@ import unittest
 from unittest.mock import patch
 
 import nmrflow
+import workflow_lock as gates
 import project_console as cli
 import project_config_reader as reader
 import report_publication as reports
@@ -32,7 +33,7 @@ class ProjectReaderTests(unittest.TestCase):
         p = self.project
         old = p / "项目配置.ini"
         (p / "project.ini").rename(old)
-        with patch.object(nmrflow, "output_lock", side_effect=AssertionError("lock")):
+        with patch.object(gates, "output_lock", side_effect=AssertionError("lock")):
             for payload in (b"synthetic\n", b"replacement\n"):
                 (p / "experiment.csv").write_bytes(payload)
                 before = tree(p)

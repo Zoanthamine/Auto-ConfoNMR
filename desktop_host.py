@@ -1,0 +1,157 @@
+"""B05. Local, GUI-only host. No station profiles, job grant or control data from the page."""
+from contextlib import contextmanager
+import getpass
+import os
+from pathlib import Path
+import shutil
+import sys
+import tempfile
+from uuid import uuid4
+
+
+def identity():
+    if os.name == "nt":
+        import ctypes
+        buf, count = ctypes.create_unicode_buffer(257), ctypes.c_ulong(257)
+        if not ctypes.windll.advapi32.GetUserNameW(buf, ctypes.byref(count)):
+            raise PermissionError("No desktop identity")
+        name = buf.value
+    else:
+        import pwd
+        if os.geteuid() != os.getuid() or os.getuid() == 0:
+            raise PermissionError("Use the interactive desktop account")
+        name = pwd.getpwuid(os.getuid()).pw_name
+    if not name or getpass.getuser().casefold() != name.casefold():
+        raise PermissionError("Desktop account changed")
+    return name
+
+
+def save_export(download, folder):
+    """Persist browser downloads before the private context is destroyed."""
+    source = download.path()
+    if not source:
+        raise RuntimeError("Could not complete export")
+    folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+    if folder.resolve(strict=True) != folder:
+        raise ValueError("Expected an ordinary personal export directory")
+    suffix = Path(download.suggested_filename).suffix.lower()
+    if suffix not in {".zip", ".sdf", ".csv", ".json", ".mol", ".pdb", ".xyz", ".txt"}:
+        suffix = ".bin"
+    destination = folder / ("ConfoNMR-" + uuid4().hex[:12] + suffix)
+    with source.open("rb") as src, destination.open("xb") as dst:
+        shutil.copyfileobj(src, dst)
+    return destination
+
+
+def approved(source, page, url, owner, target):
+    return (source.get("page") is page and source.get("frame") is page.main_frame
+            and page.url == url + "/" and page.main_frame.url == page.url
+            and target in ("model", "portable", "local", "pbs") and identity() == owner)
+
+
+@contextmanager
+def session(exports, *, projects=None, observe=None):
+    from playwright.sync_api import sync_playwright
+    import web_studio
+    import studio_setup
+    owner = identity()
+    with sync_playwright() as driver:
+        # A new user-data directory is allocated and reclaimed by Playwright.
+        browser = driver.chromium.launch(headless=False, args=["--disable-background-networking",
+            "--disable-component-update", "--disable-sync", "--no-first-run", "--disable-gpu",
+            "--disable-backgrounding-occluded-windows", "--disable-features=CalculateNativeWinOcclusion"])
+        servers, wizards = [], []
+        def start(control):
+            server, thread, _ = web_studio.start_server(local_control=control)
+            servers.append((server, thread))
+            return server
+        def context(server):
+            ctx = browser.new_context(service_workers="block", no_viewport=True)
+            ctx.route("**/*", lambda route: route.continue_()
+                      if route.request.url.startswith(server.url + "/") else route.abort())
+            if observe is not None:
+                observe(ctx, server.url)
+            return ctx
+        try:
+            workbench = start(False)
+            page = context(workbench).new_page()
+            current_target = None
+            def open_wizard(source, target="local"):
+                nonlocal current_target
+                if not approved(source, page, workbench.url, owner, target):
+                    return False
+                target = "pbs" if target == "pbs" else "local"
+                if wizards and current_target == target and not wizards[-1].is_closed():
+                    wizards[-1].bring_to_front()
+                    return True
+                if wizards:
+                    wizards.pop().context.close()
+                if len(servers) > 1:
+                    old, thread = servers.pop()
+                    old.shutdown()
+                    thread.join()
+                    old.server_close()
+                server = start(True)
+                ctx = context(server)
+                wizard = ctx.new_page()
+                try:
+                    if not approved(source, page, workbench.url, owner, target):
+                        raise PermissionError("Expired desktop session")
+                    if projects is not None and target == "local":
+                        server.control.enable_projects(owner, projects)
+                    studio_setup.connect(wizard, server, owner, target, identify=identity)
+                    current_target = target
+                    wizards.append(wizard)
+                except Exception:
+                    ctx.close()
+                    raise
+                return True
+            def downloaded(download):
+                try:
+                    if page.url != workbench.url + "/" or identity() != owner:
+                        raise PermissionError("Unexpected export origin")
+                    dest = save_export(download, exports)
+                    message = str(dest)
+                except Exception:
+                    message = "保存失败，请检查个人下载目录并重新导出。 / Check Downloads and try again."
+                if not page.is_closed() and page.url == workbench.url + "/":
+                    page.evaluate("""text => {
+                        document.getElementById('saved-file')?.remove()
+                        const b=document.createElement('button')
+                        b.id='saved-file'; b.textContent=text+'  ×'; b.onclick=()=>b.remove()
+                        b.style.cssText='position:fixed;bottom:12px;right:12px;z-index:9999;background:#163d40;color:white;padding:10px;max-width:85vw;overflow-wrap:anywhere'
+                        document.body.appendChild(b)
+                    }""", message)
+            page.expose_binding("requestEnvironment", open_wizard)
+            page.on("download", downloaded)
+            response = page.goto(workbench.url + "/")
+            if not response or not response.ok or page.url != workbench.url + "/":
+                raise RuntimeError("Studio did not open")
+            yield page, wizards, browser
+        finally:
+            try:
+                browser.close()
+            finally:
+                for server, thread in servers:
+                    server.shutdown()
+                    thread.join()
+                    server.server_close()
+
+
+def main():
+    with tempfile.TemporaryDirectory(prefix="confonmr-window-") as tmp:
+        os.environ["MPLCONFIGDIR"] = tmp
+        with session(Path.home() / "Downloads" / "Auto-ConfoNMR") as (page, wizards, browser):
+            while browser.is_connected():
+                active = [p for p in [page, *wizards] if not p.is_closed()]
+                if not active:
+                    break
+                try:
+                    active[-1].wait_for_event("close", timeout=0)
+                except Exception:
+                    if not active[-1].is_closed() and browser.is_connected():
+                        raise
+
+
+if __name__ == "__main__":
+    main()

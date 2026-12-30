@@ -19,7 +19,9 @@
       "python",
       "rdkit",
       "playwright",
-      "chromium"
+      "chromium",
+      "openpyxl",
+      "matplotlib"
     ]
   },
   "population": {

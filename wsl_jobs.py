@@ -129,6 +129,6 @@ class WslProject:
     def manifest(self):
         return self._call("manifest")["manifest"]
 
-    def transfer(self, version):
+    def transfer(self, version, *, guard=lambda: None, expected=None):
         from wsl_mirror import transfer
-        return transfer(self, version)
+        return transfer(self, version, guard=guard, expected=expected)

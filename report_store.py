@@ -1,4 +1,5 @@
 """A report is committed by one pointer replacement under the V5 publication lock."""
+from contextlib import contextmanager, ExitStack
 import hashlib
 from html.parser import HTMLParser
 import json
@@ -7,19 +8,40 @@ from pathlib import Path
 import re
 import stat
 from tempfile import TemporaryDirectory
+import time
 from urllib.parse import unquote
 from uuid import uuid4
 
 from project_views import atomic_text, publish_directory
+from report_origin import encoded, fingerprint
 from runtime_files import _checked, _read_member
 
 
-def encoded(value):
-    return json.dumps(value, ensure_ascii=False, sort_keys=True, allow_nan=False, separators=(",", ":"))
+def check_historical_snapshot(project):
+    """Positive PBS markers from the old snapshot. Never import its workflow."""
+    recorded = json.loads(_read_member(project, "程序版本SHA256.json"))
+    for name in ("nmrflow.py", "run_nmr.pbs"):
+        data = _read_member(project / "workflow", name)
+        if not data or not isinstance(recorded, dict) or recorded.get(name) != hashlib.sha256(data).hexdigest():
+            raise ValueError("Missing or changed historical PBS snapshot")
 
 
-def fingerprint(value):
-    return hashlib.sha256(encoded(value).encode("utf-8")).hexdigest()
+@contextmanager
+def publication_lock(output, candidates, *, complete, reclaim):
+    """Only acquire gates on publication. Opening and transferring versions never reach a worker."""
+    from workflow_lock import GateBusy, postprocess_lock
+    deadline = time.monotonic() + 30
+    with ExitStack() as locks:
+        while True:
+            try:
+                handles = locks.enter_context(postprocess_lock(output, candidates, complete=complete, reclaim=reclaim))
+                break
+            except GateBusy:
+                if time.monotonic() >= deadline:
+                    raise
+                time.sleep(.1)
+        # Never retry renderer errors.
+        yield handles
 
 
 def inventory(root):
@@ -123,7 +145,8 @@ def verified(results, pointer):
                 or item["inputs"] != f"results/{version}/_inputs_{name}"
                 or not files.get(item["report"], {}).get("size")):
             raise ValueError("Invalid report path")
-    if (not samples or [s["sample"] for s in samples] != [s["sample"] for s in manifest["inputs"]["samples"]]
+    if (not samples or len({s["sample"].casefold() for s in samples}) != len(samples)
+            or [s["sample"] for s in samples] != [s["sample"] for s in manifest["inputs"]["samples"]]
             or manifest["attachments"] != _attachments(root, samples, files, manifest["inputs"]["candidates"])):
         raise ValueError("Inconsistent sample or attachment index")
     return manifest

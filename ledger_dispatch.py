@@ -36,7 +36,10 @@ def _simulated_entry(attempt_id):
 
 def _capacity(db, observation):
     limits = db.execute("SELECT limits FROM pool").fetchone()[0]
-    check_capacity(json.loads(limits), local_ledger._active(db), observation)
+    policy = json.loads(limits)
+    # Unversioned historical pools have no recorded cross-project opt-in.
+    policy.setdefault("max_groups", 1)
+    check_capacity(policy, local_ledger._active(db), observation)
 
 
 class Supervisor:

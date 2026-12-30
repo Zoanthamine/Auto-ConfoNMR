@@ -40,8 +40,9 @@ def _valid(path, item):
 
 
 @contextmanager
-def _replacement(path, staging):
+def _replacement(path, staging, guard):
     # A killed writer can leave a temporary file. Keep it outside the release inventory.
+    guard()
     check_parents(path)
     fd, name = tempfile.mkstemp(dir=staging, prefix=".partial-")
     temp = Path(name)
@@ -54,14 +55,16 @@ def _replacement(path, staging):
         check_parents(path)
         if _exists(path):
             require(_checked(path, directory=False).st_nlink == 1, "mirror_conflict")
+        guard()
         os.replace(temp, path)
     finally:
         check_parents(temp)
         temp.unlink(missing_ok=True)
 
 
-def _write(path, data, *, staging):
-    with _replacement(path, staging) as stream:
+def _write(path, data, *, staging, guard):
+    with _replacement(path, staging, guard) as stream:
+        guard()
         stream.write(data)
 
 
@@ -71,15 +74,18 @@ def _fetch(client, ref, ranges):
     return [base64.b64decode(chunk, validate=True) for chunk in reply["chunks"]]
 
 
-def _copy(client, ref, stage, pending):
+def _copy(client, ref, stage, pending, guard):
     while pending:
+        guard()
         index, name, item = pending[0]
         size = item["size"]
         if size > BATCH:
             checksum = hashlib.sha256()
-            with _replacement(stage / name, stage.parent) as stream:
+            with _replacement(stage / name, stage.parent, guard) as stream:
                 for offset in range(0, size, BATCH):
+                    guard()
                     data, = _fetch(client, ref, [[index, offset, min(BATCH, size-offset)]])
+                    guard()
                     checksum.update(data)
                     stream.write(data)
                 require(checksum.hexdigest() == item["sha256"], "invalid_report")
@@ -93,11 +99,11 @@ def _copy(client, ref, stage, pending):
             ranges.append([i, 0, row["size"]])
         for (_, member, row), data in zip(pending, _fetch(client, ref, ranges)):
             require(digest(data) == row["sha256"], "invalid_report")
-            _write(stage / member, data, staging=stage.parent)
+            _write(stage / member, data, staging=stage.parent, guard=guard)
         del pending[:len(ranges)]
 
 
-def _stage(client, staging, manifest, ref):
+def _stage(client, staging, manifest, ref, guard):
     stage = directory(staging / ref["version"])
     files = manifest["files"]
     pending, reused = [], []
@@ -113,15 +119,15 @@ def _stage(client, staging, manifest, ref):
     required = len(raw) + sum(item["size"] for _, _, item in pending)
     require(shutil.disk_usage(stage).free >= required, "windows_space")
     copied = [name for _, name, _ in pending]
-    _copy(client, ref, stage, pending)
+    _copy(client, ref, stage, pending, guard)
     path = stage / "manifest.json"
     if not _valid(path, dict(sha256=ref["manifest_sha256"], size=len(raw))):
-        _write(path, raw, staging=staging)
+        _write(path, raw, staging=staging, guard=guard)
     store.verified(staging, ref)
     return copied, reused
 
 
-def _transfer(client, version):
+def _transfer(client, version, guard, expected):
     root = client.root
     results = directory(root / "results")
     staging = directory(root / "staging")
@@ -129,7 +135,8 @@ def _transfer(client, version):
     latest = results / "latest.json"
     before = record(latest)
     manifest = client.manifest()
-    require(manifest["version"] == version, "stale_release")
+    guard()
+    require(manifest["version"] == version and (expected is None or manifest == expected), "stale_release")
     ref = pointer(manifest)
     destination = results / version
     check_parents(destination)
@@ -139,27 +146,31 @@ def _transfer(client, version):
         store.verified(results, ref)
         copied, reused = [], sorted(manifest["files"])
     else:
-        copied, reused = _stage(client, staging, manifest, ref)
+        copied, reused = _stage(client, staging, manifest, ref, guard)
     require(pointer(client.manifest()) == ref and record(latest) == before, "stale_release")
     if not exists:
         check_parents(staging / version)
         store.verified(staging, ref)
         require(not _exists(destination), "mirror_conflict")
+        guard()
         publish_directory(staging / version, destination)
     store.verified(results, ref)
     if before != ref:
         check_parents(latest)
+        guard()
         atomic_text(latest, store.encoded(ref) + "\n")
     return dict(version=version, copied=copied, reused=reused)
 
 
-def transfer(client, version):
+def transfer(client, version, *, guard=lambda: None, expected=None):
     require(matches(RELEASE, version))
+    guard()
     try:
         # Local interprocess lock only. No Linux transaction spans a transfer.
         with locked(client.root / "delivery.lock"):
-            return _transfer(client, version)
-    except ChannelError:
+            guard()
+            return _transfer(client, version, guard, expected)
+    except (ChannelError, PermissionError):
         raise
     except (ValueError, KeyError, TypeError, OSError) as exc:
         if getattr(exc, "errno", None) == errno.ENOSPC:

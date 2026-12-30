@@ -20,7 +20,8 @@ from the V5 configuration. Run IDs and permissions stay out of the calculation c
 
 | Operation | Durable effect |
 | --- | --- |
-| `Ledger.initialize(limits)` | Explicit first use only. Create one private pool with fixed user ceilings. |
+| `Ledger.initialize(limits, max_groups=1)` | Explicit first use only. Create a private pool with fixed user ceilings across all projects. |
+| `Ledger.backup()` | Write a consistent private copy and receipt under a new backup directory. Keep the active database in place. |
 | `Ledger()` | Open the existing database without a takeover or implicit creation. |
 | `admit(project, site=…, freeze_id=…, key=…, candidates=…)` | Commit one run and a queued attempt per candidate. Return the run ID only after commit. |
 | `lookup(project, key)` | Recover the run ID by canonical project root and key, even when the site is offline. |
@@ -59,12 +60,28 @@ The supervisor supplies fresh observations for reservation, grant and consumptio
   `observation["free"]` supplies available bytes per charged volume. An empty
   cost mapping represents a simulation without disk demand.
 
-For example, 8 cores and 31 GiB with a 4 GiB reserve allow two groups of
-4 cores and 12 GiB. A second project must share those two slots. If the first
+The default is one group across all projects. Older pools without a stored
+group limit also admit one group at a time. Existing reservations stay charged.
+Only a trusted host provisioning a new pool can explicitly raise this limit.
+For example, with `max_groups=2`, 8 cores and 31 GiB with a 4 GiB reserve allow
+two groups of 4 cores and 12 GiB if live checks agree. A second project shares those slots. If the first
 group has already used 6 GiB reflected in current available memory, a second
 reservation needs at least 22 GiB available, including the reserve.
 The simulation supplies these measurements as test inputs. The managed host
 samples Linux resources and checks process ownership outside this module.
+
+## Migration and rollback
+
+Stop admission and delivery writes. Keep the original user, private directory,
+site policy and a tool that understands v3. Take a backup and verify the digest,
+owner, instance, schema and last event in `receipt.json` against `history.sqlite3`.
+Discard any incomplete copy without a valid receipt. Rehearse the upgrade on a
+separate, inactive copy. Never replace the live database or run a second supervisor
+against the backup. A v1 run without exit evidence can advance only to v2.
+Active or uncertain v2 attempts prevent the v3 migration until exits are proved.
+Keep reservations during recovery. Opening a v3 database with an old binary
+is unsupported. Use compatible tools for history and authorized cancellation
+with submission, retry and publication disabled.
 
 ## Permit and crash boundaries
 

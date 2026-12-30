@@ -89,6 +89,13 @@ def check_capacity(limits, rows, observation):
     Each active attempt costs one group. A plan's earlier measurements of free
     memory are neither today's headroom nor a new ceiling for the whole user.
     """
+    if isinstance(limits, dict) and "max_groups" in limits:
+        limits = dict(limits)
+        width = limits.pop("max_groups")
+        if type(width) is not int or width < 1:
+            raise ValueError("Invalid user pool group limit")
+        if isinstance(rows, list) and len(rows) > width:
+            raise CapacityError("Shared user pool concurrency limit exceeded")
     cores, ceiling = _pool(limits)
     if (not isinstance(observation, dict)
             or not {"limits"} <= observation.keys() <= {"limits", "used", "free"}):

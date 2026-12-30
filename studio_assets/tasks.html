@@ -1,0 +1,46 @@
+<div class="row tasks-head">
+<button id="openTasks" disabled data-en="Jobs and history">作业与历史</button>
+<p id="jobsHelp" class="muted" data-en="To submit, first create or open a snapshot. Closing this window does not cancel jobs.">提交前请创建或打开快照。关闭窗口不会取消作业。</p>
+</div>
+<fieldset id="tasks" disabled hidden>
+<section class="stack">
+<div class="row"><h2><small>04</small><span data-en="Jobs and history">作业与历史</span></h2>
+<p id="runStatus" class="notice" role="status"></p></div>
+<div id="runSubmission" class="stack" hidden>
+<div id="runProject"></div>
+<label class="row"><input id="runConfirm" type="checkbox" autocomplete="off">
+<span data-en="I approve submission of all candidates in this snapshot for computation.">我同意提交此快照的全部候选进行计算。</span></label>
+<button class="primary" id="submitRun" disabled data-en="Submit for computation">提交计算</button>
+<p class="muted" data-en="Acceptance records the request. Execution requires a separate resource check.">受理只登记请求。实际启动还需核验资源。</p>
+</div>
+<div class="task-layout">
+<div class="stack">
+<div class="row"><b data-en="My jobs">我的作业</b><button id="refreshRuns" data-en="Refresh history">刷新历史</button></div>
+<div id="runList" class="stack"></div>
+</div>
+<div class="stack">
+<div class="row"><b data-en="Job details">作业详情</b><button id="refreshRun" data-en="Check status">查询状态</button></div>
+<code id="runId"></code>
+<div id="runConfirmed" class="muted"></div>
+<div id="runSummary"></div>
+<div id="batches"></div>
+<div id="attempts" class="stack"></div>
+<details id="eventLog" hidden><summary data-en="Event history">事件记录</summary><ol id="runEvents"></ol></details>
+<div id="delivery" class="stack" hidden>
+<h2><small>05</small><span data-en="Reports">报告交付</span></h2>
+<div id="deliveryState"></div>
+<div class="row">
+<label class="row"><input id="prediction" type="checkbox" disabled autocomplete="off">
+<span data-en="Prediction only, without experimental comparison">仅预测，不作实验对照</span></label>
+<button id="publish" class="primary" disabled>发布报告</button>
+<button id="transfer" disabled hidden>传输镜像</button>
+</div>
+<div class="row">
+<label><span data-en="Local report sample">本地报告样品</span><select id="reportSample" disabled></select></label>
+<button id="openReport" disabled data-en="Open in viewer">在新窗口查看</button>
+</div>
+</div>
+</div>
+</div>
+</section>
+</fieldset>

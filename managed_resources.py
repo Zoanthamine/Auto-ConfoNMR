@@ -22,6 +22,9 @@ def _volume(path):
     try:
         device = os.fstat(fd).st_dev
         stats = os.fstatvfs(fd)
+        if (stats.f_flag & os.ST_RDONLY or not os.fstat(fd).st_mode & 0o222
+                or not os.access(".", os.W_OK | os.X_OK, dir_fd=fd, effective_ids=True)):
+            raise ValueError("Output or scratch volume is read-only")
         return f"dev:{os.major(device)}:{os.minor(device)}", stats.f_bavail * stats.f_frsize
     finally:
         os.close(fd)

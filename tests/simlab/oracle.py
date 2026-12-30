@@ -269,7 +269,7 @@ def verify(row, mode, layer):
         check_transport(row['transport'])
     equal(row['release']['rejections'], dict(address="simulation residue", key="simulation residue",
           marker="simulation residue", queue="queue double", config="reserved root"), "SIM-16/release")
-    equal(row['release']['packages'], dict(desktop=135, remote=113, snapshot=79), 'package inventory')
+    equal(row['release']['packages'], dict(desktop=170, remote=118, snapshot=84), 'package inventory')
 
 
 def corruptions(row, extra):

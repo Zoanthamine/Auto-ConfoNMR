@@ -7,6 +7,7 @@ import ledger_project
 import nmrflow
 from portable_archive import read_zip
 from ensemble_cases import bundle
+from approved_worker import run_frozen
 from test_freeze_local import LocalCase
 
 
@@ -30,7 +31,7 @@ class FixedInputs(LocalCase):
         self.event = Mock()
 
     def enter(self, candidate):
-        nmrflow._managed_main(self.project / "job.json", candidate, self.event,
+        run_frozen(self.project / "job.json", candidate, self.event,
                               freeze_id=self.receipt["freeze_id"])
 
     def test_native_selection_reaches_refinement_without_sampling(self):
@@ -74,6 +75,21 @@ class FixedInputs(LocalCase):
         self.assertEqual(state.read_bytes(), b'{"status":"complete"}')
         self.orca.assert_not_called()
         self.sampling.assert_not_called()
+
+    def test_late_ensemble_or_reference_change_prevents_the_next_driver(self):
+        for cid, name in (("A", "inputs/A.sdf"), ("B", "inputs/ensemble.json")):
+            path = self.project / name
+            original = path.read_bytes()
+
+            def mutate(candidate, cfg, run, project):
+                path.write_bytes(original + b" ")
+                nmrflow.command([self.site["software"]["orca"]], run, run / "late.log")
+
+            with (self.subTest(name=name), patch.object(nmrflow, "run_candidate", mutate),
+                  self.assertRaisesRegex(ValueError, "Changed frozen file")):
+                self.enter(cid)
+            path.write_bytes(original)
+        self.event.assert_not_called()
 
     def test_ledger_snapshot_marks_sampler_free_execution(self):
         record = ledger_project.verified_project(self.project, site=self.site, freeze_id=self.receipt["freeze_id"])

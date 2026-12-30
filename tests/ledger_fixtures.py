@@ -30,7 +30,7 @@ class LedgerCase(unittest.TestCase):
         self.other = self.root / "second"
         self.enterContext(patch("ledger_store._directory", return_value=self.state))
         self.verify = self.enterContext(patch("local_ledger.verified_project", side_effect=verified))
-        self.db = local_ledger.Ledger.initialize(LIMITS)
+        self.db = local_ledger.Ledger.initialize(LIMITS, max_groups=2)
 
     def admit(self, key="client", candidates=("A", "B"), project=None, **options):
         kwargs = dict(site={}, freeze_id=FREEZE, key=key, candidates=candidates)

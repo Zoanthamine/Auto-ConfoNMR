@@ -1,6 +1,7 @@
 """T33. Only an entire, verified release may become visible on the destination."""
 import errno
 import hashlib
+import json
 import os
 from pathlib import Path
 from unittest.mock import patch
@@ -41,7 +42,9 @@ class MirrorTests(Boundary):
             (root / f"S/{i:02}.bin").write_bytes(bytes([i])*i + digit.encode())
         sample = dict(sample="S", folder="S", report="S/诊断报告.html",
                       inputs=f"results/{version}/_inputs_S", result=f"results/{version}/S")
-        inputs = dict(authority="managed", candidates={}, samples=[dict(sample="S")], freeze_id=self.freeze)
+        inputs = dict(authority="managed", config=dict(candidates=[dict(id="A")]),
+                      candidates={"A": dict(attempt="a"*32, seal="b"*64, manifest="c"*64)},
+                      samples=[dict(sample="S")], freeze_id=self.freeze)
         manifest = dict(schema=1, version=version, inputs=inputs, input_sha256=store.fingerprint(inputs),
                         samples=[sample], files=store.inventory(root), attachments={})
         raw = (store.encoded(manifest) + "\n").encode()
@@ -87,6 +90,61 @@ class MirrorTests(Boundary):
     def test_first_file_interrupted(self):
         self.interrupt(1)
         self.resume(1)
+
+    def test_withdraw_during_read_discards_inflight_payload_then_resume_missing_only(self):
+        self.interrupt(2)
+        initial = store.inventory(self.stage)
+        original = mirror._fetch
+        revoked = False
+
+        def guard():
+            if revoked:
+                raise PermissionError("withdrawn")
+
+        def revoke(*args):
+            nonlocal revoked
+            result = original(*args)
+            revoked = True
+            return result
+
+        with patch.object(mirror, "_fetch", side_effect=revoke), self.assertRaises(PermissionError):
+            self.client.transfer(self.new, guard=guard)
+        self.assertEqual(store.inventory(self.stage), initial)
+        self.assertFalse(list(self.stage.parent.glob(".partial-*")))
+        self.assertEqual(self.latest(), self.old)
+        with (patch("pbs_scheduler.dispatch") as dispatch, patch("pbs_scheduler.send_one") as qsub,
+              patch("workflow_execution._Candidate.run_orca") as orca,
+              patch("nmrflow.run_candidate") as candidate):
+            resumed = self.resume(2)
+            for call in (dispatch, qsub, orca, candidate):
+                call.assert_not_called()
+        if dest := os.getenv("REPORT_TEST_EVIDENCE"):
+            evidence = dict(before=self.old, quarantined=initial, new_files_after_revocation=0,
+                            after=self.latest(), resumed=resumed, equal_inventory=True,
+                            dispatch=dispatch.call_count, qsub=qsub.call_count, orca=orca.call_count,
+                            attempts=candidate.call_count)
+            (Path(dest) / "transfer.json").write_text(json.dumps(evidence, indent=2) + "\n", encoding="utf8")
+
+    def test_withdraw_before_switch_keeps_prior_pointer_and_new_version_private(self):
+        def guard():
+            if (self.results / self.new).exists():
+                raise PermissionError("withdrawn")
+
+        with self.assertRaises(PermissionError):
+            self.client.transfer(self.new, guard=guard)
+        self.assertEqual(self.latest(), self.old)
+        self.process.requests.clear()
+        self.resume(96)
+        self.assertNotIn("read", {r["action"] for r in self.process.requests})
+
+    def test_mismatched_approved_inventory_fails_before_read_or_staging(self):
+        manifest = self.client.manifest()
+        manifest["files"]["S/00.bin"]["sha256"] = "d" * 64
+        self.process.requests.clear()
+        self.error("stale_release", self.client.transfer, self.new, expected=manifest)
+        self.assertFalse(self.stage.exists())
+        self.assertEqual(self.latest(), self.old)
+        self.assertNotIn("read", {r["action"] for r in self.process.requests})
 
     def test_middle_interrupted_then_equal_size_corruption(self):
         self.interrupt(48)

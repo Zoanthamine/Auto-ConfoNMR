@@ -27,6 +27,13 @@ DESKTOP = """
 studio_engine site_service site_adapters native_task_reader release_summary site_card studio_control studio_delivery studio_projects
 studio_reports studio_runs studio_setup studio_tasks studio_viewer studio_wizard task_host
 task_page task_query web_studio wsl_channel wsl_jobs wsl_mirror wsl_storage
+desktop_host desktop_bootstrap studio_pages studio_environment studio_requests studio_task_view report_delivery
+"""
+PAGES = """
+assignments.js destination.js locale.js model-options.js model-payload.js model-state.js
+environment.css environment.html environment.js
+portable.js report-preview.js requests.js tasks.css tasks.html tasks.js wizard-requests.js
+wizard-state.js wizard.css wizard.html wizard.js workbench.css workbench.html workbench.js
 """
 REMOTE = "wsl_entry"
 SIGNING = "no-approved-signed-release"
@@ -55,6 +62,8 @@ def manifests():
                                   pbs_rendered=["run_nmr.pbs"])}
     for role, modules in [("desktop", DESKTOP), ("remote", REMOTE)]:
         files = pbs | {name + ".py" for name in (COMMON + modules).split()}
+        if role == "desktop":
+            files = files.union("studio_assets/" + name for name in PAGES.split())
         documents[role] = dict(files=sorted(files))
     inventory = {}
     for name, doc in documents.items():
@@ -121,7 +130,7 @@ def capabilities():
             conditional["openconf"] = "optional sampling pool only when configured"
         result[label] = dict(query=query, requirements=needs, conditional=conditional,
                              requires=["application", "python", *needs["packages"], *needs["tools"]])
-    result["model"]["requires"] += ["playwright", "chromium"]
+    result["model"]["requires"] += ["playwright", "chromium", "openpyxl", "matplotlib"]
     result["population"] = dict(requires=["application", "python", "numpy", "scipy", "rdkit"],
                                 source="population_sensitivity.py")
     result["tests"] = dict(requires=["python", "numpy", "rdkit", "openpyxl", "matplotlib", "scipy",
@@ -243,7 +252,7 @@ def platform_lock(target, documents, observations, assets, cases):
         engine = observations["windows" if host == "windows" else "wsl"]["browser"]
         rows["chromium"] = component(engine["version"], "Playwright browsers.json revision " + engine["revision"],
             None, "full graphical browser, third-party notices, runtime libraries and visible window",
-            deps=["playwright", "host"], blockers=["full-browser-missing", "distribution-review-required"])
+            deps=["playwright", "host"], blockers=["release-browser-not-approved", "distribution-review-required"])
     else:
         rows.update(compute_stack(observations[host], assets))
     groups = {}

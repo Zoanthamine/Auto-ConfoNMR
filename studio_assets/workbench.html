@@ -1,0 +1,336 @@
+<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Auto-ConfoNMR {{version}} 建项工作台</title>
+<style>{{workbench.css}}</style></head><body>
+<header><div class="mast"><h1><svg width="34" height="24" viewBox="0 0 34 24" aria-hidden="true">
+<path d="M0 18H6L9 8 12 18H16L19 2 22 18H26L28 12 30 18H34" stroke="#8de0cc" stroke-width="2" fill="none"/>
+</svg>Auto-ConfoNMR {{version}} 建项工作台</h1>
+<button type="button" id="langToggle" class="lang-toggle" data-lang="zh" aria-label="Switch language">EN / 中文</button></div></header>
+<main>
+<div id="toastRegion" class="toast-region" aria-live="polite" aria-atomic="true"></div>
+<div class="tabs"><button id="tab1" class="on">建项工作台</button><button id="tab2">报告查看器</button></div>
+<section id="pane1">
+  <div id="setup">
+    <div class="setup-head">
+      <strong>选择任务</strong>
+      <button type="button" class="text-link" id="skipSetup">跳过，继续建模</button>
+      <button type="button" class="text-link" id="openSetup" aria-controls="setupChoices" aria-expanded="false">高级设置</button>
+      <button type="button" id="openEnvironment">环境管理</button>
+    </div>
+    <div class="destinations" role="group" aria-label="选择任务">
+      <button data-target="model"><b>仅建模</b><small>添加结构，核对编号</small></button>
+      <button data-target="local"><b>本机计算</b><small>选择已有计算环境</small></button>
+      <button data-target="pbs"><b>远程 PBS</b><small>在集群上建项</small></button>
+      <button data-target="portable"><b>便携导出</b><small>保存 ZIP，换机继续</small></button>
+    </div>
+    <div id="setupHint" role="status"></div>
+    <div id="environmentHint" class="hint" role="status"></div>
+    <div id="setupChoices" hidden>
+      <div class="toolbar">
+        <label for="studioTarget">交付目标</label>
+        <select id="studioTarget" style="width:auto">
+          <option value="model">仅建模与导出</option>
+          <option value="local">本机建项</option>
+          <option value="pbs">PBS 集群</option>
+          <option value="portable">便携导出</option>
+        </select>
+        <button type="button" class="ghost" id="rememberTarget">记住本页目标</button>
+        <button type="button" class="ghost" id="clearTarget">清除目标偏好</button>
+      </div>
+      <label class="chk">练习包只载入结构与配置<input type="file" id="practiceZip" accept=".zip" onchange="importStudioBundle(this,true)"></label>
+    </div>
+    <div id="practiceNotice" role="status"></div>
+  </div>
+  <nav id="studioProgress" class="workflow-progress" aria-label="建项进度"><ol>
+    <li data-step="1" aria-current="step"><a href="#studioStep1"><span>01</span><b>结构输入</b></a></li>
+    <li data-step="2"><a href="#studioStep2"><span>02</span><b>候选审阅</b></a></li>
+    <li data-step="3"><a href="#studioStep3"><span>03</span><b>实验峰表</b></a></li>
+    <li data-step="4"><a href="#studioStep4"><span>04</span><b>计算与建项</b></a></li>
+  </ol></nav>
+  <div class="portable-bar" aria-label="跨电脑便携恢复">
+    <label class="chk">批量添加候选 · SDF / PDB<input id="customFiles" type="file" multiple accept=".pdb,.sdf,.mol,.smi,.txt" onchange="uploadCustomFiles(this)"></label>
+    <label class="chk">恢复便携包 · ZIP / JSON<input id="importExportFile" type="file" accept=".json,.zip,application/json,application/zip" onchange="importStudioBundle(this)"></label>
+  </div>
+  <h2 id="studioStep1">1 · 输入结构与识别手性中心和 E/Z 双键</h2>
+  <div class="toolbar">
+    <button class="ghost" type="button" onclick="fillExample()">填入三醇示例</button>
+    <label class="chk">或加载本地结构文件：<input id="molfile" type="file" accept=".mol,.sdf,.pdb,.smi,.txt" onchange="loadMolFile(this)"></label>
+    <label class="chk" style="margin-left:auto"><input id="showch" type="checkbox" onchange="if(state.structure)inspect()"> 图上标出 C/H 氢号</label>
+    <label class="chk"><input id="showh" type="checkbox" onchange="if(state.structure)inspect()"> 显示全部氢原子编号</label>
+  </div>
+  <textarea id="smiles" placeholder="粘贴 SMILES，或粘贴 MOL/SDF/PDB 结构文本">C[C@H](O)[C@@H](C)CC</textarea>
+  <div class="toolbar">
+    <button type="button" onclick="inspect()">渲染并识别立体位点</button>
+    <button class="ghost" type="button" onclick="pickNonBridgehead()">一键勾选非桥头中心</button>
+    <button class="ghost" type="button" onclick="addBridgeheadGroup()">一键添加桥头联动组（整体同翻）</button>
+    <span class="hint" id="info"></span>
+  </div>
+  <div class="inspect-layout">
+    <div>
+      <div id="svgbox" class="svg-panel"><span class="hint">渲染后显示带编号的 2D 结构，蓝色光晕标出手性中心</span></div>
+      <div id="chbox" class="ch-box" style="display:none"></div>
+    </div>
+    <div>
+      <section class="studio-r3" aria-labelledby="chemHeading">
+        <h3 id="chemHeading">分子化学特征与计算建议卡</h3>
+        <div id="chemicalAdvice" class="hint" aria-live="polite">请先渲染主结构。</div>
+        <div id="adviceActions" class="toolbar" hidden>
+          <button class="ghost" type="button" onclick="applyBudgetAdvice()">采纳推荐构象档位</button>
+          <button class="ghost" id="adviceCpcm" type="button" onclick="applySolvationRecommendation()">启用多氢键优化与分层选帧</button>
+          <button class="ghost" id="adviceTask" type="button" onclick="applyTaskAdvice()">采用推荐任务</button>
+        </div>
+      </section>
+      <div class="hint" style="margin-bottom:8px">勾选独立存疑中心；桥头/稠环碳请通过下方联动组整体同步翻转：</div>
+      <div id="centers" class="centers-grid"></div>
+      <div class="box-sub">
+        <div class="hint" style="font-weight:600;color:#1e293b;margin-bottom:6px">联动翻转组（桥头或环连接碳绑定同步正反翻转）</div>
+        <div class="toolbar" style="margin:4px 0">
+          <input id="groupInput" style="flex:1 1 160px" placeholder="输入原子编号，如 7,8,9,13">
+          <button class="ghost" type="button" onclick="addCustomGroup()">添加联动组</button>
+        </div>
+        <div id="linkedList" class="toolbar" style="margin:4px 0 0"><span class="hint">（暂无联动组）</span></div>
+      </div>
+      <div class="box-sub">
+        <div class="ch-box-title">可立体翻转双键（E/Z 顺反异构）</div>
+        <div id="doubleBonds" class="centers-grid"><span class="hint">请先渲染结构</span></div>
+        <div class="hint" style="margin-top:6px">7 元及以下小环中的双键不直接翻转。</div>
+      </div>
+    </div>
+  </div>
+
+  <h2 id="studioStep2">2 · 枚举非对映异构体与自定义补充候选</h2>
+  <div class="toolbar">
+    <button type="button" onclick="enumerate()">枚举勾选的中心、联动组和双键</button>
+    <button class="ghost" type="button" onclick="addReferenceCandidate()">将主结构加入候选</button>
+    <button class="ghost" type="button" onclick="toggleAllVariants(true)">全选候选</button>
+    <button class="ghost" type="button" onclick="toggleAllVariants(false)">取消全选</button>
+    <span class="hint" id="enuminfo">所有枚举候选采用同一 2D 朝向对照</span>
+  </div>
+  <p class="hint">粗张力差仅来自 RDKit ETKDGv3 单构象与 MMFF94s 力场粗优化（无参数时标为 UFF）；用于剔除 &gt;40 kcal/mol 高张力不可能体，非 DFT 自由能，不作构象权重。</p>
+  <div id="variants" class="variants-grid"></div>
+  <p id="mixedTopology" class="hint attention" role="status" hidden>已混入不同连接方式的区域/骨架异构体。请在下方对齐器核对各候选的模型原子号，确认后再导出 <code>assignments.csv</code>。</p>
+  <div class="box-sub">
+    <div class="hint" style="font-weight:600;color:#1e293b;margin-bottom:6px">补充自定义候选（区域选择性异构体 / 骨架异构体 / 直接提交外部 3D PDB·SDF·MOL 文件）</div>
+    <div class="toolbar">
+      <a href="#customFiles">批量添加候选</a>
+    </div>
+    <div class="form-grid" style="margin:6px 0">
+      <div class="field"><label for="customName">候选 ID</label><input id="customName" placeholder="例如 regio_B"></div>
+      <div class="field" style="grid-column:span 2"><label for="customStruct">区域异构体 SMILES 或 3D PDB/MOL 文本</label><textarea id="customStruct" rows="2" placeholder="粘贴 SMILES 或 PDB/MOL 文本"></textarea></div>
+      <div><button class="ghost" type="button" onclick="addCustomCandidate()">添加自定义候选</button></div>
+    </div>
+  </div>
+
+  <section id="alignmentEditor" class="studio-r3" hidden>
+    <h3>区域/骨架异构体原子编号对齐器</h3>
+    <div class="toolbar"><label for="alignCandidate">自定义候选</label><select id="alignCandidate" onchange="renderAlignment()"></select>
+      <button class="ghost" type="button" onclick="suggestAtomMap()">一键 MCS 自动预对齐</button></div>
+    <p id="alignFeedback" class="inline-feedback" role="status"></p>
+    <p class="hint">填候选的 1-based 模型原子号；甲基 3H 用分号分隔。MCS 只提供拓扑建议，不判定对称位点及 Ha/Hb 的立体对应。</p>
+    <div class="r3-figures"><figure><figcaption>主结构</figcaption><div id="alignReferenceSvg" class="r3-svg"></div></figure>
+      <figure><figcaption>当前候选</figcaption><div id="alignCandidateSvg" class="r3-svg"></div></figure></div>
+    <div id="alignRows" class="r3-scroll"></div>
+  </section>
+
+  <h2 id="studioStep3">3 · 可视化核磁归属填表（可选）</h2>
+  <div class="toolbar" style="justify-content:space-between">
+    <div class="subtabs" role="tablist" aria-label="峰表录入方式">
+      <button type="button" id="subtabGrid" class="on" onclick="switchStep3Tab('grid')">可视化归属填表</button>
+      <button type="button" id="subtabImport" onclick="switchStep3Tab('import')">论文 SI 文本 / CSV 快捷导入</button>
+    </div>
+    <div class="toolbar" style="margin:0">
+      <button id="originalBundle" class="ghost" type="button" hidden onclick="downloadBlob(state.originalBundle.name,state.originalBundle)">下载原始 ZIP</button>
+      <button id="downloadExperiment" class="ghost" type="button" onclick="downloadCurrentCsv('experiment')">下载 experiment.csv</button>
+      <button id="downloadAssignments" class="ghost" type="button" onclick="downloadCurrentCsv('assignments')">下载 assignments.csv</button>
+    </div>
+  </div>
+  <p id="assignmentStatus" class="inline-feedback" role="status"></p>
+  <div id="assignPaneGrid" class="studio-r3">
+    <div class="toolbar" style="margin-top:0">
+      <label for="assignmentMode">提交方式</label>
+      <select id="assignmentMode" style="width:auto" onchange="updatePrepareSummary()"><option value="assigned">按当前结构归属（双 CSV）</option>
+        <option value="unassigned">独立峰表（无归属 experiment.csv）</option>
+        <option value="structure">仅结构（不含实验数据）</option></select>
+      <span class="hint">仅提交填有 δ 的启用行；未锁定 CH₂ 默认走 <code>shift_rank</code>，有明确 J/NOESY 证据再勾 <code>ch2_lock</code>。</span>
+    </div>
+    <div class="r3-frame"><div id="assignmentSvg" class="r3-svg hint">请先渲染主结构。</div><div id="assignmentTables"></div></div>
+    <p id="assignmentFeedback" class="inline-feedback" role="status"></p>
+  </div>
+  <div id="assignPaneImport" class="studio-r3" hidden>
+    <textarea id="nmr" placeholder="直接粘贴论文 SI 段落，例如：&#10;13C NMR (150 MHz, CDCl3) δ 142.1, 125.6, 84.3, 72.1, 25.9&#10;1H NMR (600 MHz, CDCl3) δ 7.21 (d, J = 8.0 Hz, 1H), 1.02 (s, 9H)"></textarea>
+    <div class="toolbar">
+      <button type="button" onclick="parseNmr()">解析文献 SI 峰表</button>
+      <button class="ghost" type="button" onclick="backfillNmr(false)">按输入顺序回填</button>
+      <button class="ghost" type="button" onclick="backfillNmr(true)">按 δ 降序回填</button>
+      <button class="ghost" type="button" onclick="fillNmrExample()">查看示例峰表</button>
+      <label class="chk">或上传峰表 CSV：<input id="nmrCsv" type="file" accept=".csv,text/csv" onchange="loadNmrCsv(this)"></label>
+    </div>
+    <div class="hint" id="demoPeaks" hidden>示例仅供阅读，不写入项目。<code>13C NMR (150 MHz, CDCl3) δ 142.1, 125.6, 84.3, 72.1, 25.9</code></div>
+    <p id="nmrSummary" class="hint" aria-live="polite">尚未解析核磁数据</p>
+    <p id="csvFeedback" class="inline-feedback" role="status"></p>
+    <div id="csvPreview" class="csv-preview" aria-live="polite"></div>
+    <details><summary>展开解析明细与 CSV</summary><pre id="nmrout"></pre></details>
+  </div>
+
+  <h2 id="studioStep4">4 · 导出输入或直接建项</h2>
+  <div class="task-panel">
+    <div class="field">
+      <label for="calibration">NMR 后处理标定档</label>
+      <select id="calibration" aria-describedby="calibrationHint" onchange="updatePrepareSummary()">
+        <option value="orca7_stx150_schemeC" selected>ORCA 7 · 碳氢位移与十类碳标定（默认）</option>
+
+      </select>
+      <p class="hint" id="calibrationHint" aria-live="polite">ORCA 7</p>
+    </div>
+    <label class="chk"><input id="polyolProfile" type="checkbox" onchange="if(this.checked)applySolvationRecommendation();else updatePrepareSummary()">多氢键分层选帧</label>
+    <div id="polyolOptions" class="task-grid" hidden>
+      <div class="field"><label for="hbondSlots">补充构象名额</label><input id="hbondSlots" type="number" min="0" step="1" placeholder="默认总数的 1/3" oninput="updatePrepareSummary()"></div>
+      <div class="field"><label for="hbondSpWindow">单点能筛选窗（kcal/mol）</label><input id="hbondSpWindow" type="number" min="0.1" step="any" placeholder="3.5" oninput="updatePrepareSummary()"></div>
+    </div>
+    <div class="field"><label for="task_preset">任务组合</label>
+      <select id="task_preset" onchange="onTaskPresetChange()">{{task_preset_options}}</select>
+    </div>
+    <details><summary>展开计算方法和附加模块</summary><div class="task-grid">
+      <fieldset><legend>NMR 计算方法</legend>
+        <label class="chk"><input id="nmr_NMR_fast" type="checkbox" onchange="onTaskDetailChange(this.id)">NMR_fast · PBE0/pcSseg-1</label>
+        <label class="chk"><input id="nmr_NMR_acc" type="checkbox" onchange="onTaskDetailChange(this.id)">NMR_acc · PBE0/pcSseg-2</label>
+        <label class="chk"><input id="nmr_NMR_ctrl" type="checkbox" onchange="onTaskDetailChange(this.id)">备用档 NMR_ctrl · revTPSS/pcSseg-1</label>
+        <small>常规计算只需 fast 和 acc。备用档已标定，默认关闭。</small>
+
+      </fieldset>
+      <fieldset><legend>附加模块</legend>
+        <input id="mod_ann_pra" type="checkbox" hidden disabled>
+        <label class="chk"><input id="mod_coupling" type="checkbox" onchange="onTaskDetailChange(this.id)">J 耦合 JHH_fast · pcJ-1</label>
+        <label class="chk"><input id="mod_ecd" type="checkbox" onchange="onTaskDetailChange(this.id)">TDDFT ECD</label>
+        <label class="chk"><input id="mod_spectra" type="checkbox" onchange="onTaskDetailChange(this.id)">模拟核磁谱图</label>
+        <label class="chk"><input id="mod_noe" type="checkbox" checked onchange="updateTaskControls()">NOE 空间距离辅助 · 零算力</label>
+        <input id="mod_dp5" type="checkbox" hidden disabled>
+      </fieldset>
+      <fieldset class="field"><legend>构象权重与 ECD 档位</legend>
+        <label for="conformer_weight">构象权重</label>
+        <select id="conformer_weight" onchange="onTaskDetailChange(this.id)">
+          <option value="free_energy">DFT 精修自由能</option>
+          <option value="gfn2_energy">GFN2 电子能 · 纯快速构象</option>
+        </select>
+        <label for="ecd_tier" style="margin-top:9px">ECD 泛函</label>
+        <select id="ecd_tier" onchange="onTaskDetailChange(this.id)">
+          <option value="01,02" selected>M01 + M02 双泛函 / ma-def2-TZVP</option>
+          <option value="01">M01 CAM-B3LYP / ma-def2-TZVP</option>
+          <option value="02">M02 PBE0 / ma-def2-TZVP</option>
+          <option value="01,02,03">M01 + M02 + M03 基组对照</option>
+          <option value="03">M03 CAM-B3LYP / def2-SVPD</option>
+        </select>
+        <label for="ecd_states">全 TDDFT 激发态数</label>
+        <input id="ecd_states" type="number" min="1" step="1" value="50" onchange="onTaskDetailChange(this.id)">
+        <label for="ecd_solvent">ECD 实验溶剂（独立 SMD）</label>
+        <select id="ecd_solvent" onchange="onTaskDetailChange(this.id)">
+          <option value="methanol">甲醇</option><option value="acetonitrile">乙腈</option>
+          <option value="chloroform">氯仿</option><option value="dmso">DMSO</option><option value="water">水</option>
+        </select>
+      </fieldset>
+    </div></details>
+    <p id="taskHint" class="hint" aria-live="polite"></p>
+  </div>
+  <div class="form-grid">
+    <div class="field" style="grid-column:span 2"><label for="dir">新项目绝对路径</label><input id="dir" placeholder="例如 E:/work/nmr_project"></div>
+    <div class="field"><label for="solvent">核磁溶剂</label>
+      <select id="solvent">{{solvent_options}}</select>
+    </div>
+    <div class="field"><label for="charge">分子总电荷</label><input id="charge" type="number" value="0"></div>
+    <div class="field"><label for="multiplicity">自旋多重度</label><input id="multiplicity" type="number" min="1" step="1" value="1"></div>
+    <div class="field"><label for="opt_engine">几何优化与频率</label>
+      <select id="opt_engine">
+        <option value="orca_b97_3c">ORCA B97-3c</option>
+        <option value="orca_r2scan_svp">ORCA r2SCAN/def2-SVP-D4</option>
+        <option value="orca_r2scan3c">ORCA r2SCAN-3c</option>
+
+      </select>
+    </div>
+    <div class="field"><label for="opt_solvation">优化/频率隐式溶剂</label>
+      <select id="opt_solvation"><option value="none">none · 气相</option><option value="cpcm">CPCM · 跟随所选溶剂（ORCA）</option></select>
+      <span id="optFeedback" class="inline-feedback" role="status"></span>
+    </div>
+    <div class="field"><label for="budget">构象搜索规模档位 <span class="hint">（决定搜索多少构象、保留多大能量范围）</span></label>
+      <select id="budget" onchange="onBudgetChange()">
+        <option value="ultra_rigid">ultra_rigid（极刚性/快筛，窗口 4.0，上限 6）</option>
+        <option value="rigid" selected>rigid（常规刚性，窗口 5.0，上限 10）</option>
+        <option value="flexible">flexible（常规柔性，窗口 5.0，上限 15）</option>
+        <option value="very_flexible">very_flexible（高柔性/大环，窗口 6.0，上限 25）</option>
+        <option value="custom">custom（自定义上限与窗口）</option>
+      </select>
+    </div>
+    <details class="field advanced-controls" style="grid-column:1/-1"><summary>高级采样参数（常规任务可保持默认）</summary><div class="form-grid">
+      <div class="field"><label for="cap">最大 DFT 构象数（留空按档位，0=不限）</label><input id="cap" type="number" min="0" placeholder="按档位默认 (10)"></div>
+      <div class="field"><label for="gfn2_win">GFN2 能量窗 kcal/mol（留空按档位）</label><input id="gfn2_win" type="number" step="0.5" min="0.5" placeholder="按档位默认 (5.0)"></div>
+      <div class="field"><label for="sampling_engine">构象采样引擎</label>
+        <select id="sampling_engine"><option value="crest_gff_gfn2">crest_gff_gfn2（默认：自动分档 iMTD-GC）</option><option value="crest_gfn2_quick">crest_gfn2_quick（纯 GFN2 快筛备选）</option></select>
+      </div>
+      <div class="field"><label for="sampling_solvation">CREST 隐式溶剂</label>
+        <select id="sampling_solvation"><option value="alpb">alpb（跟随核磁溶剂，默认）</option><option value="none">none（气相采样）</option></select>
+      </div>
+      <div class="field"><label for="openconf_enabled">OpenConf 补充构象</label>
+        <select id="openconf_enabled"><option value="true">开启：用 OpenConf 额外生成 ≤50 个构象，合并进同一构象池补漏（默认）</option><option value="false">关闭：只用 CREST 采样</option></select>
+      </div>
+    </div></details>
+    <div class="field"><label for="mode">执行模式</label>
+      <select id="mode"><option value="export">导出候选与建项配置</option><option value="prepare">直接建项（旧版 PBS）</option></select>
+    </div>
+  </div>
+  <div id="solvationRisk" class="risk-callout" role="status" hidden>
+    <div><b>极性溶剂 / 多供氢基团风险</b><p id="solvationRiskText"></p></div>
+    <button class="ghost" type="button" onclick="applySolvationRecommendation()">应用多氢键方案</button>
+  </div>
+  <div id="prepareSummary" class="prepare-summary" aria-live="polite">
+    <div class="prepare-summary-head"><b>建项前摘要</b><span id="prepareStatus" class="badge">待选择候选</span></div>
+    <div class="prepare-estimate"><span>预估计算量 · 候选数 × 构象上限</span><strong id="prepareEstimate" class="numeric-cell">—</strong></div>
+    <div class="prepare-module-status" aria-label="光谱模块启用状态">
+      <span id="prepareSpectraStatus" class="badge">模拟核磁谱图：未启用</span>
+      <span id="prepareEcdStatus" class="badge">TDDFT ECD：未启用</span>
+    </div>
+    <p>选择候选与计算条件后，这里显示最终提交摘要。</p>
+    <div id="targetSummary" role="status"></div>
+  </div>
+  <div class="toolbar">
+    <section class="studio-r3" style="width:100%" aria-labelledby="methodsHeading">
+      <h3 id="methodsHeading">本次计算方案预览 · Methods</h3>
+      <ol id="methodsPlan"><li id="planSampling"></li><li id="planOpt"></li><li id="planNmr"></li>
+        <li id="planExtras"></li><li id="planFiles"></li></ol>
+      <p class="hint">PBS 作业全部完成后会自动生成诊断报告。补齐实验峰表或归属后，可手动更新。</p>
+      <button class="ghost" type="button" onclick="copyClusterCommands()">一键复制迁移命令</button>
+      <pre id="clusterCommands"></pre>
+      <details><summary>已有项目 · 补算方法或更新报告</summary>
+        <p>快速档项目可用 <code>bash 01_submit.sh --append-methods NMR_acc</code> 追加精确档。</p>
+        <p>更新实验表后用 <code>bash 03_compare.sh</code> 重新比较。</p>
+
+      </details>
+    </section>
+    <button id="exportZipBtn" type="button" onclick="exportPortableZip()">打包下载便携迁移包 (.zip · 跨电脑/集群直接用)</button>
+    <button id="prepareBtn" class="ghost" type="button" onclick="prepare()">执行导出 / 建项（本地目录）</button>
+    <span class="hint">若需迁移到集群或其他电脑，推荐直接下载便携 ZIP（内含 cluster_bootstrap.sh，无需手填路径）。</span>
+  </div>
+  <pre id="prepareout" role="status">（尚未执行）</pre>
+</section>
+
+<section id="pane2" style="display:none">
+  <h2>报告查看器</h2>
+  <div class="toolbar">
+    <button type="button" onclick="loadDemoReport()">加载示例诊断报告（预览 2D 残差热图）</button>
+    <span class="hint">可免等计算，直接交互体验红线预警、2D 误差热图与多范式投票</span>
+  </div>
+  <div id="reportDropzone" class="dropzone">将诊断报告拖放到此处，或选择文件 / 填写路径预览</div>
+  <p class="hint" id="reportNotice" role="status" hidden>单个 HTML 的配套附件不可用。请打开完整离线目录或已登记报告。本页内嵌的导出功能仍可使用。</p>
+  <div class="form-grid">
+    <div class="field" style="grid-column:span 2"><label for="report">本地诊断报告.html 绝对路径</label><input id="report" placeholder="例如 D:/project/results/comparison_xxx/sample/诊断报告.html"></div>
+  </div>
+  <div class="toolbar">
+    <button class="ghost" type="button" onclick="embedReport()">在下方内嵌预览</button>
+    <button class="ghost" type="button" onclick="openReport()">在新标签页打开</button>
+    <button class="ghost" id="reportFullscreen" type="button" onclick="toggleReportFullscreen()">全屏查看</button>
+    <span class="hint">生成的 诊断报告.html 本身也是 100% 离线单文件，双击文件同样可打开</span>
+  </div>
+  <div class="field"><label for="reportFile">选择本机 HTML 文件预览</label>
+    <input id="reportFile" type="file" accept=".html,text/html" onchange="previewLocalReport(this)"></div>
+  <iframe id="reportFrame" sandbox="allow-scripts allow-downloads" referrerpolicy="no-referrer" allowfullscreen class="report-frame" style="display:none" title="诊断报告预览"></iframe>
+</section>
+</main>
+<script>{{workbench.js}}</script></body></html>

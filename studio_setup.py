@@ -57,19 +57,37 @@ def engines(projects, policy):
     return result
 
 
-def connect(page, server, owner):
-    """Only a fresh isolated page under the control of this host may receive the session."""
+def connect(page, server, owner, target="local", *, identify=None):
+    """Only the exact top-level wizard gets this in-memory, revocable desktop session."""
+    from studio_environment import discover
+
+    if target not in ("local", "pbs"):
+        target = "local"
     url = server.url + "/wizard"
     response = page.goto(url)
     if response is None or response.status != 200 or page.url != url:
         raise RuntimeError("Cannot open the local wizard")
-    def deliver():
-        if page.url == url:
-            page.evaluate("([url, token]) => { if (location.href === url && self === top)"
-                          " return window.openProjectWizard(token) }", [url, server.control.issue(owner)])
+    grant = None
 
+    def release(*_):
+        nonlocal grant
+        if grant is not None:
+            server.control.revoke(grant)
+            grant = None
+
+    def deliver(*_):
+        nonlocal grant
+        release()
+        if page.url != url or (identify is not None and identify() != owner):
+            return
+        grant = server.control.issue(owner, environment=partial(discover, target=target))
+        page.evaluate("([url, token]) => { if (location.href === url && self === top)"
+                      " return window.openProjectWizard(token, true) }", [url, grant])
+
+    page.on("close", release)
+    page.on("framenavigated", lambda frame: release() if frame == page.main_frame else None)
+    page.on("load", deliver)
     deliver()
-    page.on("load", lambda _: deliver())
 
 
 def main():

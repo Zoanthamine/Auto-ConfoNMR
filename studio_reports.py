@@ -8,6 +8,7 @@ import re
 import secrets
 
 import diagnostic_report
+from report_origin import require_origin
 import report_store
 from runtime_files import _checked
 
@@ -94,7 +95,7 @@ def _check_exclusions(root, prefix, files):
 
 
 class RegisteredReport:
-    def __init__(self, project, sample, *, version=None, freeze_id=None):
+    def __init__(self, project, sample, *, version=None, freeze_id=None, authority="pbs", digest=None):
         from comparison_audit import COUPLING_FIELDS
 
         project = Path(project)
@@ -107,10 +108,14 @@ class RegisteredReport:
         root = results / pointer["version"]
         self.manifest = Member(root / "manifest.json", sha256=pointer["manifest_sha256"])
         manifest = report_store.verified(results, pointer)
-        if version is not None and (manifest["version"] != version
-                                    or manifest["inputs"].get("authority") != "managed"
-                                    or manifest["inputs"].get("freeze_id") != freeze_id):
+        require_origin(manifest["inputs"], authority, freeze_id=freeze_id)
+        if ((authority == "managed" and (version is None or digest != report_store.fingerprint(manifest)))
+                or (version is not None and manifest["version"] != version)):
             raise ValueError("Report version or frozen project changed")
+        if authority != "managed":
+            from project_config_reader import require_pbs_project
+            require_pbs_project(project)
+        self.authority = authority
         rows = [row for row in manifest["samples"] if row["sample"] == sample]
         if len(rows) != 1:
             raise ValueError("Unknown or ambiguous report sample")

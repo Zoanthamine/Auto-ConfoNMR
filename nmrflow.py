@@ -2,7 +2,6 @@
 """Stage-isolated AutoConfoNMR workflow. Python 3.12; numpy required."""
 import argparse
 import csv
-import errno
 import hashlib
 from importlib import import_module
 import json
@@ -12,17 +11,13 @@ import os
 from pathlib import Path
 import re
 import shutil
-import socket
-import subprocess
-import sys
-import time
 import tempfile
-import uuid
-from contextlib import ExitStack, contextmanager
-from contextvars import ContextVar
-from typing import Callable, NamedTuple
+from typing import NamedTuple
 import annpra_nmr
-from pbs_qstat import JobState, classify_job, read_job_record, valid_job_id
+from pbs_qstat import classify_job
+from project_config_reader import require_pbs_project
+import science_runtime
+from science_runtime import command, digest, require, run_orca, save
 from protocol_options import cluster_options, coupling_mode, method_map, validate_choices
 from task_requirements import quick_conformers, requirements
 import orca7
@@ -100,82 +95,8 @@ def is_truthy_ch2_lock(value):
     raise ValueError(f'ch2_lock 列只允许留空或 true/false/1/0/yes/no/locked，当前为 {value!r}')
 
 
-def require(ok, message):
-    if not ok:
-        raise ValueError(message)
-
-
-class _LocalCandidate(NamedTuple):
-    project: Path
-    candidate: str
-    config: dict
-    event: Callable
-    verify_tool: Callable
-    ensemble: tuple | None = None
-
-
-class _ManagedFailure(RuntimeError):
-    """Keep authorization and storage failures out of scientific fallbacks."""
-
-
-# Only the host worker enters this scope after consuming its permit. Neither
-# configuration fields nor environment variables can establish the scope.
-_local = ContextVar('local_candidate', default=None)
-
-
 def _resources():
-    local = _local.get()
-    return (local.project/'workflow' if local else ROOT)/'resources'
-
-
-def _local_sampling(source, cfg, work):
-    local = _local.get()
-    if not local or cfg is not local.config or local.ensemble is not None:
-        return False
-    target = next(c for c in cfg['candidates'] if c['id'] == local.candidate)
-    return (source == Path(target['input']) and
-            work == local.project/'过程文件'/local.candidate/'sampling')
-
-
-def _local_report(kind, *, argv, **details):
-    local = _local.get()
-    try:
-        if kind == 'started':
-            local.verify_tool(argv[0])
-        local.event(kind, argv=argv, **details)
-    except Exception as exc:
-        raise _ManagedFailure('Cannot confirm managed software event') from exc
-
-
-def _process_alive(pid):
-    if os.name=='nt':
-        # os.kill(pid,0) is NOT a probe on Windows: signal 0 is CTRL_C_EVENT and
-        # GenerateConsoleCtrlEvent(0,pid) broadcasts Ctrl+C to that process group,
-        # which kills the caller's own console session.
-        import ctypes
-        kernel=ctypes.WinDLL('kernel32',use_last_error=True)
-        handle=kernel.OpenProcess(0x1000,False,int(pid))  # PROCESS_QUERY_LIMITED_INFORMATION
-        if not handle:
-            error=ctypes.get_last_error()
-            if error in (87,1168):   # ERROR_INVALID_PARAMETER / ERROR_NOT_FOUND
-                return False
-            return True if error==5 else None  # ERROR_ACCESS_DENIED: exists
-        try:
-            code=ctypes.c_uint()
-            if not kernel.GetExitCodeProcess(handle,ctypes.byref(code)):
-                return None
-            return code.value==259  # STILL_ACTIVE
-        finally:
-            kernel.CloseHandle(handle)
-    try:
-        os.kill(pid,0)
-    except ProcessLookupError:
-        return False
-    except PermissionError:
-        return True
-    except OSError:
-        return None
-    return True
+    return science_runtime.resources(ROOT / "resources")
 
 
 def project_rules():
@@ -188,212 +109,6 @@ def project_rules():
                  calibration_profiles.profile_path, resolve_calculation_paths, calculation_config,
                  is_additive_config_extension, CH2_PAIRING_MODES, format_locked_ch2_sites,
                  resolve_ch2_pairing)
-
-
-def _pbs_job_state(pbs_job_id):
-    """'running' / 'finished' for a reliable reply, None for an inconclusive query.
-
-    A crashed PBS job leaves its atomic gate behind, and the next submission would
-    be refused forever. Only a definite scheduler answer unblocks the project;
-    "cannot connect" must never be read as "job finished".
-    """
-    if not valid_job_id(pbs_job_id):
-        return None
-    qstat = shutil.which('qstat')
-    if not qstat:
-        fallback = Path('/opt/gridview/pbs/dispatcher/bin/qstat')
-        if fallback.is_file() and os.access(fallback, os.X_OK):
-            qstat = str(fallback)
-    if not qstat:
-        return None
-    job_str = str(pbs_job_id)
-    env = os.environ.copy()
-    if '.' in job_str and 'PBS_SERVER' not in env:
-        env['PBS_SERVER'] = job_str.split('.', 1)[1].split('.', 1)[0]
-    try:
-        from pbs_qstat import query_job
-        state, _ = query_job(job_str, run=subprocess.run, executable=qstat, env=env)
-    except (OSError, subprocess.SubprocessError, UnicodeError):
-        return None
-    if state in (JobState.TERMINAL, JobState.MISSING):
-        return 'finished'
-    return 'running' if state == JobState.ACTIVE else None
-
-
-def _guard_owner(path):
-    try:
-        owner=read_job_record(Path(path))
-    except (OSError,ValueError,RecursionError):
-        return None
-    name = Path(path).parent.name
-    return owner if isinstance(owner,dict) and owner.get('guard_name', name) == name else None
-
-
-def guard_is_stale(owner):
-    """True only when the recorded owner is provably gone.
-
-    Unreadable owners stay authoritative: an unscheduled process may still be
-    writing its record, so the gate is released only by evidence.
-    """
-    if (not isinstance(owner, dict) or type(owner.get('pid')) is not int
-            or not 0 < owner['pid'] <= 2**31 - 1
-            or any(not isinstance(owner.get(k), str) or not owner[k].strip()
-                   or owner[k].strip() != owner[k] for k in ('host', 'token'))
-            or (owner.get('pbs_job_id') is not None and not valid_job_id(owner['pbs_job_id']))):
-        return False
-    if owner.get('host')==socket.gethostname():
-        return _process_alive(owner['pid']) is False
-    return _pbs_job_state(owner.get('pbs_job_id'))=='finished'
-
-
-def reclaim_stale_guard(guard):
-    """Remove a provably abandoned gate atomically. Returns the stale owner record or None."""
-    owner=_guard_owner(guard/'owner.json')
-    if not guard_is_stale(owner):
-        return None
-    token = owner.get('token', '')
-    claim = guard.parent/('.workflow.reclaim_'+hashlib.sha256(f'{guard.name}:{token}'.encode()).hexdigest())
-    try:
-        claim.mkdir()
-    except FileExistsError:
-        return None
-    stale_tmp = guard.parent / (guard.name + '.stale_' + uuid.uuid4().hex)
-    try:
-        if _guard_owner(guard/'owner.json') != owner:
-            return None
-        guard.rename(stale_tmp)
-    except (FileNotFoundError, OSError):
-        return None
-    finally:
-        claim.rmdir()
-    shutil.rmtree(stale_tmp, ignore_errors=True)
-    return owner
-
-
-class GateBusy(ValueError):
-    """A gate is already held. Retrying acquisition never retries the protected work."""
-
-
-@contextmanager
-def output_lock(output, guard_name='.workflow.guard', *, reclaim=True):
-    """One atomic shared gate on every node; kernel locks provide an extra check."""
-    output.mkdir(parents=True, exist_ok=True)
-    guard=output/guard_name
-    try:
-        guard.mkdir()
-    except FileExistsError as exc:
-        # A dead PID cannot establish that an entire managed unit exited.
-        if _local.get():
-            raise ValueError('Managed candidate guard already exists: '+str(guard)) from exc
-        if not reclaim:
-            raise GateBusy('Existing workflow guard: '+str(guard)) from exc
-        stale=reclaim_stale_guard(guard)
-        if stale is None:
-            raise GateBusy('Another workflow/postprocessor is using '+str(output)+'; inspect '
-                             +str(guard/'owner.json')+' (a gate left by a crashed run can be removed '
-                             'with: nmrflow.py unlock <job.json>)') from exc
-        print('Workflow gate left by crashed run reclaimed: '+str(stale),file=sys.stderr)
-        try:
-            guard.mkdir()
-        except FileExistsError as retry_exc:
-            raise GateBusy('Another workflow/postprocessor is using '+str(output)+'; inspect '
-                             +str(guard/'owner.json')) from retry_exc
-    owner_path=guard/'owner.json'
-    owner={'token':uuid.uuid4().hex,'pid':os.getpid(),'host':socket.gethostname(),
-           'guard_name':guard_name,
-           'pbs_job_id':os.environ.get('PBS_JOBID'),'started':time.strftime('%Y-%m-%d %H:%M:%S'),
-           'mechanism':'atomic_directory_and_kernel','kernel_lock_errno':None}
-    try:
-        save(owner_path,owner)
-        lock_file = output/(guard_name+'.lock' if guard_name != '.workflow.guard' else '.workflow.lock')
-        if not reclaim and os.path.lexists(lock_file):
-            from runtime_files import _checked
-            require(_checked(lock_file, directory=False).st_nlink == 1, 'Linked workflow lock')
-        # Managed first attempts never reuse a lock inode or follow an old link.
-        with lock_file.open('x+b' if _local.get() else 'a+b') as handle:
-            handle.seek(0)
-            if os.name == 'nt':
-                import msvcrt
-                if os.fstat(handle.fileno()).st_size == 0:
-                    handle.write(b'0');handle.flush()
-                handle.seek(0)
-                lock,unlock=lambda:msvcrt.locking(handle.fileno(),msvcrt.LK_NBLCK,1),lambda:msvcrt.locking(handle.fileno(),msvcrt.LK_UNLCK,1)
-            else:
-                import fcntl
-                lock,unlock=lambda:fcntl.flock(handle,fcntl.LOCK_EX|fcntl.LOCK_NB),lambda:fcntl.flock(handle,fcntl.LOCK_UN)
-            acquired=False
-            try:
-                try:
-                    lock();acquired=True
-                except OSError as exc:
-                    if os.name!='nt' and exc.errno in (errno.ENOLCK,errno.ENOSYS,errno.EOPNOTSUPP):
-                        # All V2 clients still hold the SAME atomic-directory gate.
-                        # Never fall back to a separate per-node/local lock.
-                        owner.update(mechanism='atomic_directory',kernel_lock_errno=exc.errno)
-                        save(owner_path,owner)
-                    elif exc.errno in (errno.EACCES,errno.EAGAIN):
-                        raise ValueError('Another workflow/postprocessor is using '+str(output)) from exc
-                    else:
-                        raise ValueError('Workflow lock service failed for '+str(output)+': '+str(exc)) from exc
-                yield handle
-            finally:
-                if acquired:
-                    handle.seek(0)  # msvcrt unlocks relative to the current offset.
-                    unlock()
-    finally:
-        if owner_path.is_file():
-            require(json.loads(owner_path.read_text(encoding='utf-8'))['token']==owner['token'],'Workflow gate ownership changed; retained '+str(guard))
-            owner_path.unlink()
-        guard.rmdir()
-
-
-def unlock_project(output, force=False, guard_name='.workflow.guard'):
-    """Release a workflow gate by hand when the scheduler cannot prove it stale."""
-    guard=Path(output)/guard_name
-    if not guard.exists():
-        print('No workflow gate to release: '+str(guard))
-        return
-    if not force:
-        # Use the same evidence, atomic claim and ownership recheck as automatic recovery.
-        if not guard.is_dir() or reclaim_stale_guard(guard) is None:
-            raise ValueError('Workflow gate is still owned or ownership is unclear: ' + str(guard)
-                             + '; rerun with --force only after confirming that run is gone')
-    elif guard.is_dir():
-        shutil.rmtree(guard)
-    else:
-        guard.unlink()
-    print('Released workflow gate: '+str(guard))
-
-
-@contextmanager
-def candidate_locks(output, candidate_ids, *, reclaim=True):
-    with ExitStack() as locks:
-        handles = {}
-        for cid in sorted(candidate_ids):
-            require(re.fullmatch(r'[A-Za-z0-9_-]+', cid) is not None, 'Invalid candidate ID: '+cid)
-            handles[cid] = locks.enter_context(output_lock(
-                output, guard_name='.workflow.guard_cand_'+cid, reclaim=reclaim))
-        yield handles
-
-
-@contextmanager
-def _project_post_guard(output, candidates, *, reclaim=True):
-    with output_lock(output, guard_name='.workflow.guard_post', reclaim=reclaim):
-        incomplete = [c['id'] for c in candidates if not candidate_complete(output/c['id'])]
-        require(not incomplete, 'All candidates must be complete before postprocessing. 计算未完成或产物校验失败：'
-                + ', '.join(incomplete))
-        yield
-
-
-@contextmanager
-def postprocess_lock(output, candidates, *, reclaim=True):
-    with candidate_locks(output, [candidate['id'] for candidate in candidates], reclaim=reclaim) as handles:
-        with _project_post_guard(output, candidates, reclaim=reclaim):
-            yield handles
-
-
-def digest(path):
-    return hashlib.sha256(Path(path).read_bytes()).hexdigest()
 
 
 def calculation_config(cfg):
@@ -455,15 +170,6 @@ def resolve_calculation_paths(cfg, directory):
                 candidates=[dict(c, input=str((directory/c['input']).resolve())) for c in cfg['candidates']])
 
 
-def save(path, obj):
-    path = Path(path)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix(path.suffix + '.tmp')
-    tmp.write_text(json.dumps(obj, indent=2, ensure_ascii=False) + '\n', encoding='utf-8')
-    from project_views import publish_directory
-    publish_directory(tmp, path, replace=True)
-
-
 def candidate_complete(run, expected_identity=None):
     manifest = run/'conformers.json'
     try:
@@ -480,9 +186,17 @@ def candidate_complete(run, expected_identity=None):
         return False
 
 
+class CandidateResult(NamedTuple):
+    candidate: str
+    state: Path
+    conformers_sha256: str
+
+
 def complete_candidate(run, identity):
+    manifest = digest(run/'conformers.json')
     save(run/'state.json', {'identity': identity, 'status': 'complete',
-                            'conformers_sha256': digest(run/'conformers.json')})
+                            'conformers_sha256': manifest})
+    return CandidateResult(run.name, run/'state.json', manifest)
 
 
 def xyz_read(path):
@@ -684,57 +398,6 @@ def rms(a, b):
     return float(np.sqrt(((p @ (u @ correction @ vt) - q)**2).sum()/len(a)))
 
 
-def command(argv, cwd, log, env=None, stdin=None):
-    cwd = Path(cwd)
-    cwd.mkdir(parents=True, exist_ok=True)
-    stream = os.environ.get('NMR_STREAM_LOG') == '1'
-    detail = stream and (env if env is not None else os.environ).get('NMR_DETAIL_LOG', '1') != '0'
-    project = os.environ.get('NMR_PROJECT_DIR')
-
-    def report(kind, **details):
-        local = _local.get()
-        if local or project:
-            details.update(argv=[str(a) for a in argv], cwd=str(cwd), log=str(log))
-            if local:
-                _local_report(kind, **details)
-            else:
-                from project_views import event, refresh_from_env
-                event(project, kind, **details)
-                refresh_from_env()
-
-    if stream:
-        print('\n=== 软件开始 {} | {} ===\n工作目录：{}\n独立日志：{}'.format(
-            time.strftime('%Y-%m-%d %H:%M:%S'), ' '.join(str(a) for a in argv), cwd, log), flush=True)
-    with Path(log).open('wb') as out:
-        report('started')
-        if detail:
-            # A temporary input file avoids pipe deadlocks for interactive batch menus.
-            with tempfile.TemporaryFile() as inp:
-                if stdin is not None:
-                    inp.write(stdin.encode()); inp.seek(0)
-                with subprocess.Popen([str(a) for a in argv],cwd=str(cwd),env=env,stdin=inp,
-                                      stdout=subprocess.PIPE,stderr=subprocess.STDOUT) as process:
-                    while True:
-                        chunk = process.stdout.read1(65536)
-                        if not chunk:
-                            break
-                        out.write(chunk); out.flush()
-                        if hasattr(sys.stdout,'buffer'):
-                            sys.stdout.buffer.write(chunk); sys.stdout.buffer.flush()
-                        else:
-                            sys.stdout.write(chunk.decode('utf-8',errors='replace')); sys.stdout.flush()
-                    code = process.wait()
-        else:
-            result = subprocess.run([str(a) for a in argv], cwd=str(cwd), env=env,
-                                    input=stdin.encode() if stdin is not None else None,
-                                    stdout=out, stderr=subprocess.STDOUT)
-            code = result.returncode
-    report('finished', returncode=code)
-    if stream:
-        print('\n=== 软件结束 {} | 返回值 {} | {} ==='.format(time.strftime('%Y-%m-%d %H:%M:%S'),code,log),flush=True)
-    require(code == 0, 'Command failed ({}); see {}'.format(code, log))
-
-
 def artifact_stem(directory, cfg, software, stage):
     """Human-readable filenames for new projects; frozen legacy names stay valid."""
     directory = Path(directory)
@@ -840,22 +503,6 @@ def _orca_driver(cfg):
     driver = name if Path(name).is_absolute() else shutil.which(name)
     require(driver and Path(driver).is_absolute(), 'Missing or non-absolute orca: '+name)
     return driver
-
-
-def run_orca(cfg, inp, directory, log):
-    driver = _orca_driver(cfg)
-    if _local.get():
-        # Host-only dependency. Ordinary PBS runtime snapshots omit site probes.
-        env = import_module('site_probes').orca_environment(cfg['software'])
-        return command([driver, inp.name], directory, log, env=env)
-    env = os.environ.copy()
-    env['NMR_DETAIL_LOG'] = '0'
-    mpi = cfg['software']['openmpi']
-    orca_dir = str(Path(driver).parent)
-    env['PATH'] = mpi + '/bin:' + orca_dir + ':/usr/bin:/bin'
-    env['LD_LIBRARY_PATH'] = mpi + '/lib:' + orca_dir + ':' + env.get('LD_LIBRARY_PATH', '')
-    env.update(OMP_NUM_THREADS='1', OPENBLAS_NUM_THREADS='1', MKL_NUM_THREADS='1', OMPI_MCA_btl='self,vader,tcp')
-    command([driver, inp.name], directory, log, env=env)
 
 
 def orca_opt_freq(template, geom, cfg, directory, stage):
@@ -1085,13 +732,12 @@ def run_candidate(candidate, cfg, run, config_dir=None):
     modules=options(cfg)
     source = Path(candidate['input']).resolve()
     require(source.exists(), 'Missing input '+str(source))
-    local = _local.get()
-    pinned = local.ensemble if local else None
-    if pinned:
-        require(source == local.project/'inputs'/(local.candidate+'.xyz'), 'Different XYZ location')
+    runtime = science_runtime.current()
+    runtime.begin(candidate, cfg, run, config_dir)
+    pinned = runtime.ensemble
     validate_input_structure(source, cfg)
     try:
-        run.mkdir(parents=True, exist_ok=_local.get() is None)
+        run.mkdir(parents=True, exist_ok=runtime.resume)
     except FileExistsError as exc:
         raise ValueError('Candidate output already exists: '+str(run)) from exc
     state = run/'state.json'
@@ -1156,8 +802,7 @@ def run_candidate(candidate, cfg, run, config_dir=None):
         save(run/'conformers.json',{'candidate':candidate['id'],'config':cfg,'ensemble_total':len(blocks),
              'dft_selected':0,'coverage_within_computed_ensemble':1.0,'records':rows,'nmr_ids':[],
              'exclusions':[],'weight_model':'gfn2_electronic_energy'})
-        complete_candidate(run, identity)
-        return
+        return complete_candidate(run, identity)
     stereo_path = run/'sampling/stereocenters.json'
     stereo = json.loads(stereo_path.read_text(encoding='utf-8')) if stereo_path.is_file() else []
     limit = cfg['max_conformers']
@@ -1316,7 +961,7 @@ def run_candidate(candidate, cfg, run, config_dir=None):
          'records': records, 'nmr_ids': [r['id'] for r in chosen], 'exclusions': exclusions,
          'weight_model':'orca_shermo_free_energy',
          **({'hbond_selection': selection_audit} if selection_audit else {})})
-    complete_candidate(run, identity)
+    return complete_candidate(run, identity)
 
 
 UNSUPPORTED_ELEMENTS = {
@@ -1598,82 +1243,7 @@ def check_requirements(cfg, modules, *, project_report=False):
         require((ROOT/'resources'/filename).is_file(), 'Missing workflow resource '+filename)
 
 
-def _managed_main(config_path, candidate_id, event, *, freeze_id):
-    """Private host entry after ledger authorization, never a CLI permission."""
-    from project_staging import LOCAL_RECEIPT
-    from runtime_files import _read_member
-
-    require(_local.get() is None and callable(event), 'Invalid local worker context')
-    require(not any(k.startswith('PBS_') for k in os.environ), 'Unexpected PBS environment')
-    require(isinstance(candidate_id, str) and re.fullmatch(r'[A-Za-z0-9_-]+', candidate_id),
-            'Expected one candidate')
-    project = Path(config_path).parent.resolve(strict=True)
-    require(Path(config_path) == project/'job.json', 'Expected canonical local job path')
-    receipt = json.loads(_read_member(project, LOCAL_RECEIPT))
-    recorded = receipt.pop('freeze_id', None)
-    probes = import_module('site_probes')
-    require(recorded == freeze_id == probes.fingerprint(receipt) and
-            receipt.get('backend') == 'local' and receipt.get('root') == str(project),
-            'Different local freeze')
-
-    # The caller checked the full installation and site. Bind the bytes used
-    # here to that same approved record, without importing any project code.
-    def checked(name):
-        data = _read_member(project, name)
-        require(hashlib.sha256(data).hexdigest() == receipt['files'].get(name),
-                'Changed frozen file: '+name)
-        return data
-
-    cfg = json.loads(checked('job.json'))
-    targets = [c for c in cfg['candidates'] if c['id'] == candidate_id]
-    require(len(targets) == 1 and cfg['output_layout'] == 'direct_v1' and cfg['output'] == '过程文件',
-            'Expected one frozen local candidate')
-    source = targets[0]['input']
-    pinned = None
-    if source == f'inputs/{candidate_id}.xyz':
-        origin = json.loads(checked('plan.json'))['source']
-        require(origin['kind'] == 'verified_ensemble' and cfg.get('input_energy_model') == 'gfn2'
-                and origin['sha256'] == hashlib.sha256(checked('inputs/ensemble.json')).hexdigest(),
-                'Unexpected local ensemble')
-        pinned = (checked(source), checked(f'inputs/{candidate_id}.sdf'))
-    else:
-        require(source in (f'inputs/{candidate_id}.sdf', f'inputs/{candidate_id}.pdb'),
-                'Unexpected local candidate input')
-        checked(source)
-    if source.endswith('.pdb'):
-        # sampling.sdf_reference would otherwise prefer an unapproved new sibling.
-        require(not os.path.lexists((project/source).with_suffix('.sdf')), 'Unexpected SDF reference')
-    checked('workflow/resources/isostat')
-
-    def verify_tool(program):
-        # Long sampling can separate entry and the next executable by hours.
-        # Compare with the original record, never a reloaded project receipt.
-        if Path(program) == project/'workflow/resources/isostat':
-            checked('workflow/resources/isostat')
-            require(os.access(program, os.X_OK), 'Frozen isostat is not executable')
-            return
-        tools = receipt['tools']
-        names = [key for key in ('python', 'obabel', 'crest', 'orca', 'shermo')
-                 if key in tools and tools[key]['path'] == program]
-        require(names, 'Unrecognized managed program')
-        if 'orca' in names:
-            names.append('openmpi')
-        if 'crest' in names and 'xtb' in tools:
-            names.extend(('xtb', 'xtb_data'))
-        for key in names:
-            expected = tools[key]
-            require(probes.file_info(expected['path']) == expected, 'Changed local tool: '+key)
-
-    token = _local.set(_LocalCandidate(project, candidate_id, cfg, event, verify_tool, pinned))
-    try:
-        return main()
-    except _ManagedFailure as exc:
-        raise exc.__cause__ from None
-    finally:
-        _local.reset(token)
-
-
-def main():
+def main(*, entry=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('action', choices=['check','run','post','unlock'])
     parser.add_argument('config')
@@ -1682,14 +1252,12 @@ def main():
     parser.add_argument('--force', action='store_true',
                         help='unlock: release the gate even when its owner still looks alive')
     parser.add_argument('--calibration', choices=calibration_profiles.PROFILES)
-    local = _local.get()
-    args = parser.parse_args(['run', str(local.project/'job.json'), '--candidate='+local.candidate]
-                             if local else None)
+    args = parser.parse_args()
     config_path = Path(args.config).resolve()
-    if not local and args.action != 'check':
-        from project_staging import require_pbs_project
+    if args.action != 'check':
         require_pbs_project(config_path.parent)
-    cfg = local.config if local else json.loads(config_path.read_text(encoding='utf-8'))
+        require(entry is not None, "Run the installed workflow CLI for this operation")
+    cfg = json.loads(config_path.read_text(encoding='utf-8'))
     if args.calibration:
         cfg['calibration'] = args.calibration
     for c in cfg['candidates']:
@@ -1698,33 +1266,8 @@ def main():
     if cfg.get('output_layout')=='direct_v1':
         require(cfg['output']==str(config_path.parent/'过程文件') and not (config_path.parent/'过程文件').is_symlink(),
                 'Direct layout requires a real project/过程文件 directory')
-    if args.action=='unlock':
-        require(args.candidates is None, 'unlock accepts --candidate for a single candidate')
-        output = Path(cfg['output'])
-        if args.candidate is not None:
-            require(re.fullmatch(r'[A-Za-z0-9_-]+', args.candidate) is not None, 'Invalid candidate ID')
-            names = ['.workflow.guard_cand_'+args.candidate]
-            legacy = '.workflow.guard_'+args.candidate
-            # Old candidate IDs may overlap the names now used by project/new candidate guards.
-            if legacy == '.workflow.guard_post' or legacy.startswith('.workflow.guard_cand_'):
-                owner = _guard_owner(output/legacy/'owner.json')
-                if owner and 'guard_name' not in owner:
-                    names.append(legacy)
-            else:
-                names.append(legacy)
-        else:
-            names = sorted(path.name for path in output.glob('.workflow.guard*')
-                           if re.fullmatch(r'\.workflow\.guard(?:_[A-Za-z0-9_-]+)?', path.name))
-        errors = []
-        for name in names:
-            try:
-                unlock_project(output, force=args.force, guard_name=name)
-            except ValueError as exc:
-                errors.append(str(exc))
-        require(not errors, '\n'.join(errors))
-        if not names:
-            print('No workflow gates to release: '+str(output))
-        return
+    if args.action == 'unlock':
+        return entry(args, config_path, cfg, [], False)
     validate_config(cfg)
     require(not (args.candidate and args.candidates), '--candidate and --candidates are mutually exclusive')
     batch = [item.strip() for item in re.split(r'[,:]', args.candidates or '') if item.strip()]
@@ -1765,60 +1308,24 @@ def main():
                 crest_alpb_solvent(cfg)
         print('Configuration and input checks passed; no computation submitted')
         return
-    project = config_path.parent
-    auto_post = (args.action == 'run' and not args.candidate and bool(os.environ.get('PBS_JOBID'))
-                 and project_report)
-    output = Path(cfg['output'])
-    execute(args.action, cfg, output, project, candidate_id=args.candidate,
-            candidate_ids=batch or None, project_post=auto_post)
-    if auto_post:
-        from project_console import automatic_post
-        automatic_post(project, cfg, output)
+    return entry(args, config_path, cfg, batch, project_report)
 
 
-def execute(action,cfg,output,config_dir,candidate_id=None,candidate_ids=None,*,project_post=False):
-    local = _local.get()
-    if local:
-        require(action == 'run' and cfg is local.config and config_dir == local.project and
-                output == local.project/'过程文件' and candidate_id == local.candidate and
-                candidate_ids is None and not project_post, 'Different managed candidate')
-    elif action == 'run':
-        from project_staging import require_pbs_project
+def execute(action, cfg, output, config_dir, candidate_id=None, candidate_ids=None, *,
+            project_post=False, _scope=None):
+    """Run the authorized slice in input order. The caller owns locks and publication."""
+    if _scope is None:
         require_pbs_project(config_dir)
-        # Job data never conveys a local worker's permission.
-        require(bool(os.environ.get('PBS_JOBID')), 'Computations require a PBS allocation')
-        nodefile = Path(os.environ.get('PBS_NODEFILE','/nonexistent-pbs-nodefile'))
-        from runtime_files import require_runtime_path
-        job_id = os.environ['PBS_JOBID'].strip().casefold().rstrip('.')
-        require(not re.search(r'\.(?:pbs|other|backup|wrong)\.test(?:[.@]|$)|\.invalid$', job_id)
-                and not os.environ.get('SIMULATION_ID')
-                and cfg.get('source') not in ('synthetic', 'simulation', 'replay'),
-                'Simulation records cannot prove a PBS allocation')
-        for runtime_path in (config_dir, output, nodefile):
-            require_runtime_path(runtime_path)
-        require(nodefile.is_file(), 'PBS_NODEFILE is required to verify the actual single-node allocation')
-        slots = [line.strip() for line in nodefile.read_text().splitlines() if line.strip()]
-        require(slots and len(set(slots)) == 1 and cfg['cores'] <= len(slots),
-                'This workflow requires enough allocated CPU slots on one node')
-        if Path('/proc/meminfo').exists():
-            available = re.search(r'^MemAvailable:\s+(\d+)',Path('/proc/meminfo').read_text(),re.M)
-            require(available and int(available[1]) > (cfg['memory_gb']+4)*1024*1024,
-                    'Node available memory is below application memory plus safety margin')
-    if action == 'run':
-        selected = [candidate_id] if candidate_id else list(candidate_ids or [])
-        targets = [c for c in cfg['candidates'] if c['id'] in selected] if selected else cfg['candidates']
-        with candidate_locks(output, [candidate['id'] for candidate in targets]):
-            for candidate in targets:
-                run_candidate(candidate, cfg, output/candidate['id'], config_dir)
-            if not selected and not project_post:
-                with _project_post_guard(output, cfg['candidates']):
-                    _export_results(cfg, output, config_dir)
-        if selected:
-            print('Candidate {} complete; postprocessing deferred until all candidates finish.'.format(
-                ','.join(c['id'] for c in targets)), flush=True)
-        return
-    with postprocess_lock(output, cfg['candidates']):
-        _export_results(cfg, output, config_dir, run_dp5=action == 'post')
+        raise ValueError("Computations require a verified PBS allocation or managed worker")
+    require(action == "run" and not (candidate_id and candidate_ids), "Invalid compute request")
+    selection = [candidate_id] if candidate_id else list(candidate_ids or ())
+    targets = [c for c in cfg["candidates"] if not selection or c["id"] in selection]
+    require(targets and (not selection or len(targets) == len(selection)), "Wrong candidate batch")
+    results = []
+    for candidate in targets:
+        with _scope(candidate):
+            results.append(run_candidate(candidate, cfg, output / candidate["id"], config_dir))
+    return tuple(results)
 
 
 def _export_results(cfg, output, config_dir, *, run_dp5=False):
@@ -1847,7 +1354,5 @@ def _export_results(cfg, output, config_dir, *, run_dp5=False):
 
 
 if __name__ == '__main__':
-    try:
-        main()
-    except (ValueError, OSError, subprocess.SubprocessError) as exc:
-        sys.exit('STOP: '+str(exc))
+    from workflow_cli import launch
+    launch()

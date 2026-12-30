@@ -12,6 +12,11 @@ import unittest
 from unittest.mock import patch
 
 import nmrflow
+import workflow_lock as gates
+import workflow_cli
+from approved_worker import accept_batch
+from test_pbs_submission import site_config
+import workflow_execution as execution
 import progress_status
 import project_console
 from protocol_options import apply_choices
@@ -24,7 +29,7 @@ class AmbiguousRecords(unittest.TestCase):
             path.write_text('{"pid":1}', encoding="utf8")
             record = Path(tmp) / "SUBMISSION.json"
             record.hardlink_to(path)
-            self.assertIsNone(nmrflow._guard_owner(path))
+            self.assertIsNone(gates._guard_owner(path))
             with self.assertRaises(ValueError):
                 project_console.job_record_exists(record)
             if os.name == "posix":
@@ -38,7 +43,7 @@ class AmbiguousRecords(unittest.TestCase):
             path = Path(tmp) / "owner.json"
             for raw in ('{"guard_name":"other"}', '{"pid":1,"pid":2}'):
                 path.write_text(raw, encoding="utf8")
-                self.assertIsNone(nmrflow._guard_owner(path))
+                self.assertIsNone(gates._guard_owner(path))
 
     def test_conflicting_identifiers_prevent_sync(self):
         for filename, raw in (("SUBMISSION.json", '{"job_id":"9.test","job_id":"42.test"}'),
@@ -71,13 +76,25 @@ class AllocationTests(unittest.TestCase):
         apply_choices(cfg)  # Materialize the V5 branches just as project creation does.
         job.write_text(json.dumps(cfg), encoding="utf-8")
 
-        # Redirect just the Linux memory probe on both Windows and Linux.
-        def local_path(name, *parts):
-            return self.meminfo if name == "/proc/meminfo" else Path(name, *parts)
-
-        self.enterContext(patch.object(nmrflow, "Path", local_path))
-        self.enterContext(patch.dict(os.environ, PBS_JOBID="42.test",
-                                     PBS_NODEFILE=str(self.nodes), NCPUS="8"))
+        self.enterContext(patch.object(execution, "_memory", side_effect=self.meminfo.read_text))
+        self.enterContext(patch.object(execution.socket, "gethostname", return_value="node1"))
+        self.enterContext(patch.object(execution.getpass, "getuser", return_value="operator"))
+        self.enterContext(patch.object(execution, "_effective_user", return_value="operator"))
+        self.reply = ("Job Id: 42.lab\n    job_state = R\n    Job_Owner = operator@submit\n"
+                      "    queue = pub_cpu\n    exec_host = node1/0*4\n")
+        self.query = self.enterContext(patch("subprocess.run", return_value=subprocess.CompletedProcess(
+            [], 0, self.reply, "")))
+        self.enterContext(patch("subprocess.Popen", side_effect=AssertionError("real process")))
+        self.enterContext(patch.dict(os.environ, PBS_JOBID="42.lab",
+                                     PBS_NODEFILE=str(self.nodes), NCPUS="8", clear=True))
+        workflow = self.root / "workflow"
+        (workflow / "config").mkdir(parents=True)
+        (workflow / "config/cluster.json").write_text(json.dumps(site_config(self.root)))
+        (workflow / "run_nmr.pbs").touch()
+        (self.root / "project.ini").touch()
+        os.environ.update(JOB_CONFIG=str(job), PBS_O_WORKDIR=str(self.root), NMR_PROJECT_DIR=str(self.root))
+        self.enterContext(patch.object(nmrflow, "ROOT", workflow))
+        accept_batch(job, cfg, "A")
         self.enterContext(patch.object(sys, "argv", [
             "nmrflow.py", "run", str(job), "--candidate", "A",
         ]))
@@ -88,12 +105,12 @@ class AllocationTests(unittest.TestCase):
 
     def assert_rejected(self, reason):
         with self.assertRaisesRegex(ValueError, reason):
-            nmrflow.main()
+            workflow_cli.main()
         self.run_candidate.assert_not_called()
 
     def test_four_slots_on_one_node_and_one_kib_above_reserve(self):
         with contextlib.redirect_stdout(io.StringIO()):
-            nmrflow.main()
+            workflow_cli.main()
         self.run_candidate.assert_called_once()
         self.assertEqual(self.run_candidate.call_args.args[0]["id"], "A")
 
@@ -130,7 +147,7 @@ class _QueueFixture(unittest.TestCase):
             json.dumps({"job_id": self.job_id}), encoding="utf-8"
         )
         self.enterContext(patch.object(project_console.getpass, "getuser", return_value="tester"))
-        self.enterContext(patch.object(nmrflow.shutil, "which", return_value="qstat"))
+        self.enterContext(patch.object(gates.shutil, "which", return_value="qstat"))
         # Both entry points use subprocess.run. No real scheduler is needed.
         self.run = self.enterContext(patch.object(subprocess, "run"))
 
@@ -237,7 +254,7 @@ class QueueGuardTests(_QueueFixture):
                 self.run.return_value = subprocess.CompletedProcess([], 0, "", "")
                 with self.assertRaisesRegex(ValueError, "无法确认旧作业状态"):
                     project_console.submit(self.root)
-                self.assertIsNone(nmrflow._pbs_job_state(job))
+                self.assertIsNone(gates._pbs_job_state(job))
                 sync.assert_not_called()
                 self.assertEqual([c.args[0] for c in self.run.call_args_list], [["qstat", "-u", "tester"]])
 
@@ -271,7 +288,7 @@ class QueueGuardTests(_QueueFixture):
 
     def test_job_query_outage_leaves_runtime_state_unknown(self):
         self.run.return_value = subprocess.CompletedProcess([], 1, "", "cannot connect")
-        self.assertIsNone(nmrflow._pbs_job_state(self.job_id))
+        self.assertIsNone(gates._pbs_job_state(self.job_id))
         self.assertEqual([call.args for call in self.run.call_args_list], [(["qstat", "-f", self.job_id],)])
 
 
@@ -297,31 +314,31 @@ class RuntimeQueryTests(_QueueFixture):
                     os.environ["PBS_SERVER"] = "override"
                 self.run.reset_mock()
                 self.run.return_value = subprocess.CompletedProcess(query, rc, out, err)
-                self.assertEqual(nmrflow._pbs_job_state(self.job_id), expected)
+                self.assertEqual(gates._pbs_job_state(self.job_id), expected)
                 self.assertEqual([call.args for call in self.run.call_args_list], [(query,)])
                 options = self.run.call_args.kwargs
                 self.assertEqual(options["timeout"], 15)
                 self.assertEqual(options["env"]["PBS_SERVER"], "override" if rc else "test")
 
     def test_unavailable_scheduler_cannot_prove_a_job_finished(self):
-        self.assertIsNone(nmrflow._pbs_job_state(None))
-        with (patch.object(nmrflow.shutil, "which", return_value=None),
+        self.assertIsNone(gates._pbs_job_state(None))
+        with (patch.object(gates.shutil, "which", return_value=None),
               patch.object(Path, "is_file", return_value=False)):
-            self.assertIsNone(nmrflow._pbs_job_state(self.job_id))
+            self.assertIsNone(gates._pbs_job_state(self.job_id))
         self.run.assert_not_called()
         query = ["qstat", "-f", self.job_id]
         for failure in (OSError(), subprocess.TimeoutExpired(query, 15)):
             with self.subTest(error=type(failure).__name__):
                 self.run.reset_mock()
                 self.run.side_effect = failure
-                self.assertIsNone(nmrflow._pbs_job_state(self.job_id))
+                self.assertIsNone(gates._pbs_job_state(self.job_id))
                 self.assertEqual([call.args for call in self.run.call_args_list], [(query,)])
 
 
 class RemoteGuardTests(_QueueFixture):
     def setUp(self):
         super().setUp()
-        self.enterContext(patch.object(nmrflow.socket, "gethostname", return_value="local.test"))
+        self.enterContext(patch.object(gates.socket, "gethostname", return_value="local.test"))
         self.output = self.root / "运行日志" / "提交互斥"
         self.guard = self.output / ".workflow.guard"
         self.guard.mkdir(parents=True)
@@ -348,9 +365,9 @@ class RemoteGuardTests(_QueueFixture):
                     self.record.unlink(missing_ok=True)
                 else:
                     self.record.write_bytes(raw)
-                self.assertIsNone(nmrflow.reclaim_stale_guard(self.guard))
+                self.assertIsNone(gates.reclaim_stale_guard(self.guard))
                 with self.assertRaisesRegex(ValueError, "ownership is unclear"):
-                    nmrflow.unlock_project(self.output)
+                    gates.unlock_project(self.output)
                 self.assertTrue(self.guard.is_dir())
                 self.assertEqual(self.record.read_bytes() if self.record.exists() else None, raw)
                 self.run.assert_not_called()
@@ -364,26 +381,26 @@ class RemoteGuardTests(_QueueFixture):
 
         self.run.side_effect = reply
         with self.assertRaisesRegex(ValueError, "ownership is unclear"):
-            nmrflow.unlock_project(self.output)
+            gates.unlock_project(self.output)
         self.assertEqual(self.record.read_bytes(), replacement)
         self.assertEqual(list(self.output.iterdir()), [self.guard])
 
     def test_mixed_error_prevents_automatic_reclamation(self):
-        self.assertFalse(nmrflow.guard_is_stale(self.owner))
-        self.assertIsNone(nmrflow.reclaim_stale_guard(self.guard))
+        self.assertFalse(gates.guard_is_stale(self.owner))
+        self.assertIsNone(gates.reclaim_stale_guard(self.guard))
         self.assert_guard_preserved(2)
 
     def test_conflicting_states_preserve_the_remote_lock(self):
         self.run.return_value = subprocess.CompletedProcess(self.query, 0, self.conflicting_states, "")
-        self.assertIsNone(nmrflow._pbs_job_state(self.job_id))
-        self.assertIsNone(nmrflow.reclaim_stale_guard(self.guard))
+        self.assertIsNone(gates._pbs_job_state(self.job_id))
+        self.assertIsNone(gates.reclaim_stale_guard(self.guard))
         with self.assertRaisesRegex(ValueError, "Workflow gate is still owned"):
-            nmrflow.unlock_project(self.output)
+            gates.unlock_project(self.output)
         self.assert_guard_preserved(3)
 
     def test_mixed_error_prevents_unforced_unlock(self):
         with self.assertRaisesRegex(ValueError, "Workflow gate is still owned"):
-            nmrflow.unlock_project(self.output)
+            gates.unlock_project(self.output)
         self.assert_guard_preserved(1)
 
     def test_remote_submission_lock_blocks_before_queue_listing(self):
@@ -395,13 +412,13 @@ class RemoteGuardTests(_QueueFixture):
 
     def test_finished_remote_job_allows_reclamation(self):
         self.run.return_value = subprocess.CompletedProcess(self.query, 0, "job_state = F\n", "")
-        self.assertEqual(nmrflow.reclaim_stale_guard(self.guard), self.owner)
+        self.assertEqual(gates.reclaim_stale_guard(self.guard), self.owner)
         self.assertEqual([call.args for call in self.run.call_args_list], [(self.query,)])
         self.assertEqual(list(self.output.iterdir()), [])
 
     def test_local_owner_uses_pid_instead_of_qstat(self):
-        with patch.object(nmrflow, "_process_alive", return_value=False) as alive:
-            self.assertTrue(nmrflow.guard_is_stale(dict(self.owner, host="local.test")))
+        with patch.object(gates, "_process_alive", return_value=False) as alive:
+            self.assertTrue(gates.guard_is_stale(dict(self.owner, host="local.test")))
             alive.assert_called_once_with(self.owner["pid"])
         self.run.assert_not_called()
 
@@ -410,7 +427,7 @@ class MixedRuntimeStateTests(_QueueFixture):
     def test_mixed_qstat_error_must_leave_runtime_state_unknown(self):
         query = ["qstat", "-f", self.job_id]
         self.run.return_value = subprocess.CompletedProcess(query, 1, "", self.mixed_error)
-        self.assertIsNone(nmrflow._pbs_job_state(self.job_id))
+        self.assertIsNone(gates._pbs_job_state(self.job_id))
         self.assertEqual([call.args for call in self.run.call_args_list], [(query,)])
 
 

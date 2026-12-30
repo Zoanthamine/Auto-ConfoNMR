@@ -1,0 +1,16 @@
+#environment{margin-bottom:16px;border-top:3px solid #14756e}
+#environment h2{margin:0}
+#refreshEnvironment{margin-left:auto}
+#recommendation,#nextStep{margin-top:10px}
+#journey,#inventory{display:grid;gap:8px;margin:14px 0;padding:0}
+#journey{grid-template-columns:repeat(6,minmax(0,1fr));list-style:none}
+#journey li{padding:9px 12px;background:#f3f6f7;border-radius:7px;font-size:13px}
+#journey span{display:block;font-size:13px;color:#516874}
+#journey .done{background:#e6f5ee;color:#115c54}
+#inventory{grid-template-columns:repeat(auto-fit,minmax(min(270px,100%),1fr))}
+#inventory>div{display:flex;align-items:center;justify-content:space-between;gap:12px;border-bottom:1px solid #dce5e8;padding:8px 4px;font-size:14px}
+#inventory small{display:block;color:#526977}
+#inventory strong{font-weight:600;white-space:nowrap;color:#85460c}
+#inventory .inventory-available{color:#11645e}
+@media(max-width:790px){#journey{grid-template-columns:repeat(3,minmax(0,1fr))}}
+@media(max-width:430px){#journey{grid-template-columns:repeat(2,minmax(0,1fr))}}

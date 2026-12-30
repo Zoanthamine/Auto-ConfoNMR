@@ -38,6 +38,18 @@ class Site(RegisteredSite):
             return proxy(self.channel)
         raise ValueError("This site has no managed execution port")
 
+    def reports(self, project, freeze_id):
+        """Only the host selects a repository or a private mirror for this site."""
+        from report_delivery import native, Ports, Versions
+        if self.backend == "local":
+            return native(self.load, project, freeze_id)
+        if self.backend == "wsl":
+            from wsl_jobs import WslProject
+            self.discovery._check()
+            client = WslProject(self.channel, project, freeze_id)
+            return Ports(Versions(client.root, self.discovery._check), client)
+        raise ValueError("This site has no report repository")
+
 
 class Projects(ProjectService):
     def __init__(self, state, sites, *, clock=monotonic):
