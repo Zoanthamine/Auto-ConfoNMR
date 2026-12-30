@@ -72,8 +72,8 @@
     "sha256": "6c4fd42b4c2c19b09c8846e0dc5c2617c223bda5108733a5c4253db36474d6f0"
   },
   "desktop_host.py": {
-    "bytes": 8883,
-    "sha256": "aae13ea4f3be5c778922d79aed5ac3d4ecb8ee8588ec225c9b43314abd4c25f3"
+    "bytes": 11119,
+    "sha256": "35744179be4e3d09c0dedffab7c3694d701664b493e7504659c7a17d03f6b95a"
   },
   "diagnostic_report.py": {
     "bytes": 215977,
@@ -628,8 +628,8 @@
     "sha256": "378d0f42c0b7aef173af6c3c9926a85137d42dd6fd1570c8d7cf445e5e464b57"
   },
   "studio_assets/locale.js": {
-    "bytes": 50793,
-    "sha256": "ff535daea33cf6a553842f403f0d39474f2e87cf85eed5859a6d1e9ec3008b06"
+    "bytes": 52067,
+    "sha256": "16b5101122dd40f1e443181781eae510de3defa7895bad96f5c1bfddfc48de4e"
   },
   "studio_assets/model-options.js": {
     "bytes": 4743,
@@ -648,8 +648,12 @@
     "sha256": "8ec9447dd49cf5f880734f52345b7352ffcd92e30df2095cb23865e66fe487fd"
   },
   "studio_assets/report-preview.js": {
-    "bytes": 15340,
-    "sha256": "c3e8c40e501e7537b6893c6dd092d89f5f8cd990c624e19f70b9629e4fd4f886"
+    "bytes": 16204,
+    "sha256": "caf8ef39b6d0d519aa739f4a4bdce76d6a699edece90f93905c0d3e83829b338"
+  },
+  "studio_assets/report-zip.js": {
+    "bytes": 4679,
+    "sha256": "fa30b1e84aa7086785ea25861f6d6bafeb6dcd29c9d45e7001cc3e27d62a433b"
   },
   "studio_assets/requests.js": {
     "bytes": 897,
@@ -688,12 +692,12 @@
     "sha256": "6fc14efcf99513881d9851d0a4c74593dfeab61dfd26fef8157e534298759646"
   },
   "studio_assets/workbench.css": {
-    "bytes": 18545,
-    "sha256": "baa1cb2a17f145a78999808c31714b90bf4b0e0fd7db01c1fb7fcc406ed51e90"
+    "bytes": 18860,
+    "sha256": "47d654ed4a10c653c6f47d8113730260a9e58f977487bc72357ad701ab42ae2c"
   },
   "studio_assets/workbench.html": {
-    "bytes": 29539,
-    "sha256": "2c63a3f8d9b75d3d8debba34657ef34e29e76a40cf4ac0a25d46546013fba82c"
+    "bytes": 30446,
+    "sha256": "92f45d59193dbaa37e280d8f06d027da75aa21ea2c0ed7cab2c700adfb6571ba"
   },
   "studio_assets/workbench.js": {
     "bytes": 40322,
@@ -788,8 +792,8 @@
     "sha256": "393c0b4210fe503cdc90bb75ca2eea35f6296e85861b0ebab232635dd18ccf9c"
   },
   "web_studio.py": {
-    "bytes": 17192,
-    "sha256": "277f2a40cceb6404c750143935c81cd14e9c101c089c8d3b895de000ab51d4a8"
+    "bytes": 17331,
+    "sha256": "aec49bb6da61ed71e8bbbce4db167fecd21d2c5775c795026967e707d06c4bfc"
   },
   "workflow_cli.py": {
     "bytes": 1120,

@@ -38,7 +38,7 @@ PAGES = """
 assignments.js destination.js locale.js model-options.js model-payload.js model-state.js
 environment.css environment.html environment.js
 local-setup.css local-setup.html local-setup.js
-portable.js report-preview.js requests.js tasks.css tasks.html tasks.js wizard-requests.js
+portable.js report-preview.js report-zip.js requests.js tasks.css tasks.html tasks.js wizard-requests.js
 wizard-state.js wizard.css wizard.html wizard.js workbench.css workbench.html workbench.js
 """
 REMOTE = "wsl_entry"

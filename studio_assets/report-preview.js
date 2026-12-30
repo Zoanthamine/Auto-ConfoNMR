@@ -1,11 +1,16 @@
 // A slower folder scan or FileReader cannot replace a newer preview.
 var reportSelection=0;
+{{report-zip.js}}
 function beginReport(){
   var frame=el('reportFrame');
   frame.removeAttribute('src');frame.removeAttribute('srcdoc');frame.style.display='none';
   el('reportNotice').hidden=true;
   el('reportCheck').hidden=true;el('reportCheck').removeAttribute('data-state');
   el('reportFolderName').textContent='';el('reportTally').textContent='';el('reportPageDigest').textContent='';
+  el('reportZipReview').hidden=true;
+  el('reportZipName').textContent=el('reportZipDigest').textContent=el('reportZipStatus').textContent='';
+  el('reportZipStatus').removeAttribute('data-state');
+  el('reportZipExpected').value='';el('reportZipExpected').oninput=null;
   el('reportCheckList').replaceChildren();
   el('reportCheckDetails').hidden=true;el('reportCheckDetails').open=false;
   el('reportFolderPreview').hidden=true;el('reportFolderPreview').onclick=null;
@@ -225,22 +230,30 @@ async function checkReportFolder(input){
   var files=Array.from(input.files);
   if(!files.length)return;
   input.value=''; // Allow retry after repairing the same directory.
-  var selection=beginReport(),box=el('reportCheck'),folder=reportFolderIndex(files);
-  function status(state,message){
-    el('reportCheckStatus').textContent=message;box.dataset.state=state;box.hidden=false;
-  }
+  await scanReport(beginReport(),reportFolderIndex(files));
+}
+function reportStatus(state,message){
+  el('reportCheckStatus').textContent=message;
+  el('reportCheck').dataset.state=state;el('reportCheck').hidden=false;
+}
+async function scanReport(selection,folder,archiveNames){
   var report=folder&&folder.find('诊断报告.html');
   if(!report||report.state==='missing'||report.state==='conflict'){
-    status('error','请重新选择含有唯一 诊断报告.html 的样品目录。');return;
+    reportStatus('error','请重新选择含有唯一 诊断报告.html 的样品目录。');return;
   }
   el('reportFolderName').textContent=folder.root;
-  status('checking','正在核对目录…');
+  if(!archiveNames)reportStatus('checking','正在核对目录…');
   try{
     if(!report.file)throw Error();
     var bytes=await report.file.arrayBuffer();
     var html=new TextDecoder('utf-8',{fatal:true}).decode(bytes),pageDigest=await reportDigest(bytes);
     if(selection!==reportSelection)return;
     var names=reportLinkNames(html),list=document.createDocumentFragment(),read=0;
+    // A folder may hold unrelated files. A Studio ZIP may only hold this
+    // page, the files it actually links to and its one inventory.
+    if(archiveNames&&archiveNames.some(name=>!names.has(name))){
+      reportStatus('error','无法核对原包。请检查 ZIP 格式、文件是否齐全和路径冲突。');return;
+    }
     var observed=new Map([['诊断报告.html',{state:'ok',hex:pageDigest}]]),skipped=0;
     for(var name of names){
       var entry=reportAttachmentPath(name)?folder.find(name):{state:'skipped'};
@@ -263,14 +276,17 @@ async function checkReportFolder(input){
     var bundled=folder.find('report.sha256');
     var canSave=bundled.state==='missing'||await checkBundledInventory(selection,bundled,observed,skipped);
     if(selection!==reportSelection)return;
-    var button=el('reportFolderPreview');
-    button.onclick=()=>{if(selection===reportSelection)showReportHtml(html)};
-    button.hidden=false;
+    if(!archiveNames){
+      var button=el('reportFolderPreview');
+      button.onclick=()=>{if(selection===reportSelection)showReportHtml(html)};
+      button.hidden=false;
+    }
     offerReportInventory(selection,observed,skipped,canSave);
-    if(read!==names.size)status('partial','部分附件需复核');
-    else status('ready',names.size?'附件均已读取':'未发现附件链接');
+    if(archiveNames&&!canSave)reportStatus('partial','报告、附件或清单需复核');
+    else if(read!==names.size)reportStatus('partial','部分附件需复核');
+    else reportStatus('ready',names.size?'附件均已读取':'未发现附件链接');
   }catch{
-    if(selection===reportSelection)status('error','报告不可读取。请检查文件与 32 MiB 大小限制。');
+    if(selection===reportSelection)reportStatus('error','报告不可读取。请检查文件与 32 MiB 大小限制。');
   }
 }
 var reportDrop=el('reportDropzone');

@@ -76,6 +76,20 @@ def _report_artifact(name):
     return name in REPORT_ARTIFACTS or bool(re.fullmatch(r'dp5_single(?:_[A-Za-z0-9_-]+)?\.json', name))
 
 
+def studio_policy(control, html=True):
+    """Shared by the live listener and the desktop's static document check."""
+    policy = "default-src 'none'; connect-src 'self'; base-uri 'none'"
+    if control:
+        policy += "; frame-ancestors 'none'"
+    if html:
+        policy += ("; frame-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; "
+                   "img-src data: blob:; form-action 'none'")
+    headers = {'Content-Security-Policy': policy, 'Referrer-Policy': 'no-referrer'}
+    if control:
+        headers['Cross-Origin-Resource-Policy'] = 'same-origin'
+    return headers
+
+
 # ------------------------------------------------------------------------ server
 class Handler(BaseHTTPRequestHandler):
     server_version = 'ConfoNMRStudio/1.0'
@@ -97,16 +111,8 @@ class Handler(BaseHTTPRequestHandler):
         # Preserve legacy embedding and keep report documents sandboxed below.
         control = self.server.control is not None
         if control or (content_type == 'text/html' and not report):
-            policy = "default-src 'none'; connect-src 'self'; base-uri 'none'"
-            if control:
-                policy += "; frame-ancestors 'none'"
-            if content_type == 'text/html':
-                policy += ("; frame-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; "
-                           "img-src data: blob:; form-action 'none'")
-            self.send_header('Content-Security-Policy', policy)
-            self.send_header('Referrer-Policy', 'no-referrer')
-            if control:
-                self.send_header('Cross-Origin-Resource-Policy', 'same-origin')
+            for name, value in studio_policy(control, content_type == 'text/html').items():
+                self.send_header(name, value)
         if report:
             self.send_header('Content-Security-Policy', REPORT_CSP)
             self.send_header('Referrer-Policy', 'no-referrer')

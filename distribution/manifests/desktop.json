@@ -163,6 +163,7 @@
     "studio_assets/model-state.js",
     "studio_assets/portable.js",
     "studio_assets/report-preview.js",
+    "studio_assets/report-zip.js",
     "studio_assets/requests.js",
     "studio_assets/tasks.css",
     "studio_assets/tasks.html",
@@ -213,7 +214,7 @@
   "role": "desktop",
   "schema": 1,
   "tree": {
-    "bytes": 2977696,
-    "sha256": "9a64320753390f6cd6a1d7f07bab1737f6bb17f4ce44d5f144cec5e04425ea97"
+    "bytes": 2988110,
+    "sha256": "2d1c83d31bab2d168cff6ecddde1e6f870953c17d32305903769cf64eab0cf1a"
   }
 }

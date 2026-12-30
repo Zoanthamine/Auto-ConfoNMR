@@ -1,6 +1,7 @@
 """B05. Local, GUI-only host. No station profiles, job grant or control data from the page."""
 from contextlib import contextmanager
 import getpass
+from http.client import HTTPConnection, HTTPException
 import os
 from pathlib import Path
 import shutil
@@ -67,6 +68,54 @@ def route_local(route, origin, on_blocked=None):
         on_blocked(request.resource_type)
 
 
+def _desktop_document(server, path):
+    """Read each navigation from the bound listener. Never cache a successful page."""
+    import web_studio
+    control = server.control is not None
+    if path == "/wizard":
+        from studio_wizard import WIZARD
+        markup = WIZARD
+    else:
+        markup = web_studio.VIEWER if control else web_studio.PAGE
+    expected = markup.encode("utf-8")
+    headers = {"Content-Type": "text/html; charset=utf-8", "Content-Length": str(len(expected)),
+               "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff",
+               **web_studio.studio_policy(control)}
+    host, port = server.socket.getsockname()[:2]
+    if host not in ("127.0.0.1", "::1"):
+        raise ValueError("Expected the desktop listener")
+    connection = HTTPConnection(host, port, timeout=5)
+    try:
+        connection.request("GET", path)
+        response = connection.getresponse()
+        if (response.status != 200 or "Transfer-Encoding" in response.headers
+                or any(response.headers.get_all(k) != [v] for k, v in headers.items())):
+            raise ValueError("Unexpected Studio document response")
+        body = response.read()
+        if body != expected or server.fileno() < 0:
+            raise ValueError("Studio document changed")
+        return headers, body
+    finally:
+        connection.close()
+
+
+def route_desktop(route, server, on_blocked=None):
+    """Deliver only Studio shells directly. APIs and report data keep their normal checks."""
+    request = route.request
+    paths = ("/wizard", "/viewer") if server.control is not None else ("/", "/index.html")
+    path = request.url.removeprefix(server.url)
+    if (not request.url.startswith(server.url + "/") or path not in paths
+            or request.method != "GET" or not request.is_navigation_request()):
+        return route_local(route, server.url, on_blocked)
+    if request.headers.get("origin", server.url) != server.url:
+        return route.abort()
+    try:
+        headers, body = _desktop_document(server, path)
+    except (HTTPException, OSError, ValueError):
+        return route.abort()
+    route.fulfill(status=200, headers=headers, body=body)
+
+
 @contextmanager
 def session(exports, *, projects=None, observe=None, on_blocked=None):
     from playwright.sync_api import sync_playwright
@@ -85,7 +134,7 @@ def session(exports, *, projects=None, observe=None, on_blocked=None):
             return server
         def context(server):
             ctx = browser.new_context(service_workers="block", no_viewport=True)
-            ctx.route("**/*", lambda route: route_local(route, server.url, on_blocked))
+            ctx.route("**/*", lambda route: route_desktop(route, server, on_blocked))
             if observe is not None:
                 observe(ctx, server.url)
             return ctx
