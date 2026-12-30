@@ -64,7 +64,8 @@ class AllocationTests(unittest.TestCase):
     threshold = (12 + 4) * 1024 * 1024
 
     def setUp(self):
-        self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        # Match the launcher's canonical directory even when TEMP is a Windows alias.
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
         self.nodes = self.root / "nodes"
         self.nodes.write_text("node1\n" * 4, encoding="ascii")
         self.meminfo = self.root / "meminfo"

@@ -70,6 +70,11 @@ jobs:
         run: python -m unittest discover -s tests -p "test_execution_scope.py" -v
       - name: Check the isolated desktop host and legacy readers
         run: python -m unittest discover -s tests -p "test_desktop*.py" -v
+      # test_local_gui is the first browser suite discovered by the local glob.
+      - name: Install the isolated browser for Studio tests
+        run: |
+          python -m pip install "playwright>=1.49,<2"
+          python -m playwright install --only-shell chromium
       - name: Check local setup, offline repair, diagnostics and explicit desktop grants
         run: python -m unittest discover -s tests -p "test_local*.py" -v
       - name: Check desktop setup, sessions and receipt rendering
@@ -84,10 +89,6 @@ jobs:
         run: python -m unittest discover -s tests -p "test_wsl*.py" -v
       - name: Check Studio control access on loopback
         run: python -m unittest discover -s tests -p "test_studio_control.py" -v
-      - name: Install the isolated browser for Studio tests
-        run: |
-          python -m pip install "playwright>=1.49,<2"
-          python -m playwright install --only-shell chromium
       - name: Exercise Studio imports, editing and downloads in Chromium
         run: python -m unittest discover -s tests -p "test_studio_browser.py" -v
       - name: Exercise the isolated PBS desktop wizard in Chromium
