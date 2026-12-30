@@ -84,8 +84,8 @@
       "distribution": "bundle",
       "license": "LICENSE + LICENSE_NOTICE.md",
       "observed": {
-        "bytes": 2878676,
-        "sha256": "8d6ccf5657a7fd3950af0f0b7cdaa0de658d7690d4d1c996e8b07cec306c7638"
+        "bytes": 2880416,
+        "sha256": "0bd8fce486e83b6cdd9625c7e96c1b57d193dc26fd03b4ab98c56790153ce2eb"
       },
       "rollback": null,
       "source": "manifests/desktop.json",

@@ -188,8 +188,8 @@
     "sha256": "3289be6ff18fa64d32e6bee201137c963447b8b6d4338a55091831ceccc4eb96"
   },
   "local_windows_native.py": {
-    "bytes": 12558,
-    "sha256": "f674834238f273e89f408a471fcea25db2650a5504ab7a9da6640219a234c340"
+    "bytes": 14298,
+    "sha256": "5fc83df901fe83e92b1ff5995a0ec11bd3fa4d0628b37d48eca7f516e7c9bddc"
   },
   "managed_contract.py": {
     "bytes": 12471,

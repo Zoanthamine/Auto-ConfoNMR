@@ -67,6 +67,51 @@ def _sid():
         kernel.CloseHandle(token)
 
 
+def _sddl(descriptor):
+    """Use the same Windows SID aliases for both sides of the comparison."""
+    adv, kernel = ctypes.windll.advapi32, ctypes.windll.kernel32
+    text = w.LPWSTR()
+    # OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION
+    require(adv.ConvertSecurityDescriptorToStringSecurityDescriptorW(
+        descriptor, 1, 5, ctypes.byref(text), None), "acl_unknown")
+    try:
+        return text.value
+    finally:
+        kernel.LocalFree(text)
+
+
+def _same_principals(expected, actual):
+    """Never rely on textual aliases alone for the owner or access entries."""
+    adv = ctypes.windll.advapi32
+
+    def read(descriptor):
+        owner, dacl = ctypes.c_void_p(), ctypes.c_void_p()
+        defaulted, present = w.BOOL(), w.BOOL()
+        require(adv.GetSecurityDescriptorOwner(
+            descriptor, ctypes.byref(owner), ctypes.byref(defaulted)), "acl_unknown")
+        require(owner.value and adv.IsValidSid(owner), "unsafe_acl")
+        require(adv.GetSecurityDescriptorDacl(
+            descriptor, ctypes.byref(present), ctypes.byref(dacl), ctypes.byref(defaulted)),
+            "acl_unknown")
+        require(present.value and dacl.value and adv.IsValidAcl(dacl), "unsafe_acl")
+        info = (w.DWORD * 3)()  # ACL_SIZE_INFORMATION, starting with AceCount
+        require(adv.GetAclInformation(
+            dacl, ctypes.byref(info), ctypes.sizeof(info), 2), "acl_unknown")
+        require(info[0] == 2, "unsafe_acl")
+        entries = []
+        for index in range(2):
+            entry = ctypes.c_void_p()
+            require(adv.GetAce(dacl, index, ctypes.byref(entry)), "acl_unknown")
+            # For a validated ACL the ACE_HEADER size includes its entire SID.
+            size = int.from_bytes(ctypes.string_at(entry, 4)[2:], "little")
+            entries.append(ctypes.string_at(entry, size))
+        return owner, entries
+
+    owner, rules = read(expected)
+    found, observed = read(actual)
+    return bool(adv.EqualSid(owner, found)) and rules == observed
+
+
 def _private_acl(path, create):
     """Create protected DACL at birth. Never take ownership or alter an existing ACL."""
     class Attributes(ctypes.Structure):
@@ -75,28 +120,22 @@ def _private_acl(path, create):
     adv, kernel = ctypes.windll.advapi32, ctypes.windll.kernel32
     sid = _sid()
     sddl = f"O:{sid}D:P(A;OICI;FA;;;{sid})(A;OICI;FA;;;SY)"
-    descriptor, text = ctypes.c_void_p(), w.LPWSTR()
-    if create:
-        require(adv.ConvertStringSecurityDescriptorToSecurityDescriptorW(
-            sddl, 1, ctypes.byref(descriptor), None), "acl_unknown")
-        try:
-            attributes = Attributes(ctypes.sizeof(Attributes), descriptor, False)
-            require(kernel.CreateDirectoryW(str(path), ctypes.byref(attributes)), "directory_failed")
-        finally:
-            kernel.LocalFree(descriptor)
-    descriptor = ctypes.c_void_p()
-    # OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION
-    require(not adv.GetNamedSecurityInfoW(str(path), 1, 5, None, None, None, None,
-                                          ctypes.byref(descriptor)), "acl_unknown")
+    expected, actual = ctypes.c_void_p(), ctypes.c_void_p()
+    require(adv.ConvertStringSecurityDescriptorToSecurityDescriptorW(
+        sddl, 1, ctypes.byref(expected), None), "acl_unknown")
     try:
-        require(adv.ConvertSecurityDescriptorToStringSecurityDescriptorW(
-            descriptor, 1, 5, ctypes.byref(text), None), "acl_unknown")
+        canonical = _sddl(expected)
+        if create:
+            attributes = Attributes(ctypes.sizeof(Attributes), expected, False)
+            require(kernel.CreateDirectoryW(str(path), ctypes.byref(attributes)), "directory_failed")
+        require(not adv.GetNamedSecurityInfoW(
+            str(path), 1, 5, None, None, None, None, ctypes.byref(actual)), "acl_unknown")
         try:
-            require(text.value == sddl, "unsafe_acl")
+            require(_sddl(actual) == canonical and _same_principals(expected, actual), "unsafe_acl")
         finally:
-            kernel.LocalFree(text)
+            kernel.LocalFree(actual)
     finally:
-        kernel.LocalFree(descriptor)
+        kernel.LocalFree(expected)
 
 
 def checked(path, *, folder=False):
