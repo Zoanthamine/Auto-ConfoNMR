@@ -31,7 +31,7 @@
         },
         {
           "name": "confonmr:observed-sha256",
-          "value": "b7d498924c8a48338450d926e0dc515d774a1810a5bf71cc1601272cc12b440c"
+          "value": "14d375dbe61297c8761d69eb694c94b635de99ca380693d336633c4d94919fb3"
         }
       ],
       "type": "application",
@@ -1498,7 +1498,7 @@
         },
         {
           "name": "confonmr:observed-sha256",
-          "value": "b7d498924c8a48338450d926e0dc515d774a1810a5bf71cc1601272cc12b440c"
+          "value": "14d375dbe61297c8761d69eb694c94b635de99ca380693d336633c4d94919fb3"
         }
       ],
       "type": "application",

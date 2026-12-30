@@ -84,7 +84,12 @@ def _report(p, spec, job):
 
 
 def observe(p, spec, plan, proof):
-    job = accepted(p, plan)
+    # Reopening a consumed confirmation without three matching records must
+    # remain a read-only investigation, including on a fresh desktop session.
+    try:
+        job = accepted(p, plan)
+    except (OSError, ValueError, TypeError, KeyError):
+        return response("unknown", proof)
     state, result = pbs_scheduler.query_job(job, project=p)
     if state == pbs_qstat.JobState.MISSING:
         try:

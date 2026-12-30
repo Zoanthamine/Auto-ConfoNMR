@@ -308,16 +308,16 @@
     "sha256": "1ab0bb560b80585ce42db5988d34262b57fae8bbdd487d6bf723c89a162f6d74"
   },
   "pbs_live_panel.py": {
-    "bytes": 13606,
-    "sha256": "9b5757ea2d10b1ff58430a875bd656ab30f2b77108cb209ba833de1691bc0a39"
+    "bytes": 13921,
+    "sha256": "936689645140ebf26bd4323f50d1f5eef1e30b2080da5d7b5d028ad479512bb0"
   },
   "pbs_live_ssh.py": {
     "bytes": 2439,
     "sha256": "8ca174f72133c58c7d87350ee51ef18b650753def97df950abbb3297e2f83bfc"
   },
   "pbs_live_status.py": {
-    "bytes": 5652,
-    "sha256": "7c89fdd722222b97d034f42f39a7a6779f98f55b43db630d449dd10f188b1ed1"
+    "bytes": 5916,
+    "sha256": "9d72156b6c392c5611f93d268ba38b6d3c5252cf80b728ff67199933d244bf79"
   },
   "pbs_material.py": {
     "bytes": 3838,

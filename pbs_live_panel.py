@@ -164,6 +164,9 @@ def project_panel(s, *, english=False, busy=False, failure=None):
             if step == "complete" or s.get("files"):
                 view += ['<p>', t("站内报告已核验", "On-site report verified"),
                          f' · {s["files"]} ', t("个文件", "files"), f' · {s["attachments"]} ', t("个附件", "attachments"), '</p>']
+            if step not in ("blocked", "unknown"):
+                view += ['<small>', t("站内三份受理记录已生成并核对一致。", "Three matching admission records verified on site."),
+                         '</small><code>pbs-requests.json · workflow/submissions.tsv · 提交记录.json</code>']
             if s.get("receipt"):
                 view += ['<p>', t("回执", "Receipt"), ' <code>', e(s["receipt"]), '</code></p>']
             view += ['<footer><small>', t("仅查询当前工程，报告留在站内。", "Read-only status. Reports stay on site."),

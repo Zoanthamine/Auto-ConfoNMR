@@ -102,6 +102,10 @@ class PrivateSite(unittest.TestCase):
         self.assertRaises(PermissionError, self.station.handle, "submit", dict(req, proof="a"*64))
         self.assertRaises(ConnectionError, self.station.handle, "submit", req)
         fresh = self.open()
+        for action in ("preview", "status"):
+            pending = fresh.handle(action, self.request)
+            self.assertEqual(pending["stage"], "unknown")
+            self.assertEqual(pending["proof"], req["proof"])
         self.assertRaises(PermissionError, fresh.handle, "submit", req)
         with self.assertRaises(PermissionError):
             fresh.handle("preview", dict(self.request, spec=dict(self.spec, candidate="Changed")))
