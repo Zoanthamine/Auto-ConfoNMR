@@ -40,6 +40,9 @@ jobs:
           with open(os.environ["GITHUB_ENV"], "a", encoding="utf-8") as env:
               for key in ("TMPDIR", "TEMP", "TMP"):
                   print(f"{key}={root}", file=env)
+      - name: Compare private directory permissions on an empty Windows fixture
+        if: runner.os == 'Windows'
+        run: python -IB -X utf8 tests/ci_private_directory.py
       - name: Install Python test dependencies
         run: python -m pip install -r requirements.txt scipy
       - name: Check import direction, time-limited exceptions and isolated snapshots
