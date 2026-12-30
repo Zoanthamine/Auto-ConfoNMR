@@ -28,6 +28,18 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version: "3.12"
+      - name: Use the canonical test directory for literal worker path checks
+        shell: python
+        run: |
+          import os
+          from pathlib import Path
+          import tempfile
+
+          # A Windows runner may supply TEMP as an 8.3 alias.
+          root = Path(tempfile.gettempdir()).resolve(strict=True)
+          with open(os.environ["GITHUB_ENV"], "a", encoding="utf-8") as env:
+              for key in ("TMPDIR", "TEMP", "TMP"):
+                  print(f"{key}={root}", file=env)
       - name: Install Python test dependencies
         run: python -m pip install -r requirements.txt scipy
       - name: Check import direction, time-limited exceptions and isolated snapshots

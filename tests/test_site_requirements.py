@@ -27,7 +27,7 @@ class WorkflowCheckTests(unittest.TestCase):
     """Exercise the actual CLI branch, including validation of the supplied inputs."""
 
     def setUp(self):
-        self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
         self.resources = self.root / "resources"
         self.resources.mkdir()
         self.job = self.root / "job.json"
