@@ -140,8 +140,8 @@
     "sha256": "416aba229d27f9930076316f2fce202337bae3f4e2aede23676382bda61254ff"
   },
   "local_desktop.py": {
-    "bytes": 15451,
-    "sha256": "40f3dd687aa98a4508241efda906cc80e41d500b95947343a82c4d709244fc34"
+    "bytes": 17382,
+    "sha256": "a6e73f2af6ead2ebc2d78cad7f17caa64febdd126b3d176d6effaffbc2003cd1"
   },
   "local_ledger.py": {
     "bytes": 15475,

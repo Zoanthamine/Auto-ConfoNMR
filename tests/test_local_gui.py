@@ -51,10 +51,12 @@ class Window(unittest.TestCase):
         self.assist.configure(token, self.port, before, local_desktop.OFF, save=True)
         self.port.spec = dict(quick, mode="sdf-refine")
         self.assist.configure(token, self.port, after, dict(submit=True, publish=True), save=True)
-        plan = dict(confirmation="c"*64, previous=dict(quick, version=version))
+        plan = dict(confirmation="c"*64, scope={"path":"/compute"}, pool={"instance":"pool"},
+                    previous=dict(quick, version=version), active=dict(self.port.spec, version="version-"+"2"*64))
         self.port.invoke.side_effect = [plan, dict(state="rollback", active=version)]
         action = self.assist.handle(token, dict(action="rollback"))
-        self.assist.handle(token, dict(action="confirm", key=action["key"], confirmed=True))
+        result = self.assist.handle(token, dict(action="confirm", key=action["key"], confirmed=True))
+        self.assertNotIn("reason", result)
         reopened = local_desktop.Assistant(self.server.control, "alice", lambda:"alice")
         reopened.kit, reopened.state = self.assist.kit, self.state
         self.port.active_python.return_value = "/unrecorded/runtime/bin/python3.12"
@@ -80,7 +82,7 @@ class Window(unittest.TestCase):
         for change in ("ledger", "destination", "matching"):
             with self.subTest(change=change):
                 self.assist.state = self.state/change
-                self.state.mkdir(exist_ok=True)
+                self.state.mkdir(mode=0o700, exist_ok=True)
                 port.destination = None
                 port.spec = dict(port.spec, pin="a"*64)
                 self.assist.configure(token, port, old, local_desktop.OFF, save=True)
@@ -96,6 +98,65 @@ class Window(unittest.TestCase):
                     with self.assertRaisesRegex(ValueError, "changed"):
                         self.assist.reopen(token)
                     port.verify.assert_not_called()
+
+    def rollback_fixture(self, old, new):
+        port = self.port
+        def entry(label):
+            return dict(mode="sdf-quick" if label == "1" else "sdf-refine", external_xtb=False,
+                        pin=label*64, version="version-"+label*64, confirmation=label*64)
+        def save(item):
+            port.spec = {k:item[k] for k in ("mode", "external_xtb", "pin")}
+            record = dict(site=item["version"], mode=item["mode"], diagnosis={}, ledger="pool",
+                          python="/compute/"+item["version"]+"/runtime/bin/python3.12")
+            self.assist.configure(self.token, port, record, local_desktop.OFF, save=True)
+        self.assist.handle(self.token, dict(action="inspect"))
+        previous, active = entry(old), entry(new)
+        if not (self.assist.state/"station.json").exists():
+            save(previous)
+        save(active)
+        self.assist.kit.update(pin=active["pin"], previous_pin=previous["pin"])
+        plan = dict(confirmation="c"*64, scope={"path":"/compute"}, pool={"instance":"pool"},
+                    previous=previous, active=active)
+        result = dict(state="rollback", active=previous["version"])
+        port.invoke.side_effect = [plan, result]
+        reviewed = self.assist.handle(self.token, dict(action="rollback"))
+        return plan, result, dict(action="confirm", key=reviewed["key"], confirmed=True)
+
+    def test_two_upgrades_return_to_the_actual_legacy_station(self):
+        for new in ("2", "3"):
+            plan, result, request = self.rollback_fixture("1", new)
+            self.assertEqual(self.assist.handle(self.token, request), result)
+            saved = local_desktop._station(self.state/"station.json")
+            self.assertEqual(saved["spec"]["pin"], plan["previous"]["pin"])
+            self.assertEqual(saved["record"]["site"], result["active"])
+            self.assertEqual(saved["previous"]["spec"]["pin"], plan["active"]["pin"])
+            self.assertIsNone(self.assist.target)
+            self.assertIsNone(self.assist.record)
+        self.port.verify.assert_not_called()
+
+    def test_rollback_does_not_replace_an_unrelated_or_changed_station(self):
+        for reason in ("receipt", "ledger", "destination", "version", "later_save"):
+            with self.subTest(reason=reason):
+                self.state.mkdir(mode=0o700, exist_ok=True)
+                self.assist.state = self.state/reason
+                self.port.destination = None
+                plan, result, request = self.rollback_fixture("1", "2")
+                path = self.assist.state/"station.json"
+                if reason == "receipt":
+                    result["active"] = "version-"+"9"*64
+                elif reason == "ledger":
+                    plan["pool"]["instance"] = "different"
+                elif reason == "destination":
+                    self.port.destination = {"distro":"different"}
+                elif reason == "version":
+                    plan["scope"]["path"] = "/different"
+                else:
+                    newer = local_desktop._station(path)
+                    newer["record"]["site"] = "newer"
+                    local_desktop.personal_site.write_record(path, dict(newer, digest=local_desktop.fingerprint(newer)))
+                before = path.read_bytes()
+                self.assist.handle(self.token, request)
+                self.assertEqual(path.read_bytes(), before)
 
     def test_no_writes_without_same_session_and_unused_consent(self):
         def call(op, **kw):

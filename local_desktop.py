@@ -63,6 +63,27 @@ def _save_station(path, data):
     personal_site.write_record(path, saved)
 
 
+def _restore_station(path, target, record, kit, plan, result):
+    """Keep the active site at the top level for older desktops and later upgrades."""
+    old = plan["previous"]
+    require(result["state"] == "rollback" and result["active"] == old["version"]
+            and old["pin"] in (kit["pin"], kit.get("previous_pin"))
+            and plan["active"]["pin"] == kit["pin"], "site_changed")
+    private_directory(path.parent)
+    with personal_site.locked(path.with_suffix(".lock")):
+        current = _station(path)
+        previous = current.get("previous")
+        require(previous and _same_pool(current, previous) and current["record"] == record
+                and current["spec"] == target.spec and current["destination"] == target.destination
+                and record["ledger"] == plan["pool"]["instance"], "site_changed")
+        for saved, activation in ((current, plan["active"]), (previous, old)):
+            python = plan["scope"]["path"] + "/" + activation["version"] + "/" + local_compute.PYTHON
+            require(saved["record"]["python"] == python and saved["record"]["mode"] == activation["mode"]
+                    and saved["spec"] == {k:activation[k] for k in ("pin", "mode", "external_xtb")},
+                    "site_changed")
+        _save_station(path, previous)
+
+
 class Assistant:
     def __init__(self, control, owner, identify):
         self.control, self.owner, self.identify = control, owner, identify
@@ -94,7 +115,8 @@ class Assistant:
         if save:
             private_directory(self.state, create=True)
             data = dict(spec=target.spec, destination=target.destination, record=record)
-            _save_station(self.state/"station.json", data)
+            with personal_site.locked(self.state/"station.lock"):
+                _save_station(self.state/"station.json", data)
         self.epoch += 1
         epoch = self.epoch
 
@@ -243,6 +265,14 @@ class Assistant:
                 self.epoch += 1
                 result = target.invoke("maintain", operation=op, confirmation=plan["confirmation"], confirmed=True)
                 self.target = self.record = None
+                if op == "rollback" and record is not None:
+                    self.guard(token)
+                    try:
+                        _restore_station(self.state/"station.json", target, record, self.kit, plan, result)
+                    except (KeyError, OSError, TypeError, ValueError, RuntimeError):
+                        # The Linux switch is already committed. Preserve unrelated
+                        # desktop state and ask for diagnosis instead of replaying it.
+                        return dict(result, reason=HINT["site_changed"])
                 return result
 
             return self.review(token, op, plan, maintain)
