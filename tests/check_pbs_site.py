@@ -57,12 +57,13 @@ def check_manifest(project, workflow):
 
 
 def main(argv, *, registered_config=None):
-    if len(argv) != 1:
-        print("Usage: python -I -B tests/check_pbs_site.py PROJECT")
+    single_fast = len(argv) == 2 and argv[0] == "--single-fast"
+    if not single_fast and len(argv) != 1:
+        print("Usage: python -I -B tests/check_pbs_site.py [--single-fast] PROJECT")
         return 2
     stage = "project"
     try:
-        project = Path(argv[0]).resolve(strict=True)
+        project = Path(argv[-1]).resolve(strict=True)
         workflow = project / "workflow"
         require(not any(c in str(project) for c in ", \n\r"))
         stage = "manifest"
@@ -90,7 +91,17 @@ def main(argv, *, registered_config=None):
         require(not job.get("allow_local_compute") and job["software"] == site["software"])
         require(text(project, "project.ini") == pc.settings_text(job))
         require(len(job["candidates"]) == 1 and job["charge"] == 0 and job["multiplicity"] == 1)
-        require(quick_conformers(job["modules"]) and job["sampling_engine"] == "crest_gfn2_quick")
+        modules = job["modules"]
+        if single_fast:
+            require(modules["base"] == "nmr" and modules["conformer_weight"] == "free_energy")
+            require(job["methods"] == ["NMR_fast"] and job["max_conformers"] == 1)
+            require(job["opt_engine"] == "orca_b97_3c" and job["opt_solvation"] == "none")
+            require(job["solvent"] == "chloroform" and job["sampling_solvation"] == "alpb")
+            require(not any(modules[name] for name in ("coupling", "ecd", "dp5", "ann_pra")))
+            require(job.get("hbond_profile", "off") == "off")
+        else:
+            require(quick_conformers(modules))
+        require(job["sampling_engine"] == "crest_gfn2_quick")
         require(job["openconf"]["enabled"] is False)
         for candidate in job["candidates"]:
             path = Path(candidate["input"])
@@ -108,7 +119,7 @@ def main(argv, *, registered_config=None):
         # Site exceptions can include hostnames, private paths and account identifiers.
         print("FAIL " + stage)
         return 1
-    print("PASS PBS snapshot")
+    print("PASS PBS single-fast snapshot" if single_fast else "PASS PBS snapshot")
     return 0
 
 

@@ -291,13 +291,21 @@
     "bytes": 9961,
     "sha256": "1c3d6315883317fd04da8490d4bc43978e95ed5c46e00e2e6d4a624cbe96b54b"
   },
+  "pbs_inspection.py": {
+    "bytes": 4980,
+    "sha256": "d326c2ab150cb85803094b1df3ed0b2710f6738664b5efdfd9e5f5901379840f"
+  },
   "pbs_monitor.py": {
     "bytes": 6125,
     "sha256": "a4f1e8767791b408863f3e318bf4e337d091e1fa350021a3283f7951d1337fa4"
   },
   "pbs_panel.py": {
-    "bytes": 11686,
-    "sha256": "78436bef49b002651306a561f6d384922ce8fd54ee489a9e36c196634b33582a"
+    "bytes": 18954,
+    "sha256": "161249a5f0974588946c71b753d6eeac529481410798e7b935c957acb4355685"
+  },
+  "pbs_probe.py": {
+    "bytes": 9470,
+    "sha256": "d7b7a2199486a9bf177b9910e6d27fb509962c308c01f76fa9888329648cff1e"
   },
   "pbs_project.py": {
     "bytes": 11947,
@@ -306,6 +314,10 @@
   "pbs_qstat.py": {
     "bytes": 9395,
     "sha256": "e48575e5c5eecd31f794702ffcb8666a6e6843ee394e14675516766a072015ab"
+  },
+  "pbs_readonly.py": {
+    "bytes": 4729,
+    "sha256": "f7e74c736f07dd19f289c8dc91060f50e7d3ff30798e47bddbc8f65a73507af1"
   },
   "pbs_receipts.py": {
     "bytes": 10719,
@@ -322,6 +334,10 @@
   "pbs_scheduler.py": {
     "bytes": 19112,
     "sha256": "d81005a098982a2ad3642c7bacd3d6f9f8ac4b2d0b182a56251fa320ade38b33"
+  },
+  "pbs_ssh.py": {
+    "bytes": 7723,
+    "sha256": "9e3164f94441255fcb2a388fcd9a4d9e23fa1bed9ffd1fda3fd5bdfbfc916577"
   },
   "pbs_wizard.py": {
     "bytes": 9243,

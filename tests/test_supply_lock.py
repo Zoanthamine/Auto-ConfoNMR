@@ -34,6 +34,7 @@ component_cache supply_verify quick_upgrade
 local_desktop local_port local_windows local_windows_channel local_windows_native
 pbs_access pbs_environment pbs_resources pbs_project pbs_dispatch pbs_monitor
 pbs_release pbs_delivery pbs_wizard pbs_panel
+pbs_inspection pbs_ssh pbs_probe pbs_readonly
 """
 PAGES = """
 assignments.js destination.js locale.js model-options.js model-payload.js model-state.js

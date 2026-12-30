@@ -1,5 +1,9 @@
 module,logical_id,layer,legacy_cycle,legacy_targets
 pbs_access,pbs_access,application,,
+pbs_inspection,pbs_inspection,application,,
+pbs_ssh,pbs_ssh,adapter,,
+pbs_probe,pbs_probe,adapter,,
+pbs_readonly,pbs_readonly,host,,
 pbs_environment,pbs_environment,domain,,
 pbs_resources,pbs_resources,domain,,
 pbs_project,pbs_project,host,,

@@ -20,7 +20,7 @@ Predict solution spectra for one structure or compare candidate structures again
 
 **Historical calculation example.** The 2-butanol case at `ff119142` passed three checks on both native Ubuntu 26.04.1 LTS in VMware and Windows 11 with WSL2 Ubuntu 22.04.5 LTS. T41 ran from structure to prediction report. T42 verified report reissue and delivery recovery without recalculation. After a WSL transfer interruption only the missing file was fetched. T44 refined a [complete GFN2 ensemble](docs/verified-ensemble.md) without resampling. Both runs were prediction-only, with no experimental ranking. One of the 56 weighted shifts in native T44 differed by 0.0001 ppm. This observation applies only to that case.
 
-The results cover those versions, inputs and environments. A lightweight site check can still report `unverified`. The [remote PBS wizard](docs/pbs-wizard.md) has passed isolated simulations only. Connection, submission, cancellation and transfer still need separate authorization and testing on a real site.
+The results cover those versions, inputs and environments. A lightweight site check can still report `unverified`. A trusted source desktop can opt into [live read-only PBS checks](docs/pbs-readonly.md). The [full wizard rehearsal](docs/pbs-wizard.md) still uses isolated simulations. Actual project creation and submission remain separate login-node operations.
 
 ## Web Studio
 

@@ -107,6 +107,20 @@ memory plus **more than 4 GiB** of headroom. Stop if the budget is unsuitable.
    after spooling and exit 0. Check the candidate's `conformers.json` under
    `过程文件` for electronic weights. This case does not exercise DFT refinement.
 
+## Separate one-conformer NMR check
+
+Only after the quick test and a separate resource and software review, create a
+new project for a single explicit-H neutral singlet SDF. Use the same sampling
+engine, disable OpenConf and choose `--task-preset economy_nmr --cap 1 --solvent chloroform`
+in place of the conformer-only preset and electronic weighting. Use the site's
+trusted source tree to check it with
+`"$PY" -IB tests/check_pbs_site.py --single-fast "$PROJECT"`.
+The default check continues to reject DFT work. The alternate check requires
+one capped refinement, gas-phase B97-3c, ALPB chloroform sampling, NMR_fast only,
+and no additional ECD, coupling, ANN or DP5 stages. Review the actual generated
+decks, software, memory and wall time separately. One selected geometry still
+needs multiple ORCA invocations. Neither static check submits work.
+
 ## Share a redacted result
 
 Report the reviewed commit, Linux and Python versions, PBS family/version,

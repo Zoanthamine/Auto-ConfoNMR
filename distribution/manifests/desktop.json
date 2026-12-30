@@ -73,14 +73,18 @@
     "pbs_delivery.py",
     "pbs_dispatch.py",
     "pbs_environment.py",
+    "pbs_inspection.py",
     "pbs_monitor.py",
     "pbs_panel.py",
+    "pbs_probe.py",
     "pbs_project.py",
     "pbs_qstat.py",
+    "pbs_readonly.py",
     "pbs_receipts.py",
     "pbs_release.py",
     "pbs_resources.py",
     "pbs_scheduler.py",
+    "pbs_ssh.py",
     "pbs_wizard.py",
     "personal_site.py",
     "plan_protocol.py",
@@ -217,7 +221,7 @@
   "role": "desktop",
   "schema": 1,
   "tree": {
-    "bytes": 3029103,
-    "sha256": "0f53f502af8b02852e2d849300c18a3c72fa94f5b779f6fd5da27b847c49a85d"
+    "bytes": 3063273,
+    "sha256": "cbc69d266666ccb4fd6e6bd10db98c36964e23c0079f4b9b077bac846b7f127c"
   }
 }

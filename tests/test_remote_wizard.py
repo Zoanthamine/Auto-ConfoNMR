@@ -294,3 +294,45 @@ class RemoteWizardTests(unittest.TestCase):
                 self.assertEqual(sim.step("refresh")["step"], "refresh")
                 self.assertEqual(sim.nodes, [])
             self.assertIsNone(sim.lab.release)
+
+
+class ReadOnlyWindowTests(unittest.TestCase):
+    def test_pinned_desktop_panel_is_read_only_and_closes_on_target_change(self):
+        from pbs_readonly import ReadOnlyPanel
+        from test_pbs_inspection import FakeRead
+        read = FakeRead()
+        panel = ReadOnlyPanel(read.wizard)
+        self.addCleanup(panel.close)
+        home = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        with desktop_host.session(home, remote_panel=panel.bind, headless=True) as (bench,windows,_):
+            bench.click('[data-target="pbs"]')
+            bench.click("#openEnvironment")
+            expect(bench.locator("#environmentHint")).to_contain_text("独立窗口")
+            view, = windows
+            self.assertTrue(view is panel.window)
+            self.assertEqual(read.calls, [])
+            self.assertEqual(view.evaluate("typeof window.requestEnvironment"), "undefined")
+            self.assertEqual(view.url,"about:blank")
+            self.assertFalse(view.evaluate("navigator.onLine"))
+            def click(action):
+                view.locator('[data-action="'+action+'"]').click()
+                panel.tick()
+            click("connect")
+            click("quick")
+            expect(view.locator('tbody')).to_contain_text("crest")
+            self.assertNotIn("orca",view.locator("tbody").inner_text())
+            click("refine")
+            click("language")
+            expect(view.locator("tbody")).to_contain_text("orca")
+            self.assertEqual(read.calls, ["identity","quick","refine"])
+            for name in ("submit","cancel","freeze","publish","prepare","transfer"):
+                self.assertEqual(view.locator('[data-action="'+name+'"]').count(),0)
+            view.set_viewport_size({"width":375, "height":760})
+            self.assertTrue(view.evaluate("document.documentElement.scrollWidth<=innerWidth"))
+            click("logout")
+            self.assertEqual(view.locator("tbody").count(),0)
+            click("connect")
+            bench.click('[data-target="local"]')
+            panel.tick()
+            self.assertTrue(view.is_closed())
+            self.assertIsNone(panel.model)

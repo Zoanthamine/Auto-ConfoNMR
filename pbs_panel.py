@@ -166,3 +166,104 @@ def panel(s, *, english=False, report=None, failure=False):
                 (t("报告及公开附件", "Report and public files") if s["scope"] == "derived"
                  else t("禁止外传", "No export")) + "</aside></main>")
     return "".join(html)
+
+
+def inspection_panel(state, *, english=False, failure=False, busy=False):
+    """An offline, check-only view. Never render the registration or raw command output."""
+    def t(zh,en):
+        return en if english else zh
+
+    def button(action,zh,en,primary=False):
+        attrs = ' class="primary"' if primary else ''
+        if busy:
+            attrs += ' disabled'
+        return f'<button data-action="{action}"{attrs}>{t(zh,en)}</button>'
+
+    def label(key):
+        names = {
+            "visible":("可见","Visible"), "missing":("未找到","Missing"), "unknown":("待核实","Unverified"),
+            "private":("私有","Private"), "reserved":("私有目录预留","Private reservation"),
+            "exclusive":("独占改名","Exclusive rename"), "route":("路由队列","Routing queue"),
+            "execution":("执行队列","Execution queue"), "disabled":("未启用","Disabled"),
+            "unsupported":("模板不匹配","Policy mismatch"), "matched":("目标匹配","Destinations match"),
+            "mismatch":("目标不符","Destination mismatch"), "direct":("直接执行","Direct"),
+            "quick":("构象快筛","Quick screen"), "refine":("NMR 精修","NMR refinement"),
+            "fixed":("固定构象精修","Fixed ensemble"), "ecd":("ECD 精修","ECD refinement"),
+            "torque":("Torque","Torque"),"pbs":("PBS","PBS"),
+        }
+        return t(*names[key]) if key in names else escape(str(key))
+
+    step = state["step"]
+    connected = step in ("connected","checked")
+    html = ['<!doctype html><html lang="'+t("zh-CN","en")+'"><meta charset="utf-8">',
+            '<meta name="viewport" content="width=device-width,initial-scale=1">',
+            """<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">""",
+            '<title>'+t("PBS 站点检查","PBS site check")+'</title>',
+            '<style>'+_STYLE+'td,th{overflow-wrap:anywhere}button:disabled{opacity:.55} '
+            '.facts{display:flex;gap:8px;flex-wrap:wrap}.facts span{background:#edf5f3;padding:7px 12px;border-radius:6px}'
+            'h2{font-size:19px}td:nth-child(2),td:last-child{width:25%}</style>',
+            f'<main data-revision="{int(state["revision"])}"><header><b>ConfoNMR　/　PBS</b>',
+            t("真实站点 · 只读检查","Live site · Read-only inspection"),
+            button("language","English","中文"),'</header><nav>']
+    for n, title in enumerate((t("身份核验","Identity"),t("登录环境","Login environment"),
+                               t("节点待分配","Worker pending"))):
+        cls = "done" if connected and not n else "active" if n == int(connected) else ""
+        html.append(f'<div class="{cls}">0{n+1}　{title}</div>')
+    html.append('</nav><section><div class="bar"><h1>'+t("站点环境检查","Site inspection")+'</h1>')
+    if connected:
+        html.append(button("logout","断开连接","Disconnect"))
+    html.append('</div>')
+    if failure or step=="expired":
+        html.append('<p class="warn">'+(t("会话已过期，请重新核验身份。","Session expired. Verify the connection again.")
+                    if step=="expired" else t("检查已停止，旧结果已清除。请核对登记、主机密钥、账号和 PBS 客户端。",
+                    "Check stopped. Results cleared. Verify registration, host key, account and PBS client."))+'</p>')
+    if busy:
+        html.append('<p role="status">'+t("正在核验，请稍候…","Checking…")+'</p>')
+    elif not connected:
+        html.append('<p>'+t("仅使用桌面端预先登记的密钥与站点。先核对主机、登录身份和 PBS 客户端。",
+            "Use only the desktop registration. Check the host key, login account and PBS client first.")+'</p>')
+        html.append(button("connect","验证已登记站点","Verify registered site",True))
+    else:
+        html.append('<p>'+t("主机密钥、登录身份与 PBS 客户端已核验。选择任务查看所需组件。",
+            "Host key, login identity and PBS client checked. Select a task to inspect its requirements.")+'</p>')
+        html.append('<div class="facts">')
+        for mode in ("quick","refine","fixed","ecd"):
+            html.append(button(mode,label(mode),label(mode),mode==state.get("facts",{}).get("mode","quick")))
+        html.append('</div>')
+    html.append('</section>')
+    if step == "checked" and not busy:
+        r=state["facts"]
+        rows=r["tools"]
+        n=sum(x=="visible" for x in rows.values())
+        html.append('<section><h2>'+label(r["mode"])+t(" · 登录端"," · Login host")+'</h2>')
+        html.append('<div class="facts">'+"".join('<span>'+v+'</span>' for v in (
+            label(r["scheduler"])+" "+label(r["version"]), "Python "+label(r["python"]),
+            label(r["arch"]), label(r["queue"])+" · "+label(r["route"])))+'</div>')
+        html.append('<div class="grid">')
+        for key,heading,number in (
+                ("visible",t("可见","Visible"),n),
+                ("missing",t("未找到","Missing"),list(rows.values()).count("missing")),
+                ("unknown",t("待核实","Unverified"),list(rows.values()).count("unknown"))):
+            css=' class="warn"' if number and key!="visible" else ""
+            html.append(f'<div{css}><b>{number}</b>{heading}</div>')
+        html.append('</div>')
+        if (r["queue"] not in ("execution","route") or r["route"] not in ("matched","direct")
+                or not r["python"].startswith("3.12.")):
+            html.append('<p class="warn">'+t("请复核 Python 版本、队列策略或路由目标。","Review Python version and queue routing.")+'</p>')
+        html.append('<p>'+t("项目目录　","Projects · ")+label(r["storage"])+"　/　"+label(r["publication"])+"　/　"+
+                    t("暂存区　","Scratch · ")+label(r["scratch"])+'</p>')
+        html.append('<p>'+t("卷可用空间估算 ","Estimated filesystem space ")+
+                    (str(r["available_gib"])+" GiB" if r["storage"] in ("visible","private") else label("unknown"))+
+                    t("，个人配额另核。"," (quota unverified).")+'</p>')
+        html.append('<table><thead><tr><th>'+t("依赖项","Requirement")+'</th><th>'+t("登录端","Login")+
+                    '</th><th>'+t("计算节点","Worker")+'</th></tr></thead><tbody>')
+        for name,value in rows.items():
+            html.append('<tr><td>'+escape(name)+'</td><td>'+label(value)+'</td><td>'+label("unknown")+'</td></tr>')
+        html.append('</tbody></table></section>')
+        if "scipy" in r["optional"]:
+            html.append('<section>'+t("可选依赖 · 布居敏感性分析　","Optional · Population sensitivity　")+
+                        'SciPy　'+label(r["optional"]["scipy"])+'</section>')
+    html.append('<aside>'+t("仅检查登录端元数据。程序可见不代表许可证、动态库或节点可用。此窗口不能安装、上传、提交或取消作业。",
+               "Login metadata only. Visibility does not establish licensing, library or worker compatibility. "
+               "This window cannot install, upload, submit or cancel.")+'</aside></main></html>')
+    return "".join(html)
