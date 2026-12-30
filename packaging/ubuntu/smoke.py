@@ -89,6 +89,7 @@ def dialog(process, title, screenshot, key=None, timeout=180):
                                  capture_output=True, text=True)
             if err.returncode == 0:
                 dialog(process, "Repair", screenshot.with_suffix(".error.png"), "o", 5)
+                time.sleep(1)  # Let the private interpreter flush its diagnostic.
                 raise RuntimeError("Unexpected repair dialog")
     raise TimeoutError(name)
 
@@ -148,6 +149,18 @@ def inspect_deb(deb, stage, out):
 
 def rehearse(deb, home, system, samples, out):
     launcher = inspect_deb(deb, system, out)
+    # Unprivileged extraction cannot reproduce root:root ownership. Mirror
+    # the ordinary user's effective r-x access to the packaged font folder
+    # so Jammy fontconfig uses the private HOME cache instead of writing .uuid.
+    fonts = launcher.parent / "image/graphics/fonts"
+    fonts.chmod(0o555)
+    try:
+        return exercise(launcher, home, samples, out)
+    finally:
+        fonts.chmod(0o755)
+
+
+def exercise(launcher, home, samples, out):
     target = home / "Auto-ConfoNMR-app"
     pointer, shortcut = target / "active.json", home / "Auto-ConfoNMR.desktop"
     # Mock ldd only in a sibling test script. The actual installer stays unmodified.
@@ -182,6 +195,8 @@ def rehearse(deb, home, system, samples, out):
     for row in gui["rounds"]:
         assert row["identical"] and row["candidates"] == 2 and row["peaks"] == 0
         assert row["practice_excluded"] == 7 and not any(row["observations"]["calls"].values())
+    for root in (image, launcher.parent / "image"):
+        assert not (root / "graphics/fonts/.uuid").exists()
     with launched(launcher, home, out / "remove.log") as p:
         dialog(p, "Setup", out / "reopen.png", "n")
         dialog(p, "Remove", out / "remove.png", "o")
