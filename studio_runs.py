@@ -298,7 +298,7 @@ class Runs:
                     return _UNAVAILABLE
                 item.update(view=view, online=True, delivery=self._delivery_status(engine, record, view))
                 self._save(name, item)
-                return (202 if submitting else 200), _public(item, submit, policy=True, publish=self.publish)
+                return (202 if submitting else 200), _public(item, submit and self.submit, policy=True, publish=self.publish)
         except PermissionError:
             raise
         except ChannelError as exc:

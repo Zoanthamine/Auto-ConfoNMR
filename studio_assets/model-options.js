@@ -1,11 +1,28 @@
+function setPortableAnalysis(restored,omitted){
+  state.restoredAnalysis=restored;
+  state.omittedAnalysis=omitted;
+  var entries=Object.entries(restored);
+  el('restoredAnalysis').textContent=entries.map(([k,v])=>k+' = '+v).join(' · ');
+  el('analysisNotice').hidden=!entries.length;
+  el('omittedAnalysis').textContent=omitted.join(', ');
+  el('analysisWarning').hidden=!omitted.length;
+}
+function resetPortableAnalysis(keys=Object.keys(state.restoredAnalysis)){
+  if(!keys.length)return;
+  var remaining={...state.restoredAnalysis};
+  keys.forEach(key=>delete remaining[key]);
+  setPortableAnalysis(remaining,state.omittedAnalysis.concat(keys).sort());
+}
 function taskChoices(){
   var methods=(state.methodOrder||nmrIds).filter(function(id){return el('nmr_'+id).checked});
   var modules={base:methods.length?'nmr':'conformers',conformer_weight:el('conformer_weight').value,
     ecd_states:Number(el('ecd_states').value),ecd_solvent:el('ecd_solvent').value,ecd_methods:el('ecd_tier').value.split(',')};
   moduleIds.forEach(function(id){modules[id]=el('mod_'+id).checked});
-  return {task_preset:el('task_preset').value,nmr_methods:methods,modules:modules};
+  return {task_preset:el('task_preset').value,nmr_methods:methods,modules:modules,
+          module_analysis:state.restoredAnalysis};
 }
 function applyTaskPreset(preset){
+  resetPortableAnalysis();
   state.methodOrder=null;
   nmrIds.forEach(function(id){el('nmr_'+id).checked=preset.methods.indexOf(id)>=0});
   moduleIds.forEach(function(id){el('mod_'+id).checked=preset.modules[id]});
@@ -15,10 +32,14 @@ function applyTaskPreset(preset){
 function onTaskPresetChange(){
   var name=el('task_preset').value;
   if(name!=='custom')applyTaskPreset(taskPresets[name]);
-  else el('conformer_weight').value='free_energy';
+  else{resetPortableAnalysis();el('conformer_weight').value='free_energy'}
   updateTaskControls();
 }
 function onTaskDetailChange(id){
+  var spectra=state.restoredAnalysis.spectrum_method;
+  if(spectra&&spectra.split(',').some(method=>!el('nmr_'+method).checked)){
+    resetPortableAnalysis(['spectrum_method']);
+  }
   if(el('conformer_weight').value==='gfn2_energy'){
     applyTaskPreset(taskPresets.conformers_only);
     el('conformer_weight').value='gfn2_energy';

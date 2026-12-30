@@ -7,6 +7,7 @@ var moduleIds=['ann_pra','coupling','ecd','spectra','noe','dp5'];
 var clusterSteps={{cluster_steps}}, nmrMethodDetails={{nmr_method_details}};
 state.assignmentRows=[];state.ch2Locks=new Map();state.alignmentVersion=0;state.assignmentInput='';
 state.observations=[];state.gridSource=null;state.originalBundle=null;
+state.restoredAnalysis={};state.omittedAnalysis=[];
 state.sourceVersion=0;state.importVersion=0;state.importing=false;state.readingCsv=false;
 state.pendingCandidates=new Set();
 function el(id){return document.getElementById(id)}

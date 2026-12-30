@@ -7,6 +7,12 @@
 <button data-local="history" data-en="Offline history">只读离线历史</button>
 <button data-local="recover" data-en="Reconnect to query or cancel">重连查询与取消</button>
 </div>
+<div id="localGrantState" class="row notice" hidden>
+<b data-en="Current window">当前窗口</b>
+<span id="localSubmitState" data-en=""></span>
+<span id="localPublishState" data-en=""></span>
+<button data-local="stop" data-en="Stop submissions and delivery now">立即停止提交与交付</button>
+</div>
 <p id="localStatus" role="status" aria-live="polite"></p>
 <div id="localHost" hidden>
 <label><span data-en="WSL 2 distribution">WSL 2 发行版</span><select id="localDistro"></select></label>
@@ -31,7 +37,7 @@
 </div>
 <div id="localGrants" hidden>
 <button data-local="ensemble" data-en="Register a verified XYZ set for this session">本次登记完整 XYZ 来源</button>
-<p data-en="This window only. Each submission and report still needs its own confirmation.">仅当前窗口有效。提交和报告仍需在任务页分别确认。</p>
+<p data-en="Review and confirm changes for this window. Stopping permissions preserves existing jobs and their history.">勾选后需复核并确认才生效。停止权限会保留已有作业和历史。</p>
 <label><input id="grantSubmit" type="checkbox"> <span data-en="Allow submission and retry">允许提交与重试</span></label>
 <label><input id="grantPublish" type="checkbox"> <span data-en="Allow report writing and mirroring">允许写报告与镜像</span></label>
 <button data-local="authorize" data-en="Review permissions">复核权限</button>

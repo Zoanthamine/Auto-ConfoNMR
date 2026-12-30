@@ -112,9 +112,10 @@
     function action(name,label) {
       const btn = add(box,'button',label);
       btn.dataset.action = name;
-      btn.disabled = tasks.offline || actions?.[name]?.enabled !== true;
+      const stopped = name === 'retry' && current.localGrants?.submit === false;
+      btn.disabled = stopped || tasks.offline || actions?.[name]?.enabled !== true;
       if (btn.disabled) {
-        btn.title = blockedReason(tasks.offline ? 'offline' : actions?.[name]?.reason);
+        btn.title = blockedReason(tasks.offline ? 'offline' : stopped ? 'read_only' : actions?.[name]?.reason);
         unavailable.push(label + ' · ' + btn.title);
       }
       btn.onclick = () => {
@@ -159,11 +160,12 @@
     add(root,'strong',state[d.state]);
     if (d.source) add(root,'code',t('发布版本','Published version') + ' · ' + d.source);
     if (d.remote && d.local) add(root,'code',t('本机版本','Local version') + ' · ' + d.local);
-    if (!d.enabled) add(root,'p',t('此宿主未开放发布与镜像传输。','Publication disabled on this host. Transfers disabled.')).className = 'muted';
+    const deliveryAllowed = d.enabled && current.localGrants?.publish !== false;
+    if (!deliveryAllowed) add(root,'p',t('此宿主未开放发布与镜像传输。','Publication disabled on this host. Transfers disabled.')).className = 'muted';
     if (!view.peaks) add(root,'p',t('未提供实验峰，只能发布预测结果。','No experimental peaks. Prediction only.')).className = 'muted';
     const existing = /^release_[0-9a-f]{32}$/.test(d.source);
     if (existing) $('publish').textContent = t('重新发布','Republish');
-    const writable = !tasks.offline && view.actions?.publish?.enabled === true;
+    const writable = deliveryAllowed && !tasks.offline && view.actions?.publish?.enabled === true;
     $('publish').disabled = !writable || !(existing || (d.state === 'pending' && d.source === null));
     $('prediction').disabled = $('publish').disabled || !view.peaks;
     if (d.remote) {
@@ -231,7 +233,7 @@
     $('runSubmission').hidden = !project;
     if (project) {
       const submitted = list.some(r => r.key === project.key) || tasks.requested === project.key;
-      const enabled = project.enabled && project.submit && !submitted && !tasks.offline;
+      const enabled = current.localGrants?.submit !== false && project.enabled && project.submit && !submitted && !tasks.offline;
       $('runConfirm').disabled = !enabled;
       $('submitRun').disabled = !enabled || !$('runConfirm').checked;
       const root = $('runProject');

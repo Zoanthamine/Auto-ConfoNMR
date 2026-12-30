@@ -13,11 +13,12 @@
 ## 迁移前后核对离线目录
 
 1. 在「报告查看器」点「核对样品目录」，选直接包含 `诊断报告.html` 的单个样品目录。浏览器会请求选择整个目录。工作台在本机读取文件，不上传目录、不登记工程，也不执行报告脚本。
-2. 展开「查看报告和附件的 SHA-256」。在源端和接收端分别核对 HTML 和每个附件的摘要。一个附件的重复链接只计一次。不同候选的同名文件按完整相对路径分列。摘要相同只说明所读字节相同，来源、发布版本与科学结论仍需另核。
-3. 遇到「部分附件需复核」，按原目录补齐缺件，核对大小写、文件与目录重名、Windows 保留名称。只改副本，重新选取目录再核对。单个文件须非空且不超过 32 MiB，HTML 使用 UTF-8。仅检查报告中的静态标准附件链接。其他链接列为跳过，无关文件不参与摘要计算。
-4. 点「仅预览此报告的 HTML」后，工作台才在沙箱内打开刚才读取的 HTML。页内脚本和内嵌导出可用，预览不会接收目录中的附件或下载权限。改选其他报告时，旧目录的核对结果自动清除。
+2. 发送方点「保存摘要清单」。清单 `report.sha256` 使用 UTF-8，每行是小写 SHA-256、两个空格和相对路径。清单包含 HTML 和引用的标准附件，按路径排序，同一链接只计一次。保留原件，按样品分开存放。分享前确认路径中的候选标识可披露，另行核实来源。
+3. 接收方先核对自己的样品目录，再点「比对来源清单」，选发送方的清单。分数表示匹配数与核对总数，包含 HTML。新增链接、丢失链接、缺文件和内容改变分别列出。内容改变时，差异项显示来源摘要，展开上方详情可查本机值。即使 HTML 和链接一起改变也会提示。未引用的文件不参与比对，清单中的路径不会触发额外读取。
+4. 遇到「部分附件需复核」，先按原目录补齐缺件，核对大小写、文件与目录重名、Windows 保留名称。单个文件须非空且不超过 32 MiB，HTML 使用 UTF-8。缺件、冲突、不可读取或含跳过的非标准链接时不能生成完整清单。清单上限 2 MiB。只修复副本，修改后重新选择目录再比对。结果只适用于刚才读取的字节，不能证明来源、发布版本或科学结论。
+5. 点「仅预览此报告的 HTML」后，工作台才在沙箱内打开刚才读取的 HTML。页内脚本和内嵌导出可用，预览不会接收目录中的附件或下载权限。改选其他报告时，旧目录的核对结果自动清除。
 
-**Offline folder check**　In Report Viewer, choose **Check sample folder** and select one sample folder containing `诊断报告.html` directly. Check the original and destination copies separately. Compare SHA-256 digests for the HTML and each linked standard attachment by relative path. Resolve missing files and case conflicts on a copy. The check reads local files only, skips nonstandard links and runs no report scripts. It verifies neither provenance nor scientific results. Choose **Preview HTML only** to run the report in the existing sandbox with embedded exports. Separate attachments remain unavailable there.
+**Offline folder check**　In Report Viewer, choose **Check sample folder** and select one folder containing `诊断报告.html` directly. On the source machine, use **Save inventory** after a complete read. Keep the resulting `report.sha256` separately for each sample and confirm permission to share the relative paths. On the receiving machine, check the folder and choose **Compare source inventory**. This compares the last read of the HTML and linked standard attachments, including missing and added links. The inventory is limited to 2 MiB. It cannot direct the viewer to read other files. Resolve differences on a copy and select the folder again after edits. Digests establish neither provenance nor scientific validity. Only **Preview HTML only** runs the report in the existing sandbox. Separate attachments remain unavailable there.
 
 ## 从宿主打开
 

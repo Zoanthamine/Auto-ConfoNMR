@@ -75,9 +75,13 @@ pre.attention{border-color:#f4be69;background:#fff7e8;color:#854000}
 .report-folder .file-pick-wrap{margin-right:8px}
 #reportCheck p{margin:8px 0}
 #reportCheck summary{cursor:pointer;color:#254676}
-#reportCheckList{max-height:20rem;overflow:auto;margin:6px 0;padding:0 0 0 28px}
-#reportCheckList li{padding:6px 0;border-top:1px solid var(--border)}
-#reportCheckList code{white-space:normal;overflow-wrap:anywhere}
+#reportCheck ol{max-height:20rem;overflow:auto;margin:6px 0;padding:0 0 0 28px}
+#reportCheck li{padding:6px 0;border-top:1px solid var(--border)}
+#reportCheck code{white-space:normal;overflow-wrap:anywhere}
+#reportInventory{border-top:1px solid var(--border);margin:10px 0}
+.inventory-actions{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+#inventoryStatus[data-state=match]{color:#14655d}
+#inventoryStatus:is([data-state=error],[data-state=different]),#inventoryDiff b{color:#914215}
 #reportCheck .digest{display:block;color:#475569;font-size:12px;white-space:normal;overflow-wrap:anywhere}
 #reportCheckStatus,#reportCheckList b{color:#14655d}
 #reportCheck:is([data-state=error],[data-state=partial]) #reportCheckStatus,#reportCheckList li:not([data-state=ok]) b{color:#914215}
@@ -208,6 +212,10 @@ header{padding:14px 20px;background:#183246}
 #environmentHint:empty{display:none}
 #setupChoices{border-top:1px solid #dce5ea;margin-top:12px;padding-top:4px}
 .portable-bar{border:1px dashed #a9c1cb;background:#f8fbfc}
+.portable-bar [role=status]{flex-basis:100%;min-width:0;font-size:13px;line-height:1.6}
+.portable-bar [role=status] code{white-space:normal;overflow-wrap:anywhere}
+#analysisNotice strong{color:#11635e}
+#analysisWarning strong{color:#914215}
 .portable-bar label.chk{font-size:13px;font-weight:600;gap:12px;flex-wrap:wrap;max-width:100%}
 .portable-bar .file-pick-btn{background:#fff;color:#11635e;border-color:#b3d3d0}
 @media(max-width:760px){

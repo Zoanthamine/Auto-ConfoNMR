@@ -9,6 +9,10 @@ function beginReport(){
   el('reportCheckList').replaceChildren();
   el('reportCheckDetails').hidden=true;el('reportCheckDetails').open=false;
   el('reportFolderPreview').hidden=true;el('reportFolderPreview').onclick=null;
+  el('reportInventory').hidden=true;
+  el('saveInventory').onclick=el('sourceInventory').onchange=null;
+  el('sourceInventory').value='';
+  inventoryStatus('', '');
   return ++reportSelection;
 }
 function showReportHtml(html){
@@ -103,6 +107,7 @@ function reportCheckRow(name,state,hex){
   var row=document.createElement('li'),label=document.createElement('b');
   row.dataset.state=state;
   label.textContent={ok:'已读取',missing:'未找到',conflict:'路径冲突',
+    unlinked:'本机报告缺少此链接',extra:'来源清单未列出',changed:'内容已变，来源摘要如下',
     unavailable:'文件为空、超出 32 MiB 或无法读取',skipped:'非标准链接，已跳过'}[state];
   row.append(label);
   if(state!=='skipped'){
@@ -118,6 +123,78 @@ function reportCheckRow(name,state,hex){
 async function reportDigest(bytes){
   var digest=await crypto.subtle.digest('SHA-256',bytes);
   return Array.from(new Uint8Array(digest),b=>b.toString(16).padStart(2,'0')).join('');
+}
+// This is a snapshot of the selected report, never a list of files to open.
+// Each line follows the two-space SHA256SUMS text format.
+var reportInventoryLimit=2*1024*1024;
+function parseReportInventory(bytes){
+  var text=new TextDecoder('utf-8',{fatal:true}).decode(bytes);
+  var expected=new Map(),paths=[];
+  for(var line of text.replace(/\r\n/g,'\n').replace(/\n$/,'').split('\n')){
+    var match=/^([0-9a-f]{64})  (.+)$/.exec(line);
+    if(!match)throw Error();
+    var name=match[2];
+    if(expected.has(name)||!(name==='诊断报告.html'||reportAttachmentPath(name)))throw Error();
+    expected.set(name,match[1]);
+    paths.push({webkitRelativePath:'sample/'+name,size:1});
+  }
+  if(!expected.has('诊断报告.html'))throw Error();
+  var index=reportFolderIndex(paths);
+  for(var path of expected.keys())if(index.find(path).state!=='ok')throw Error();
+  return expected;
+}
+function inventoryStatus(state,message,issues=[],total=0){
+  var status=el('inventoryStatus'),diff=el('inventoryDiff');
+  status.dataset.state=state;status.textContent=message;
+  el('inventoryTally').textContent=total?(total-issues.length)+' / '+total:'';
+  diff.hidden=!issues.length;
+  diff.replaceChildren();
+  for(var row of issues)diff.append(row);
+}
+function compareReportInventory(expected,observed,skipped){
+  var issues=[],paths=new Set([...expected.keys(),...observed.keys()]);
+  for(var path of paths){
+    var local=observed.get(path),reference=expected.get(path);
+    if(!local)issues.push(reportCheckRow(path,'unlinked'));
+    else if(local.state!=='ok')issues.push(reportCheckRow(path,local.state));
+    else if(!reference)issues.push(reportCheckRow(path,'extra'));
+    else if(reference!==local.hex)issues.push(reportCheckRow(path,'changed',reference));
+  }
+  for(var i=0;i<skipped;i++)issues.push(reportCheckRow(null,'skipped'));
+  var same=!issues.length;
+  inventoryStatus(same?'match':'different',same?'报告和附件与清单一致':'与来源清单不一致，请复核差异',
+                  issues,paths.size+skipped);
+}
+function offerReportInventory(selection,observed,skipped){
+  var save=el('saveInventory'),picker=el('sourceInventory'),revision=0;
+  el('reportInventory').hidden=false;
+  save.disabled=true;
+  if(!skipped&&[...observed.values()].every(entry=>entry.state==='ok')){
+    var lines=[...observed.keys()].sort().map(path=>observed.get(path).hex+'  '+path+'\n');
+    var blob=new Blob(lines,{type:'text/plain;charset=utf-8'});
+    if(blob.size<=reportInventoryLimit){
+      save.disabled=false;
+      save.onclick=()=>{
+        if(selection===reportSelection)downloadBlob('report.sha256',blob);
+      };
+    }else inventoryStatus('error','清单超过 2 MiB，无法保存。');
+  }
+  picker.onchange=async()=>{
+    var file=picker.files[0];
+    if(!file||selection!==reportSelection)return;
+    picker.value='';
+    var request=++revision;
+    inventoryStatus('checking','正在比对清单…');
+    try{
+      if(!file.size||file.size>reportInventoryLimit)throw Error();
+      var bytes=await file.arrayBuffer();
+      if(selection!==reportSelection||request!==revision)return;
+      compareReportInventory(parseReportInventory(bytes),observed,skipped);
+    }catch{
+      if(selection===reportSelection&&request===revision)
+        inventoryStatus('error','清单无效或无法读取，请使用不超过 2 MiB 的原始清单。');
+    }
+  };
 }
 async function checkReportFolder(input){
   var files=Array.from(input.files);
@@ -139,6 +216,7 @@ async function checkReportFolder(input){
     var html=new TextDecoder('utf-8',{fatal:true}).decode(bytes),pageDigest=await reportDigest(bytes);
     if(selection!==reportSelection)return;
     var names=reportLinkNames(html),list=document.createDocumentFragment(),read=0;
+    var observed=new Map([['诊断报告.html',{state:'ok',hex:pageDigest}]]),skipped=0;
     for(var name of names){
       var entry=reportAttachmentPath(name)?folder.find(name):{state:'skipped'};
       var hex='';
@@ -150,6 +228,8 @@ async function checkReportFolder(input){
         if(selection!==reportSelection)return;
       }
       list.append(reportCheckRow(name,entry.state,hex));
+      if(entry.state==='skipped')skipped++;
+      else observed.set(name,{state:entry.state,hex});
     }
     el('reportPageDigest').textContent=pageDigest;
     el('reportCheckList').replaceChildren(list);
@@ -158,6 +238,7 @@ async function checkReportFolder(input){
     var button=el('reportFolderPreview');
     button.onclick=()=>{if(selection===reportSelection)showReportHtml(html)};
     button.hidden=false;
+    offerReportInventory(selection,observed,skipped);
     if(read!==names.size)status('partial','部分附件需复核');
     else status('ready',names.size?'附件均已读取':'未发现附件链接');
   }catch{

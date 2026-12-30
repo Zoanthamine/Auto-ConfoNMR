@@ -99,6 +99,19 @@ class Assistant:
         require(self.identify() == self.owner, "changed")
         self.control.desktop_guard(self.owner, token)
 
+    def invalidate(self, token):
+        self.epoch += 1
+        self.control.local_grants(self.owner, token, stop=True)
+
+    def stop(self, token):
+        # The window can relinquish its own grants even when the site is offline.
+        # Keep the mounted engine so existing attempts can still be reconciled.
+        grants = self.control.local_grants(self.owner, token, stop=True)
+        require(grants is not None, "expired")
+        self.epoch += 1
+        self.pending = None
+        return dict(state="stopped", grants=grants)
+
     def review(self, token, action, details, callback):
         key = secrets.token_hex(32)
         self.pending = (token, key, monotonic()+600, callback)
@@ -119,7 +132,7 @@ class Assistant:
             data = dict(spec=target.spec, destination=target.destination, record=record)
             with personal_site.locked(self.state/"station.lock"):
                 _save_station(self.state/"station.json", data)
-        self.epoch += 1
+        self.invalidate(token)
         epoch = self.epoch
 
         def verify(session, action, project):
@@ -171,7 +184,7 @@ class Assistant:
         record = data["record"]
         if history:
             target.invoke("history", record=record)
-            self.epoch += 1
+            self.invalidate(token)
             target.mount(self.control, self.owner, token, record, OFF, lambda *_:False, history=True)
             return dict(state="history", mounted=True, grants=OFF)
         target.verify(record)
@@ -179,6 +192,8 @@ class Assistant:
 
     def handle(self, token, request):
         self.guard(token)
+        if request["action"] == "stop":
+            return self.stop(token)
         if self.token != token:
             self.epoch += 1
             self.token = token
@@ -200,7 +215,7 @@ class Assistant:
             return self.reopen(token, history=True)
         if op == "history":
             from studio_projects import Projects
-            self.epoch += 1
+            self.invalidate(token)
             projects = Projects(private_directory(self.state), {})
             projects.history_only = True
             self.control.mount_local(self.owner, token, projects, {}, **OFF, verify=lambda *_:False)
@@ -220,7 +235,7 @@ class Assistant:
                 result = self.setup.prepare(name, confirmed=True, expected=facts)
                 self.destination = result.get("target")
                 self.target = self.record = None
-                self.epoch += 1
+                self.invalidate(token)
                 return result
 
             return self.review(token, op, dict(distro=name, phase=facts.get("pending"),
@@ -233,7 +248,7 @@ class Assistant:
                 self.guard(token)
 
                 def install():
-                    self.epoch += 1
+                    self.invalidate(token)
                     runtime = target.install(plan)
                     self.target, self.record = target, None
                     return dict(state="unverified", components=runtime["components"], mode=runtime["mode"])
@@ -259,7 +274,7 @@ class Assistant:
             def install_refine():
                 if target.peer:
                     require(target.volumes(costs)["roles"] == detail["host_volumes"]["roles"], "changed")
-                self.epoch += 1
+                self.invalidate(token)
                 receiver = (lambda: target.peer.open_refine(pin=target.spec["pin"])) if target.peer else None
                 result = local_refine.apply_refine(plan, confirmed=True, licensed=True, open_receiver=receiver)
                 return dict(state="unverified", communication=result["communication"])
@@ -269,7 +284,7 @@ class Assistant:
             plan = target.invoke("maintain", operation=op)
 
             def maintain():
-                self.epoch += 1
+                self.invalidate(token)
                 result = target.invoke("maintain", operation=op, confirmation=plan["confirmation"], confirmed=True)
                 self.target = self.record = None
                 if op == "rollback" and record is not None:
@@ -299,6 +314,20 @@ class Assistant:
 
             return self.review(token, "configure", details, configure)
         require(record is not None, "site_changed")
+        if op == "authorize":
+            grants = {k:request[k] for k in OFF}
+            require(all(type(v) is bool for v in grants.values()), "target")
+
+            def authorize():
+                if grants == OFF:
+                    return self.stop(token)
+                target.verify(record)
+                return self.configure(token, target, record, grants)
+
+            if grants != OFF:
+                target.verify(record)
+            return self.review(token, op, dict(site=record["site"], mode=record["mode"],
+                               grants=grants, request=record["request"], storage=record["storage"]), authorize)
         plan = target.verify(record)
         if op == "ensemble":
             import verified_ensemble
@@ -323,16 +352,7 @@ class Assistant:
                 ranks=[1,2,4], scratch=plan["site"]["scratch_root"], **local_provision.WATER,
                 timeout_seconds=120, energy_span_below_Eh=1e-7)
             return self.review(token, op, detail, lambda: target.invoke("water", record=record, confirmed=True))
-        require(op == "authorize", "target")
-        grants = {k:request[k] for k in OFF}
-        require(all(type(v) is bool for v in grants.values()), "target")
-
-        def authorize():
-            target.verify(record)
-            return self.configure(token, target, record, grants)
-
-        return self.review(token, op, dict(site=record["site"], mode=record["mode"],
-                           grants=grants, request=record["request"], storage=record["storage"]), authorize)
+        raise ValueError("target")
 
 
 def bind(page, server, owner, identify):
@@ -340,15 +360,21 @@ def bind(page, server, owner, identify):
     url = server.url+"/wizard"
 
     def invoke(source, token, request):
+        trusted = False
         try:
             require(source["page"] is page and source["frame"] is page.main_frame
                     and page.url == page.main_frame.url == url and type(request) is dict, "expired")
-            return assistant.handle(token, request)
+            assistant.guard(token)
+            trusted = True
+            result = assistant.handle(token, request)
         except Exception as exc:
             code = getattr(exc, "code", str(exc))
             if not isinstance(code, str) or not re.fullmatch("[a-z_]{2,64}", code):
                 code = "check_failed"
             hints = {**REASONS, **local_refine_mpi.REASONS, **HINT}
-            return dict(state="blocked", code=code, reason=hints.get(code, "请检查目标、权限及离线包后复检，仍可建模和快筛。"))
+            result = dict(state="blocked", code=code, reason=hints.get(code, "请检查目标、权限及离线包后复检，仍可建模和快筛。"))
+        if trusted:
+            result = dict(result, window_grants=server.control.local_grants(owner, token))
+        return result
 
     page.expose_binding("localSetup", invoke)

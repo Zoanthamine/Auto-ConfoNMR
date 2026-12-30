@@ -8,6 +8,7 @@ from ensemble_cases import bundle
 from ledger_dispatch import Worker
 from managed_contract import ChannelError
 from managed_jobs import Session
+import local_desktop
 from studio_projects import Projects, Site
 from test_studio_control import request, start
 import test_studio_delivery as delivery
@@ -47,6 +48,73 @@ class StopLocal(delivery.DeliveryFixture):
         page.evaluate("t => window.openProjectWizard(t)", token)
         page.select_option("#site", "desk")
         return page
+
+    def local_window(self):
+        context = self.browser.new_context(service_workers="block")
+        self.addCleanup(context.close)
+        context.route("**/*", lambda r: r.continue_() if r.request.url.startswith(self.server.url + "/") else r.abort())
+        page = context.new_page()
+        page.set_default_timeout(6000)
+        service = local_desktop.Assistant(self.control, "alice", lambda: "alice")
+        service.setup, service.state = None, self.state
+        self.token = self.control.issue("alice", environment=lambda:dict(platform="ubuntu", target="local", rows=[]))
+        self.control.mount_local("alice", self.token, self.control._projects["alice"], {"desk":self.adapter},
+                                 submit=True, publish=True, verify=lambda *_:True)
+        with patch("local_desktop.Assistant", return_value=service):
+            local_desktop.bind(page, self.server, "alice", lambda:"alice")
+        page.goto(self.server.url + "/wizard")
+        page.evaluate("t => window.openProjectWizard(t, true)", self.token)
+        page.click("#localAssist summary")
+        page.click("[data-local=inspect]")
+        expect(page.locator("#localSubmitState")).to_contain_text("已授权")
+        page.click("#openTasks")
+        page.click("#runList button")
+        expect(page.locator("#runId")).to_have_text(self.run_id)
+        return page
+
+    def test_same_window_stop_preserves_reservations_and_explicit_cancel(self):
+        self.admit()
+        plan = self.call("runs/project/" + self.project.name)
+        aid = self.row("A")["attempt_id"]
+        self.ledger.supervise().reserve(aid, site=self.site, observation=dict(limits=projects.LIMITS))
+        held = self.ledger.reservations()
+        page = self.local_window()
+        calls = []
+        page.on("request", lambda req: calls.append(req.method))
+        page.click("[data-local=stop]")
+        expect(page.locator("#localSubmitState")).to_contain_text("已关闭")
+        expect(page.locator("#runId")).to_have_text(self.run_id)
+        self.assertEqual(calls, [])
+        self.assertEqual(self.ledger.reservations(), held)
+        self.call("runs", confirmation(plan), status=409)
+        self.assertFalse(self.call(self.path)["submit"])
+        page.once("dialog", lambda d:d.accept())
+        with page.expect_response("**/cancel") as response:
+            page.click('#attempts [data-candidate="B"] [data-action="cancel"]')
+        self.assertEqual(response.value.status, 200)
+        self.assertEqual(self.row("B")["outcome"], "cancelled")
+        self.assertEqual(self.ledger.reservations(), held)
+        self.launch.assert_called_once()
+        self.assertEqual(self.calls, [])
+
+    def test_same_window_stop_preserves_report_access_without_republishing(self):
+        self.admit()
+        self.complete()
+        self.call(self.path)
+        release = dict(confirm=True, prediction=True, expected_version=None)
+        version = self.call(self.path + "/publish", release)["delivery"]["local"]
+        page = self.local_window()
+        expect(page.locator("#publish")).to_be_enabled()
+        page.click("[data-local=stop]")
+        expect(page.locator("#publish")).to_be_disabled()
+        expect(page.locator("#openReport")).to_be_enabled()
+        expect(page.locator("#deliveryState")).to_contain_text(version)
+        self.call(self.path + "/publish", dict(release, expected_version=version), status=409)
+        info = self.call(self.path)["delivery"]
+        self.assertFalse(info["enabled"])
+        request = dict(confirm=True, sample=info["samples"][0], expected_version=version)
+        self.assertTrue(self.call(self.path + "/open", request)["report_id"])
+        self.assertEqual(self.before, self.counts())
 
     def test_stop_intake_keeps_original_lease_and_owner_cancellation(self):
         self.admit()

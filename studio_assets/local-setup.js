@@ -3,10 +3,11 @@
   function resetLocal() {
     $('localAssist').hidden=true;
     $('localAssist').open=false;
-    for(const name of ['Host','Options','Installed','Grants','Data','Review']) $('local'+name).hidden=true;
+    for(const name of ['Host','Options','Installed','Grants','GrantState','Data','Review']) $('local'+name).hidden=true;
     for(const id of ['localStatus','localSummary','localDistro']) $(id).replaceChildren();
     $('localData').querySelector('pre').textContent='';
     for(const el of $('localAssist').querySelectorAll('input')) el.checked=false;
+    $('grantSubmit').disabled=$('grantPublish').disabled=false;
     for(const b of localButtons) b.disabled=b.dataset.local==='confirm';
     $('localMode').selectedIndex=0;
     $('localXtb').disabled=false;
@@ -17,8 +18,31 @@
     if(xtb.disabled) xtb.checked=false;
   };
   $('localConsent').onchange=()=>localButton('confirm').disabled=!$('localConsent').checked;
+  function localPermissions(r){
+    const grants=r.window_grants;
+    const unknown=!grants&&(current.localGrants||!('window_grants' in r));
+    $('localGrantState').hidden=!grants&&!unknown;
+    if(!grants&&!unknown)return;
+    current.localGrants=grants||{submit:false,publish:false};
+    function label(id,zh,en,enabled){
+      const node=$(id);
+      node.dataset.zh=zh+(unknown?'待核实':enabled?'已授权':'已关闭');
+      node.dataset.en=en+(unknown?'unconfirmed':enabled?'enabled':'disabled');
+      node.textContent=t(node.dataset.zh,node.dataset.en);
+    }
+    label('localSubmitState','提交与重试','Submission and retry ',grants?.submit);
+    label('localPublishState','报告写入与镜像','Report writing and mirroring ',grants?.publish);
+    if(r.state!=='review'){
+      $('grantSubmit').checked=!!grants?.submit;
+      $('grantPublish').checked=!!grants?.publish;
+    }
+    if(!grants?.submit)$('runConfirm').checked=false;
+    renderTasks();
+  }
   function localResult(r){
     const review=r.state==='review', d=r.details || r, box=$('localSummary');
+    localPermissions(r);
+    $('grantSubmit').disabled=$('grantPublish').disabled=review&&r.action==='authorize';
     const mb=n=> (n/1048576).toFixed(1)+' MiB';
     const facts=(label,value)=>{
       const card=add(box,'div','');
@@ -37,11 +61,13 @@
       license:t('我拥有使用许可，允许核验并在需要时导入 ORCA 原包，执行四进程通信检查。','I am licensed to use ORCA. Verify or import the package and test four MPI ranks.'),
       configure:t('创建私有目录，保存个人站点，仅在无台账时初始化 v3。不提交作业。','Save the private site. Initialize v3 only when absent. No submission.'),
       water:t('仅运行一次水分子自检，按 1、2、4 进程进行。','Run only the water test at 1, 2 and 4 ranks.'),
-      authorize:t('授权下列当前窗口权限。任务操作需另行确认。','Grant the displayed permissions to this window. Confirm each task separately.'),
+      authorize:t('按下列设置更新当前窗口权限。任务操作需另行确认。','Update the displayed permissions for this window. Confirm each task separately.'),
       uninstall:t('仅移除当前激活登记，保留版本、缓存、工程、报告、台账、原包、许可和发行版。','Remove activation only. Keep versions, cache, projects, reports, ledger, archives, licenses and distributions.'),
       rollback:t('切换至已复检的旧版本，保留新版本及所有数据。','Activate the verified previous version. Keep all data.')
     };
     const labels={inspect:t('建模可用 · 计算待实测','Model ready · Compute unverified'),review:t('等待确认','Awaiting confirmation'),
+      stopped:t('本窗口已停止提交、重试、报告写入和镜像。已有作业未取消，可按原权限查询或取消。请核对在途请求，勿重发。',
+        'Submission, retry, report writing and mirroring are off in this window. Existing jobs remain. Check or cancel them with prior access. Verify pending requests before any retry.'),
       configured:t('已配置 · 计算待实测','Configured · Computation unverified'),unverified:t('已核验组件，仍需诊断','Components checked. Diagnose next.'),
       verified_water_only:t('仅水分子自检通过','Water test only passed'),rollback:t('已回退，请重新核对版本','Rolled back. Recheck versions.'),
       uninstall:t('已卸载激活登记，数据保留','Activation removed. Data kept.')};
@@ -98,7 +124,11 @@
     for(const v of [...Object.values(d.volumes||{}),...Object.values(d.host_volumes?.volumes||{})])
       facts(t('所需 / 可用','Required / free'),mb(v.required_bytes)+' / '+mb(v.free_bytes));
     if(r.action==='water') facts(d.host.distro||d.host,d.orca+' · '+mb(d.memory_bytes)+' · '+d.timeout_seconds+t(' 秒 / 档',' s per run'));
-    if(d.grants) facts(t('窗口权限','Window permissions'),JSON.stringify(d.grants));
+    if(review&&d.grants){
+      const choice=enabled=>enabled?t('允许','Allow'):t('关闭','Off');
+      facts(t('确认后 · 提交与重试','After confirmation · Submission and retry'),choice(d.grants.submit));
+      facts(t('确认后 · 报告写入与镜像','After confirmation · Report writing and mirroring'),choice(d.grants.publish));
+    }
     const probe=d.probe||d.diagnosis;
     if(probe){
       facts(probe.status,probe.checked);
@@ -116,8 +146,9 @@
   $('localDistro').onchange=()=>localButton('prepare').disabled=!$('localDistro').value;
   for(const button of localButtons) button.onclick=async()=>{
     const owner=current, action=button.dataset.local;
-    if(!owner?.token||owner.localBusy||owner.busy) return;
-    owner.localBusy=true;
+    if(!owner?.token||(owner.localBusy&&!owner.localBusy.refreshing)||
+       ((owner.localBusy||owner.busy)&&action!=='stop')) return;
+    const operation=owner.localBusy={};
     for(const b of localButtons) b.disabled=true;
     $('localStatus').textContent=t('正在处理，请勿重复操作…','Working. Do not repeat this step…');
     try{
@@ -127,17 +158,23 @@
       if(owner!==current) return;
       localResult(result);
       if(result.mounted){
-        $('grantSubmit').checked=$('grantPublish').checked=false;
+        // Relinquish grants even while the site catalogue is unavailable.
+        operation.refreshing=true;
+        localButton('stop').disabled=false;
         $('site').replaceChildren();
         display(null);
         await refreshEnvironment();
         if(owner===current) await loadSites(owner);
       }
     }catch{
-      if(owner===current) localResult({state:'blocked',reason:t('结果未知，请先复检，勿重复提交。','Unknown result. Recheck before continuing.')});
+      if(owner===current&&owner.localBusy===operation)
+        localResult({state:'blocked',reason:t('结果未知，请关闭本窗口并重开核对原记录，勿重复提交。',
+          'Unknown result. Close this window and reopen it to check the original records. Do not resubmit.')});
     }finally{
-      owner.localBusy=false;
-      if(owner===current) for(const b of localButtons)
-        b.disabled=b.dataset.local==='confirm'||(b.dataset.local==='prepare'&&!$('localDistro').value);
+      if(owner===current&&owner.localBusy===operation){
+        owner.localBusy=null;
+        for(const b of localButtons)
+          b.disabled=b.dataset.local==='confirm'||(b.dataset.local==='prepare'&&!$('localDistro').value);
+      }
     }
   };

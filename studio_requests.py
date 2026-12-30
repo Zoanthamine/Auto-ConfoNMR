@@ -415,6 +415,37 @@ def _effective_methods(data):
     return _export_task(data)['methods']
 
 
+# Carry only validated display/export choices. File references, exploratory
+# permissions and inactive ANN-PRA configuration belong to the source project.
+_PORTABLE_ANALYSIS = frozenset({
+    'top_n', 'noe_top_pairs', 'spectrum_method', 'spectrum_field_mhz',
+    'spectrum_linewidth_hz', 'spectrum_j_cutoff_hz', 'anmr_peak_threshold',
+    'anmr_peak_separation_ppm', 'ecd_gauge', 'ecd_fwhm_ev', 'ecd_energy_scale',
+    'ecd_shift_nm', 'ecd_min_nm', 'ecd_max_nm', 'ecd_step_nm', 'ecd_normalize',
+})
+
+
+def _portable_analysis(task, defaults):
+    """Project validated non-default settings onto the workbench's portable subset."""
+    changed = {k: v for k, v in task['module_analysis'].items() if v != defaults[k]}
+    # Exclude numbers the browser cannot safely round-trip. The three grid
+    # parameters must satisfy one joint constraint even if some were omitted.
+    unsafe = {k for k, v in changed.items() if isinstance(v, (int, float)) and abs(v) >= 2**53}
+    grid = {'ecd_min_nm', 'ecd_max_nm', 'ecd_step_nm'}
+    if unsafe & grid:
+        unsafe.update(grid)
+    restored = {k: v for k, v in changed.items() if k in _PORTABLE_ANALYSIS and k not in unsafe}
+    # When spectra are off, the underlying project reader accepts arbitrary
+    # text in this field. Only forward a subset of the actual method IDs.
+    if 'spectrum_method' in restored:
+        methods = [item.strip(' ') for item in restored['spectrum_method'].split(',')]
+        if len(methods) != len(set(methods)) or not set(methods) <= set(task['methods']):
+            del restored['spectrum_method']
+        else:
+            restored['spectrum_method'] = ','.join(methods)
+    return restored, sorted(changed.keys() - restored.keys())
+
+
 def _form_settings(data):
     """Resolve legacy partial settings without taking defaults from the previous form."""
     from solvent_options import canonical_solvent
@@ -422,12 +453,10 @@ def _form_settings(data):
     task = _export_task(data)
     modules = task['modules']
     modules['ecd_solvent'] = canonical_solvent(modules['ecd_solvent'])
-    # Postprocessing references can point to files outside the workbench.
-    # List changed keys only, without adopting settings that have no controls.
     defaults = task_selection(data.get('task_preset'))['module_analysis']
-    omitted = sorted(k for k, value in task['module_analysis'].items() if value != defaults[k])
+    restored, omitted = _portable_analysis(task, defaults)
     return dict(effective_methods=task['methods'], effective_modules=modules,
-                omitted_analysis=omitted,
+                restored_analysis=restored, omitted_analysis=omitted,
                 effective_solvent=canonical_solvent(data['solvent']))
 
 

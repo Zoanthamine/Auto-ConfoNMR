@@ -140,8 +140,8 @@
     "sha256": "416aba229d27f9930076316f2fce202337bae3f4e2aede23676382bda61254ff"
   },
   "local_desktop.py": {
-    "bytes": 17824,
-    "sha256": "9e11296cfa63ae38c4ef068485fbbeb713adb7a9869602dcf0402bd925570338"
+    "bytes": 18902,
+    "sha256": "b23a818a6df1a89fe18613299d9a84d1fc0a44a55c560c73b7da2e7e5c5fc955"
   },
   "local_ledger.py": {
     "bytes": 15475,
@@ -620,36 +620,36 @@
     "sha256": "2e567388444cc2ea60fb2c97b52278d94acbbd8d2bf4979fda7375bb7595340f"
   },
   "studio_assets/local-setup.html": {
-    "bytes": 3656,
-    "sha256": "896fb29e70efdd740013db46d9469c604b104f3ca70ed1027fd7d842c70efbb5"
+    "bytes": 4004,
+    "sha256": "686d5b24735b5f5e6fcb6a1eb2a81ddfc5e21b026822ffbe72d5ffb2e4d105a1"
   },
   "studio_assets/local-setup.js": {
-    "bytes": 9896,
-    "sha256": "a0548cccd82a8d3f80c041d70c5938b4c2a230688a8656ddba6800abb26208e3"
+    "bytes": 12061,
+    "sha256": "a650f50bf7fcdced06e3cc2bb35df10285bdef7f2aa388adc05b0e965aaec0fa"
   },
   "studio_assets/locale.js": {
-    "bytes": 46833,
-    "sha256": "33f64a01f61f4408dea97f07d9e7d641c47cc961565b7891177785c4e5997998"
+    "bytes": 48186,
+    "sha256": "81071b96aa98d8359efaca9f7f0ad4f93263a58dcaadd5ec0a9cfdf20687b10d"
   },
   "studio_assets/model-options.js": {
-    "bytes": 3801,
-    "sha256": "988e8c76a354c41f0893c5ad5f19c51e3fcca28ccf91c13021a3bc9dcb2dd14c"
+    "bytes": 4743,
+    "sha256": "1d17ba225ff99863566e3421c43182fd3d7d8b97eec9b3e5387356eb73a14096"
   },
   "studio_assets/model-payload.js": {
     "bytes": 2689,
     "sha256": "d8e30ae9939756864d2c5ba306d3fb75233c8e8bf6619b72bf0bd23439cefc42"
   },
   "studio_assets/model-state.js": {
-    "bytes": 897,
-    "sha256": "d32e14490e6dde23eb25cd03498641767e736f6b397ae99d0aacac7709e0f515"
+    "bytes": 949,
+    "sha256": "d118d0613996c7c9a571564c13e19b251825ab64358cea188cb088366f3c2d50"
   },
   "studio_assets/portable.js": {
-    "bytes": 8746,
-    "sha256": "6b11613d6a2f69415c3545ed350a6bf7ad6306163a61683cbf826fc20736cce8"
+    "bytes": 8722,
+    "sha256": "2a39176c5e6b1a7cf894f97bf0edef1263599d138d5085b4a934036c39a5bd83"
   },
   "studio_assets/report-preview.js": {
-    "bytes": 9784,
-    "sha256": "efa16f223d596f15413e9dbea99d503857c825586bf2522b4a7096eb20a7e936"
+    "bytes": 13685,
+    "sha256": "385157b67617dbfcdc274973813714baab0e2ad4816759602480e5d384fa469d"
   },
   "studio_assets/requests.js": {
     "bytes": 897,
@@ -664,8 +664,8 @@
     "sha256": "1e53ad146ade06603572535472e65ba98001c587ef44608f3c97db86710482b4"
   },
   "studio_assets/tasks.js": {
-    "bytes": 22437,
-    "sha256": "3c5477cf6cba5e0b08aaa01405382191e6e30f5085aba0811c7dd13de86b031c"
+    "bytes": 22700,
+    "sha256": "0d0d240cd85f31946ce2ed488ab58a51d3437a5fc944ef8336cbff77533c2298"
   },
   "studio_assets/wizard-requests.js": {
     "bytes": 2983,
@@ -688,20 +688,20 @@
     "sha256": "c8abc4179dbf0edd6d7eaa7489d2e933494d1089a379c0c7ffa01633aa4814c5"
   },
   "studio_assets/workbench.css": {
-    "bytes": 17255,
-    "sha256": "8226ccad7716bcc994a4c45037b2ee3e5553a5742376e949c159d0f92bf673a3"
+    "bytes": 17774,
+    "sha256": "86b88968a8281c476bef54748ac119c60b351ddb0c130b7bbfed4210e1355877"
   },
   "studio_assets/workbench.html": {
-    "bytes": 26904,
-    "sha256": "b7ab0c12afe2a763c433870a2045cb406d011e3f8a62682ef053ad6cc5a7e789"
+    "bytes": 28007,
+    "sha256": "8eb78cd1f10b6f32b72999e73c85ee1c5dc63a6f8f27e67ac4a7c52c649387c1"
   },
   "studio_assets/workbench.js": {
     "bytes": 40322,
     "sha256": "3338a64bbbe6fcb66b63c13aeb68a36bb442f51cf8af56599f9aa992aa172304"
   },
   "studio_control.py": {
-    "bytes": 12169,
-    "sha256": "6347d75e7a0b85bcd50ca68df841f7667f57e94ec2f6b9031d2e9c6297ca206f"
+    "bytes": 13759,
+    "sha256": "c66d66fd3eae6f8efbab573d32118068c7edf4238a8249054f3c67d7de3ee7e1"
   },
   "studio_delivery.py": {
     "bytes": 3221,
@@ -732,12 +732,12 @@
     "sha256": "5ca6a03ed5a575dae4b006c808263089058f564b6c95c31c8ae11e132bef9034"
   },
   "studio_requests.py": {
-    "bytes": 24250,
-    "sha256": "ac5c359ee2eb1e92e4230bc024cf28a160dd58f33448e33617dc2e762c592b2f"
+    "bytes": 25798,
+    "sha256": "ad8bc4f5f87431333e0e6afeaefd505b33b57cf5e699f30b7c40fd1f1189afce"
   },
   "studio_runs.py": {
-    "bytes": 16464,
-    "sha256": "1e975127ea631ff517e375041ad40b3b544e64870f9391f45750ff84f637b955"
+    "bytes": 16480,
+    "sha256": "13326babda7db1f5baee98e8fb4fc398534e7b6b4509612811787946b1042ec3"
   },
   "studio_setup.py": {
     "bytes": 6147,

@@ -26,6 +26,10 @@ _RUN_READ = re.compile(r"/api/runs(?:/project/[0-9a-f]{32}|/key/[0-9a-f]{64}"
                        r"|/[0-9a-f]{32}(?:\?after=(?:0|[1-9][0-9]{0,17}))?)?")
 
 
+class _WritesStopped(Exception):
+    """An in-flight desktop request lost its write grant before a guarded step."""
+
+
 def _check_owner(owner):
     if not isinstance(owner, str) or not owner or owner.strip() != owner:
         raise ValueError("Expected a stable owner from the local host")
@@ -65,6 +69,7 @@ class LocalControl:
         self._reports = {}
         self._projects = {}
         self._runs = {}
+        self._local_tokens = {}
         self._lock = Lock()
         self._closed = False
 
@@ -78,7 +83,9 @@ class LocalControl:
             if self._closed:
                 raise RuntimeError("Control service closed")
             now = monotonic()
-            self._sessions = {key: pair for key, pair in self._sessions.items() if now < pair[1]}
+            for key, pair in list(self._sessions.items()):
+                if now >= pair[1]:
+                    self._release(key)
             token = secrets.token_hex(32)
             self._sessions[token] = (owner, now + ttl, environment)
             return token
@@ -86,10 +93,26 @@ class LocalControl:
     def revoke(self, token):
         """The desktop discards its previous grant on navigation or close."""
         with self._lock:
-            pair = self._sessions.pop(token, None)
-            panel = self._runs.get(pair[0]) if pair else None
-            if getattr(panel, "verify", None) is not None:
+            self._release(token)
+
+    def _release(self, token):
+        pair = self._sessions.pop(token, None)
+        if pair and self._local_tokens.get(pair[0]) == token:
+            panel = self._runs[pair[0]]
+            panel.submit = panel.publish = False
+            del self._local_tokens[pair[0]]
+
+    def local_grants(self, owner, token, *, stop=False):
+        """Desktop only. Keep the mounted query/cancel ports and their ledger."""
+        with self._lock:
+            pair = self._sessions.get(token)
+            if (not pair or pair[0] != owner or monotonic() >= pair[1]
+                    or self._local_tokens.get(owner) != token):
+                return None
+            panel = self._runs[owner]
+            if stop:
                 panel.submit = panel.publish = False
+            return dict(submit=panel.submit, publish=panel.publish)
 
     def enable_projects(self, owner, projects):
         """Opt in only for a host-selected principal and set of trusted sites."""
@@ -127,6 +150,7 @@ class LocalControl:
                 raise PermissionError("expired")
             self._projects[owner] = projects
             self._runs[owner] = panel
+            self._local_tokens[owner] = token
 
     def enable_receipts(self, owner, reader, request, *, groups=None):
         """Alternative to job control. A read-only port has no mutation handler."""
@@ -167,15 +191,23 @@ class LocalControl:
             self._reports.clear()
             self._projects.clear()
             self._runs.clear()
+            self._local_tokens.clear()
 
     def _project_request(self, handler, projects, session, token):
         # Recheck after waiting for the body, site probes and any other requester.
-        def guard():
+        writing = (handler.command == "POST" and _RUN_WRITE.fullmatch(handler.path)
+                   and not handler.path.endswith(("/open", "/cancel"))
+                   and getattr(projects, "verify", None) is not None
+                   and (projects.submit or projects.publish))
+
+        def guard(*, completed=False):
             with self._lock:
                 if self._sessions.get(token) != session or monotonic() >= session[1]:
                     raise PermissionError
                 if projects not in (self._projects.get(session[0]), self._runs.get(session[0])):
                     raise PermissionError
+                if writing and not completed and not (projects.submit or projects.publish):
+                    raise _WritesStopped
         try:
             raw = None
             if handler.command == "POST":
@@ -186,8 +218,12 @@ class LocalControl:
                     return _FORBIDDEN
             guard()
             result = projects.handle(handler.path, raw, session[0], token, guard)
-            guard()
+            # Preserve a returned receipt (or the original unknown outcome) if
+            # the desktop stopped writes while a dispatched action was in flight.
+            guard(completed=True)
             return result
+        except _WritesStopped:
+            return 409, {"error": "conflict"}
         except PermissionError:
             return _FORBIDDEN
         except OSError:
@@ -216,7 +252,7 @@ class LocalControl:
             if session is None or monotonic() >= session[1]:
                 return _FORBIDDEN
             if method == "POST" and path == "/api/session/revoke":
-                del self._sessions[token]
+                self._release(token)
                 return 200, {"ok": True}
             resource = _RESOURCE.fullmatch(path)
             if method == "GET" and resource:

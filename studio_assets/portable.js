@@ -73,8 +73,6 @@ async function importStudioBundle(input,practice=false){
       if(inspection.ok===false)throw new Error(inspection.error);
     }
     el('solvent').value=d.effective_solvent;
-    el('omittedAnalysis').textContent=d.omitted_analysis.join(', ');
-    el('analysisWarning').hidden=!d.omitted_analysis.length;
     el('clustering_profile').value=m.clustering_profile;
     if(m.charge!==undefined)el('charge').value=m.charge;
     if(m.multiplicity!==undefined)el('multiplicity').value=m.multiplicity;
@@ -93,6 +91,8 @@ async function importStudioBundle(input,practice=false){
     if(m.task_preset&&taskPresets[m.task_preset]){
       el('task_preset').value=m.task_preset;applyTaskPreset(taskPresets[m.task_preset]);
     }else{el('task_preset').value='custom'}
+    setPortableAnalysis(d.restored_analysis,d.omitted_analysis);
+    if(practice)resetPortableAnalysis();
     // Keep the sender's order. New selections follow it in normal UI order.
     state.methodOrder=Array.from(new Set(d.effective_methods.concat(nmrIds)));
     nmrIds.forEach(function(id){el('nmr_'+id).checked=d.effective_methods.includes(id)});

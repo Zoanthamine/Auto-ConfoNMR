@@ -80,7 +80,7 @@ class TransferTests(unittest.TestCase):
         self.assertEqual(restored["inputs/A.pdb"], first["pdb_text"])
         self.assertEqual(restored["assignments.csv"], read_zip(original)["assignments.csv"])
 
-    def test_browser_reopens_custom_order_and_then_clears_it_for_next_package(self):
+    def _open_studio(self):
         try:
             from playwright.sync_api import expect, sync_playwright
         except ModuleNotFoundError as exc:
@@ -103,18 +103,35 @@ class TransferTests(unittest.TestCase):
         page.set_default_timeout(10000)
         errors = []
         page.on("pageerror", lambda error: errors.append(str(error)))
+        self.addCleanup(self.assertFalse, errors)
         page.goto(url)
 
-        def transfer(data):
-            field = page.locator("#importExportFile")
+        def load(data, practice=False, settings=False):
+            field = page.locator("#practiceZip" if practice else "#importExportFile")
+            if settings:
+                page.once("dialog", lambda dialog: dialog.accept())
+                file = dict(name="studio_export.json", mimeType="application/json",
+                            buffer=read_zip(data)["studio_export.json"].encode())
+            else:
+                file = dict(name="sample.zip", mimeType="application/zip", buffer=data)
             with page.expect_response("**/api/import-export") as response:
-                field.set_input_files(dict(name="sample.zip", mimeType="application/zip", buffer=data))
+                field.set_input_files(file)
             self.assertTrue(response.value.json()["ok"])
             expect(field).to_have_value("")
+
+        def download_zip():
             with page.expect_download() as download:
                 page.locator("#exportZipBtn").click()
-            self.assertFalse(errors)
             return download.value.path().read_bytes()
+
+        return page, load, download_zip
+
+    def test_browser_reopens_custom_order_and_then_clears_it_for_next_package(self):
+        page, load, download_zip = self._open_studio()
+
+        def transfer(data):
+            load(data)
+            return download_zip()
 
         payload = dict(portable_payload(), task_preset="custom", nmr_methods=["NMR_acc", "NMR_fast"],
                        clustering_profile="fine", modules=dict(ecd=True, ecd_methods=["02", "01"],
@@ -131,20 +148,60 @@ class TransferTests(unittest.TestCase):
         self.assertEqual(config["modules"]["ecd_solvent"], "acetonitrile")
         self.assertEqual(config["modules"]["ecd_states"], 31)
         self.assertEqual(transfer(restored), restored)
-        advanced = studio.api_export_zip(dict(payload, module_analysis={"top_n": 137}))["bytes"]
+        advanced = studio.api_export_zip(dict(payload, module_analysis={"top_n": 137, "anmr_files": "trace.dat"}))["bytes"]
         exported = transfer(advanced)
         self.assertTrue(page.locator("#analysisWarning").is_visible())
-        self.assertEqual(page.locator("#omittedAnalysis").text_content(), "top_n")
-        self.assertEqual(exported, restored)
+        self.assertEqual(page.locator("#omittedAnalysis").text_content(), "anmr_files")
+        self.assertEqual(page.locator("#restoredAnalysis").text_content(), "top_n = 137")
+        self.assertEqual(receive(exported)["manifest"]["module_analysis"],
+                         dict(config["module_analysis"], top_n=137))
         ordinary = transfer(case_zip("merged"))
         self.assertTrue(page.locator("#analysisWarning").is_hidden())
         self.assertEqual(page.locator("#omittedAnalysis").text_content(), "")
+        self.assertTrue(page.locator("#analysisNotice").is_hidden())
+        self.assertEqual(receive(ordinary)["manifest"]["module_analysis"], config["module_analysis"])
         config = receive(ordinary)["manifest"]
         self.assertEqual(config["clustering_profile"], "coarse")
         self.assertEqual(config["nmr_methods"], ["NMR_fast", "NMR_acc"])
         self.assertEqual(config["modules"]["ecd_methods"], ["01", "02"])
         self.assertEqual(config["modules"]["ecd_states"], 50)
         self.assertEqual(page.locator("#ecd_tier option[data-imported]").count(), 0)
+
+    def test_browser_uses_reviewable_analysis_values_and_resets_on_task_or_practice(self):
+        page, load, download_zip = self._open_studio()
+        payload = portable_payload()
+        kept = dict(top_n=15, ecd_gauge="length", ecd_normalize=False,
+                    spectrum_method="NMR_acc", ecd_shift_nm=-2.25)
+        settings = dict(kept, coupling_allow_exploratory=True, ecd_experiment="sender.csv")
+        advanced = studio.api_export_zip(dict(payload, module_analysis=settings))["bytes"]
+        defaults = receive(studio.api_export_zip(payload)["bytes"])["manifest"]["module_analysis"]
+
+        load(advanced)
+        self.assertEqual(page.locator("#omittedAnalysis").text_content(),
+                         "coupling_allow_exploratory, ecd_experiment")
+        self.assertNotIn("sender.csv", page.locator(".portable-bar").inner_text())
+        page.locator("#langToggle").click()
+        self.assertIn("Restored analysis settings", page.locator("#analysisNotice").inner_text())
+        self.assertIn("ecd_normalize = false", page.locator("#restoredAnalysis").inner_text())
+        exported = download_zip()
+        self.assertEqual(receive(exported)["manifest"]["module_analysis"], defaults | kept)
+        load(exported)
+        self.assertEqual(download_zip(), exported)
+        page.locator("details:has(#nmr_NMR_acc) summary").click()
+        page.locator("#nmr_NMR_acc").uncheck()
+        self.assertEqual(page.locator("#omittedAnalysis").inner_text(), "spectrum_method")
+        self.assertEqual(receive(download_zip())["manifest"]["module_analysis"],
+                         dict(defaults | kept, spectrum_method="all"))
+        page.locator("#analysisNotice button").click()
+        self.assertEqual(receive(download_zip())["manifest"]["module_analysis"], defaults)
+        load(advanced, settings=True)
+        self.assertEqual(receive(download_zip())["manifest"]["module_analysis"], defaults | kept)
+        page.locator("#task_preset").select_option("economy_nmr")
+        self.assertEqual(receive(download_zip())["manifest"]["module_analysis"], defaults)
+        load(advanced, practice=True)
+        practice = receive(download_zip())["manifest"]
+        self.assertIsNone(practice["experiment"])
+        self.assertEqual(practice["module_analysis"], defaults)
 
     def test_clean_reexport_keeps_full_signal_text_and_candidate_specific_locks(self):
         for case, expected in (("zero", (0, 0)), ("merged", (7, 14)), ("split", (8, 16))):

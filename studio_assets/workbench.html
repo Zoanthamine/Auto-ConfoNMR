@@ -50,6 +50,11 @@
   <div class="portable-bar" aria-label="跨电脑便携恢复">
     <label class="chk">批量添加候选 · SDF / PDB<input id="customFiles" type="file" multiple accept=".pdb,.sdf,.mol,.smi,.txt" onchange="uploadCustomFiles(this)"></label>
     <label class="chk">恢复便携包 · ZIP / JSON<input id="importExportFile" type="file" accept=".json,.zip,application/json,application/zip" onchange="importStudioBundle(this)"></label>
+    <div id="analysisNotice" role="status" hidden>
+      <strong>已恢复以下后处理设置。切换任务预设会重置这些值。</strong>
+      <code id="restoredAnalysis"></code>
+      <button class="ghost" type="button" onclick="resetPortableAnalysis()">恢复后处理默认值</button>
+    </div>
     <div id="analysisWarning" role="status" hidden><strong>以下后处理设置未恢复。请保留原包，再导出将使用预设值。</strong> <code id="omittedAnalysis"></code></div>
   </div>
   <h2 id="studioStep1">1 · 输入结构与识别手性中心和 E/Z 双键</h2>
@@ -350,7 +355,19 @@
         <code>诊断报告.html</code><code class="digest" id="reportPageDigest"></code>
         <ol id="reportCheckList"></ol>
       </details>
-      <p class="hint">请与来源副本逐项比对摘要。目录核对不验证来源，也不授予下载权限。</p>
+      <div id="reportInventory" hidden>
+        <p class="hint">发送方可保存完整清单。接收方选择来源清单，与本次读取的 HTML 和链接附件比对。文件变动后请重新选择目录。</p>
+        <div class="inventory-actions">
+          <button type="button" class="ghost" id="saveInventory">保存摘要清单</button>
+          <label class="file-pick-wrap">
+            <input id="sourceInventory" type="file" accept=".sha256,.txt" data-styled-file="1" class="file-input-hidden">
+            <span class="file-pick-btn">比对来源清单</span>
+          </label>
+        </div>
+        <p><strong role="status" id="inventoryStatus"></strong> <span id="inventoryTally"></span></p>
+        <ol id="inventoryDiff" hidden></ol>
+        <p class="hint">清单仅含相对路径和 SHA-256。请另行确认来源和分享范围。比对结果不授予下载权限。</p>
+      </div>
       <button type="button" class="ghost" id="reportFolderPreview" hidden>仅预览此报告的 HTML</button>
     </div>
   </div>

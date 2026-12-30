@@ -170,6 +170,9 @@ class PortableImportTests(unittest.TestCase):
                         dict(opt_engine=[]), dict(cap=""), dict(gfn2_energy_window_kcal=""),
                         dict(solvent=None), dict(budget_profile=None),
                         dict(hbond_reserve_slots=-1), dict(sp_freq_window_kcal=-1),
+                        dict(modules={"spectra": False}, module_analysis={"spectrum_method": 123}),
+                        dict(module_analysis={"spectrum_field_mhz": True}),
+                        dict(module_analysis={"ecd_normalize": 0}),
                         dict(module_analysis={"j_experiment": "../other.csv"}),
                         dict(module_analysis={"anmr_files": "one.csv,C:/other.csv"})):
             with self.subTest(options=options):
@@ -206,6 +209,32 @@ class PortableImportTests(unittest.TestCase):
             self.assertEqual(modules["ecd_methods"], ["01", "02"])
             self.assertEqual(modules["ecd_states"], 50)
             self.assertEqual(result["manifest"]["modules"], {"ecd_solvent": "MeCN"})
+
+    def test_only_portable_postprocessing_overrides_reach_the_form(self):
+        restored = dict(top_n=17, noe_top_pairs=7, spectrum_method="NMR_acc,NMR_fast",
+                        spectrum_field_mhz=800, spectrum_linewidth_hz=0.6, spectrum_j_cutoff_hz=0,
+                        anmr_peak_threshold=0.3, anmr_peak_separation_ppm=0.4, ecd_gauge="length",
+                        ecd_normalize=False, ecd_fwhm_ev=0.4, ecd_energy_scale=0.8, ecd_shift_nm=-9,
+                        ecd_min_nm=200, ecd_max_nm=300, ecd_step_nm=0.25)
+        omitted = dict(coupling_allow_exploratory=True, anmr_files="sender.csv", annpra_method="03",
+                       annpra_network="weights.json", annpra_requires_network=True,
+                       j_experiment="j.csv", j_assignments="ja.csv", ecd_experiment="ecd.csv",
+                       noe_experiment="noe.csv", noe_assignments="na.csv")
+        files = self.altered(lambda m, f: m.update(module_analysis=restored | omitted))
+        for request in (zipped(files), dict(json_text=files["studio_export.json"], config_only=True)):
+            result = studio.api_import_export(request)
+            self.assertEqual(result["restored_analysis"], restored)
+            self.assertEqual(result["omitted_analysis"], sorted(omitted))
+
+    def test_inactive_spectrum_text_and_unsafe_numbers_are_never_reused(self):
+        for method in ("anmr.csv", "NMR_acc\n", "NMR_ctrl", "NMR_fast,NMR_fast"):
+            changes = dict(spectrum_method=method, top_n=2**53+1, ecd_min_nm=210,
+                           ecd_max_nm=2**54, ecd_step_nm=2**45)
+            files = self.altered(lambda m, f: m.update(modules={"spectra": False},
+                                                       module_analysis=dict(changes, noe_top_pairs=8)))
+            result = studio.api_import_export(zipped(files))
+            self.assertEqual(result["restored_analysis"], {"noe_top_pairs": 8})
+            self.assertEqual(result["omitted_analysis"], sorted(changes))
 
     def test_studio_cannot_create_a_nonportable_candidate_or_archive_name(self):
         payload = portable_payload()

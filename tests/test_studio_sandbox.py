@@ -185,6 +185,101 @@ class ReportTests(unittest.TestCase):
         expect(frame.locator("a[href]")).to_have_count(1)
         expect(frame.locator('a[href="#csv"]')).to_have_count(1)
 
+    def inventory(self, folder):
+        self.page.locator("#reportFolder").set_input_files(folder)
+        expect(self.page.locator("#reportCheck")).to_have_attribute("data-state", "ready")
+        with self.page.expect_download() as download:
+            self.page.locator("#saveInventory").click()
+        self.assertEqual(download.value.suggested_filename, "report.sha256")
+        return download.value.path().read_bytes()
+
+    def compare(self, raw, state):
+        self.page.locator("#sourceInventory").set_input_files(
+            dict(name="report.sha256", mimeType="text/plain", buffer=raw))
+        expect(self.page.locator("#inventoryStatus")).to_have_attribute("data-state", state)
+        return self.page.locator("#inventoryDiff li").evaluate_all(
+            "rows => rows.map(row => [row.dataset.path, row.dataset.state])")
+
+    def test_inventory_matches_exact_bytes_and_distinguishes_same_named_attachments(self):
+        a, b = [f"module_exports/conformers/{cid}/populations.csv" for cid in "AB"]
+        files = {a: b"A\r\n", b: b"B\n", "model_assignments.csv": b"table"}
+        folder = self.sample_folder([a, b, a], dict(files, private=b"excluded"))
+        requests = []
+        self.page.on("request", lambda req: requests.append(req.url))
+        raw = self.inventory(folder)
+        files["诊断报告.html"] = (folder / "诊断报告.html").read_bytes()
+        self.assertEqual(raw, "".join(f"{hashlib.sha256(files[n]).hexdigest()}  {n}\n"
+                                      for n in sorted(files)).encode())
+        self.assertEqual(self.compare(raw.replace(b"\n", b"\r\n"), "match"), [])
+        expect(self.page.locator("#inventoryTally")).to_have_text("4 / 4")
+        self.page.locator("#langToggle").click()
+        expect(self.page.locator("#inventoryStatus")).to_have_text("Report and attachments match the inventory")
+        (folder / a).write_bytes(b"B\r\n")
+        (folder / b).unlink()
+        self.page.locator("#reportFolder").set_input_files(folder)
+        expect(self.page.locator("#saveInventory")).to_be_disabled()
+        self.assertEqual(self.compare(raw, "different"), [[a, "changed"], [b, "missing"]])
+        expect(self.page.locator("#inventoryTally")).to_have_text("2 / 4")
+        expect(self.page.locator("#inventoryDiff .digest")).to_have_text(hashlib.sha256(files[a]).hexdigest())
+        self.page.set_viewport_size(dict(width=320, height=568))
+        self.assertTrue(self.page.locator("#reportCheck").evaluate("box => box.scrollWidth <= box.clientWidth + 1"))
+        self.assertEqual(requests, [])
+        self.assertEqual(self.guard.call_count, 0)
+
+    def test_inventory_detects_changed_html_link_set_and_rejects_partial_export(self):
+        name = "model_experiment.csv"
+        folder = self.sample_folder([name], {"model_assignments.csv": b"table", name: b"peaks"})
+        raw = self.inventory(folder)
+        (folder / "诊断报告.html").write_text(self.html + '<a href="dp5_single.json">more</a>', encoding="utf8")
+        (folder / "dp5_single.json").write_bytes(b"{}")
+        self.page.locator("#reportFolder").set_input_files(folder)
+        expect(self.page.locator("#reportCheck")).to_have_attribute("data-state", "ready")
+        self.assertCountEqual(self.compare(raw, "different"),
+                              [["诊断报告.html", "changed"], [name, "unlinked"], ["dp5_single.json", "extra"]])
+        (folder / "诊断报告.html").write_text('<a href="private.csv">file</a>', encoding="utf8")
+        self.page.locator("#reportFolder").set_input_files(folder)
+        expect(self.page.locator("#reportCheck")).to_have_attribute("data-state", "partial")
+        expect(self.page.locator("#saveInventory")).to_be_disabled()
+        self.assertIn([None, "skipped"], self.compare(raw, "different"))
+        self.assertNotIn("private.csv", self.page.locator("#reportCheck").text_content())
+
+    def test_inventory_invalid_input_clears_a_previous_match(self):
+        folder = self.sample_folder([], {"model_assignments.csv": b"table"})
+        raw = self.inventory(folder)
+        self.compare(raw, "match")
+        candidate = b"0" * 64 + b"  module_exports/conformers/A/populations.csv\n"
+        for invalid in (b"", b"x" * (2 * 1024 * 1024 + 1), b"\xff" + raw, raw + raw,
+                        raw.splitlines()[0], raw[1:], raw.replace(b"model_", b"../model_"),
+                        raw + candidate + candidate.replace(b"/A/", b"/a/"),
+                        raw + candidate.replace(b"/A/", b"/CON/")):
+            self.assertEqual(self.compare(invalid, "error"), [])
+            expect(self.page.locator("#inventoryTally")).to_be_empty()
+        self.compare(raw, "match")
+
+    def test_inventory_stale_read_cannot_replace_a_newer_comparison_or_preview(self):
+        folder = self.sample_folder([], {"model_assignments.csv": b"table"})
+        raw = self.inventory(folder)
+        self.page.evaluate("""() => {
+            const read = File.prototype.arrayBuffer;
+            File.prototype.arrayBuffer = function() {
+                if(this.name!=='slow.sha256')return read.call(this);
+                return new Promise(resolve=>window.finish = () => resolve(new ArrayBuffer(1)));
+            };
+        }""")
+        for change in ("retry", "preview"):
+            self.page.locator("#sourceInventory").set_input_files(
+                dict(name="slow.sha256", mimeType="text/plain", buffer=b"slow"))
+            expect(self.page.locator("#inventoryStatus")).to_have_attribute("data-state", "checking")
+            if change == "retry":
+                self.compare(raw, "match")
+            else:
+                self.page.locator("#reportFile").set_input_files(
+                    dict(name="new.html", mimeType="text/html", buffer=b"<p>New</p>"))
+            self.page.evaluate("finish()")
+            expect(self.page.locator("#inventoryStatus")).to_have_attribute(
+                "data-state", "match" if change == "retry" else "")
+        expect(self.page.locator("#reportInventory")).to_be_hidden()
+
     def test_folder_incomplete_links_and_retry_do_not_read_unrelated_files(self):
         links = ["model_experiment.csv", "dp5_single.json", "weighted_shielding.csv",
                  "model_shift_results.csv", "../model_experiment.csv"]

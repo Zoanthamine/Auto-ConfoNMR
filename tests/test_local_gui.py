@@ -177,6 +177,61 @@ class Window(unittest.TestCase):
             call("confirm", key=install["key"], confirmed=True)
         self.port.install.assert_not_called()
 
+    def test_stop_owns_only_its_mount_and_invalidates_pending_grants_even_offline(self):
+        service, token = self.assist, self.token
+        control = self.server.control
+        service.handle(token, dict(action="inspect"))
+        record = self.port.invoke("apply")
+        grants = dict(submit=True, publish=True)
+        service.configure(token, self.port, record, grants, save=True)
+        previous = self.state/"station.json"
+        original = previous.read_bytes()
+        panel = control._runs["alice"]
+        old = service.handle(token, dict(action="authorize", **grants))
+        for owner in ("alice", "bob"):
+            other = control.issue(owner)
+            with self.assertRaises((ValueError, PermissionError)):
+                service.handle(other, dict(action="stop"))
+            control.revoke(other)
+            self.assertEqual(control.local_grants("alice", token), grants)
+        self.port.reset_mock()
+        self.port.verify.side_effect = ValueError("low_space")
+        self.assertEqual(service.handle(token, dict(action="stop"))["grants"], local_desktop.OFF)
+        self.assertIs(control._runs["alice"], panel)
+        self.assertFalse(panel.submit or panel.publish)
+        with self.assertRaisesRegex(ValueError, "expired"):
+            service.handle(token, dict(action="confirm", key=old["key"], confirmed=True))
+        self.assertFalse(panel.verify(token, "publish", record))
+        review = service.handle(token, dict(action="authorize", **local_desktop.OFF))
+        stopped = service.handle(token, dict(action="confirm", key=review["key"], confirmed=True))
+        self.assertEqual(stopped["state"], "stopped")
+        self.assertEqual(self.port.method_calls, [])
+        with self.assertRaisesRegex(ValueError, "low_space"):
+            service.handle(token, dict(action="authorize", **grants))
+        self.port.verify.side_effect = None
+        next_review = service.handle(token, dict(action="authorize", **grants))
+        self.assertFalse(panel.verify(token, "publish", record))
+        self.assertEqual(control.local_grants("alice", token), local_desktop.OFF)
+        service.handle(token, dict(action="confirm", key=next_review["key"], confirmed=True))
+        self.assertEqual(control.local_grants("alice", token), grants)
+        self.assertFalse(panel.verify(token, "publish", record))
+        self.assertEqual(previous.read_bytes(), original)
+
+    def test_replaced_window_cannot_stop_or_revoke_the_new_window(self):
+        control = self.server.control
+        self.state.mkdir(mode=0o700)
+        new = control.issue("alice")
+        grants = dict(submit=False, publish=True)
+        for token in (self.token, new):
+            control.mount_local("alice", token, Projects(self.state, {}), {}, **grants, verify=lambda *_: True)
+        with self.assertRaisesRegex(ValueError, "expired"):
+            self.assist.handle(self.token, dict(action="stop"))
+        control.revoke(self.token)
+        self.assertEqual(control.local_grants("alice", new), grants)
+        self.assertTrue(control._runs["alice"].publish)
+        control.revoke(new)
+        self.assertFalse(control._runs["alice"].publish)
+
     def test_windows_inventory_change_requires_another_selection_before_review(self):
         setup = self.assist.setup = Mock()
         first = dict(state="select", revision="1", reason="select", can_install=False,
@@ -283,8 +338,48 @@ class Window(unittest.TestCase):
             panel = self.server.control._runs["alice"]
             self.assertTrue(panel.submit)
             self.assertFalse(panel.publish)
+            expect(page.locator("#localSubmitState")).to_contain_text("已授权")
+            expect(page.locator("#localPublishState")).to_contain_text("已关闭")
+            page.check("#grantPublish")
+            click("authorize")
+            expect(page.locator("#grantPublish")).to_be_disabled()
+            expect(page.locator("#localPublishState")).to_contain_text("已关闭")
+            self.port.reset_mock()
+            self.port.verify.side_effect = OSError("offline")
+            click("stop")
+            expect(page.locator("#localReview")).to_be_hidden()
+            expect(page.locator("#grantSubmit")).not_to_be_checked()
+            expect(page.locator("#grantPublish")).not_to_be_checked()
+            expect(page.locator("#localStatus")).to_contain_text("已有作业未取消")
+            self.assertEqual(self.port.method_calls, [])
+            self.assertFalse(panel.submit or panel.publish)
+            page.click("#langToggle")
+            expect(page.locator("#localSubmitState")).to_contain_text("disabled")
+            expect(page.locator("#localPublishState")).to_contain_text("disabled")
+            self.port.verify.side_effect = None
+            page.check("#grantSubmit")
+            click("authorize")
+            pending = []
+            page.route("**/api/sites", lambda route: pending.append(route), times=1)
+            page.check("#localConsent")
+            with page.expect_request("**/api/sites"):
+                page.click("[data-local=confirm]")
+            expect(page.locator("#localSubmitState")).to_contain_text("enabled")
+            click("stop")
+            self.assertFalse(self.server.control._runs["alice"].submit)
+            with page.expect_response("**/api/sites"):
+                pending[0].continue_()
+            expect(page.locator("#status")).to_contain_text("No registered sites")
+            expect(page.locator("#localSubmitState")).to_contain_text("disabled")
+            page.check("#grantSubmit")
+            click("authorize")
+            approve()
+            panel = self.server.control._runs["alice"]
+            self.assertTrue(panel.submit)
+            self.assertFalse(panel.publish)
             page.reload()
             expect(page.locator("#environment")).to_be_visible()
+            expect(page.locator("#localGrantState")).to_be_hidden()
             expect(page.locator("#status")).to_contain_text("没有已登记")
             self.assertFalse(panel.submit)
             self.assertFalse(errors)
@@ -293,6 +388,58 @@ class Window(unittest.TestCase):
 
 
 class RunGate(test_studio_projects.Fixture):
+    def _stop_fixture(self):
+        body = test_studio_projects.sample()
+        response = self.call("projects/plan", body)
+        project = self.call("projects/create", test_studio_projects.approve(response,body), status=201)
+        self.run = "e"*32
+        self.engine = Mock()
+        self.engine.ledger_identity.return_value = "c"*32
+        self.control.mount_local("alice", self.token, self.control._projects["alice"],
+                                 {"desk":lambda _:self.engine}, submit=True, publish=True, verify=lambda *_:True)
+        plan = self.call("runs/project/"+project["project_id"])
+        self.intent = {k:plan[k] for k in ("project_id","freeze_id","key","candidates")}
+        self.intent["confirm"] = True
+        service = local_desktop.Assistant(self.control, "alice", lambda:"alice")
+        return lambda: service.handle(self.token, dict(action="stop"))
+
+    def test_stop_during_identity_check_never_dispatches(self):
+        stop = self._stop_fixture()
+        self.engine.ledger_identity.side_effect = lambda: (stop(), "c"*32)[1]
+        self.call("runs", self.intent, status=409)
+        self.engine.call.assert_not_called()
+        self.assertEqual(self.call("runs")["runs"], [])
+
+    def test_stop_while_waiting_for_admission_keeps_returned_receipt(self):
+        stop = self._stop_fixture()
+        def reply(action, **kw):
+            if action == "admit":
+                stop()
+            return test_studio_runs.Runs.dispatch(self, action, **kw)
+        self.engine.call.side_effect = reply
+        result = self.call("runs", self.intent, status=202)
+        self.assertEqual(result["run_id"], self.run)
+        self.assertFalse(result["submit"])
+        self.call("runs", self.intent, status=409)
+        self.assertEqual(self.call("runs/key/"+self.intent["key"])["run_id"], self.run)
+        self.assertEqual([c.args[0] for c in self.engine.call.call_args_list], ["admit","query"])
+
+    def test_stop_while_waiting_for_missing_reply_retains_unconfirmed_intent(self):
+        from managed_contract import ChannelError
+        stop = self._stop_fixture()
+        def reply(action, **kw):
+            if action == "admit":
+                stop()
+                raise ChannelError("operation_unknown")
+            return test_studio_runs.Runs.dispatch(self, action, **kw)
+        self.engine.call.side_effect = reply
+        self.call("runs", self.intent, status=503)
+        self.assertIsNone(self.call("runs")["runs"][0]["run_id"])
+        self.call("runs", self.intent, status=409)
+        self.assertEqual(self.call("runs/key/"+self.intent["key"])["run_id"], self.run)
+        self.assertEqual([c.args[0] for c in self.engine.call.call_args_list], ["admit","query"])
+        self.assertEqual([c.kwargs["origin_instance"] for c in self.engine.call.call_args_list], ["c"*32]*2)
+
     def test_recheck_edited_project_not_just_the_default_request(self):
         service = local_desktop.Assistant(self.control, "alice", lambda:"alice")
         port = Mock()
