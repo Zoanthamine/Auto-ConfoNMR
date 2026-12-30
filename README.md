@@ -197,7 +197,7 @@ bash 04_collect.sh
 |情况|处理方法|
 |---|---|
 |提交后终端中断|先用 `qstat`、`02_status.sh`、`提交记录.json` 和 `workflow/submissions.tsv` 确认 PBS 是否收单，避免重复提交。|
-|中途失败|从 `运行日志/run_*.log` 定位候选和阶段，检查 `过程文件/<候选>/conformers/` 内的程序日志及正常终止标志。修复环境问题、确认无在队任务后重新执行 `bash 01_submit.sh`。|
+|中途失败|检查 `运行日志/run_*.log`、阶段日志和[提交回执](docs/pbs-recovery.md)。先核实作业终态并修复原因。相同计算中已受理的候选会被排除，队列清空并不解除保护。保留旧工程，勿删回执重投。|
 |初筛后要补精确档|结构、溶剂、采样、优化和权重均不变时，在空闲项目运行 `bash 01_submit.sh --append-methods NMR_acc`。补 JHH 或 ECD 时先修改 `project.ini` 的模块选择，再提交。|
 |只改实验归属、NOE 表或导出数量|重跑 `03_compare.sh` 和 `04_collect.sh`，无需重算量化。|
 |改结构、溶剂、几何协议或权重方案|新建项目，保留旧快照和回执供复核。不要把新 `job.json` 覆盖到旧项目中。|

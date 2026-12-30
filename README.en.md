@@ -175,7 +175,7 @@ bash 04_collect.sh
 ~~~
 
 - **Interrupted submission.** Check qstat, `提交记录.json` and `workflow/submissions.tsv` before retrying. Inspect `运行日志/run_*.log` and `过程文件/<candidate>/conformers/` for the last successful step.
-- **Resume or extend.** Once the queue is clear, correct the environment and rerun `bash 01_submit.sh`. Add accuracy after screening with `bash 01_submit.sh --append-methods NMR_acc`. Enable J or ECD in `project.ini` and resubmit if the underlying ensemble is unchanged.
+- **Resume or extend.** Check the [submission records](docs/pbs-recovery.md) and confirm the final job state before correcting a failure. Previously accepted candidates remain excluded for the same calculation, even after the queue clears. Preserve the project and its receipts. Add accuracy after screening with `bash 01_submit.sh --append-methods NMR_acc`. Enable J or ECD in `project.ini` and resubmit if the underlying ensemble is unchanged.
 - **Change experimental data.** Rerun comparison and collection only. Use a new project when changing structures, solvent, sampling, optimization or weighting. Preserve old job files and receipts.
 
 ## Experimental data

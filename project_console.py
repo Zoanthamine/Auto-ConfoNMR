@@ -98,7 +98,8 @@ def prepare(project,structures,charge=0,multiplicity=1,cap=None,nmr_profile='orc
     site=load_site() if _pbs_target is None else _pbs_target.configuration(final)
     missing=missing_resources(site,needs_workbooks)
     if missing:raise ValueError('外部资源缺少：'+', '.join(missing))
-    with staged_project(final) as project:
+    reserved = _pbs_target is None and site.get('pbs_publication') == 'private_reserved'
+    with staged_project(final, private_pbs=reserved) as project:
         wf = project / 'workflow'
         copy_runtime(ROOT, wf, pbs=True)
         initialize(project, structures, charge, multiplicity)

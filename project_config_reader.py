@@ -12,6 +12,7 @@ from typing import Callable
 
 
 LOCAL_RECEIPT = "local-freeze.json"
+PBS_PENDING = ".pbs-publishing"
 
 
 def local_project_at(project):
@@ -24,6 +25,8 @@ def local_project_at(project):
 
 
 def require_pbs_project(project):
+    if os.path.lexists(Path(project) / PBS_PENDING):
+        raise ValueError("Incomplete PBS project publication")
     if local_project_at(project):
         raise ValueError("Frozen local projects do not use the PBS execution or status entry points")
 

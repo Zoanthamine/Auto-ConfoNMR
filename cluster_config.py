@@ -31,8 +31,10 @@ def load_site(path=None):
     required = {'python', 'projects_root', 'scratch_root', 'resource_bundle',
                 'software', 'modules', 'path_prepend',
                 'ld_library_path_prepend', 'scheduler'}
-    if set(site) != required:
+    if set(site) - {'pbs_publication'} != required:
         raise ValueError('集群配置字段有缺失或多余，请对照 cluster.example.json')
+    if site.get('pbs_publication', 'exclusive') not in ('exclusive', 'private_reserved'):
+        raise ValueError('Invalid PBS publication mode')
     if not (set(SOFTWARE) <= set(site['software']) <= (set(SOFTWARE) | set(OPTIONAL_SOFTWARE))):
         raise ValueError('software 字段必须包含：'+', '.join(SOFTWARE)+'（可选 '+', '.join(OPTIONAL_SOFTWARE)+'）')
     for key in ['python', 'projects_root', 'scratch_root', 'resource_bundle']:
@@ -52,8 +54,14 @@ def load_site(path=None):
         for entry in value.split(os.pathsep):
             require_runtime_path(entry)
     scheduler = site['scheduler']
-    if set(scheduler) != {'type', 'queue', 'walltime', 'node_resource', 'extra_qsub_args'} or scheduler['type'] != 'pbs':
+    if set(scheduler) - {'torque_execution_queues'} != {'type', 'queue', 'walltime', 'node_resource', 'extra_qsub_args'} or scheduler['type'] != 'pbs':
         raise ValueError('本版提供PBS提交器；Slurm/LSF需要独立适配，不能直接填写为pbs')
+    if 'torque_execution_queues' in scheduler:
+        queues = scheduler['torque_execution_queues']
+        if (not isinstance(queues, list) or not queues or
+                not all(isinstance(q, str) and re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_.-]*', q)
+                        for q in queues) or len(set(queues)) != len(queues) or scheduler['queue'] in queues):
+            raise ValueError('Invalid Torque execution queue list')
     if (not scheduler['queue'] or 'CHANGE_ME' in scheduler['queue']
             or not re.fullmatch(r'\d+:\d{2}:\d{2}', scheduler['walltime'])
             or '{cores}' not in scheduler['node_resource']):

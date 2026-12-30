@@ -47,6 +47,15 @@ class SchedulerContract(unittest.TestCase):
         self.retry_race = False
         self.user = "operator"
 
+    def test_torque_server_rejected_before_intent(self):
+        self.site["scheduler"]["torque_execution_queues"] = ["execution"]
+        self.config.write_text(json.dumps(self.site), encoding="utf8")
+        with patch.dict("os.environ", PBS_SERVER="server,other=1"):
+            with self.assertRaisesRegex(ValueError, "Invalid Torque server"):
+                adapter.plan(self.project, self.cfg, ["A"], 1, {})
+        self.assertFalse((self.project / receipts.JOURNAL).exists())
+        self.run.assert_not_called()
+
     def append(self, job):
         with self.tsv.open("a", encoding="utf8") as stream:
             stream.write(f"timestamp\t{job}\t{self.job}\n")
@@ -108,7 +117,7 @@ class SchedulerContract(unittest.TestCase):
                 (self.project / name).write_text(json.dumps(row if name == receipts.LEGACY else [row]))
             self.run.reset_mock()
             before = files(self.project)
-            text = progress_status.queue_text(self.project)
+            text = progress_status.queue_text(str(self.project))
             self.assertIn("99.test", text)
             self.assertIn(receipts.TSV, text)
             self.assertEqual(files(self.project), before)

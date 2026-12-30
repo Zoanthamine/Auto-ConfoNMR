@@ -3,13 +3,55 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import redirect_stdout
 import io
 import json
+import os
 from pathlib import Path
 import shlex
 import threading
+import unittest
 from unittest.mock import patch
 
 import project_console as pc
 from test_portable_project import StudioProjectCase
+
+
+@unittest.skipUnless(os.sys.platform.startswith("linux"), "Linux shared storage only")
+class PrivatePBSTests(unittest.TestCase):
+    def setUp(self):
+        import tempfile
+        self.target = Path(self.enterContext(tempfile.TemporaryDirectory())) / "candidate"
+
+    def test_private_freeze(self):
+        from project_staging import staged_project, require_pbs_project
+        with staged_project(self.target, private_pbs=True) as stage:
+            (stage / "workflow").mkdir()
+            (stage / "workflow/test").write_bytes(b"content")
+            self.assertFalse(self.target.exists())
+        require_pbs_project(self.target)
+        out = self.target / "workflow/test"
+        self.assertEqual(out.read_bytes(), b"content")
+        self.assertEqual(out.stat().st_nlink, 1)
+        self.assertFalse(stage.exists())
+
+    def test_collision(self):
+        from project_staging import staged_project
+        with self.assertRaises(FileExistsError), staged_project(self.target, private_pbs=True):
+            self.target.mkdir()
+        self.assertEqual(list(self.target.iterdir()), [])
+
+    def test_interrupted_transfer_remains_blocked(self):
+        from project_staging import staged_project, require_pbs_project
+        with patch("os.link", side_effect=OSError("interrupted")), self.assertRaises(OSError):
+            with staged_project(self.target, private_pbs=True) as stage:
+                (stage / "job.json").write_bytes(b"{}")
+        with self.assertRaisesRegex(ValueError, "Incomplete PBS"):
+            require_pbs_project(self.target)
+
+    def test_shared_parent(self):
+        from project_staging import staged_project
+        self.target.parent.chmod(0o750)
+        with self.assertRaises(PermissionError), staged_project(self.target, private_pbs=True):
+            pass
+        self.assertFalse(self.target.exists())
 
 
 class PublicationTests(StudioProjectCase):
