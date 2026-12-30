@@ -147,6 +147,14 @@ class Desktop:
         require(found.keys() <= self.files.keys(), "unowned")
         return found
 
+    def _idle(self):
+        pool = self.inspect()
+        require(type(pool) is dict and type(pool.get("active")) is int and pool["active"] == 0,
+                "active_work")
+        # Snapshot by value. A mutable response or False in place of integer
+        # zero must not silently extend an earlier authorization.
+        return json.loads(base._encode(pool))
+
     def preview(self, remove=False):
         scope = base._identity(self.root)
         current = self._state(scope)
@@ -158,11 +166,10 @@ class Desktop:
                     and plan["scope"] == scope and plan["action"] == "uninstall"
                     and plan["manifest"] == self.key and current in (None, plan["previous"])
                     and linked in (None, plan["link"]), "resume with original carrier")
-            pool = self.inspect()
-            require(type(pool["active"]) is int and pool["active"] == 0
-                    and pool.get("instance") == plan["pool"].get("instance")
-                    and pool.get("state") == plan["pool"].get("state"), "active_work")
-            if pool != plan["pool"]:
+            pool = self._idle()
+            require(all(base._encode(pool.get(k)) == base._encode(plan["pool"].get(k))
+                        for k in ("instance", "state")), "active_work")
+            if base._encode(pool) != base._encode(plan["pool"]):
                 # Reconfirm the current observation, but do not lose the name
                 # of an already detached image or rewrite its original receipt.
                 body.update(pool=pool, removal_id=plan["confirmation"])
@@ -179,8 +186,7 @@ class Desktop:
             action = "repair" if changes or not linked else "reuse"
         else:
             action = "update" if current else "install"
-        pool = self.inspect() if current and action != "reuse" else None
-        require(pool is None or (type(pool["active"]) is int and pool["active"] == 0), "active_work")
+        pool = self._idle() if current and action != "reuse" else None
         size = sum(self.files[k]["bytes"] for k in changes)
         plan = dict(schema=1, scope=scope, previous=current, link=linked, pool=pool,
                     manifest=self.key, target="windows-desktop" if WIN else "ubuntu-desktop",
@@ -212,7 +218,7 @@ class Desktop:
         require(base._identity(self.root) == plan["scope"] and
                 self._state(plan["scope"]) == plan["previous"], "changed")
         if plan["pool"] is not None:
-            require(self.inspect() == plan["pool"], "active_work")
+            require(base._encode(self._idle()) == base._encode(plan["pool"]), "active_work")
         link = digest(self.shortcut) if os.path.lexists(self.shortcut) else None
         require(link == plan["link"], "shortcut")
 

@@ -103,10 +103,15 @@ app.apply(app.preview()["confirmation"])
             for app, remove in ((self.new, False), (self.old, True)):
                 with self.assertRaisesRegex(ValueError, "active_work"):
                     self.apply(app, remove)
-        self.jobs.side_effect = [{"active": 0}] * 3 + [{"active": 1}]
+        for late in ({"active": 1}, {"active": False}, None, {}, {"active": 0.0}):
+            self.jobs.side_effect = [{"active": 0}] * 3 + [late]
+            with self.assertRaisesRegex(ValueError, "active_work"):
+                self.apply(self.new)
+            self.assertEqual(self.old.preview()["action"], "reuse")
+        self.jobs.side_effect = None
+        self.jobs.return_value = None
         with self.assertRaisesRegex(ValueError, "active_work"):
-            self.apply(self.new)
-        self.assertEqual(self.old.preview()["action"], "reuse")
+            self.new.preview()
 
     def test_repair_then_rollback_remove_reinstall_preserves_all_user_data(self):
         personal = self.home / "personal"
