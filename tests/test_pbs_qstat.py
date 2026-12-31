@@ -8,6 +8,18 @@ from pbs_qstat import JobState, classify_job, listed_jobs
 class QstatReplyTests(unittest.TestCase):
     missing = "qstat: Unknown Job Id 42.test"
 
+    def test_torque_label_requires_the_full_table_and_matching_server(self):
+        header = ("\nlab: \n   Req'd    Req'd    Elap\n"
+                  "Job ID  Username Queue Jobname SessID NDS TSK Memory Time S Time\n"
+                  "------ ----- ----\n")
+        row = "42.lab operator workers demo 222 1 4 -- 00:20 R 00:00\n"
+        self.assertEqual(listed_jobs(0, header + row, ""), {"42.lab"})
+        for out in ("lab:\n", "ERR:\n" + row, "qstat:" + header,
+                    header + "cannot connect\n", header + row.replace("42.lab", "42.other"),
+                    header.replace("lab:", "qstat:") + row):
+            self.assertIsNone(listed_jobs(0, out, ""))
+        self.assertIsNone(listed_jobs(0, header + row, "cannot connect"))
+
     def test_failed_pipe_decode_and_diagnostic_assignments(self):
         out = "    job_state = F\n"
         for stdout, stderr in ((None, ""), ("", None), (b"", "")):

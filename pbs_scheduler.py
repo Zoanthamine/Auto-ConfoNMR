@@ -19,8 +19,18 @@ import pbs_qstat
 import pbs_receipts as receipts
 
 
-def query_job(job, *, executable="qstat", env=None):
-    return pbs_qstat.query_job(job, run=subprocess.run, executable=executable, env=env)
+def torque_queues(project=None):
+    """Only the trusted site snapshot can opt into Torque routing."""
+    root = Path(__file__).resolve().parent if project is None else Path(project) / "workflow"
+    site = root / "config/cluster.json"
+    if not site.is_file() or (project is None and root.name != "workflow"):
+        return ()
+    return tuple(load_site(site)["scheduler"].get("torque_execution_queues", ()))
+
+
+def query_job(job, *, executable="qstat", env=None, project=None):
+    return pbs_qstat.query_job(job, run=subprocess.run, executable=executable, env=env,
+                               unfolded=bool(torque_queues(project)))
 
 
 def inspect_owner(owner):
@@ -50,7 +60,7 @@ def guard(project):
         if any(name == other or name.startswith(other + ".") or other.startswith(name + ".")
                for other in map(str.lower, active)):
             raise ValueError("已有作业活动中，拒绝重复提交：" + job)
-        state, _ = query_job(job)
+        state, _ = query_job(job, project=project)
         if state == JobState.ACTIVE:
             raise ValueError("已有作业活动中，拒绝重复提交：" + job)
         if state not in (JobState.TERMINAL, JobState.MISSING):
@@ -81,7 +91,7 @@ def observe(project, *, offline=False):
             lines.append(f"{job} 未查询调度器")
             continue
         try:
-            state, result = query_job(job)
+            state, result = query_job(job, project=project)
         except (OSError, subprocess.SubprocessError, UnicodeError) as exc:
             lines.append(f"队列查询暂不可用：{job} {exc}")
             continue
@@ -105,6 +115,15 @@ def require_gate(project, *, parent=False):
     return owner["token"]
 
 
+def _torque_server(site, owner):
+    server = owner["server"]
+    if not site["scheduler"].get("torque_execution_queues") or not server:
+        return ""
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*", server):
+        raise ValueError("Invalid Torque server")
+    return server
+
+
 def plan(project, cfg, pending, batch_size, science):
     """Same read-only rendering for the CLI and the target adapter."""
     project = Path(project).resolve()
@@ -112,7 +131,9 @@ def plan(project, cfg, pending, batch_size, science):
     records.clear()
     owner = receipts.binding(project)
     config = project / "workflow/config/cluster.json"
-    args = scheduler_arguments(load_site(config), cfg)
+    site = load_site(config)
+    _torque_server(site, owner)
+    args = scheduler_arguments(site, cfg)
     identity = receipts.digest(science)
     prior = {cid for request in records.requests if request["science"] == identity
              for group, batch in zip(request["groups"], request["batches"])
@@ -265,11 +286,13 @@ def cancel(project, request_id, number, job, confirmed_candidates):
             or "cancel" in batch or request["groups"][number - 1] != confirmed_candidates
             or not request["scheduler"]):
         raise ValueError("取消需要核对作业、请求与整批候选，不能重复申请")
-    state, details = query_job(job)
+    state, details = query_job(job, project=project)
     owners = re.findall(r"^ *Job_Owner\s*=\s*([^@\s]+)@\S+\s*$", details.stdout, re.M)
     queues = re.findall(r"^ *queue\s*=\s*(\S+)\s*$", details.stdout, re.M)
     if (state != JobState.ACTIVE or owners != [request["owner"]["user"]]
-            or queues != [request["scheduler"][1]] or f"Job Id: {job}" not in details.stdout.splitlines()):
+            or len(queues) != 1 or f"Job Id: {job}" not in details.stdout.splitlines()
+            or not pbs_qstat.queue_matches(request["scheduler"][1], queues[0],
+                                           details.stdout, torque_queues(project))):
         raise ValueError("无法核实当前作业、队列或用户，停止取消")
     batch["cancel"] = dict(state="待核实", operator=getpass.getuser(), time=datetime.now(timezone.utc).isoformat())
     receipts.persist(project, records.requests)
@@ -311,6 +334,10 @@ def send_one(config, python, check_script, subset):
         print("PBS: preflight failed before qsub", file=sys.stderr)
         return 77
     variables = "JOB_CONFIG=" + config
+    server = _torque_server(site, request["owner"])
+    if server:
+        # Match the server recorded at admission even in a non-login batch shell.
+        variables += ",PBS_SERVER=" + server
     if subset:
         tag = hashlib.sha256(subset.encode()).hexdigest()[:8]
         variables += f",CANDIDATE_SUBSET={subset},BATCH_TAG=b_{tag}"

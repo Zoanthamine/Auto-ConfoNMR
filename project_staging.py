@@ -4,11 +4,12 @@ import ctypes
 import os
 from pathlib import Path, PureWindowsPath
 import shutil
+import stat
 import sys
 import tempfile
 
 
-from project_config_reader import LOCAL_RECEIPT, local_project_at, require_pbs_project
+from project_config_reader import LOCAL_RECEIPT, PBS_PENDING, local_project_at, require_pbs_project
 
 
 def destination(path, source):
@@ -51,13 +52,46 @@ def _publish(stage, final):
         raise OSError(code, os.strerror(code), str(final))
 
 
+def _publish_private_pbs(stage, final):
+    """Opt-in for private Linux shares without exclusive directory rename."""
+    parent = final.parent.lstat()
+    if (not sys.platform.startswith("linux") or not stat.S_ISDIR(parent.st_mode)
+            or parent.st_uid != os.geteuid() or parent.st_mode & 0o077):
+        raise PermissionError("PBS publication requires a private Linux parent directory")
+
+    def transfer(src, dst):
+        mode = src.lstat().st_mode
+        if stat.S_ISDIR(mode):
+            dst.mkdir(mode=0o700)
+            for child in list(src.iterdir()):
+                transfer(child, dst / child.name)
+        elif stat.S_ISREG(mode):
+            os.link(src, dst, follow_symlinks=False)
+            src.unlink()
+        else:
+            raise ValueError("Unexpected file type in frozen PBS project")
+
+    # mkdir and link never replace another writer's entry. A failed publication
+    # stays blocked for inspection. Never clean up a contested destination.
+    final.mkdir(mode=0o700)
+    pending = final / PBS_PENDING
+    pending.touch(exist_ok=False)
+    for child in list(stage.iterdir()):
+        transfer(child, final / child.name)
+    shutil.rmtree(stage)
+    pending.unlink()
+
+
 @contextmanager
-def staged_project(final):
+def staged_project(final, *, private_pbs=False):
     final.parent.mkdir(parents=True, exist_ok=True)
     stage = Path(tempfile.mkdtemp(prefix=".freeze-", dir=final.parent))
     try:
         yield stage
-        _publish(stage, final)
+        if private_pbs:
+            _publish_private_pbs(stage, final)
+        else:
+            _publish(stage, final)
     except BaseException:
         # Only this private sibling belongs to this attempt.
         if stage.exists():

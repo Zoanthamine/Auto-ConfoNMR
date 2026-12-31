@@ -14,7 +14,7 @@ import time
 import nmrflow as flow
 import pbs_receipts
 import pbs_scheduler
-from pbs_qstat import JobState, job_record_exists, read_job_record, valid_job_id
+from pbs_qstat import JobState, job_record_exists, queue_matches, read_job_record, valid_job_id
 from project_config_reader import require_pbs_project
 from runtime_files import require_runtime_path
 import science_runtime as runtime
@@ -213,7 +213,10 @@ def _allocation(project, output, cfg):
             and not os.environ.get("SIMULATION_ID")
             and cfg.get("source") not in ("synthetic", "simulation", "replay"),
             "Simulation records cannot prove a PBS allocation")
-    nodefile = Path(os.environ.get("PBS_NODEFILE", ""))
+    # Torque may include a doubled separator. Bind the original environment
+    # string separately from the Path used for file and content checks.
+    raw_nodefile = os.environ.get("PBS_NODEFILE", "")
+    nodefile = Path(raw_nodefile)
     for path in (project, output, nodefile):
         require_runtime_path(path)
     require(nodefile.is_absolute() and job_record_exists(nodefile),
@@ -228,7 +231,9 @@ def _allocation(project, output, cfg):
     available = re.search(r"^MemAvailable:\s+(\d+)", _memory(), re.M)
     require(available and int(available[1]) > (cfg["memory_gb"] + 4) * 1024 * 1024,
             "Node available memory is below application memory plus safety margin")
-    return job, nodefile, data, node
+    if str(nodefile) != raw_nodefile:
+        print("PBS_NODEFILE uses a non-canonical spelling; original binding retained.", flush=True)
+    return job, raw_nodefile, data, node
 
 
 def _effective_user():
@@ -238,11 +243,11 @@ def _effective_user():
     return pwd.getpwuid(os.geteuid()).pw_name
 
 
-def _running(job, node, cores, queue):
+def _running(job, node, cores, queue, *, project=None):
     """A locally forged nodefile and environment do not establish an active allocation."""
     user = _effective_user()
     require(getpass.getuser() == user, "Unexpected PBS login identity")
-    state, reply = pbs_scheduler.query_job(job)
+    state, reply = pbs_scheduler.query_job(job, project=project)
     record = reply.stdout.replace("\n\t", "")
 
     def field(name):
@@ -253,7 +258,9 @@ def _running(job, node, cores, queue):
     require(state == JobState.ACTIVE and ("Job Id: " + job) in record.splitlines()
             and field("job_state") == "R"
             and re.fullmatch(re.escape(user) + r"@[^@\s]+", field("Job_Owner"))
-            and (not queue or field("queue") == queue), "Different PBS allocation identity")
+            and (not queue or queue_matches(queue, field("queue"), reply.stdout,
+                                             pbs_scheduler.torque_queues(project))),
+            "Different PBS allocation identity")
     seen = set()
     slots = 0
     for item in field("exec_host").split("+"):
@@ -296,7 +303,8 @@ def _approved_batch(project, path, job, selected, candidates):
 def run_pbs(path, cfg, candidate_id, batch, *, event, automatic):
     project = path.parent
     output = Path(cfg["output"])
-    job, nodefile, allocation, node = _allocation(project, output, cfg)
+    job, raw_nodefile, allocation, node = _allocation(project, output, cfg)
+    nodefile = Path(raw_nodefile)
     flow.validate_config(cfg)
     require(not (candidate_id and batch), "Conflicting PBS selection")
     selected = [candidate_id] if candidate_id else list(batch)
@@ -307,12 +315,14 @@ def run_pbs(path, cfg, candidate_id, batch, *, event, automatic):
     require(flow.resolve_calculation_paths(read_job_record(path), project) == cfg,
             "Different PBS job configuration")
     queue = _approved_batch(project, path, job, selected, known)
-    _running(job, node, cfg["cores"], queue)
+    _running(job, node, cfg["cores"], queue, project=project)
 
     def verify(program):
-        require(os.environ.get("PBS_JOBID") == job and os.environ.get("PBS_NODEFILE") == str(nodefile)
-                and job_record_exists(nodefile) and nodefile.read_bytes() == allocation
-                and pbs_receipts.file_digest(path) == digest, "Stale PBS allocation")
+        require(os.environ.get("PBS_JOBID") == job and os.environ.get("PBS_NODEFILE") == raw_nodefile,
+                "Stale PBS allocation: job or nodefile binding changed")
+        require(job_record_exists(nodefile) and nodefile.read_bytes() == allocation,
+                "Stale PBS allocation: nodefile missing or changed")
+        require(pbs_receipts.file_digest(path) == digest, "Stale PBS allocation: job configuration changed")
         if program is not None:
             tools = {str(flow.ROOT / "resources/isostat"), sys.executable}
             tools.update(cfg["software"].get(k) for k in ("crest", "obabel", "shermo"))

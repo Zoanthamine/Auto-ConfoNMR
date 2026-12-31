@@ -66,8 +66,21 @@ def listed_jobs(returncode, stdout, stderr):
             or not isinstance(stderr, str) or stderr.strip()):
         return None
     jobs = set()
-    for raw in stdout.splitlines():
-        line = " ".join(raw.split())
+    lines = [" ".join(raw.split()) for raw in stdout.splitlines() if raw.strip()]
+    # Torque prints a bare server label before the long listing. A lone
+    # diagnostic ending in a colon is never an empty queue.
+    server = None
+    if lines and re.fullmatch(r"[A-Za-z0-9][\w.-]*:", lines[0], re.ASCII):
+        if (len(lines) < 4 or _DIAGNOSTIC.match(lines[0]) or lines[1] != "Req'd Req'd Elap"
+                or lines[2].lower() != "job id username queue jobname sessid nds tsk memory time s time"
+                or not re.fullmatch(r"[- ]+", lines[3])):
+            return None
+        server = lines[0][:-1].casefold()
+        lines = lines[4:]
+    for line in lines:
+        if server and (len(line.split()) != 11 or
+                       line.split()[0].partition(".")[2].casefold() != server):
+            return None
         if not line or re.fullmatch(r"[- ]+|Server: [\w.-]+|Req'd Req'd Elap", line, re.I):
             continue
         if line.lower() in ("job id name user time use s queue",
@@ -181,10 +194,33 @@ def _classify_record(job_id, out):
     return JobState.TERMINAL if state in ("C", "F") else JobState.ACTIVE
 
 
-def query_job(job, *, run, executable="qstat", env=None):
+def queue_matches(requested, actual, record, destinations):
+    """For a routed allocation, require both the frozen destination and the original queue."""
+    if not destinations:
+        return actual == requested
+    # Routed qstat is requested with -1. Reject folded/ambiguous records at
+    # all three consumers, before interpreting any Variable_List assignment.
+    if requested != "pub_cpu" or re.search(r"^(?:\t| {5})", record, re.M):
+        return False
+    states = re.findall(r"^ {0,4}job_state[ \t]*=[ \t]*([A-Z])[ \t]*$", record, re.M)
+    queues = re.findall(r"^ {0,4}queue[ \t]*=[ \t]*(\S+)[ \t]*$", record, re.M)
+    variables = re.findall(r"^ {0,4}Variable_List[ \t]*=[ \t]*(.*)$", record, re.M)
+    if len(states) != 1 or queues != [actual] or len(variables) > 1:
+        return False
+    origins = [v.strip() for row in variables for v in row.split(",")
+               if re.match(r"(?i)^\s*PBS_O_QUEUE\b", v)]
+    if actual == requested:
+        return states[0] in ("Q", "H", "W") and origins in ([], ["PBS_O_QUEUE=" + requested])
+    return actual in destinations and origins == ["PBS_O_QUEUE=" + requested]
+
+
+def query_job(job, *, run, executable="qstat", env=None, unfolded=False):
     """The lock and the scheduler use one exact single-job request and parser."""
     if not valid_job_id(job):
         raise ValueError("Invalid PBS job ID")
     options = {} if env is None else {"env": env}
-    result = run([executable, "-f", job], capture_output=True, text=True, timeout=15, **options)
+    # Torque folds long attributes at column 78. Request a single line per
+    # attribute up front; never re-query or discard diagnostics on failure.
+    argv = [executable, "-f", "-1", job] if unfolded else [executable, "-f", job]
+    result = run(argv, capture_output=True, text=True, timeout=15, **options)
     return classify_job(job, result.returncode, result.stdout, result.stderr), result

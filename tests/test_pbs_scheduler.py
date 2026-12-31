@@ -47,6 +47,15 @@ class SchedulerContract(unittest.TestCase):
         self.retry_race = False
         self.user = "operator"
 
+    def test_torque_server_rejected_before_intent(self):
+        self.site["scheduler"]["torque_execution_queues"] = ["execution"]
+        self.config.write_text(json.dumps(self.site), encoding="utf8")
+        with patch.dict("os.environ", PBS_SERVER="server,other=1"):
+            with self.assertRaisesRegex(ValueError, "Invalid Torque server"):
+                adapter.plan(self.project, self.cfg, ["A"], 1, {})
+        self.assertFalse((self.project / receipts.JOURNAL).exists())
+        self.run.assert_not_called()
+
     def append(self, job):
         with self.tsv.open("a", encoding="utf8") as stream:
             stream.write(f"timestamp\t{job}\t{self.job}\n")
@@ -108,7 +117,7 @@ class SchedulerContract(unittest.TestCase):
                 (self.project / name).write_text(json.dumps(row if name == receipts.LEGACY else [row]))
             self.run.reset_mock()
             before = files(self.project)
-            text = progress_status.queue_text(self.project)
+            text = progress_status.queue_text(str(self.project))
             self.assertIn("99.test", text)
             self.assertIn(receipts.TSV, text)
             self.assertEqual(files(self.project), before)
@@ -260,6 +269,23 @@ class SchedulerContract(unittest.TestCase):
             console.submit(self.project)
         self.assertEqual(files(self.project), before)
         self.assertEqual(self.jobs, [])
+
+    def test_routed_cancel_requires_unique_origin_after_dispatch(self):
+        import pbs_qstat
+        plan = console.preview_submission(self.project, 2)
+        console.submit(self.project, 2)
+        args = (self.project, plan["request"], 1, "1.test", ["A", "B"])
+        base = "Job Id: 1.test\n    Job_Owner = operator@host\n    queue = pub_cpu\n    job_state = R\n"
+        dest = base.replace("pub_cpu", "workers") + "    Variable_List = PBS_O_QUEUE=pub_cpu"
+        with patch("pbs_scheduler.torque_queues", return_value=("workers",)), patch("pbs_scheduler.query_job") as query:
+            for record in (base, dest + ",\n        PBS_O_QUEUE=other", dest + ",PBS_O_QUEUE=pub_cpu"):
+                query.return_value = pbs_qstat.JobState.ACTIVE, subprocess.CompletedProcess([], 0, record, "")
+                with self.assertRaises(ValueError):
+                    console.cancel_batch(*args)
+            self.assertFalse(self.canceled)
+            query.return_value = pbs_qstat.JobState.ACTIVE, subprocess.CompletedProcess([], 0, base.replace("= R", "= Q"), "")
+            console.cancel_batch(*args)
+            self.assertEqual(self.canceled, [["qdel", "1.test"]])
 
     def test_cancel_only_accepted_entire_batch_for_current_owner(self):
         plan = console.preview_submission(self.project, 2)

@@ -3,13 +3,55 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import redirect_stdout
 import io
 import json
+import os
 from pathlib import Path
 import shlex
 import threading
+import unittest
 from unittest.mock import patch
 
 import project_console as pc
 from test_portable_project import StudioProjectCase
+
+
+@unittest.skipUnless(os.sys.platform.startswith("linux"), "Linux shared storage only")
+class PrivatePBSTests(unittest.TestCase):
+    def setUp(self):
+        import tempfile
+        self.target = Path(self.enterContext(tempfile.TemporaryDirectory())) / "candidate"
+
+    def test_private_freeze(self):
+        from project_staging import staged_project, require_pbs_project
+        with staged_project(self.target, private_pbs=True) as stage:
+            (stage / "workflow").mkdir()
+            (stage / "workflow/test").write_bytes(b"content")
+            self.assertFalse(self.target.exists())
+        require_pbs_project(self.target)
+        out = self.target / "workflow/test"
+        self.assertEqual(out.read_bytes(), b"content")
+        self.assertEqual(out.stat().st_nlink, 1)
+        self.assertFalse(stage.exists())
+
+    def test_collision(self):
+        from project_staging import staged_project
+        with self.assertRaises(FileExistsError), staged_project(self.target, private_pbs=True):
+            self.target.mkdir()
+        self.assertEqual(list(self.target.iterdir()), [])
+
+    def test_interrupted_transfer_remains_blocked(self):
+        from project_staging import staged_project, require_pbs_project
+        with patch("os.link", side_effect=OSError("interrupted")), self.assertRaises(OSError):
+            with staged_project(self.target, private_pbs=True) as stage:
+                (stage / "job.json").write_bytes(b"{}")
+        with self.assertRaisesRegex(ValueError, "Incomplete PBS"):
+            require_pbs_project(self.target)
+
+    def test_shared_parent(self):
+        from project_staging import staged_project
+        self.target.parent.chmod(0o750)
+        with self.assertRaises(PermissionError), staged_project(self.target, private_pbs=True):
+            pass
+        self.assertFalse(self.target.exists())
 
 
 class PublicationTests(StudioProjectCase):
@@ -21,6 +63,84 @@ class PublicationTests(StudioProjectCase):
 
     def build(self, path=None):
         pc.prepare(path or self.project, [self.input])
+
+    def test_python_entry_disables_bytecode_before_imports(self):
+        for name, script in pc.entry_scripts("python path"):
+            line, = [line for line in script.splitlines() if line.startswith("exec ")]
+            self.assertEqual(shlex.split(line)[:4],
+                             ["exec", "python path", "-B", "$PROJECT_DIR/workflow/project_console.py"], name)
+
+    @unittest.skipUnless(os.sys.platform.startswith("linux"), "Linux PBS entry scripts")
+    def test_fresh_bash_entries_leave_pending_project_untouched(self):
+        from hashlib import sha256
+        import shutil
+        import subprocess
+
+        root = self.project.parent
+        tools = root / "bin"
+        tools.mkdir()
+        for tool in ("bash", "dirname"):
+            (tools / tool).symlink_to(shutil.which(tool))
+        marker = root / "scheduler-called"
+        for tool in ("qstat", "qsub", "qdel"):
+            stub = tools / tool
+            stub.write_text('#!/bin/bash\n: > "$SCHEDULER_MARKER"\nexit 97\n', encoding="ascii")
+            stub.chmod(0o700)
+        env = dict(PATH=str(tools), HOME=str(root), PYTHONUTF8="1", SCHEDULER_MARKER=str(marker))
+        if os.environ.get("LD_LIBRARY_PATH"):
+            env["LD_LIBRARY_PATH"] = os.environ["LD_LIBRARY_PATH"]
+        entries = ("01_submit.sh", "02_status.sh", "03_compare.sh", "04_collect.sh")
+
+        def snapshot(project):
+            return {p.relative_to(project): (p.stat().st_mtime_ns,
+                    sha256(p.read_bytes()).digest() if p.is_file() else None)
+                    for p in [project, *project.rglob("*")]}
+
+        def invoke(project, name, settings):
+            args = [tools / "bash", project / name]
+            if name == "03_compare.sh":
+                args.append("--check-only")
+            return subprocess.run(args, cwd=root, env=settings, capture_output=True, timeout=45)
+
+        for disable in (False, True):
+            settings = dict(env, PYTHONDONTWRITEBYTECODE="1") if disable else env
+            for name in entries:
+                with self.subTest(entry=name, disable=disable):
+                    project = root / f"fresh {disable} {name}"
+                    self.build(project)
+                    (project / ".pbs-publishing").touch()
+                    before = snapshot(project)
+                    result = invoke(project, name, settings)
+                    self.assertEqual(result.returncode, 1, result.stderr)
+                    self.assertIn(b"Incomplete PBS", result.stderr)
+                    self.assertFalse(marker.exists())
+                    self.assertEqual(snapshot(project), before)
+        self.build()
+        result = invoke(self.project, "04_collect.sh", env)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse(marker.exists())
+
+    def test_pending_commands_preserve_every_file(self):
+        self.build()
+        (self.project / ".pbs-publishing").touch()
+
+        def evidence():
+            from hashlib import sha256
+            return {f: (sha256(f.read_bytes()).digest(), f.stat().st_mtime_ns)
+                    for f in self.project.rglob("*") if f.is_file()}
+
+        before = evidence()
+        with patch("subprocess.run") as run:
+            for op in ("submit", "status", "compare", "collect"):
+                argv = ["console", op, str(self.project)] + (["--check-only"] if op == "compare" else [])
+                with self.subTest(op=op), patch("sys.argv", argv), self.assertRaisesRegex(ValueError, "Incomplete PBS"):
+                    pc.main()
+                self.assertEqual(evidence(), before)
+            run.assert_not_called()
+        other = self.project.parent / "control"
+        self.build(other)
+        with patch("sys.argv", ["console", "collect", str(other)]):
+            pc.main()
 
     def test_pbs_missing_configuration_never_falls_back(self):
         from cluster_config import load_site

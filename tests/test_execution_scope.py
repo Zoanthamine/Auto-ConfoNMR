@@ -193,6 +193,22 @@ class BatchTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             science_runtime.current()
 
+    def test_redundant_nodefile_separator_is_stable(self):
+        self.approve()
+        os.environ["PBS_NODEFILE"] = str(self.nodes.parent) + "//" + self.nodes.name
+        self.enter()
+        self.assertEqual(self.observed, list("ABC"))
+
+    def test_nodefile_spelling_change_after_admission_is_rejected(self):
+        self.approve()
+        def changed(*args, **kwargs):
+            os.environ["PBS_NODEFILE"] = str(self.nodes.parent) + "//" + self.nodes.name
+            return self.qstat(*args, **kwargs)
+        self.query.side_effect = changed
+        with self.assertRaisesRegex(ValueError, "Stale PBS"):
+            self.enter()
+        self.worker.assert_not_called()
+
     def test_whole_batch_returns_evidence_and_callbacks_only_after_unlock(self):
         self.approve()
         results = self.enter()
@@ -291,6 +307,36 @@ class BatchTests(unittest.TestCase):
             self.enter()
         self.worker.assert_not_called()
         self.query.assert_not_called()
+
+    def test_torque_routing_checks_original_queue_and_frozen_destinations(self):
+        path = self.workflow / "config/cluster.json"
+        site = site_config(self.root)
+        site["scheduler"]["torque_execution_queues"] = ["workers"]
+        path.write_text(json.dumps(site), encoding="utf-8")
+        self.approve()
+        self.query.side_effect = None
+        base = self.reply.replace("queue = pub_cpu", "queue = workers")
+        original = "    Variable_List = PBS_O_QUEUE=pub_cpu,PBS_O_HOME=/home/operator\n"
+        for record in (self.reply, self.reply + original):
+            self.query.return_value = subprocess.CompletedProcess([], 0, record, "")
+            with self.assertRaises(ValueError):
+                self.enter()
+        for extra in ("", original.replace("pub_cpu", "other"), original * 2,
+                      original.replace("PBS_O_HOME=/home/operator", "        PBS_O_QUEUE=other").replace(", ", ",\n "),
+                      original.replace("PBS_O_HOME=/home/operator", "\n\tPBS_O_QUEUE=pub_cpu"),
+                      original.replace("PBS_O_HOME", "PBS_O_QUEUE"),
+                      original.replace("PBS_O_QUEUE", "LABEL=PBS_O_QUEUE")):
+            self.query.return_value = subprocess.CompletedProcess([], 0, base + extra, "")
+            with self.subTest(extra=extra), self.assertRaises(ValueError):
+                self.enter()
+        self.query.return_value = subprocess.CompletedProcess([], 0, self.reply.replace("pub_cpu", "other") + original, "")
+        with self.assertRaises(ValueError):
+            self.enter()
+        self.worker.assert_not_called()
+        self.query.return_value = subprocess.CompletedProcess([], 0, base + original, "")
+        self.enter()
+        self.assertEqual(self.worker.call_count, 3)
+        self.assertEqual(self.query.call_args.args[0], ["qstat", "-f", "-1", "42.lab"])
 
     def test_no_compute_on_a_login_node_or_mismatched_job_owner_queue_or_slots(self):
         self.approve()

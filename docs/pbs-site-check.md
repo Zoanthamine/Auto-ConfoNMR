@@ -33,9 +33,33 @@ Set `PY` to the absolute Python path from your site configuration. Choose a
 small, non-confidential neutral singlet with explicit hydrogens in a 3D SDF
 (`SDF`). Use a fresh absolute project path (`PROJECT`) on shared storage,
 outside the checkout, without spaces, commas or line breaks.
-The project volume must support exclusive directory rename on Linux
+The default publication mode requires exclusive directory rename on Linux
 (`renameat2` with `RENAME_NOREPLACE`) and executing the frozen isostat helper.
-If the filesystem rejects publication, stop and check with the site operator.
+If the filesystem rejects publication, stop and check the site requirements.
+
+### Optional settings for a Linux Torque installation
+
+These independent options belong in the private site configuration. Existing
+sites keep the default behavior. Use a new project after changing either option.
+
+* For a routed `pub_cpu` queue, add `"torque_execution_queues": ["worker_a", "worker_b"]`
+  inside `scheduler`, using the actual execution queues approved by the site.
+  Verify that `qstat -f -1 JOB` works on the login and worker nodes. A routed
+  record must also have one unambiguous `PBS_O_QUEUE=pub_cpu` inside
+  `Variable_List`. If the site requires `PBS_SERVER`, set its hostname in
+  the login environment before preview, submission and inspection. The submitter
+  passes that binding to the worker. Keep the normal queue and resource rules.
+* For a private shared volume without exclusive directory rename, set the
+  top-level key `"pbs_publication": "private_reserved"` only if the volume
+  supports exclusive mkdir and hard links. Use an existing private parent
+  directory owned by your account (mode 0700). The CLI freezes a sibling
+  first, reserves the project name, then transfers files without replacement.
+  During transfer the directory can be visible. PBS entry points reject a
+  `.pbs-publishing` marker. If interrupted, keep the incomplete directory for
+  inspection and choose a fresh name. Never delete the marker to enable use.
+  The desktop and simulated wizard retain their original publication paths.
+
+### Static snapshot
 
 ~~~bash
 "$PY" -B cluster_config.py check

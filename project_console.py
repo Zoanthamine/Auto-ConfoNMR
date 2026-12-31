@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Chinese project settings and short manual entry points; science stays in nmrflow."""
 import argparse
+import os
 import project_config_reader as reader
 from contextlib import ExitStack, contextmanager
 from datetime import datetime
@@ -45,7 +46,7 @@ set -Eeuo pipefail
 IFS=$'\\n\\t'
 PROJECT_DIR="$(cd -- "$(dirname -- "${{BASH_SOURCE[0]}}")" && pwd)"
 readonly PROJECT_DIR
-exec {python} "$PROJECT_DIR/workflow/project_console.py" {action} "$PROJECT_DIR" "$@"
+exec {python} -B "$PROJECT_DIR/workflow/project_console.py" {action} "$PROJECT_DIR" "$@"
 '''.format(python=shlex.quote(python or PY),action=action)
         note = {'compare':'# 自动检查所有实验表后逐一比较；仅检查用：bash 03_compare.sh --check-only\n', 'collect':'# 收集所有已完成样品及历史比较结果，不提交计算。\n'}.get(action, '')
         script=script.replace('set -Eeuo pipefail',note+'set -Eeuo pipefail')
@@ -98,7 +99,8 @@ def prepare(project,structures,charge=0,multiplicity=1,cap=None,nmr_profile='orc
     site=load_site() if _pbs_target is None else _pbs_target.configuration(final)
     missing=missing_resources(site,needs_workbooks)
     if missing:raise ValueError('外部资源缺少：'+', '.join(missing))
-    with staged_project(final) as project:
+    reserved = _pbs_target is None and site.get('pbs_publication') == 'private_reserved'
+    with staged_project(final, private_pbs=reserved) as project:
         wf = project / 'workflow'
         copy_runtime(ROOT, wf, pbs=True)
         initialize(project, structures, charge, multiplicity)
@@ -549,6 +551,10 @@ def main():
     else:
         if not a.project:p.error('需要项目目录')
         project=Path(a.project).resolve()
+        # Even read-like commands may regenerate views. Preserve a failed
+        # publication before dispatch, including compare --check-only.
+        if os.path.lexists(project / reader.PBS_PENDING):
+            require_pbs_project(project)
         if a.action=='submit':
             appended = tuple(item.strip() for item in a.append_methods.split(',')) if a.append_methods else ()
             if appended or a.dp5 is not None:

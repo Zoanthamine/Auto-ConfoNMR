@@ -220,6 +220,16 @@ def validate_choices(cfg):
 
 
 def overview(cfg, warnings=()):
+    from task_requirements import quick_conformers
+    if cfg.get('modules', {}).get('base') == 'conformers' and quick_conformers(cfg['modules']):
+        lines = [
+            '# AutoConfoNMR V5.0 · 构象快筛', '',
+            f"{cfg['cores']} 核 · {cfg['memory_gb']} GiB · {cfg['shermo']['T']} K",
+            f"采样 {cfg['sampling_engine']} · {cfg['sampling_solvation']} · {cfg['solvent']}",
+            f"OpenConf {cfg['openconf']['enabled']} · 聚类 {cfg['clustering_profile']}",
+            '按 GFN2-xTB 电子能计算构象权重。此阶段不执行 DFT 精修、频率或 NMR 计算。',
+        ]
+        return '\n'.join(lines + list(map(str, warnings))) + '\n'
     from orca7 import SHIELD, J
     lines=['# AutoConfoNMR V5.0','',f"ORCA 7.0.0 · {cfg['cores']} cores · {cfg['solvent']}",
            f"Geometry {cfg['opt_engine']} · {cfg.get('opt_solvation')} · {cfg['shermo']['T']} K",

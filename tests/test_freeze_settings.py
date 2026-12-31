@@ -29,6 +29,15 @@ class FreezeSettingsTests(unittest.TestCase):
         return preview_plan(self.files, site_fingerprint="a" * 64, limits=LIMITS,
                             request=dict(REQUEST, concurrent=2), edits=edits)
 
+    def test_pbs_quick_overview(self):
+        from protocol_options import overview
+        cfg = dict(self.plan()["config"], modules={"base": "conformers", "conformer_weight": "gfn2_energy"})
+        text = overview(cfg, ["notice"])
+        self.assertIn("GFN2-xTB", text)
+        self.assertIn(cfg["sampling_engine"], text)
+        self.assertIn("notice", text)
+        self.assertNotIn("ORCA 7.0.0", text)
+
     def save(self, plan):
         cfg = dict(plan["config"], software={"crest": "unused"})
         self.job.write_text(json.dumps(cfg), encoding="utf-8")
