@@ -43,6 +43,7 @@ def check_zip(archive, expected):
                 or info["desktop"] != hashlib.sha256(desktop).hexdigest()
                 or info["compute"] != json.loads(desktop)["compute"]["pin"]
                 or not {"runtime/python.exe", runtime["browser"], "app/desktop_bootstrap.py",
+                        "Auto-ConfoNMR.cmd", "Auto-ConfoNMR-PBS.cmd", "Create-Shortcut.cmd",
                         "app/LICENSE_NOTICE.md", "compute.tar.gz"} <= set(z.namelist())):
             raise ValueError("A complete, private Windows desktop is required")
         return info["commit"], total

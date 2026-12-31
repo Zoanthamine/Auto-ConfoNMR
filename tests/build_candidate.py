@@ -19,7 +19,7 @@ import zipfile
 if __name__ == "__main__":
     sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from build_desktop import SYSTEM, WIN, ROOT, assemble, digest, inventory, copy
+from build_desktop import SYSTEM, WIN, ROOT, assemble, digest, inventory, copy, launchers
 
 NOTICE = "INTERNAL-TEST"
 RUNTIMES = {
@@ -71,11 +71,13 @@ def verify_image(image, source):
     compute = desktop["compute"]
     require(compute["sha256"] == digest(image / "compute.tar.gz"), "different compute image")
     actual = {p.relative_to(image).as_posix() for p in image.rglob("*") if not p.is_dir()}
-    launcher = ".cmd" if WIN else ""
-    expected_files = set(profile["runtime"]) | {"app/" + n for n in expected} | {
-        "runtime.json", "desktop.json", "compute.tar.gz", "Auto-ConfoNMR" + launcher,
-        "Create-Shortcut" + launcher, NOTICE + ".json", "THIRD-PARTY.json"}
+    entries = launchers(WIN)
+    expected_files = set(profile["runtime"]) | {"app/" + n for n in expected} | set(entries) | {
+        "runtime.json", "desktop.json", "compute.tar.gz", NOTICE + ".json", "THIRD-PARTY.json"}
     require(actual == expected_files, "unexpected or missing deliverable")
+    for name, content in entries.items():
+        require((image / name).read_bytes() == content and (WIN or os.access(image / name, os.X_OK)),
+                "unexpected desktop launcher")
     return desktop
 
 

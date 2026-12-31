@@ -12,6 +12,12 @@
 2. 检查个人目录、快捷方式、变更文件数量和临时空间，阅读许可与第三方说明后确认。安装完成可立即打开工作台，也可稍后从用户目录的 `Auto-ConfoNMR.lnk` 或 `Auto-ConfoNMR.desktop` 启动。
 3. 默认仅建模。添加 SDF，核对原子编号，导出再打开便携 ZIP。只建模无需 WSL 或计算工具。需要本机计算时另开[环境管理](../docs/local-setup.md)，确认目标、组件、许可和资源。安装不会自动试算、建项、提交或交付报告。
 
+### 已有站点登记时打开 PBS 工作台
+
+普通快捷方式继续打开本机工作台。若站点已单独授权，请用安装完成时显示的 **Auto-ConfoNMR-PBS**。在 Windows 文件资源管理器中打开 `%LOCALAPPDATA%\Auto-ConfoNMR-app`，进入本次安装确认的版本目录，双击 `Auto-ConfoNMR-PBS.cmd`。Ubuntu 可在支持快捷操作的桌面上右键个人快捷方式，选“打开已登记的 PBS 站点”，或在个人目录的 `Auto-ConfoNMR-app` 下进入同版目录，运行 `Auto-ConfoNMR-PBS`。并存多个版本时请核对安装路径，不按目录名猜测新旧。
+
+在系统对话框选取站方为本人准备的私有登记 JSON。取消即退出，不会自动连接。进入工作台后选“远程 PBS → 环境管理”，核实站点并按[站点说明](../docs/pbs-project.md)继续。每次启动重新选择，登记与密钥不要放进安装目录、设置迁移包或结构方案。V6.2 方案请在工作台单独导出，设置迁移中的建项参数只覆盖 V5。
+
 ### 升级、恢复和移除
 
 - **切换版本**。先停止本窗口的新提交与交付，按原请求核实作业状态。任务未明时暂不切换。关闭工作台，保留原工程、工作流快照、旧版载体与旧计算环境。核对新载体后启动，确认预览。不同版本使用独立目录。
@@ -28,6 +34,12 @@ Use `INTERNAL-TEST` only for authorized, isolated testing. These installers have
 1. **Windows** users run the EXE as the current user. The installer unpacks and checks the contents in a personal temporary directory. It requires no system Python. **Ubuntu** users open the deb in a graphical package manager, review the requested dependencies and permissions, then choose the Auto-ConfoNMR setup and maintenance menu entry. The system package and personal copy are managed separately.
 2. Review the personal directory, shortcut, changed file count, temporary storage and license notices before confirming. Open the workbench immediately or later with `Auto-ConfoNMR.lnk` or `Auto-ConfoNMR.desktop` in the home directory.
 3. Start in modelling mode. Add an SDF, check atom numbering, export a portable ZIP and reopen it. Modelling needs no WSL or computation tools. For local computation, open [environment management](../docs/local-setup.md) separately, then confirm the target, components, licensing and resources. Installation grants no trial run, project creation, submission or delivery.
+
+### Opening a registered PBS site
+
+Use **Auto-ConfoNMR-PBS** in the version directory shown at installation. On Windows, open `%LOCALAPPDATA%\Auto-ConfoNMR-app` in Explorer, select the verified version and double-click `Auto-ConfoNMR-PBS.cmd`. On Ubuntu use the shortcut action **Open registered PBS site** where supported, or run `Auto-ConfoNMR-PBS` in the matching version under `~/Auto-ConfoNMR-app`.
+
+Select your private registration JSON in the native dialog. Cancel to exit. Opening the workbench does not connect to a site. Choose Remote PBS and Environment Management, verify the site, then follow the [site guide](../docs/pbs-project.md). The usual shortcut stays unregistered. Keep registrations and keys outside the installation, settings exports and structure plans. Transfer V6.2 plans separately from V5 project preferences.
 
 ### Upgrade, recovery and removal
 

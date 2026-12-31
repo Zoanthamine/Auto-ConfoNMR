@@ -342,7 +342,9 @@ def main(image):
                "Modelling only. Verify files and create shortcut. No jobs or permissions.") != 1:
             return
         client.apply(plan["confirmation"])
-        if ask("Ready", "安装完成。现在打开工作台？\nOpen Studio now?", 4) != 6:
+        pbs = client.image / ("Auto-ConfoNMR-PBS.cmd" if WIN else "Auto-ConfoNMR-PBS")
+        if ask("Ready", "安装完成。现在打开普通工作台？\nOpen regular Studio now?\n\n"
+               f"已登记的 PBS 请单独打开 / Registered PBS launcher:\n{pbs}", 4) != 6:
             return
     dest = client.image
     subprocess.Popen([dest / PYTHON, "-ISB", "-X", "utf8", dest / "app/desktop_bootstrap.py"],

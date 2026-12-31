@@ -262,6 +262,27 @@ def gui(profile):
         panel.close()
 
 
+def choose_site():
+    """One native selection per trusted launch. No registration in the page or command line."""
+    import local_port
+    try:
+        owner = desktop_host.identity()
+        path = local_port.choose_archive(registration=True)
+        if path is None:
+            return 0
+        if (desktop_host.identity() != owner or path.suffix.lower() != ".json"
+                or not path.is_absolute() or path.is_symlink() or not path.is_file()
+                or path.resolve(strict=True) != path):
+            raise ValueError("Expected a private registration")
+        with path.open("rb") as stream:
+            profile = Profile.load(stream.read(8193))
+        gui(profile)
+    except Exception:
+        local_port.registration_error()
+        return 1
+    return 0
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--registration", required=True, help="Private desktop registration, or - for stdin")

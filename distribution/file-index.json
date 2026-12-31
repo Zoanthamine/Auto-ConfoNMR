@@ -72,8 +72,8 @@
     "sha256": "b3773b136e992572cb6d086dbdfff2f0c2be5c00c676cd74a533875aca229065"
   },
   "desktop_bootstrap.py": {
-    "bytes": 7360,
-    "sha256": "ef2774c3749ce0728c1d70b2b82d739616b81465f41bd684014d2a88d7efbe1e"
+    "bytes": 7694,
+    "sha256": "f5677c7e605cafcedddb8a0b3ff7936bbc9a34e2bcb04be7d36ef206c61fbd9a"
   },
   "desktop_host.py": {
     "bytes": 14061,
@@ -160,8 +160,8 @@
     "sha256": "aeef843b112106712cadecdb008b949ab442cee800ab937584b1b22613a0a649"
   },
   "local_port.py": {
-    "bytes": 12294,
-    "sha256": "fc12d6a3078cc618ff3e8b22818b22e59d563bcc33d3b6d06ce56540921de8e7"
+    "bytes": 13657,
+    "sha256": "509f07a0e0e3daca261c7ca3d6606c1357875cc8dba253c31b1c0f37271e5f08"
   },
   "local_project.py": {
     "bytes": 8165,
@@ -304,8 +304,8 @@
     "sha256": "d326c2ab150cb85803094b1df3ed0b2710f6738664b5efdfd9e5f5901379840f"
   },
   "pbs_live.py": {
-    "bytes": 11325,
-    "sha256": "5c92b93cfb5cf154faddfd887a4e482f02e7d6ed0365ebdbbbf18183adad51f7"
+    "bytes": 12109,
+    "sha256": "ff66ef1e5c6ab852babb226153587045e40493c1c9e3bd448bd7f89f5b3062fa"
   },
   "pbs_live_contract.py": {
     "bytes": 10901,
