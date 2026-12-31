@@ -124,6 +124,38 @@ class PrivateSite(unittest.TestCase):
         self.assertRaises(ValueError, self.open)
         self.submit.assert_not_called()
 
+    def check_maxcore(self, mb):
+        from pbs_preflight import _decks
+        self.spec["mode"] = "refine"
+        self.install(dict(self.policy, node_gib=24, options=[dict(cores=2, memory_gb=12, maxcore=mb)]))
+        self.station = self.open()
+        self.request.update(seal=self.station.handle("connect", {})["seal"])
+        def decks(p, *args):
+            cfg = json.loads((p/"job.json").read_bytes())
+            self.assertEqual(cfg["orca_maxcore_mb"], mb)
+            for path in (p/"参数预览").glob("*.inp"):
+                if os.name == "nt":
+                    path.write_bytes(path.read_bytes().replace(b"\r\n", b"\n"))
+                expected = min(3000, mb) if path.name.endswith("_fast.inp") else mb
+                self.assertIn(f"%maxcore {expected}\n", path.read_text(encoding="utf8"))
+            _decks(p, cfg)
+            return self.dry(p)
+        self.preflight.side_effect = decks
+        self.create()
+        self.submit.assert_not_called()
+
+    def test_refine_3000(self):
+        self.check_maxcore(3000)
+
+    def test_refine_4000(self):
+        self.check_maxcore(4000)
+
+    def test_invalid_budget_before_claim(self):
+        self.install(dict(self.policy, options=[dict(cores=2, memory_gb=8, maxcore=4000)]))
+        self.assertRaises(ValueError, self.open)
+        self.assertFalse(list(self.root.glob(".pbs-wizard-*")))
+        self.submit.assert_not_called()
+
     def test_failure_leaves_claim_without_submit(self):
         self.preflight.side_effect = ValueError
         self.assertRaises(ValueError, self.create)
@@ -182,6 +214,13 @@ class Evidence(unittest.TestCase):
             self.assertEqual(result(JobState.TERMINAL, ids+"    exit_status = 1\n"), "failed")
             ok = ids+"    exit_status = 0\n"
             self.assertEqual(result(JobState.TERMINAL, ok), "complete")
+            with patch("pbs_live_status.pbs_scheduler.torque_queues", return_value=("workers",)):
+                routed = ok.replace("queue = pub_cpu", "queue = workers") + "    Variable_List = PBS_O_QUEUE=pub_cpu"
+                self.assertEqual(result(JobState.TERMINAL, routed), "complete")
+                self.assertRaises(PermissionError, result, JobState.TERMINAL, ok)
+                self.assertRaises(PermissionError, result, JobState.TERMINAL, routed + ",\n        PBS_O_QUEUE=other")
+                queued = ids.replace("state = C", "state = Q")
+                self.assertEqual(result(JobState.ACTIVE, queued), "queued")
             self.assertRaises(PermissionError, result, JobState.TERMINAL, ok.replace("me@", "other@"))
             report.side_effect = ValueError
             self.assertEqual(result(JobState.TERMINAL, ok), "unknown")

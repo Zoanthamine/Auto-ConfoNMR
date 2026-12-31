@@ -74,7 +74,8 @@ _LISTEN = """limit => {
 
 
 class ProjectPanel:
-    def __init__(self, make_model):
+    def __init__(self, make_model, *, site_tag=None):
+        self.site_tag = site_tag
         self.make_model = make_model
         self.window = self.model = self.listener = None
 
@@ -95,6 +96,7 @@ class ProjectPanel:
     def _render(self, *, failure=None, busy=False):
         self.guard()
         state = self.model.view()
+        state['site_tag'] = self.site_tag or ''
         self.revision = state["revision"]
         if self.listener is not None:
             self.listener.dispose()
@@ -153,7 +155,7 @@ class ProjectPanel:
 
 
 def gui(profile):
-    panel = ProjectPanel(lambda: session(profile))
+    panel = ProjectPanel(lambda: session(profile), site_tag=profile.site_tag())
     try:
         with desktop_host.session(Path.home() / "Downloads/Auto-ConfoNMR",
                                   remote_panel=panel.bind) as (page, windows, browser):

@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Chinese project settings and short manual entry points; science stays in nmrflow."""
 import argparse
+import os
 import project_config_reader as reader
 from contextlib import ExitStack, contextmanager
 from datetime import datetime
@@ -565,6 +566,10 @@ def main():
     else:
         if not a.project:p.error('需要项目目录')
         project=Path(a.project).resolve()
+        # Even read-like commands may regenerate views. Preserve a failed
+        # publication before dispatch, including compare --check-only.
+        if os.path.lexists(project / reader.PBS_PENDING):
+            require_pbs_project(project)
         if a.action=='submit':
             appended = tuple(item.strip() for item in a.append_methods.split(',')) if a.append_methods else ()
             if appended or a.dp5 is not None:

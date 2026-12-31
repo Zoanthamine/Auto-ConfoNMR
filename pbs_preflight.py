@@ -9,6 +9,7 @@ import subprocess
 from rdkit import Chem
 
 import nmrflow
+from orca7 import shielding_maxcore
 from pbs_material import molecule
 from runtime_files import _read_member
 from sampling import classify_molecule, imtd_options_for
@@ -40,9 +41,11 @@ def _decks(p, cfg):
     text["retry"] = nmrflow.orca_opt_freq_input(wf / "03_orca_opt_tem2.inp", cfg)
     tags["retry"] = ["B97-3c", "Opt", "SlowConv", "MaxIter 200"]
     for name, deck in text.items():
+        cap = cfg["orca_maxcore_mb"]
+        effective = shielding_maxcore(cap) if name == "fast.inp" else cap
         _check(all(t in deck for t in tags[name]) and "\r" not in deck and "\ufeff" not in deck
                and deck.count("* xyz 0 1") == 1
-               and f"%maxcore {cfg['orca_maxcore_mb']}" in deck
+               and re.findall(r"(?im)^\s*%maxcore[ \t]+(\d+)[ \t]*$", deck) == [str(effective)]
                and f"%pal nprocs {cfg['cores']} end" in deck)
         if name in ("优化", "频率", "retry"):
             _check("CPCM" not in deck and "SMD" not in deck)

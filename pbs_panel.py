@@ -204,6 +204,7 @@ def inspection_panel(state, *, english=False, failure=False, busy=False):
             'h2{font-size:19px}td:nth-child(2),td:last-child{width:25%}</style>',
             f'<main data-revision="{int(state["revision"])}"><header><b>ConfoNMR　/　PBS</b>',
             t("真实站点 · 只读检查","Live site · Read-only inspection"),
+            escape(state.get("site_tag") or ""),
             button("language","English","中文"),'</header><nav>']
     for n, title in enumerate((t("身份核验","Identity"),t("登录环境","Login environment"),
                                t("节点待分配","Worker pending"))):

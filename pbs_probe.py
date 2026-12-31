@@ -64,6 +64,8 @@ def _queue_state(reply, approved):
 def _scheduler(client, site, server):
     s = site.get("scheduler",{})
     env = dict(os.environ,LC_ALL="C")
+    # Match the project gateway. Omission selects the client default.
+    env.pop("PBS_SERVER", None)
     if server:
         env["PBS_SERVER"] = server
     def query(*args):

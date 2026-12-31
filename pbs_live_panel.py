@@ -66,7 +66,7 @@ def project_panel(s, *, english=False, busy=False, failure=None):
             f'<title>PBS · {title}</title><style>{_STYLE}{_EXTRA}</style>',
             f'<main data-step="{step}" data-revision="{s["revision"]}">',
             '<header><b>Auto-ConfoNMR · PBS</b><span>',
-            t("单候选计算", "Single candidate"), "</span><div>",
+            t("单候选计算", "Single candidate"), " ", e(s.get("site_tag", "")), "</span><div>",
             button("logout", "断开", "Disconnect") if pos else "",
             " ", button("language", "English", "中文"), "</div></header><nav>"]
     for i, name in enumerate(steps):
@@ -135,9 +135,12 @@ def project_panel(s, *, english=False, busy=False, failure=None):
             view += ['</div><table>']
             rows = [(t("队列与资源", "Allocation"), "pub_cpu · " + e(r["argv"][3])),
                     (t("核时上限", "Core-hour limit"), f'{r["core_hours"]:.3f} ' + t("核时，费用未知", "core-hours, rate unknown")),
-                    ("ORCA MaxCore", (f'{r["maxcore"]} MB × {r["cores"]} = {r["maxcore"] * r["cores"]} MB'
+                    (t("优化 / 频率 / 单点 MaxCore", "Opt / Freq / SP MaxCore"), (f'{r["maxcore"]} MB × {r["cores"]} = {r["maxcore"] * r["cores"]} MB'
                                       if s["mode"] == "refine" else t("快筛不调用 ORCA", "No ORCA in quick screen"))),
                     (t("结构摘要", "Structure digest"), f'{e(s["tag"])} · {s["size"]} B')]
+            if s["mode"] == "refine":
+                cap = s["nmr_maxcore"]
+                rows.append(("NMR_fast MaxCore", f'{cap} MB × {r["cores"]} = {cap * r["cores"]} MB'))
             for name, value in rows:
                 view.append(f'<tr><th>{name}</th><td>{value}</td></tr>')
             view += ['</table><small>', t("登记的节点内存", "Registered node memory"), f' {s["node_gib"]} GiB · ',

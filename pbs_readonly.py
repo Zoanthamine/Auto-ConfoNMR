@@ -22,7 +22,8 @@ def inspector(profile):
 
 class ReadOnlyPanel:
     """The page has no Python binding. Poll only its fixed, revisioned decisions."""
-    def __init__(self, make_model):
+    def __init__(self, make_model, site_tag=None):
+        self.site_tag = site_tag
         self.make_model = make_model
         self.window = self.model = None
 
@@ -42,6 +43,7 @@ class ReadOnlyPanel:
     def _render(self, *, failure=False, busy=False):
         self.guard()
         state = self.model.view()
+        state["site_tag"] = self.site_tag
         self._revision = state["revision"]
         self.window.set_content(inspection_panel(state,english=self.english,failure=failure,busy=busy))
         self.window.evaluate("""() => {
@@ -90,7 +92,7 @@ class ReadOnlyPanel:
 
 
 def gui(profile):
-    host = ReadOnlyPanel(lambda: inspector(profile))
+    host = ReadOnlyPanel(lambda: inspector(profile), profile.site_tag())
     try:
         with desktop_host.session(Path.home()/"Downloads"/"Auto-ConfoNMR",
                                   remote_panel=host.bind) as (page,windows,browser):

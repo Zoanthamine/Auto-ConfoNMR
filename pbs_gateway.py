@@ -22,6 +22,13 @@ def _check(source, hashes):
     return sha256(json.dumps(hashes, sort_keys=True).encode()).hexdigest()
 
 
+def select_service(env, server):
+    """Identical to the read-only probe. Never inherit a login override."""
+    env.pop("PBS_SERVER", None)
+    if server:
+        env["PBS_SERVER"] = server
+
+
 def main(message):
     import pwd
     os.umask(0o077)
@@ -43,12 +50,11 @@ def main(message):
             raise PermissionError
         stage = "runtime"
         runtime = _check(source, message["hashes"])
-        for name in ("PYTHONPATH", "PYTHONHOME", "BASH_ENV", "ENV", "PBS_JOBID", "PBS_NODEFILE", "PBS_SERVER"):
+        for name in ("PYTHONPATH", "PYTHONHOME", "BASH_ENV", "ENV", "PBS_JOBID", "PBS_NODEFILE"):
             os.environ.pop(name, None)
         os.environ.update(USER=user, LOGNAME=user, PYTHONUTF8="1", PYTHONDONTWRITEBYTECODE="1",
                           OPENBLAS_NUM_THREADS="1", OMP_NUM_THREADS="1", MPLBACKEND="Agg")
-        if message["server"]:
-            os.environ["PBS_SERVER"] = message["server"]
+        select_service(os.environ, message["server"])
         prefix = Path(sys.executable).parent.parent
         packages = prefix / "lib" / ("python%d.%d" % sys.version_info[:2]) / "site-packages"
         sys.path.extend([str(source), str(packages)])

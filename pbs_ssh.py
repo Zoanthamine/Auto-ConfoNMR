@@ -60,6 +60,10 @@ class Profile:
                        or any(c in str(p) for c in '\r\n\0"%$') for p in (self.identity,self.known_hosts))):
             raise ValueError("Invalid private PBS registration")
 
+    def site_tag(self):
+        target = [self.pin, self.host, self.port, self.user, self.installation, self.server]
+        return sha256(json.dumps(target, separators=(",", ":")).encode("utf8")).hexdigest()[:12]
+
     def registration(self):
         return Registration("registered", self.user, (self.pin,), "pinned-openssh", require_mfa=False)
 
