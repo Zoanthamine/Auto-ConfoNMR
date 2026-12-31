@@ -66,7 +66,7 @@ def project_panel(s, *, english=False, busy=False, failure=None):
             f'<title>PBS · {title}</title><style>{_STYLE}{_EXTRA}</style>',
             f'<main data-step="{step}" data-revision="{s["revision"]}">',
             '<header><b>Auto-ConfoNMR · PBS</b><span>',
-            t("单候选计算", "Single candidate"), "</span><div>",
+            t("单候选计算", "Single candidate"), " ", e(s.get("site_tag", "")), "</span><div>",
             button("logout", "断开", "Disconnect") if pos else "",
             " ", button("language", "English", "中文"), "</div></header><nav>"]
     for i, name in enumerate(steps):
@@ -135,9 +135,12 @@ def project_panel(s, *, english=False, busy=False, failure=None):
             view += ['</div><table>']
             rows = [(t("队列与资源", "Allocation"), "pub_cpu · " + e(r["argv"][3])),
                     (t("核时上限", "Core-hour limit"), f'{r["core_hours"]:.3f} ' + t("核时，费用未知", "core-hours, rate unknown")),
-                    ("ORCA MaxCore", (f'{r["maxcore"]} MB × {r["cores"]} = {r["maxcore"] * r["cores"]} MB'
+                    (t("优化 / 频率 / 单点 MaxCore", "Opt / Freq / SP MaxCore"), (f'{r["maxcore"]} MB × {r["cores"]} = {r["maxcore"] * r["cores"]} MB'
                                       if s["mode"] == "refine" else t("快筛不调用 ORCA", "No ORCA in quick screen"))),
                     (t("结构摘要", "Structure digest"), f'{e(s["tag"])} · {s["size"]} B')]
+            if s["mode"] == "refine":
+                cap = s["nmr_maxcore"]
+                rows.append(("NMR_fast MaxCore", f'{cap} MB × {r["cores"]} = {cap * r["cores"]} MB'))
             for name, value in rows:
                 view.append(f'<tr><th>{name}</th><td>{value}</td></tr>')
             view += ['</table><small>', t("登记的节点内存", "Registered node memory"), f' {s["node_gib"]} GiB · ',
@@ -169,7 +172,7 @@ def project_panel(s, *, english=False, busy=False, failure=None):
                          '</small><code>pbs-requests.json · workflow/submissions.tsv · 提交记录.json</code>']
             if s.get("receipt"):
                 view += ['<p>', t("回执", "Receipt"), ' <code>', e(s["receipt"]), '</code></p>']
-            view += ['<footer><small>', t("仅查询当前工程，报告留在站内。", "Read-only status. Reports stay on site."),
+            view += ['<footer><small>', t("刷新只查询当前工程，不触发取回。", "Refresh only checks this project. No transfer."),
                      '</small>', button("status", "刷新状态", "Refresh status", True), '</footer>']
     if s.get("reports") and step in ("offline", "complete", "missing"):
         view += ['<footer><small>', t("取回需要独立登记。可离线查看已保存的版本。",

@@ -77,6 +77,7 @@ class Projection:
 def inspect_project(project, owner, authorize):
     """Site-side review helper. No job creation and no mutation of the grant."""
     private(project, directory=True)
+    require(not os.path.lexists(project / ".pbs-publishing"), "Incomplete project publication")
     require(re.fullmatch(r"p-[a-f0-9]{24}", project.name), "Not a wizard project")
     record = json.loads(_read_member(project, "preflight.json"))
     plan = record["plan"]
@@ -92,6 +93,7 @@ def inspect_project(project, owner, authorize):
     kind = {"conformers_only": "quick", "prediction": "refine"}[auto["result"]["status"]]
     require(auto["status"] == "complete" and auto["result"]["version"] == pointer["version"]
             and auto["result"]["input_sha256"] == pointer["input_sha256"]
+            and auto["result"]["samples"] == manifest["samples"]
             and sample["status"] == "complete" and not sample.get("paired")
             and list(inputs["candidates"]) == [cid], "Incomplete or mixed publication")
     # Admission and terminal evidence are reviewed on site before pinning a release.

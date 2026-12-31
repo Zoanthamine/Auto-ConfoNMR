@@ -108,11 +108,13 @@ class Library:
                 and row["mode"] in ("quick", "refine"), "Mismatched registration")
         return row["mode"], release, ticket
 
-    def entries(self):
+    def entries(self, proof=None):
         items = []
         for path in sorted(self.registry.glob("*.json")):
             try:
                 mode, release, ticket = self._load(path.stem)
+                if proof is not None and release.execution != fingerprint([proof, mode, release.pointer]):
+                    continue
                 items.append(dict(mode=mode, sample=release.origin.samples[0], version=ticket.version,
                                   pin=ticket.index_sha256))
             except (ValueError, KeyError, TypeError, OSError, AttributeError):
@@ -144,6 +146,8 @@ class Library:
         check_parents(root / "current.json")
         return pbs_delivery.OfflineReport(root, ticket, release.origin, release.origin.samples[0])
 
-    def open(self, pin):
-        _, release, ticket = self._load(pin)
+    def open(self, pin, proof=None):
+        mode, release, ticket = self._load(pin)
+        require(proof is None or release.execution == fingerprint([proof, mode, release.pointer]),
+                "Wrong frozen receipt")
         return self._open(release, ticket)

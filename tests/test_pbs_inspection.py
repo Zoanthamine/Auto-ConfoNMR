@@ -150,6 +150,25 @@ class ProbeTests(unittest.TestCase):
                            (self.record+"\nqstat: timed out","",0)]:
             self.assertEqual(check(out,err,rc), ("unknown","unknown"))
 
+    def test_service_selection(self):
+        import pbs_probe
+        import os
+        site = {"scheduler": {"type": "pbs", "node_resource": "nodes=1:ppn={cores}",
+                              "queue": "pub_cpu", "torque_execution_queues": ["qb", "qa"]}}
+        reply = subprocess.CompletedProcess([], 0, self.record, "")
+        for login, server in ((None, ""), ("login-a", ""), ("login-a", "explicit")):
+            with self.subTest(login=login, server=server), patch.dict(os.environ):
+                os.environ.pop("PBS_SERVER", None)
+                if login:
+                    os.environ["PBS_SERVER"] = login
+                with patch.object(subprocess, "run", return_value=reply) as run:
+                    pbs_probe._scheduler("qstat", site, server)
+                    self.assertEqual([c.kwargs["env"].get("PBS_SERVER") for c in run.call_args_list],
+                                     [server or None] * 2)
+                self.assertEqual(os.environ.get("PBS_SERVER"), login)
+        profile = demo_profile()
+        self.assertNotEqual(profile.site_tag(), replace(profile, server="second").site_tag())
+
     def test_fixed_query_only(self):
         import pbs_probe
         site={"scheduler":{"type":"pbs","node_resource":"nodes=1:ppn={cores}",

@@ -40,6 +40,55 @@ class Decisions(unittest.TestCase):
     def preview(self):
         return self.next("preview", spec=SPEC, data=MATERIAL)
 
+    def test_service_matches_inspection(self):
+        from pbs_gateway import select_service
+        for login, server in ((None, ""), ("login-a", ""), ("login-a", "explicit")):
+            env = {"PBS_SERVER": login} if login else {}
+            select_service(env, server)
+            self.assertEqual(env.get("PBS_SERVER"), server or None)
+
+    def test_site_walltime_keeps_exact_budget_and_short_session(self):
+        from pathlib import Path
+        from pbs_live_contract import preview_resources
+        example = json.loads((Path(__file__).resolve().parents[1] / "config/cluster.example.json").read_bytes())
+        for value in ("24:00:00", "24:01:00", example["scheduler"]["walltime"], "00:00:01"):
+            grant = registration(dict(GRANT, walltime=value))
+            budget = preview_resources(grant, 0)
+            self.assertEqual(budget["argv"][-1], "walltime=" + value)
+            self.assertEqual(grant["ttl"], GRANT["ttl"])
+            if value == "72:00:00":
+                self.assertEqual(budget["core_hours"], 144)
+        for value in ("00:00:00", "24:60:00", "72:00:61", "1:00:00 -q other"):
+            self.assertRaises(ValueError, registration, dict(GRANT, walltime=value))
+        self.assertEqual(len(self.calls), 1)
+
+    def test_frozen_proof_survives_wrong_ack_and_repeated_refresh(self):
+        self.preview()
+        self.next("create")
+        def wrong(op, **kw):
+            self.calls.append((op,kw))
+            return dict(stage="complete" if op=="status" else "accepted", proof="c"*64,
+                        files=int(op=="status"), attachments=0)
+        original, self.model.call = self.model.call, wrong
+        for op in ("submit","status","status"):
+            v = self.next(op, confirmed=True)
+            self.assertEqual((v["step"], v["receipt"]), ("unknown", "b"*12))
+            self.assertNotIn("files", v)
+        self.assertRaises(PermissionError, self.next, "submit", confirmed=True)
+        self.model.call = original
+        self.events["status"] = "complete"
+        self.assertEqual(self.next("status")["step"], "complete")
+        self.assertEqual(sum(a == "submit" for a, _ in self.calls), 1)
+        self.next("logout")
+        self.assertIsNone(self.model.frozen_proof)
+        self.next("connect")
+        self.events["preview"] = "complete"
+        self.assertEqual(self.preview()["receipt"], "b"*12)
+        self.assertEqual(self.next("status")["step"], "complete")
+        self.now += 901
+        self.assertEqual(self.model.view()["step"], "expired")
+        self.assertIsNone(self.model.frozen_proof)
+
     def test_review_create_confirm_status(self):
         view = self.preview()
         self.assertEqual(view["step"], "review")

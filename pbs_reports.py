@@ -46,10 +46,10 @@ _LISTENER = """() => {
     if(e.isTrusted && btn && !btn.disabled) send(btn.dataset.do, btn.dataset.key)
   }
   const frame = document.querySelector('#report')
-  if(frame) window.addEventListener('message', e => {
+  if(frame) window.onmessage = e => {
     if(e.source === frame.contentWindow && e.origin === 'null' && e.data?.type === 'studio-attachment'
        && navigator.userActivation.isActive && typeof e.data.key === 'string') send('file',e.data.key)
-  })
+  }
   return () => item
 }"""
 
@@ -121,7 +121,7 @@ class Reports:
                      button("list", "查询可取回报告", "Find approved reports", primary=True) if self.call else "",
                      '</div><p>', t("仅查看本机已核验版本。报告保留到手动清理。", "Verified local copies stay until manually removed."),
                      '</p><small>', escape(str(self.library.base)), '</small>']
-            items = self.library.entries()
+            items = self.library.entries(self.proof)
             if not items:
                 view += ["<p>", t("暂无本地报告。", "No saved reports."), "</p>"]
             for row in items:
@@ -224,7 +224,7 @@ class Reports:
         elif op == "receive" and self.step == "review":
             self.start("report", self.receive)
         elif op == "open" and self.step == "home":
-            self.reader = self.library.open(key)
+            self.reader = self.library.open(key, self.proof)
             self.step = "report"
         elif op == "file" and self.step == "report":
             obj = self.reader.download(key)

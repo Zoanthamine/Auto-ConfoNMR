@@ -74,7 +74,8 @@ _LISTEN = """limit => {
 
 
 class ProjectPanel:
-    def __init__(self, make_model, reports=None):
+    def __init__(self, make_model, reports=None, *, site_tag=None):
+        self.site_tag = site_tag
         self.make_model = make_model
         self.reports = reports
         self.child = None
@@ -100,6 +101,7 @@ class ProjectPanel:
     def _render(self, *, failure=None, busy=False):
         self.guard()
         state = self.model.view()
+        state["site_tag"] = self.site_tag or ""
         state["reports"] = self.reports is not None
         self.revision = state["revision"]
         if self.listener is not None:
@@ -123,7 +125,9 @@ class ProjectPanel:
                 raise PermissionError
             if self.child:
                 self.child.close()
-            proof = self.model.reply["proof"] if self.model.reply else None
+            proof = self.model.frozen_proof
+            if state["step"] != "offline" and not proof:
+                raise PermissionError
             self.child = self.reports(self.window, self.guard, proof, self.english)
             self._render()
             return
@@ -187,7 +191,7 @@ def gui(profile):
         return Reports(window.context.new_page(), guard, local_library(),
                        lambda action, **kw: exchange(profile, action, **kw), proof, english)
 
-    panel = ProjectPanel(lambda: session(profile), reports)
+    panel = ProjectPanel(lambda: session(profile), reports, site_tag=profile.site_tag())
     try:
         with desktop_host.session(Path.home() / "Downloads/Auto-ConfoNMR",
                                   remote_panel=panel.bind) as (page, windows, browser):

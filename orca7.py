@@ -93,12 +93,16 @@ SOLV = {'chloroform':'CDCl3', 'methanol':'CD3OD', 'dmso':'DMSO'}
 ECHO = {'dmso':'DIMETHYLSULFOXIDE', 'dichloromethane':'DICHLOROMETHANE'}
 
 
+def shielding_maxcore(maxcore):
+    return min(3000, maxcore)
+
+
 def deck(cfg, method, geom=None):
     solvent = cfg['solvent']
     if method in SHIELD:
         route = SHIELD[method]['route'].format(solvent=REG['cpcm_solvent_map'][solvent])
         section = '  Nuclei = all C { shift }\n  Nuclei = all H { shift }'
-        memory = 3000
+        memory = shielding_maxcore(cfg["orca_maxcore_mb"])
     else:
         require(method == 'JHH_fast', 'Unknown property tier')
         route = J['route']

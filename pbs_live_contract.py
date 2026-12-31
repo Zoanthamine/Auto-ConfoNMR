@@ -9,6 +9,7 @@ import re
 
 from pbs_access import Access, ENTRY, Handshake, Operation, Storage
 from pbs_resources import Policy, preview
+from orca7 import shielding_maxcore
 
 
 LIMIT = 131072
@@ -35,8 +36,13 @@ def preview_resources(grant, preset):
     if (type(option) is not dict or option.keys() != {"cores", "memory_gb", "maxcore"}
             or not all(_integer(v, 1, 10**6) for v in option.values())):
         raise ValueError("Invalid resource preset")
+    # The registered walltime is fixed, not a client-selected interval.
+    wall = grant["walltime"]
+    if type(wall) is not str or not re.fullmatch(r"[0-9]{1,4}:[0-5][0-9]:[0-5][0-9]", wall):
+        raise ValueError("Check scheduler.walltime")
+    h, m, s = map(int, wall.split(":"))
     policy = Policy("pub_cpu", grant["template"], option["cores"], grant["node_gib"],
-                    24 * 60, 1, 1, permitted=True, verified=True)
+                    h * 60 + m + int(s > 0), 1, 1, permitted=True, verified=True)
     return preview(policy, batches=1, walltime=grant["walltime"], **option)
 
 
@@ -110,6 +116,7 @@ class ProjectSession:
     def _drop(self, state):
         self.access.disconnect(state)
         self.step, self.until = state, 0
+        self.frozen_proof = None
         self.spec = self.data = self.grant = self.reply = None
 
     def view(self):
@@ -124,6 +131,10 @@ class ProjectSession:
             v.update(candidate=self.spec["candidate"], atoms=self.spec["atoms"],
                      mode=self.spec["mode"], size=self.spec["size"], tag=self.spec["sha256"][:12],
                      resources=selection(self.spec, self.grant))
+            if self.spec["mode"] == "refine":
+                v["nmr_maxcore"] = shielding_maxcore(v["resources"]["maxcore"])
+        if self.frozen_proof:
+            v["receipt"] = self.frozen_proof[:12]
         if self.reply:
             v.update(receipt=self.reply["proof"][:12], files=self.reply["files"],
                      attachments=self.reply["attachments"])
@@ -184,7 +195,7 @@ class ProjectSession:
         self.step = "unknown"
         try:
             response = _result(action, self.call(action, **request))
-            if action == "submit" and response["proof"] != request["proof"]:
+            if action in ("submit", "status") and (not self.frozen_proof or response["proof"] != self.frozen_proof):
                 raise PermissionError("Confirmation does not match this receipt")
             guard()
         except Exception:
@@ -193,6 +204,8 @@ class ProjectSession:
                 raise PermissionError("Check the approved input and site policy") from None
             # A missing acknowledgement never authorizes another write.
             return self.view()
+        if action in ("preview", "create") and response["stage"] not in ("review", "blocked"):
+            self.frozen_proof = response["proof"]
         self.reply, self.step = response, response["stage"]
         self.data = data if self.step == "review" else None
         return self.view()
