@@ -12,6 +12,7 @@ import tempfile
 
 import cluster_config
 import nmrflow
+import v62_request
 import project_console as pc
 from portable_archive import MANIFEST, TABLES, read_zip
 from runtime_files import _checked, _read_member, runtime_paths
@@ -107,6 +108,10 @@ class _AuthorizedFreeze:
         return self.upload.budget()
 
     @property
+    def v62_options(self):
+        return dict(N_dft=self.upload.v62["n_dft"]) if self.upload.v62 else None
+
+    @property
     def private_reserved(self):
         return self.upload.private_reserved
 
@@ -117,7 +122,7 @@ class _AuthorizedFreeze:
 
 class Upload:
     """Controlled transfer by content, with immutable files shared only within a private import."""
-    def __init__(self, target, raw, scope="structures", *, private_reserved=False):
+    def __init__(self, target, raw, scope="structures", *, private_reserved=False, v62=None):
         self.target = target
         self.private_reserved = private_reserved is True
         self.scope = scope
@@ -129,6 +134,12 @@ class Upload:
         self._pin = _digest(_json(self.settings))
         self._identity = dict(site=target.site, owner=target.owner, config=self._pin,
                               budget=target.budget(), input=self.input_sha256, scope=scope)
+        self.v62 = v62_request.review(v62) if v62 is not None else None
+        if self.v62 is not None:
+            _require(self.target.cores == 8 and scope == "structures" and len(self.manifest["candidates"]) == 1
+                     and "sdf" in self.manifest["candidates"][0] and self.manifest["solvent"] == self.v62["solvent"]
+                     and not quick_conformers(self.manifest["modules"]))
+            self._identity["v62"] = dict(self.v62)
         self.request = _digest(_json(self._identity))
         self.root = Path(self.settings["projects_root"])
         self.project = self.root / ("p-" + self.request[:24])
@@ -150,6 +161,8 @@ class Upload:
         current = self.target.settings()
         identity = dict(site=self.target.site, owner=self.target.owner, config=_digest(_json(current)),
                         budget=self.target.budget(), input=_digest(_json(self._inventory)), scope=self.scope)
+        if self.v62 is not None:
+            identity["v62"] = dict(self.v62)
         _require(_digest(_json(identity)) == self.request and identity == self._identity)
         _require(final == self.project == Path(current["projects_root"]) / ("p-" + self.request[:24]))
         _require(self.parts == self.project.parent / (".upload-" + self.request[:24]))
@@ -194,8 +207,14 @@ class Upload:
                     (folder / name).write_bytes(blob)
                 try:
                     authorize()
-                    pc.prepare_from_export(self.project, folder / MANIFEST,
-                                           _pbs_target=_AuthorizedFreeze(self, authorize))
+                    permit = _AuthorizedFreeze(self, authorize)
+                    if self.v62 is None:
+                        pc.prepare_from_export(self.project, folder / MANIFEST, _pbs_target=permit)
+                    else:
+                        item, = self.manifest["candidates"]
+                        pc.prepare(self.project, [folder / item["sdf"]], pdb_companions=[folder / item["input"]],
+                                   solvent=self.v62["solvent"], hbond_profile=v62_request.profile(self.v62["mode"]),
+                                   v62=permit.v62_options, _pbs_target=permit)
                 except FileExistsError:
                     if not os.path.lexists(self.project):
                         raise
@@ -217,7 +236,11 @@ class Upload:
         _require(quick == quick_conformers(job["modules"]))
         if quick:
             _require(job["sampling_engine"] == "crest_gfn2_quick" and not job["openconf"]["enabled"])
-        for key in ("charge", "multiplicity", "sampling_engine", "solvent"):
+        if self.v62 is not None:
+            v62_request.check_job(job, self.v62)
+        else:
+            _require(job["sampling_engine"] == self.manifest["sampling_engine"])
+        for key in ("charge", "multiplicity", "solvent"):
             _require(job[key] == self.manifest[key])
         for name, body in self._files.items():
             if name != MANIFEST:
@@ -251,7 +274,7 @@ class Upload:
                  {name for name in self._files if name.startswith("inputs/")})
         return dict(self._identity, project=self.project.name, request=self.request,
                     workflow_sha256=_digest(_json(expected)), config_sha256=_digest(read("job.json")),
-                    kind="quick" if quick else "refine", candidates=len(job["candidates"]))
+                    kind=self.v62["mode"] if self.v62 else ("quick" if quick else "refine"), candidates=len(job["candidates"]))
 
     def seal(self, folder, final):
         _require(final == self.project)

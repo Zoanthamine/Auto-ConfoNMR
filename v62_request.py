@@ -46,3 +46,20 @@ def decode(raw):
             or data.count(b'M  END') != 1 or not data.rstrip().endswith(b'M  END\n$$$$')):
         raise ValueError('Expected one SDF structure without extra records')
     return item['candidate'], data, review(item)
+
+
+def check_job(job, plan):
+    """Reject drift between the wizard choices and the actual protocol, including its defaults."""
+    from v62_protocol import enabled, validate
+    if not enabled(job):
+        raise ValueError('Missing V6.2 protocol')
+    validate(job)
+    mode, n = plan['mode'], plan['n_dft']
+    poly = profile(mode) == 'polyol'
+    if (job['solvent'] != plan['solvent'] or job.get('hbond_profile', 'off') != profile(mode)
+            or job['sp_solvation'] != 'smd' or job.get('allow_local_compute')
+            or job['modules']['base'] != 'nmr' or job['modules']['conformer_weight'] != 'free_energy'
+            or any(job['modules'][k] for k in ('coupling', 'ecd', 'ann_pra', 'dp5'))
+            or job['v62'] != dict(N_dft=n, N_sph=max(60,3*n) if poly else max(40,2*n),
+                                   loose_opt_window_kcal=4.5, lowE_imag_rescue_kcal=2.5)):
+        raise ValueError('Reviewed V6.2 settings differ from the frozen project')

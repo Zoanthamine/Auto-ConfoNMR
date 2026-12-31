@@ -156,6 +156,8 @@ class SetupTests(unittest.TestCase):
             self.assertTrue(all(m.isfile() and m.mtime >= 946684800 for m in archive))
             files = {m.name.partition('/')[2]:archive.extractfile(m).read() for m in archive}
         self.assertTrue({'00_v62.sh','v62_setup.py','README.md','v62_proxy.py','project_console.py'}<=files.keys())
+        from pbs_live_ssh import STATION, REPORT_MODULES
+        self.assertTrue({k+'.py' for k in STATION | REPORT_MODULES} <= files.keys())
         self.assertEqual([k for k in files if k.startswith('config/')],['config/cluster.example.json'])
         self.assertFalse(any('.model' in n or 'tests/' in n or 'cluster_runtime' in n for n in files))
         hashes = dict(s.split('  ')[::-1] for s in files.pop('code.sha256').decode().splitlines())

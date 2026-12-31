@@ -11,10 +11,13 @@ ROOT = Path(__file__).resolve().parents[2]
 if __name__ == '__main__':
     sys.path.insert(0, str(ROOT))
 from runtime_files import _read_member, runtime_paths
+from pbs_live_ssh import STATION, REPORT_MODULES
 
 DIRECTORY = 'Auto-ConfoNMR-V6.2-PBS'
 INSTALL = {'00_v62.sh', 'v62_setup.py', 'v62_request.py', 'config/cluster.example.json',
-           'docs/V6.2-kernel.zh-CN.md', 'requirements.txt', 'packaging/pbs/README.md'}
+           'docs/V6.2-kernel.zh-CN.md', 'requirements.txt', 'packaging/pbs/README.md', 'docs/V5_ORCA7.md',
+           'docs/pbs-project.md', 'docs/pbs-reports.md'}
+INSTALL.update(name + '.py' for name in STATION | REPORT_MODULES)
 
 
 def build(out):

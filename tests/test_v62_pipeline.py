@@ -242,7 +242,7 @@ class SimulatedRuntime:
         else:
             text = 'xtb version 6.6.1\nnormal termination of xtb\nTOTAL ENERGY -10. Eh\n'
             if '--alpb' in argv:
-                text += 'GFN2-xTB/ALPB chcl3\n'
+                text += 'GFN2-xTB/ALPB '+argv[argv.index('--alpb')+1]+'\n'
             if '--opt' in argv or '--bhess' in argv:
                 (cwd/'xtbopt.xyz').write_text(proxy.xyz_text(self.geom, 'energy: -10.0'))
                 text += 'GEOMETRY OPTIMIZATION CONVERGED\n'
@@ -266,7 +266,7 @@ class SimulatedRuntime:
             text += 'VIBRATIONAL FREQUENCIES\n'
             text += ''.join(f'{i}: {0 if i < 6 else sign*500} cm**-1\n' for i in range(3*len(self.geom)))
         if name.startswith('nmr'):
-            text += 'Solvent: ... CHLOROFORM\nCHEMICAL SHIELDING SUMMARY (ppm)\n'
+            text += 'Solvent: ... '+cfg['solvent'].upper()+'\nCHEMICAL SHIELDING SUMMARY (ppm)\n'
             text += ''.join(f'{i} {a[0]} 20\n' for i, a in enumerate(self.geom) if a[0] in ('C', 'H'))
         log.write_text(text+'ORCA TERMINATED NORMALLY\n')
 

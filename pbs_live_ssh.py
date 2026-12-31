@@ -13,7 +13,11 @@ from runtime_files import _read_member, runtime_paths
 
 STATION = {"pbs_access", "pbs_environment", "pbs_resources", "pbs_probe", "pbs_project",
            "resource_budget", "pbs_site_policy", "pbs_station", "pbs_live_contract",
-           "pbs_material", "pbs_live_status", "pbs_preflight"}
+           "pbs_material", "pbs_live_status", "pbs_preflight", "v62_request"}
+
+REPORT_MODULES = {"pbs_report_site", "pbs_release", "pbs_receipts", "pbs_qstat", "personal_site",
+                  "managed_contract", "runtime_files", "evidence_files", "report_index", "report_origin",
+                  "v62_request", "v62_protocol", "science_runtime", "solvent_options"}
 
 
 def _message(profile, action, request):
@@ -26,9 +30,7 @@ def _message(profile, action, request):
         request = dict(request, data=base64.b64encode(request["data"]).decode("ascii"))
     root = Path(__file__).resolve().parent
     if action in ACTIONS:
-        files = {name + ".py" for name in ("pbs_report_site", "pbs_release", "pbs_receipts",
-                 "pbs_qstat", "personal_site", "managed_contract", "runtime_files", "evidence_files",
-                 "report_index", "report_origin")}
+        files = {name + ".py" for name in REPORT_MODULES}
     else:
         files = runtime_paths(pbs=True) | {name + ".py" for name in STATION}
     hashes = {name: sha256(_read_member(root, name)).hexdigest() for name in sorted(files)}

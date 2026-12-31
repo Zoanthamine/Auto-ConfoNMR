@@ -8,6 +8,7 @@ import re
 import time
 
 import pbs_delivery
+import v62_request
 from pbs_release import Origin, Release, digest, require
 from pbs_report_site import LIMIT
 from personal_site import check_parents, locked, write_record
@@ -33,7 +34,7 @@ def catalog(call, proof=None):
     require(type(rows) is list and len(rows) <= 32, "Invalid catalog")
     for row in rows:
         require(row.keys() == {"pin", "proof", "mode"} and digest(row["pin"]) and digest(row["proof"])
-                and row["mode"] in ("quick", "refine"), "Invalid report entry")
+                and row["mode"] in ("quick", "refine", *v62_request.MODES), "Invalid report entry")
     require(len({r["pin"] for r in rows}) == len(rows), "Repeated entry")
     return [r for r in rows if proof is None or r["proof"] == proof]
 
@@ -105,7 +106,7 @@ class Library:
         release = _release(row["release"])
         require(ticket.index_sha256 == pin and ticket.release == release.key and ticket.scope == "derived"
                 and ticket.origin == release.origin.key and ticket.version == release.version
-                and row["mode"] in ("quick", "refine"), "Mismatched registration")
+                and row["mode"] in ("quick", "refine", *v62_request.MODES), "Mismatched registration")
         if row.keys() == {"ticket", "release", "mode"}:
             # V1 receipts lack the independent proof. Keep verified bytes usable
             # offline without presenting a protocol or selecting a project.

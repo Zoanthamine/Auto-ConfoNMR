@@ -25,6 +25,35 @@ _LISTEN = """limit => {
     const main = document.querySelector('main')
     const revision = Number(main.dataset.revision)
     const field = id => document.getElementById(id)
+    const mode = field('mode')
+    if (mode && field('v62Dft')) {
+        const sync = () => {
+            const advanced = ['v62','v62_polyol'].includes(mode.value)
+            main.querySelectorAll('[data-v62]').forEach(x => x.hidden = !advanced)
+            field('v62Solvent').disabled = field('v62Dft').disabled = !advanced
+            const presets = Array.from(field('preset').options)
+            presets.forEach(o => o.disabled = advanced && o.dataset.cores !== '8')
+            if (presets.some(o => o.disabled && o.selected))
+                field('preset').value = presets.find(o => !o.disabled).value
+        }
+        mode.onchange = sync
+        sync()
+        field('structure').onchange = async () => {
+            const file = field('structure').files[0]
+            if (!file || file.size>limit || !file.name.toLowerCase().endsWith('.json')) return
+            try {
+                const plan = JSON.parse(await file.text())
+                if (pending || file!==field('structure').files[0] || !main.isConnected ||
+                    plan.format!=='AutoConfoNMR-PBS-V6.2-1' ||
+                    !Array.from(mode.options).some(o => o.value===plan.mode)) return
+                field('candidate').value = plan.candidate
+                mode.value = plan.mode
+                field('v62Solvent').value = plan.solvent
+                field('v62Dft').value = plan.n_dft
+                sync()
+            } catch { /* Host decoder rejects malformed requests before connecting. */ }
+        }
+    }
     const approve = field('approve')
     const submit = main.querySelector('[data-action=submit]')
     // A synthetic click can still produce a trusted downstream change event.
@@ -46,6 +75,10 @@ _LISTEN = """limit => {
                 item.candidate = field('candidate').value
                 item.mode = field('mode').value
                 item.preset = Number(field('preset').value)
+                if (['v62','v62_polyol'].includes(item.mode)) {
+                    item.solvent = field('v62Solvent').value
+                    item.n_dft = field('v62Dft').valueAsNumber
+                }
             }
         }
         if (action === 'submit') {
@@ -161,7 +194,8 @@ class ProjectPanel:
         if action == "preview":
             try:
                 raw = base64.b64decode(item["content"], validate=True)
-                spec, data = describe(raw, item["candidate"], item["mode"], item["preset"])
+                spec, data = describe(raw, item["candidate"], item["mode"], item["preset"],
+                                      solvent=item.get("solvent"), n_dft=item.get("n_dft"))
                 kwargs.update(spec=spec, data=data)
             except Exception:
                 self._render(failure="file")

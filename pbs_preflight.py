@@ -9,6 +9,8 @@ import subprocess
 from rdkit import Chem
 
 import nmrflow
+import v62_request
+from v62_protocol import enabled, MODEL_SHA256
 from orca7 import shielding_maxcore
 from pbs_material import molecule
 from runtime_files import PBS_ENTRY_SCRIPTS, _read_member, pbs_frozen_names
@@ -30,7 +32,32 @@ def _run(p, *args, folder=None):
     return (result.stdout + result.stderr).decode("utf8", errors="replace")
 
 
+def _v62_decks(p, cfg):
+    """Rebuild all six reviewed inputs from the frozen workflow, including the rescue deck."""
+    import orca7
+    wf = p / "workflow/resources"
+    opt = wf / "03_orca_opt_tem1.inp"
+    entries = {"粗优化": nmrflow.orca_opt_freq_input(opt,cfg,variant="opt1"),
+               "优化": nmrflow.orca_opt_freq_input(opt,cfg,variant="opt2"),
+               "虚频补救": nmrflow.orca_opt_freq_input(opt,cfg,variant="opt3"),
+               "频率": nmrflow.orca_opt_freq_input(wf/"04_orca_freq_tem.inp",cfg),
+               "单点": nmrflow.orca_input(cfg,template=wf/"05_tem.inp")}
+    decks = {"ORCA_"+k+"_模板_含坐标占位符.inp":v for k,v in entries.items()}
+    decks["NMR_fast.inp"] = orca7.deck(cfg,"NMR_fast")
+    _check({x.name for x in (p/"参数预览").glob("*.inp")} == set(decks))
+    for name, expected in decks.items():
+        body = _read_member(p, "参数预览/"+name).decode("utf8").replace("\r\n", "\n")
+        _check(body == expected and body.count("* xyz 0 1") == 1 and "%pal nprocs 8 end" in body)
+    _check("smd true" in entries["单点"] and "DEFGRID3 TightOpt" in entries["虚频补救"])
+    settings = nmrflow.shermo_settings(cfg, wf/"shermo_settings.ini")
+    return dict(retry_sha256=sha256(entries["虚频补救"].encode()).hexdigest(),
+                shermo_settings_sha256=sha256(settings.encode()).hexdigest(),
+                model_sha256=MODEL_SHA256, protocol=cfg["protocol"], **cfg["v62"])
+
+
 def _decks(p, cfg):
+    if enabled(cfg):
+        return _v62_decks(p, cfg)
     decks = {x.name.split("_", 1)[-1].split("_")[0]: x for x in (p / "参数预览").glob("*.inp")}
     tags = {"优化": ["B97-3c", "Opt"], "频率": ["B97-3c", "Freq"],
             "单点": ["wB97M-V", "def2-TZVP", "CPCM(chloroform)"],
@@ -68,16 +95,29 @@ def _dry(p, slot, cfg, mol):
     lines.extend(f"{s} {x:.8f} {y:.8f} {z:.8f}" for s, x, y, z in geom)
     xyz = ("\n".join(lines) + "\n").encode("ascii")
     (dry / "input.xyz").write_bytes(xyz)
-    profile = classify_molecule({"mol": mol}, geom, cfg)
-    opts = imtd_options_for(cfg, profile["tier"], gfn2=True)
-    _check(profile["alpb_solvent"] == "chcl3" and opts["quick"])
-    cores, window = str(cfg["cores"]), opts["ewin"]
-    args = ["input.xyz", "--gfn2", "-chrg", "0", "-uhf", "0", "--quick", "-ewin", str(window),
-            "--norestart", "-T", cores, "--alpb", "chcl3", "-dry"]
+    if enabled(cfg):
+        from solvent_options import crest_alpb_solvent
+        profile, cores = {"tier":"v4"}, "8"
+        solvent = crest_alpb_solvent(cfg)
+        args = ["input.xyz", "--v4", "--gfn2//gfnff", "--chrg", "0", "--uhf", "0",
+                "--ewin", "6", "--norestart", "-T", cores, "--alpb", solvent, "--noextxyz", "--dry"]
+    else:
+        profile = classify_molecule({"mol": mol}, geom, cfg)
+        opts = imtd_options_for(cfg, profile["tier"], gfn2=True)
+        _check(profile["alpb_solvent"] == "chcl3" and opts["quick"])
+        cores, window = str(cfg["cores"]), opts["ewin"]
+        args = ["input.xyz", "--gfn2", "-chrg", "0", "-uhf", "0", "--quick", "-ewin", str(window),
+                "--norestart", "-T", cores, "--alpb", "chcl3", "-dry"]
     log = _run(p, "env", "OMP_NUM_THREADS=" + cores, cfg["software"]["crest"], *args, folder=dry)
     (dry / "crestdry.log").write_bytes(log.encode())
-    _check(all(k in log for k in ("normal dry run termination", f"-T {cores} (CPUs/Threads selected)",
-                                  "--alpb chcl3", "GFN2-xTB", f"{window:.4f}")))
+    if enabled(cfg):
+        _check(all(k in log for k in ("Version 3.1.0", "Dry run was requested", "--v4 : iMTD-sMTD",
+                                       "CREST terminated normally")) and
+               re.search(r"CPUs / threads\s*:\s*8\b",log) and
+               re.search(r"(?i)Solvent\s*:\s*"+re.escape(solvent)+r"\b",log))
+    else:
+        _check(all(k in log for k in ("normal dry run termination", f"-T {cores} (CPUs/Threads selected)",
+                                      "--alpb chcl3", "GFN2-xTB", f"{window:.4f}")))
     return dict(arguments=args, tier=profile["tier"], input_sha256=sha256(xyz).hexdigest(),
                 log_sha256=sha256(log.encode()).hexdigest())
 
@@ -96,14 +136,17 @@ def preflight(p, slot, site, spec):
     cfg = json.loads(_read_member(p, "job.json"))
     quick = spec["mode"] == "quick"
     modules = cfg["modules"]
-    _check((modules["base"], modules["conformer_weight"], cfg["methods"], cfg["max_conformers"]) ==
-           (("conformers", "gfn2_energy", [], 4) if quick else ("nmr", "free_energy", ["NMR_fast"], 1)))
-    _check((cfg["charge"], cfg["multiplicity"], cfg["solvent"], cfg["sampling_solvation"],
-            cfg["gfn2_energy_window_kcal"], cfg["shermo"]["T"]) == (0, 1, "chloroform", "alpb", 4., 298.15))
-    _check(cfg["sampling_engine"] == "crest_gfn2_quick" and not cfg["openconf"]["enabled"]
-           and not cfg.get("allow_local_compute") and cfg.get("hbond_profile", "off") == "off"
-           and cfg["opt_engine"] == "orca_b97_3c" and cfg["opt_solvation"] == "none"
-           and not any(modules[k] for k in ("coupling", "ecd", "ann_pra", "dp5")))
+    if spec["mode"] in v62_request.MODES:
+        v62_request.check_job(cfg, v62_request.review(spec))
+    else:
+        _check((modules["base"], modules["conformer_weight"], cfg["methods"], cfg["max_conformers"]) ==
+               (("conformers", "gfn2_energy", [], 4) if quick else ("nmr", "free_energy", ["NMR_fast"], 1)))
+        _check((cfg["charge"], cfg["multiplicity"], cfg["solvent"], cfg["sampling_solvation"],
+                cfg["gfn2_energy_window_kcal"], cfg["shermo"]["T"]) == (0, 1, "chloroform", "alpb", 4., 298.15))
+        _check(cfg["sampling_engine"] == "crest_gfn2_quick" and not cfg["openconf"]["enabled"]
+               and not cfg.get("allow_local_compute") and cfg.get("hbond_profile", "off") == "off"
+               and cfg["opt_engine"] == "orca_b97_3c" and cfg["opt_solvation"] == "none"
+               and not any(modules[k] for k in ("coupling", "ecd", "ann_pra", "dp5")))
     source = f"inputs/{spec['candidate']}.sdf"
     _check(hashes[source] == spec["sha256"])
     mol = molecule(_read_member(p, source))
@@ -119,6 +162,9 @@ def preflight(p, slot, site, spec):
     science = dict(charge=0, multiplicity=1, atoms=mol.GetNumAtoms(), solvent=cfg["solvent"],
                    explicit_h=sum(a.GetAtomicNum() == 1 for a in mol.GetAtoms()),
                    stereo=Chem.FindMolChiralCenters(mol), methods=cfg["methods"])
+    if enabled(cfg):
+        version = _run(p, sw["xtb"], "--version")
+        _check(re.search(r"(?i)\bxtb version\s+6\.6\.1(?![.\d])", version))
     if not quick:
         science.update(_decks(p, cfg))
         wrapper = _run(p, sw["orca"], "--check")

@@ -135,6 +135,11 @@ def launch():
         print(json.dumps({k:v for k,v in meta.items() if k != "runtime"}))
     elif sys.argv[1:] == ["--shortcut"]:
         print(shortcut(ROOT))
+    elif len(sys.argv) == 3 and sys.argv[1] == "--registration":
+        # Only the trusted launcher may opt in. No site or credential is bundled.
+        import pbs_live
+        if pbs_live.main():
+            raise SystemExit(1)
     elif len(sys.argv) == 1:
         desktop_host.main()
     else:

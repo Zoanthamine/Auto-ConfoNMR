@@ -7,7 +7,8 @@ import zipfile
 
 from rdkit import Chem, rdBase
 
-from pbs_live_contract import LIMIT, MODES
+from pbs_live_contract import LIMIT, MODES, V62
+import v62_request
 from portable_archive import MANIFEST, read_zip
 from studio_export import STUDIO_EXPORT_FORMAT, build_options, read_export
 
@@ -52,10 +53,19 @@ def material(raw):
     return data, molecule(data).GetNumAtoms()
 
 
-def describe(raw, candidate, mode, preset):
+def describe(raw, candidate, mode, preset, *, solvent=None, n_dft=None):
+    if type(raw) is bytes and raw.lstrip().startswith(b"{"):
+        cid, raw, plan = v62_request.decode(raw)
+        if cid != candidate or plan != v62_request.options(mode, solvent, n_dft):
+            raise ValueError("Review the original plan or provide an SDF to change it")
     data, atoms = material(raw)
-    return dict(candidate=candidate, mode=mode, preset=preset, atoms=atoms,
-                size=len(data), sha256=sha256(data).hexdigest()), data
+    spec = dict(candidate=candidate, mode=mode, preset=preset, atoms=atoms,
+                size=len(data), sha256=sha256(data).hexdigest())
+    if mode in V62:
+        spec.update(v62_request.options(mode, solvent, n_dft))
+    elif solvent is not None or n_dft is not None:
+        raise ValueError("Unexpected V6.2 choices")
+    return spec, data
 
 
 def bundle(spec, data):
@@ -69,7 +79,7 @@ def bundle(spec, data):
                               modules={"conformer_weight": "gfn2_energy"} if quick else {},
                               budget_profile="ultra_rigid", cap=4 if quick else 1,
                               sampling_engine="crest_gfn2_quick", sampling_solvation="alpb",
-                              openconf_enabled=False, solvent="chloroform"))
+                              openconf_enabled=False, solvent=spec["solvent"] if mode in V62 else "chloroform"))
     candidate = dict(id=cid, input=f"inputs/{cid}.pdb", sdf=f"inputs/{cid}.sdf")
     manifest = dict(format=STUDIO_EXPORT_FORMAT, version=1, candidates=[candidate],
                     experiment=None, **opts)

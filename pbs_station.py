@@ -11,6 +11,7 @@ from pbs_live_status import accepted, observe, response
 from pbs_preflight import inventory, preflight
 from pbs_project import Reservation, Upload
 from pbs_material import bundle
+import v62_request
 import pbs_receipts
 import pbs_scheduler
 from pbs_site_policy import available, checked_json, load_policy, private, require
@@ -43,10 +44,12 @@ class Station:
 
     def _upload(self, spec, resource, data):
         selection(spec, self.grant, data)
-        target = Reservation(self.source / "config/cluster.json", "registered", self.owner,
+        config = "config/cluster.v62.json" if self.grant.get("v62_dft_max") else "config/cluster.json"
+        target = Reservation(self.source / config, "registered", self.owner,
                              resource["cores"], resource["memory_gb"], resource["maxcore"],
                              tuple(resource["argv"]))
-        return Upload(target, bundle(spec, data), private_reserved=self.grant["publication"] == "reserved")
+        plan = v62_request.review(spec) if spec["mode"] in v62_request.MODES else None
+        return Upload(target, bundle(spec, data), v62=plan, private_reserved=self.grant["publication"] == "reserved")
 
     @staticmethod
     def _plan(p, spec, resource):
@@ -123,14 +126,14 @@ class Station:
     def handle(self, action, request):
         require(action in FIELDS and type(request) is dict and request.keys() == FIELDS[action])
         if action == "connect":
-            available(self.source, self.site, self.grant["modes"])
+            available(self.source, self.site, self.grant["modes"], pinned_python="v62_dft_max" in self.grant)
             return self.grant
         spec = request["spec"]
         resource = selection(spec, self.grant)
         require(request["seal"] == self.grant["seal"] and spec["sha256"] in self.policy["input_sha256"])
         if action in ("create", "submit"):
             require(digest(request["proof"]))
-            available(self.source, self.site, [spec["mode"]])
+            available(self.source, self.site, [spec["mode"]], pinned_python="v62_dft_max" in self.grant)
         review = fingerprint([self.grant["seal"], spec, resource])
         # The duplicate boundary intentionally ignores candidate alias and preset.
         slot = self.root / (".pbs-wizard-" + fingerprint([spec["sha256"], spec["mode"]]))

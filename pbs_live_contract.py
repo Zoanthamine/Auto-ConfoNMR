@@ -10,10 +10,11 @@ import re
 from pbs_access import Access, ENTRY, Handshake, Operation, Storage
 from pbs_resources import Policy, preview
 from orca7 import shielding_maxcore
+from v62_request import MODES as V62, review
 
 
 LIMIT = 131072
-MODES = ("quick", "refine")
+MODES = ("quick", "refine", *V62)
 OBSERVABLE = ("accepted", "queued", "running", "finishing", "awaiting", "complete", "failed",
               "missing", "unknown")
 RESULTS = dict(preview=("review", "blocked", "frozen", *OBSERVABLE), create=("frozen", "blocked"),
@@ -47,11 +48,14 @@ def preview_resources(grant, preset):
 
 
 def registration(raw):
-    if (type(raw) is not dict or raw.keys() != {
+    advanced = (type(raw) is dict and type(raw.get("modes")) is list
+                and any(mode in V62 for mode in raw["modes"]))
+    extra = {"v62_dft_max"} if advanced else set()
+    if (type(raw) is not dict or raw.keys() != extra | {
             "seal", "ttl", "publication", "modes", "options", "node_gib", "walltime", "template"}
             or not digest(raw["seal"]) or not _integer(raw["ttl"], 1, 900)
             or raw["publication"] not in ("exclusive", "reserved")
-            or type(raw["modes"]) is not list or not 1 <= len(raw["modes"]) <= 2
+            or type(raw["modes"]) is not list or not 1 <= len(raw["modes"]) <= len(MODES)
             or any(m not in MODES for m in raw["modes"])
             or len(set(raw["modes"])) != len(raw["modes"])
             or raw["template"] not in ("nodes", "select")
@@ -60,11 +64,16 @@ def registration(raw):
         raise ValueError("Unverified PBS policy")
     for i in range(len(raw["options"])):
         preview_resources(raw, i)
+    if advanced and (not _integer(raw["v62_dft_max"], 1, 9999)
+                     or not any(r["cores"] == 8 for r in raw["options"])):
+        raise ValueError("V6.2 requires an 8-core preset and approved DFT budget")
     return copy.deepcopy(raw)
 
 
 def selection(spec, grant, data=None):
-    if (type(spec) is not dict or spec.keys() != {"candidate", "mode", "preset", "atoms", "size", "sha256"}
+    advanced = type(spec) is dict and spec.get("mode") in V62
+    extra = {"solvent", "n_dft"} if advanced else set()
+    if (type(spec) is not dict or spec.keys() != extra | {"candidate", "mode", "preset", "atoms", "size", "sha256"}
             or type(spec["candidate"]) is not str
             or not re.fullmatch("[A-Za-z][A-Za-z0-9_]{0,23}", spec["candidate"])
             or spec["mode"] not in grant["modes"] or not digest(spec["sha256"])
@@ -72,7 +81,12 @@ def selection(spec, grant, data=None):
             or (data is not None and (type(data) is not bytes or len(data) != spec["size"]
                                        or sha256(data).hexdigest() != spec["sha256"]))):
         raise ValueError("Invalid single-candidate input")
-    return preview_resources(grant, spec["preset"])
+    resource = preview_resources(grant, spec["preset"])
+    if advanced:
+        plan = review(spec)
+        if resource["cores"] != 8 or plan["n_dft"] > grant["v62_dft_max"]:
+            raise ValueError("V6.2 needs an approved 8-core allocation and DFT limit")
+    return resource
 
 
 class Link:
@@ -127,11 +141,15 @@ class ProjectSession:
         if self.grant:
             v.update(modes=self.grant["modes"], options=self.grant["options"],
                      walltime=self.grant["walltime"], node_gib=self.grant["node_gib"])
+            if "v62_dft_max" in self.grant:
+                v["v62_dft_max"] = self.grant["v62_dft_max"]
         if self.spec:
             v.update(candidate=self.spec["candidate"], atoms=self.spec["atoms"],
                      mode=self.spec["mode"], size=self.spec["size"], tag=self.spec["sha256"][:12],
                      resources=selection(self.spec, self.grant))
-            if self.spec["mode"] == "refine":
+            if self.spec["mode"] in V62:
+                v.update(review(self.spec))
+            if self.spec["mode"] != "quick":
                 v["nmr_maxcore"] = shielding_maxcore(v["resources"]["maxcore"])
         if self.frozen_proof:
             v["receipt"] = self.frozen_proof[:12]

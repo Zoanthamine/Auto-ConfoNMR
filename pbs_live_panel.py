@@ -2,6 +2,8 @@
 from html import escape
 
 from pbs_panel import _STYLE
+from v62_request import MODES as V62
+from solvent_options import CREST_ALPB_SOLVENTS
 
 
 _EXTRA = """
@@ -16,7 +18,7 @@ border:1px solid #b9cdd2;padding:9px 12px;border-radius:8px;background:white;mar
 input::file-selector-button{cursor:pointer;border:none;border-radius:5px;padding:5px 10px;
 color:#065e50;background:#e1f1ec;margin-right:12px}
 input:focus-visible,button:focus-visible,select:focus-visible{outline:3px solid #239884}
-label.full{grid-column:1/-1}.confirm{border-radius:9px;padding:12px;background:#fff3d8;color:#704500;
+[hidden]{display:none!important}.full{grid-column:1/-1}.confirm{border-radius:9px;padding:12px;background:#fff3d8;color:#704500;
 display:flex;gap:10px;align-items:center;cursor:pointer}input[type=checkbox]{accent-color:#006759;width:20px;height:20px}
 button:disabled{cursor:not-allowed;opacity:.5;box-shadow:none}.small{font-weight:400;color:#55717a}
 .site{margin:8px 0}.site code{font-size:14px;font-weight:600;color:#005748;letter-spacing:.04em}
@@ -60,7 +62,9 @@ def project_panel(s, *, english=False, busy=False, failure=None):
     steps = (("连接", "Connect"), ("建项", "Project"), ("资源预览", "Resources"),
              ("确认提交", "Confirm"), ("作业状态", "Status"))
     title = t(*steps[pos]) if step not in _STATES else t(*_STATES[step])
-    modes = {"quick": t("构象快筛 · 全部采样构象", "Quick screen · all sampled conformers"),
+    modes = {"v62": t("V6.2 · 普通", "V6.2 · standard"),
+             "v62_polyol": t("V6.2 · 多氢键", "V6.2 · multiple H bonds"),
+             "quick": t("构象快筛 · 全部采样构象", "Quick screen · all sampled conformers"),
              "refine": t("NMR_fast · 最多精修 1 个构象", "NMR_fast · refine up to 1 conformer")}
     view = [f'<!doctype html><html lang="{lang}"><meta charset="utf-8">',
             '<meta name="viewport" content="width=device-width,initial-scale=1">',
@@ -86,7 +90,7 @@ def project_panel(s, *, english=False, busy=False, failure=None):
         message = {
             "reports": t("报告库未能打开。请检查本机目录和读写权限后重试。原工程已保留。",
                          "Could not open reports. Check the local folder and permissions, then retry. Project retained."),
-            "file": t("请检查文件、候选编号、显式氢、立体化学和三维坐标。未上传结构。",
+            "file": t("请检查文件、候选编号、显式氢、立体化学和三维坐标。未上传结构。JSON 方案须与所选参数及站点授权一致。",
                       "Check the file, identifier, explicit H, stereochemistry and 3D coordinates. Nothing uploaded."),
             "preview": t("预览未通过。请核对站点批准的结构、原编号和资源档，重新连接。",
                          "Check the approved structure, original name and allocation before reconnecting."),
@@ -113,7 +117,7 @@ def project_panel(s, *, english=False, busy=False, failure=None):
         view += ['<p class="note">', t("选择一个含显式氢的三维结构。仅支持中性、单重态。",
                                       "Choose one neutral, singlet 3D structure with explicit hydrogens."),
                  '</p><form><label class="full">', t("结构文件", "Structure file"),
-                 '<input id="structure" type="file" accept=".sdf,.zip" required><small>',
+                 '<input id="structure" type="file" accept=".sdf,.zip' + (',.json' if "v62_dft_max" in s else '') + '" required><small>',
                  t("单份 SDF 或 Studio 单候选 ZIP，最大 2 MiB。只提取 SDF，忽略实验表和原计算设置。",
                    "One SDF or single-candidate Studio ZIP, up to 2 MiB. Only SDF is used. Tables and previous settings are excluded."),
                  '</small></label><label>', t("候选编号", "Candidate ID"),
@@ -122,16 +126,34 @@ def project_panel(s, *, english=False, busy=False, failure=None):
                  '</small></label><label>', t("计算协议", "Protocol"), '<select id="mode">']
         for key in s["modes"]:
             view.append(f'<option value="{key}">{modes[key]}</option>')
-        view += ['</select></label><label class="full">', t("站点资源档", "Approved allocation"), '<select id="preset">']
+        view += ['</select></label>']
+        if "v62_dft_max" in s:
+            ceiling = s["v62_dft_max"]
+            view += ['<div class="full"><small>', t("可导入工作台 V6.2 JSON。站点 OMol 已核验，V6.2 使用 8 核。",
+                     "Studio V6.2 JSON supported. Station OMol verified. V6.2 requires 8 cores."), '</small></div>',
+                     '<label data-v62 hidden>', t("溶剂","Solvent"), '<select id="v62Solvent">']
+            for name in CREST_ALPB_SOLVENTS:
+                view.append(f'<option value="{name}">{name}</option>')
+            view += ['</select></label><label data-v62 hidden>',t("DFT 起点上限","DFT budget"),
+                     f'<input id="v62Dft" type="number" min="1" max="{ceiling}" required value="{min(6,ceiling)}"></label>']
+        view += ['<label class="full">', t("站点资源档", "Approved allocation"), '<select id="preset">']
         for i, item in enumerate(s["options"]):
             label = f'{item["cores"]} CPU · {item["memory_gb"]} GiB · MaxCore {item["maxcore"]} MB · {s["walltime"]}'
-            view.append(f'<option value="{i}">{label}</option>')
+            view.append(f'<option data-cores="{item["cores"]}" value="{i}">{label}</option>')
         view += ['</select></label></form><footer><small>',
                  t("预览只发送编号、结构摘要、大小、原子数和选项。", "Preview sends only ID, digest, size, atom count and selections."),
                  '</small>', button("preview", "预览资源", "Preview resources", True), '</footer>']
     else:
         r = s["resources"]
-        view += ['<p class="note">', modes[s["mode"]], ' · CHCl₃ · CREST GFN2-xTB / ALPB</p>']
+        if s["mode"] in V62:
+            poly = s["mode"] == "v62_polyol"
+            n = s["n_dft"]
+            sph = max(60, 3*n) if poly else max(40, 2*n)
+            view += ['<p class="note">',modes[s["mode"]],' · ',e(s["solvent"]),
+                     f' · CREST V4 → GFN2 → OMol → SPH ≤ {sph} → DFT ≤ {n}</p>',
+                     '<small>B97-3c · ', 'CPCM' if poly else 'gas', ' → SMD → Shermo → NMR_fast · CPCM</small>']
+        else:
+            view += ['<p class="note">', modes[s["mode"]], ' · CHCl₃ · CREST GFN2-xTB / ALPB</p>']
         if pos < 4:
             protocol = (t("按 GFN2 电子能加权，不做 DFT 精修。", "GFN2 electronic weights, no DFT.")
                         if s["mode"] == "quick" else
@@ -148,9 +170,9 @@ def project_panel(s, *, english=False, busy=False, failure=None):
             rows = [(t("队列与资源", "Allocation"), "pub_cpu · " + e(r["argv"][3])),
                     (t("核时上限", "Core-hour limit"), f'{r["core_hours"]:.3f} ' + t("核时，费用未知", "core-hours, rate unknown")),
                     (t("优化 / 频率 / 单点 MaxCore", "Opt / Freq / SP MaxCore"), (f'{r["maxcore"]} MB × {r["cores"]} = {r["maxcore"] * r["cores"]} MB'
-                                      if s["mode"] == "refine" else t("快筛不调用 ORCA", "No ORCA in quick screen"))),
+                                      if s["mode"] != "quick" else t("快筛不调用 ORCA", "No ORCA in quick screen"))),
                     (t("结构摘要", "Structure digest"), f'{e(s["tag"])} · {s["size"]} B')]
-            if s["mode"] == "refine":
+            if s["mode"] != "quick":
                 cap = s["nmr_maxcore"]
                 rows.append(("NMR_fast MaxCore", f'{cap} MB × {r["cores"]} = {cap * r["cores"]} MB'))
             for name, value in rows:
