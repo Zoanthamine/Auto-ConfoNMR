@@ -76,8 +76,8 @@
     "sha256": "6c4fd42b4c2c19b09c8846e0dc5c2617c223bda5108733a5c4253db36474d6f0"
   },
   "desktop_host.py": {
-    "bytes": 12281,
-    "sha256": "1b45cb3d87bb52794ab04eeec1b74096857ad143a4cbf604af1b03e76c9a87be"
+    "bytes": 12410,
+    "sha256": "c89bfb84b06a536bbc09c32fdd241ef622de75020d46e4ef51a10aab369a8411"
   },
   "diagnostic_report.py": {
     "bytes": 217690,
@@ -684,12 +684,12 @@
     "sha256": "0b3e6cb34d60cf79bbd999d5a8deec739033b44020f2e909de7949491f88c77f"
   },
   "studio_assets/environment.html": {
-    "bytes": 380,
-    "sha256": "228c19401a1c80b1c838220dd0dbabb32aa652bdb8e6f5eeabf2c353b70cb7cb"
+    "bytes": 2374,
+    "sha256": "ac0f489fb79fa25b52e60db961478d9d69dfb8f6fe5d2dd05e75d5333a2d4f1d"
   },
   "studio_assets/environment.js": {
-    "bytes": 8532,
-    "sha256": "91d79772298ae158feabb2e3d7753e975cea681ce30933d95bf4073d1484f952"
+    "bytes": 8802,
+    "sha256": "856591930f517484a9b5684d672099dec264ca9e6d640be74d76a9042718d86f"
   },
   "studio_assets/local-setup.css": {
     "bytes": 849,
@@ -714,6 +714,10 @@
   "studio_assets/model-payload.js": {
     "bytes": 2740,
     "sha256": "6c2626509d0db902fbb0bc95a1b41b939ad0bc2397b76c7a1049263b5d6af3d4"
+  },
+  "studio_assets/model-setup.js": {
+    "bytes": 3996,
+    "sha256": "8de15505ef332fe55ec887fd16d74eef51225a1f537bd7c3302975d57729ae96"
   },
   "studio_assets/model-state.js": {
     "bytes": 947,
@@ -867,6 +871,10 @@
     "bytes": 6415,
     "sha256": "b187399fc05cde4bd535b0e5c01686cf2c54e41793c12efa2315ed24dfdaf87d"
   },
+  "v62_desktop.py": {
+    "bytes": 4002,
+    "sha256": "f2ff61190b2b576f0671c17e90c92d11e809c9419e28b210c722cec701531acf"
+  },
   "v62_dft_funnel.py": {
     "bytes": 8263,
     "sha256": "7ae8311f32b49a2bbcc1fd780a251181e2c7d1fe0dbae2701bccc6b2c4fbc5b1"
@@ -884,8 +892,8 @@
     "sha256": "3251ead8930fefc29ccf6317feebdf525fd3a6796112909952ac82ad0beceb74"
   },
   "v62_setup.py": {
-    "bytes": 20798,
-    "sha256": "efb0219c54c6fd1ff3b65b8bf59471d6992651c9b5de6821774cdbac65ec82dc"
+    "bytes": 20895,
+    "sha256": "8d559423d957dc9e4950bef2a3c546954ea3b77c9dbcbc2d0b7b286176df267c"
   },
   "verified_ensemble.py": {
     "bytes": 5991,

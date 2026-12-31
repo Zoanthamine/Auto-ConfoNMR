@@ -179,6 +179,7 @@
     "studio_assets/locale.js",
     "studio_assets/model-options.js",
     "studio_assets/model-payload.js",
+    "studio_assets/model-setup.js",
     "studio_assets/model-state.js",
     "studio_assets/portable.js",
     "studio_assets/report-preview.js",
@@ -217,6 +218,7 @@
     "task_query.py",
     "task_requirements.py",
     "v5_workbook.py",
+    "v62_desktop.py",
     "v62_dft_funnel.py",
     "v62_geometry.py",
     "v62_protocol.py",
@@ -239,7 +241,7 @@
   "role": "desktop",
   "schema": 1,
   "tree": {
-    "bytes": 3253930,
-    "sha256": "1b8687f55c64e6423dab1bfde39a231b8d8fbebe62a8b48ab4abc71505c86bc1"
+    "bytes": 3264418,
+    "sha256": "811bba551ff52a9098096bde96b5003c9c0eadabbacb77103b17b37084744d49"
   }
 }

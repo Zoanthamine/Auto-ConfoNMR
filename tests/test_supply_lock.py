@@ -26,6 +26,7 @@ managed_contract managed_service managed_linux verified_ensemble wsl_control wsl
 local_compute local_compute_checks local_provision local_maintenance local_target local_refine local_refine_mpi local_refine_archive
 """
 DESKTOP = """
+v62_desktop
 studio_engine site_service site_adapters native_task_reader release_summary studio_control studio_delivery studio_projects
 studio_reports studio_runs studio_setup studio_tasks studio_viewer studio_wizard task_host
 task_page task_query web_studio wsl_channel wsl_jobs wsl_mirror wsl_storage
@@ -41,7 +42,7 @@ pbs_report_site pbs_report_library pbs_reports
 """
 PAGES = """
 assignments.js destination.js locale.js model-options.js model-payload.js model-state.js
-environment.css environment.html environment.js
+environment.css environment.html environment.js model-setup.js
 local-setup.css local-setup.html local-setup.js
 portable.js report-preview.js report-zip.js requests.js tasks.css tasks.html tasks.js wizard-requests.js
 wizard-state.js wizard.css wizard.html wizard.js workbench.css workbench.html workbench.js

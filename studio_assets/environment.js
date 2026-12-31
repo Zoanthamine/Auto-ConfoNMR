@@ -1,4 +1,6 @@
+{{model-setup.js}}
   function clearSession() {
+    resetModel();
     resetLocal();
     current = {token:null};
     $('controls').disabled = true;
@@ -47,10 +49,12 @@
     $('heading').textContent = reviewOnly ? t('环境管理','Environments') : t('建项确认','Review your project');
     document.title = 'Auto-ConfoNMR · ' + $('heading').textContent;
     $('subheading').textContent = reviewOnly ?
-      t('只读检查。不会安装软件、建项或提交作业。','Read-only review. No software installation, project creation or job submission.') :
+      (modelAvailable() ? t('先检查环境，按需准备模型。建项与提交另行确认。','Check the environment and optionally prepare a model. Projects and submissions need separate confirmation.') :
+      t('只读检查。不会安装软件、建项或提交作业。','Read-only review. No software installation, project creation or job submission.')) :
       t('仅创建工程快照，不预留资源，不提交作业。','Create a frozen snapshot. No resource reservation or job submission.');
     $('jobsHelp').hidden = reviewOnly;
     const remote = env?.target === 'pbs';
+    modelVisible();
     $('localAssist').hidden = remote || !current.desktop || typeof window.localSetup !== 'function';
     const statusLabels = {available:t('可用','Available'),review:t('待复核','Review'),
       missing:t('缺失','Missing'),incompatible:t('不兼容','Incompatible')};

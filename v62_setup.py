@@ -63,7 +63,7 @@ def _download():
         raise ValueError('官方模型下载失败。可在联网机获取后离线导入') from exc
 
 
-def acquire(folder, *, source=None, download=False, accepted=False):
+def acquire(folder, *, source=None, download=False, accepted=False, progress=None):
     """Publish only exact bytes. A damaged cache or conflicting writer never gets overwritten."""
     if (source is not None) == download:
         raise ValueError('请选择离线导入或官方获取中的一种')
@@ -89,6 +89,8 @@ def acquire(folder, *, source=None, download=False, accepted=False):
                         raise ValueError('模型传输不完整')
                     out.write(part)
                     remaining -= len(part)
+                    if progress:
+                        progress(SIZE-remaining)
                 if reader.read(1):
                     raise ValueError('模型长度超限')
                 out.flush()
