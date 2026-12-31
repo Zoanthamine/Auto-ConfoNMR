@@ -99,7 +99,8 @@ def prepare(project,structures,charge=0,multiplicity=1,cap=None,nmr_profile='orc
     site=load_site() if _pbs_target is None else _pbs_target.configuration(final)
     missing=missing_resources(site,needs_workbooks)
     if missing:raise ValueError('外部资源缺少：'+', '.join(missing))
-    reserved = _pbs_target is None and site.get('pbs_publication') == 'private_reserved'
+    reserved = (site.get('pbs_publication') == 'private_reserved' and
+                (_pbs_target is None or getattr(_pbs_target, "private_reserved", False) is True))
     with staged_project(final, private_pbs=reserved) as project:
         wf = project / 'workflow'
         copy_runtime(ROOT, wf, pbs=True)
@@ -295,11 +296,11 @@ def _submission_gate(project):
         yield
 
 
-def submit(project, batch_size=4, *, append_methods=(), dp5=None, confirmation=None):
+def submit(project, batch_size=4, *, append_methods=(), dp5=None, confirmation=None, _pbs_target=None):
     require_pbs_project(project)
     with _submission_gate(project):
         return submit_once(project, batch_size, submission_locked=True, append_methods=append_methods,
-                           dp5=dp5, confirmation=confirmation)
+                           dp5=dp5, confirmation=confirmation, _pbs_target=_pbs_target)
 
 
 def reconcile(project, request, batch, result, evidence, *, job=None, authority=None):
@@ -349,23 +350,37 @@ def preview_submission(project, batch_size=4):
 
 
 def submit_once(project, batch_size=4, *, submission_locked=False, append_methods=(), dp5=None,
-                confirmation=None):
+                confirmation=None, _pbs_target=None):
     project = Path(project)
     require_pbs_project(project)
     if not submission_locked:
-        return submit(project, batch_size, append_methods=append_methods, dp5=dp5, confirmation=confirmation)
+        return submit(project, batch_size, append_methods=append_methods, dp5=dp5,
+                      confirmation=confirmation, _pbs_target=_pbs_target)
     pbs_scheduler.require_gate(project)
+    if _pbs_target is not None and (confirmation is None or _pbs_target.project != project):
+        raise ValueError('请核对已冻结的工程及提交计划')
     queue_guard(project)
     options = {'append_methods': append_methods, 'dp5': dp5} if append_methods or dp5 is not None else {}
     if confirmation is not None:
         if options or preview_submission(project, batch_size) != confirmation:
             raise ValueError('提交计划已改变，请重新确认')
-    _, cfg, _ = sync(project, submission_locked=True, **options)
+    if _pbs_target is None:
+        _, cfg, _ = sync(project, submission_locked=True, **options)
+    else:
+        # The frozen host never edits settings. Serializing the INI projection
+        # again can reorder JSON members and invalidate the exact file receipt.
+        _, cfg, _ = sync(project, write=False)
     plan = _submission_plan(project, cfg, batch_size)
     if confirmation is not None and plan != confirmation:
         raise ValueError('实际提交计划已改变，请重新确认')
     print('检查配置、软件和输入，通过后提交{}批……'.format(len(plan['groups'])), flush=True)
-    submitted, rows = pbs_scheduler.dispatch(project, ROOT/'submit.sh', plan, atomic_text)
+    script = ROOT / 'submit.sh'
+    if _pbs_target is not None:
+        # The live host imports this module from the installation. The helper
+        # must use its own frozen cluster_runtime.sh, checked inside the gate.
+        _pbs_target.verify()
+        script = project / 'workflow/submit.sh'
+    submitted, rows = pbs_scheduler.dispatch(project, script, plan, atomic_text)
     atomic_text(project/'提交记录.json', json.dumps(rows, ensure_ascii=False, indent=2)+'\n')
     print('以后运行02_status.sh查看；总日志在运行日志/run_*.log，量化正文在过程文件内独立软件日志。')
     return submitted

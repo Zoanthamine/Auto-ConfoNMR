@@ -73,9 +73,17 @@
     "pbs_delivery.py",
     "pbs_dispatch.py",
     "pbs_environment.py",
+    "pbs_gateway.py",
     "pbs_inspection.py",
+    "pbs_live.py",
+    "pbs_live_contract.py",
+    "pbs_live_panel.py",
+    "pbs_live_ssh.py",
+    "pbs_live_status.py",
+    "pbs_material.py",
     "pbs_monitor.py",
     "pbs_panel.py",
+    "pbs_preflight.py",
     "pbs_probe.py",
     "pbs_project.py",
     "pbs_qstat.py",
@@ -84,7 +92,9 @@
     "pbs_release.py",
     "pbs_resources.py",
     "pbs_scheduler.py",
+    "pbs_site_policy.py",
     "pbs_ssh.py",
+    "pbs_station.py",
     "pbs_wizard.py",
     "personal_site.py",
     "plan_protocol.py",
@@ -221,7 +231,7 @@
   "role": "desktop",
   "schema": 1,
   "tree": {
-    "bytes": 3064976,
-    "sha256": "2eaabe653877ae094dae34e1fd98502172462c8c73de52172f599d76120415a5"
+    "bytes": 3131916,
+    "sha256": "63786a93bda1c0a5b4a694ebf36a926f4d8ebafb0f7367000e96b9c392fb68b8"
   }
 }

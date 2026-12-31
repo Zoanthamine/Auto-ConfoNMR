@@ -336,3 +336,177 @@ class ReadOnlyWindowTests(unittest.TestCase):
             panel.tick()
             self.assertTrue(view.is_closed())
             self.assertIsNone(panel.model)
+
+
+class ProjectReviewWindowTests(unittest.TestCase):
+    def test_registered_site_and_unfinished_preview(self):
+        from pbs_live import ProjectPanel
+        from pbs_live_contract import ProjectSession
+        from test_pbs_inspection import demo_profile
+        from test_pbs_live import GRANT, REG
+        from test_pbs_live_station import fixture
+
+        profile = demo_profile()
+        tags = [profile.site_tag(), replace(profile, server="second").site_tag()]
+        self.assertNotEqual(*tags)
+        operations = []
+
+        def call(action, **request):
+            operations.append(action)
+            if action == "connect":
+                return GRANT
+            stage = preview if action == "preview" else "frozen"
+            return dict(stage=stage, proof="b"*64, files=0, attachments=0)
+
+        home = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        with desktop_host.session(home, headless=True) as (_, _, browser):
+            ctx = browser.new_context(offline=True, service_workers="block")
+            page = ctx.new_page()
+            page.set_default_timeout(4000)
+
+            def click(action):
+                page.locator(f'[data-action="{action}"]').click()
+                panel.tick()
+
+            def review():
+                click("connect")
+                page.set_input_files("#structure", dict(name="test.sdf", mimeType="chemical/x-mdl-sdfile",
+                                                       buffer=fixture()))
+                page.fill("#candidate", "Sample")
+                page.select_option("#mode", "refine")
+                click("preview")
+
+            for i, tag in enumerate(tags):
+                panel = ProjectPanel(lambda: ProjectSession(REG, lambda: 0, call), site_tag=tag)
+                panel.bind(page, lambda: None)
+                preview = "blocked"
+                review()
+                for label in ("预览摘要", "Preview digest"):
+                    expect(page.locator("main")).to_have_attribute("data-step", "blocked")
+                    text = page.locator("body").inner_text()
+                    self.assertIn(label, text)
+                    self.assertIn("b"*12, text)
+                    self.assertNotIn(tags[1-i], text)
+                    self.assertEqual(page.locator("[data-action=status],[data-action=submit],[data-action=create]").count(), 0)
+                    click("language")
+                self.assertIsNone(panel.model.frozen_proof)
+                click("logout")
+                preview = "review"
+                review()
+                for step in ("review", "frozen"):
+                    if step == "frozen":
+                        click("create")
+                    expect(page.locator("main")).to_have_attribute("data-step", step)
+                    for lang in ("zh-CN", "en"):
+                        self.assertEqual(page.locator("html").get_attribute("lang"), lang)
+                        for width in (1024, 651, 650, 390):
+                            page.set_viewport_size(dict(width=width, height=840))
+                            text = page.locator("body").inner_text()
+                            self.assertIn(tag, text, (width, lang, step))
+                            self.assertNotIn(tags[1-i], text)
+                            self.assertNotIn(profile.host, text)
+                            self.assertTrue(page.evaluate("document.documentElement.scrollWidth <= innerWidth"))
+                        click("language")
+                panel.close()
+                if not i:
+                    page = ctx.new_page()
+            self.assertEqual(operations, ["connect", "preview", "connect", "preview", "create"] * 2)
+            ctx.close()
+
+
+class LiveProjectWindowTests(unittest.TestCase):
+    def test_transfer_review_confirm_and_recheck_in_offline_context(self):
+        from pbs_live import ProjectPanel
+        from pbs_live_contract import ProjectSession
+        from test_pbs_live import GRANT, REG
+        from test_pbs_live_station import fixture
+
+        operations = []
+        def call(action, **request):
+            operations.append((action, request))
+            if action == "connect":
+                return GRANT
+            first_read = sum(op == "status" for op, _ in operations) == 1
+            steps = dict(preview="review", create="frozen", submit="accepted",
+                         status="awaiting" if first_read else "complete")
+            done = steps[action] == "complete"
+            return dict(stage=steps[action], proof="b"*64, files=7 if done else 0, attachments=2 if done else 0)
+
+        panel = ProjectPanel(lambda: ProjectSession(REG, lambda: 0, call))
+        self.addCleanup(panel.close)
+        home = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        with desktop_host.session(home, remote_panel=panel.bind, headless=True) as (bench, windows, _):
+            bench.click('[data-target="pbs"]')
+            bench.click("#openEnvironment")
+            expect(bench.locator("#environmentHint")).to_contain_text("独立窗口")
+            w, = windows
+            self.assertEqual(w.url, "about:blank")
+            self.assertFalse(w.evaluate("navigator.onLine"))
+            self.assertEqual(w.evaluate("typeof window.requestEnvironment"), "undefined")
+            self.assertFalse(operations)
+
+            def click(action):
+                w.locator(f'[data-action="{action}"]').click(timeout=4000)
+                panel.tick()
+                self.assertFalse(w.is_closed())
+                return panel.model.view()["step"]
+
+            def pick(data, mode="refine"):
+                w.set_input_files("#structure", dict(name="private.sdf", mimeType="chemical/x-mdl-sdfile",
+                                                      buffer=data))
+                w.fill("#candidate", "Sample")
+                w.select_option("#mode", mode)
+                return click("preview")
+
+            self.assertEqual(click("connect"), "edit")
+            self.assertEqual(pick(b"bad data"), "edit")
+            expect(w.locator("[role=alert]")).to_have_count(1)
+            sdf = fixture()
+            self.assertEqual(pick(sdf, "quick"), "review")
+            expect(w.locator("main")).to_contain_text("全部采样构象")
+            expect(w.locator("main")).not_to_contain_text("最多 4 个")
+            self.assertNotIn("data", operations[-1][1])
+            self.assertNotIn("private.sdf", w.content())
+            self.assertNotIn(sha256(sdf).hexdigest(), w.content())
+            self.assertEqual(click("language"), "review")
+            expect(w.locator("main")).to_contain_text("0.667 core-hours")
+            expect(w.locator("main")).to_contain_text("all sampled conformers")
+            self.assertEqual(click("back"), "edit")
+            self.assertEqual(pick(sdf), "review")
+            expect(w.locator("main")).to_contain_text("refine up to 1 conformer")
+            expect(w.locator("main")).to_contain_text("PBE0/pcSseg-1")
+            expect(w.locator("main")).to_contain_text("3000 MB × 2 = 6000 MB")
+            self.assertEqual(click("create"), "frozen")
+            self.assertEqual(operations[-1][1]["data"], sdf)
+            submit = w.locator('[data-action="submit"]')
+            expect(submit).to_be_disabled()
+            w.evaluate("""() => {
+                document.querySelector('#approve').click()
+                window.choice = ['submit', Number(document.querySelector('main').dataset.revision)]
+            }""")
+            panel.tick()
+            expect(submit).to_be_disabled()
+            w.uncheck("#approve")
+            w.check("#approve")
+            expect(submit).to_be_enabled()
+            submit.evaluate("button => button.click()")
+            panel.tick()
+            self.assertEqual(operations[-1][0], "create")
+            self.assertEqual(click("submit"), "accepted")
+            expect(w.locator("main")).to_contain_text("workflow/submissions.tsv")
+            expect(w.locator("main")).to_contain_text("提交记录.json")
+            expect(w.locator("main")).to_contain_text("pbs-requests.json")
+            expect(submit).to_have_count(0)
+            self.assertEqual(click("status"), "awaiting")
+            expect(w.locator("[role=alert]")).to_contain_text("Do not resubmit")
+            expect(w.locator("main")).not_to_contain_text("On-site report verified")
+            expect(submit).to_have_count(0)
+            self.assertEqual(click("status"), "complete")
+            expect(w.locator("main")).to_contain_text("7 files")
+            self.assertEqual([a for a, _ in operations],
+                             ["connect", "preview", "preview", "create", "submit", "status", "status"])
+            self.assertNotIn("data", operations[-3][1])
+            bench.click('[data-target="local"]')
+            panel.tick()
+            self.assertTrue(w.is_closed())
+            self.assertIsNone(panel.model)

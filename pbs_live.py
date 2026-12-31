@@ -1,0 +1,189 @@
+"""Opt-in PBS project wizard for a registered site. No unattended submission."""
+import argparse
+import base64
+from pathlib import Path
+import sys
+from time import monotonic
+
+import desktop_host
+from pbs_live_contract import ProjectSession
+from pbs_live_panel import project_panel
+from pbs_live_ssh import exchange
+from pbs_material import MAX_IMPORT, describe
+from pbs_ssh import Profile
+
+
+def session(profile):
+    return ProjectSession(profile.registration(), lambda: int(monotonic()),
+                          lambda action, **request: exchange(profile, action, **request))
+
+
+# A private closure, not a writable window.choice or a Python binding. A file
+# and the acknowledgement can only come from the current offline document.
+_LISTEN = """limit => {
+    let pending = null, checked = false
+    const main = document.querySelector('main')
+    const revision = Number(main.dataset.revision)
+    const field = id => document.getElementById(id)
+    const approve = field('approve')
+    const submit = main.querySelector('[data-action=submit]')
+    // A synthetic click can still produce a trusted downstream change event.
+    if (approve) approve.onclick = event => {
+        if (!event.isTrusted) event.preventDefault()
+        checked = event.isTrusted && approve.checked
+        submit.disabled = !checked
+    }
+    document.onclick = event => {
+        const b = event.target.closest('button[data-action]')
+        if (!event.isTrusted || !b || !main.contains(b) || b.disabled || pending) return
+        const action = b.dataset.action
+        const item = {action, revision}
+        if (action === 'preview') {
+            if (!document.querySelector('form').reportValidity()) return
+            const file = field('structure').files[0]
+            if (file && file.size <= limit && file.size > 0) {
+                item.file = file
+                item.candidate = field('candidate').value
+                item.mode = field('mode').value
+                item.preset = Number(field('preset').value)
+            }
+        }
+        if (action === 'submit') {
+            if (!checked || !approve.checked) return
+            checked = false
+            item.confirmed = true
+        }
+        pending = item
+        main.querySelectorAll('button,input,select').forEach(el => el.disabled = true)
+    }
+    return {take: async () => {
+        const item = pending
+        if (!item) return null
+        if (item.file) {
+            const reader = new FileReader()
+            item.content = await new Promise(resolve => {
+                reader.onload = () => resolve(reader.result.split(',')[1])
+                reader.onerror = () => resolve('')
+                reader.readAsDataURL(item.file)
+            })
+            delete item.file
+        }
+        return item
+    }}
+}"""
+
+
+class ProjectPanel:
+    def __init__(self, make_model, *, site_tag=None):
+        self.site_tag = site_tag
+        self.make_model = make_model
+        self.window = self.model = self.listener = None
+
+    def close(self):
+        if self.model:
+            view = self.model.view()
+            self.model.act("logout", view["revision"])
+        self.window = self.model = self.listener = None
+
+    def bind(self, window, guard):
+        self.close()
+        guard()
+        self.window, self.guard = window, guard
+        self.model = self.make_model()
+        self.english = False
+        self._render()
+
+    def _render(self, *, failure=None, busy=False):
+        self.guard()
+        state = self.model.view()
+        state['site_tag'] = self.site_tag or ''
+        self.revision = state["revision"]
+        if self.listener is not None:
+            self.listener.dispose()
+            self.listener = None
+        self.window.set_content(project_panel(state, english=self.english, failure=failure, busy=busy))
+        if not busy:
+            self.listener = self.window.evaluate_handle(_LISTEN, MAX_IMPORT)
+
+    def _process(self, item):
+        action, revision = item["action"], item["revision"]
+        if type(revision) is not int or revision != self.revision:
+            raise PermissionError("Stale project view")
+        if action == "language":
+            self.english = not self.english
+            self._render()
+            return
+        kwargs = {}
+        self._render(busy=True)
+        if action == "preview":
+            try:
+                raw = base64.b64decode(item["content"], validate=True)
+                spec, data = describe(raw, item["candidate"], item["mode"], item["preset"])
+                kwargs.update(spec=spec, data=data)
+            except Exception:
+                self._render(failure="file")
+                return
+        elif action == "submit":
+            kwargs["confirmed"] = item.get("confirmed") is True
+        try:
+            self.model.act(action, revision, guard=self.guard, **kwargs)
+        except (ValueError, PermissionError):
+            self._render(failure=action)
+            return
+        self._render()
+
+    def tick(self):
+        if not self.window:
+            return
+        if self.window.is_closed():
+            self.close()
+            return
+        try:
+            self.guard()
+            if self.model.view()["revision"] != self.revision:
+                self._render()
+                return
+            item = self.listener.evaluate("listener => listener.take()")
+            if item is not None:
+                self.guard()
+                self._process(item)
+        except Exception:
+            window = self.window
+            self.close()
+            if not window.is_closed():
+                window.close()
+
+
+def gui(profile):
+    panel = ProjectPanel(lambda: session(profile), site_tag=profile.site_tag())
+    try:
+        with desktop_host.session(Path.home() / "Downloads/Auto-ConfoNMR",
+                                  remote_panel=panel.bind) as (page, windows, browser):
+            while browser.is_connected() and not page.is_closed():
+                panel.tick()
+                if not page.is_closed():
+                    page.wait_for_timeout(200)
+    finally:
+        panel.close()
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--registration", required=True, help="Private desktop registration, or - for stdin")
+    args = parser.parse_args()
+    try:
+        desktop_host.identity()
+        if args.registration == "-":
+            raw = sys.stdin.buffer.read(8193)
+        else:
+            with Path(args.registration).open("rb") as stream:
+                raw = stream.read(8193)
+        gui(Profile.load(raw))
+    except Exception:
+        print("PBS project session stopped. Check private registration and desktop dependencies.", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

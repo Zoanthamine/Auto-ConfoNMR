@@ -49,10 +49,15 @@ class Storage:
     executable: bool
     node_visible: bool
     available: int
+    private_reserved: bool = False
 
     def safe(self):
+        # An independently reviewed private mkdir/link publication is an
+        # alternative only when the host explicitly attests that capability.
+        publication = ((self.rename is True and self.private_reserved is False)
+                       or (self.rename is False and self.private_reserved is True))
         return (all(flag is True for flag in (self.private, self.scratch, self.same_volume,
-                                              self.rename, self.lock, self.executable, self.node_visible))
+                                              publication, self.lock, self.executable, self.node_visible))
                 and type(self.available) is int and self.available > 0)
 
 

@@ -77,7 +77,9 @@ def replay():
     evidence = {}
     clients = {"pbs_" + name + ".py" for name in (
         "access", "environment", "resources", "project", "dispatch", "monitor",
-        "release", "delivery", "wizard", "panel")}
+        "release", "delivery", "wizard", "panel", "inspection", "ssh", "probe", "readonly",
+        "live", "live_panel", "live_contract", "live_ssh", "material", "gateway",
+        "station", "preflight", "site_policy", "live_status")}
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         for role in ROLES:
