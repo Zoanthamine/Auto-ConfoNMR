@@ -54,6 +54,9 @@ def check_job(job, plan):
     if not enabled(job):
         raise ValueError('Missing V6.2 protocol')
     validate(job)
+    # This handoff is for registered projects. CLI resources are not a station grant.
+    if job['cores'] != 8:
+        raise ValueError('The managed V6.2 wizard requires 8 cores')
     mode, n = plan['mode'], plan['n_dft']
     poly = profile(mode) == 'polyol'
     if (job['solvent'] != plan['solvent'] or job.get('hbond_profile', 'off') != profile(mode)

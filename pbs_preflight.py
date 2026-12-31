@@ -47,7 +47,7 @@ def _v62_decks(p, cfg):
     _check({x.name for x in (p/"参数预览").glob("*.inp")} == set(decks))
     for name, expected in decks.items():
         body = _read_member(p, "参数预览/"+name).decode("utf8").replace("\r\n", "\n")
-        _check(body == expected and body.count("* xyz 0 1") == 1 and "%pal nprocs 8 end" in body)
+        _check(body == expected and body.count("* xyz 0 1") == 1 and f"%pal nprocs {cfg['cores']} end" in body)
     _check("smd true" in entries["单点"] and "DEFGRID3 TightOpt" in entries["虚频补救"])
     settings = nmrflow.shermo_settings(cfg, wf/"shermo_settings.ini")
     return dict(retry_sha256=sha256(entries["虚频补救"].encode()).hexdigest(),
@@ -97,7 +97,7 @@ def _dry(p, slot, cfg, mol):
     (dry / "input.xyz").write_bytes(xyz)
     if enabled(cfg):
         from solvent_options import crest_alpb_solvent
-        profile, cores = {"tier":"v4"}, "8"
+        profile, cores = {"tier":"v4"}, str(cfg["cores"])
         solvent = crest_alpb_solvent(cfg)
         args = ["input.xyz", "--v4", "--gfn2//gfnff", "--chrg", "0", "--uhf", "0",
                 "--ewin", "6", "--norestart", "-T", cores, "--alpb", solvent, "--noextxyz", "--dry"]
@@ -113,7 +113,7 @@ def _dry(p, slot, cfg, mol):
     if enabled(cfg):
         _check(all(k in log for k in ("Version 3.1.0", "Dry run was requested", "--v4 : iMTD-sMTD",
                                        "CREST terminated normally")) and
-               re.search(r"CPUs / threads\s*:\s*8\b",log) and
+               set(re.findall(r"CPUs / threads\s*:\s*(\d+)\b", log)) == {cores} and
                re.search(r"(?i)Solvent\s*:\s*"+re.escape(solvent)+r"\b",log))
     else:
         _check(all(k in log for k in ("normal dry run termination", f"-T {cores} (CPUs/Threads selected)",

@@ -23,13 +23,26 @@ def structure():
 
 
 class PlanTests(unittest.TestCase):
+    def test_core_override_rejected_outside_direct_creation(self):
+        from contextlib import redirect_stderr
+        from io import StringIO
+        import project_console
+        for args in (['submit','existing','--cores','16'],
+                     ['prepare','new','--from-export','plan.json','--cores','16'],
+                     ['prepare','new','--inputs','A.sdf','--cores','15']):
+            with patch.object(sys,'argv',['project_console.py',*args]), redirect_stderr(StringIO()), \
+                    patch.object(project_console,'prepare') as prepare, self.assertRaises(SystemExit) as failure:
+                project_console.main()
+            self.assertEqual(failure.exception.code, 2)
+            prepare.assert_not_called()
+
     def test_payload_shape_and_ranges(self):
         data = dict(format=q.FORMAT, candidate='G1', mode='v62_polyol', solvent='dmso', n_dft=6,
                     sdf='x\nM  END\n$$$$\n')
         self.assertEqual(q.decode(json.dumps(data).encode())[2]['n_dft'],6)
         for diff in [dict(candidate='../up'),dict(candidate='x\n'),dict(n_dft=True),dict(n_dft=0),
                      dict(n_dft=2.5),dict(n_dft=10000),dict(solvent='pyridine'),dict(solvent={}),
-                     dict(mode='quick'),dict(sdf=data['sdf']*2),dict(output='remote'),dict(software={})]:
+                     dict(mode='quick'),dict(cores=16),dict(sdf=data['sdf']*2),dict(output='remote'),dict(software={})]:
             with self.subTest(diff=diff),self.assertRaises(ValueError):
                 q.decode(json.dumps(dict(data,**diff)).encode())
         with self.assertRaises(ValueError):
@@ -44,11 +57,14 @@ class PlanTests(unittest.TestCase):
             site.update(resource_bundle=str(root),python=sys.executable)
             site['software'].update(xtb='/tools/xtb', mace_model='/tools/omol')
             (root/'isostat').write_text('dummy')
-            for mode in q.MODES:
+            for mode, cores in ((m, k) for m in q.MODES for k in (8, 16)):
+                project = root/(mode+str(cores))
                 raw=dict(format=q.FORMAT,candidate='Glc',mode=mode,solvent='dmso',n_dft=6,sdf=structure())
                 path=root/'plan.json'
                 path.write_text(json.dumps(raw))
-                cmd=['new','--structure',str(path),'--project',str(root/mode)]
+                cmd=['new','--structure',str(path),'--project',str(project)]
+                if cores != 8:
+                    cmd += ['--cores', str(cores)]
                 real_run=v62_setup.subprocess.run
                 def freeze(argv,**kwargs):
                     if 'prepare' in argv:
@@ -61,12 +77,64 @@ class PlanTests(unittest.TestCase):
                     with self.assertRaisesRegex(ValueError,'重复'):
                         v62_setup.main(cmd+['--solvent','methanol'])
                     v62_setup.main(cmd)
-                cfg=json.loads((root/mode/'job.json').read_bytes())
+                cfg=json.loads((project/'job.json').read_bytes())
                 self.assertEqual((cfg['cores'], cfg['v62']['N_sph'], cfg['v62']['N_dft']),
-                                 (8, 40 if mode=='v62' else 60, 6))
+                                 (cores, 40 if mode=='v62' else 60, 6))
                 self.assertEqual(cfg.get('hbond_profile','off'),q.profile(mode))
-                self.assertEqual((root/mode/'inputs/Glc.sdf').read_bytes(),raw['sdf'].encode())
-                self.assertFalse((root/mode/'提交记录.json').exists())
+                self.assertEqual((project/'inputs/Glc.sdf').read_bytes(),raw['sdf'].encode())
+                self.assertFalse((project/'提交记录.json').exists())
+                self.check_budget(site, project, cfg, cores)
+                import pbs_preflight
+                pbs_preflight._v62_decks(project, cfg)
+                mol = Chem.MolFromMolBlock(raw['sdf'], removeHs=False)
+                for reported in (cores, 24-cores):
+                    slot = root/(project.name+'-dry-'+str(reported))
+                    slot.mkdir()
+                    msg = ('Version 3.1.0\nDry run was requested\n--v4 : iMTD-sMTD\n'
+                           f'CREST terminated normally\nCPUs / threads : {reported}\nSolvent : dmso')
+                    with patch.object(pbs_preflight, '_run', return_value=msg) as dry:
+                        if reported != cores:
+                            with self.assertRaises(ValueError):
+                                pbs_preflight._dry(project, slot, cfg, mol)
+                        else:
+                            pbs_preflight._dry(project, slot, cfg, mol)
+                        args = dry.call_args.args
+                        self.assertIn(f'OMP_NUM_THREADS={cores}', args)
+                        self.assertEqual(args[args.index('-T')+1], str(cores))
+
+    def check_budget(self, site, project, cfg, cores):
+        from cluster_config import scheduler_arguments
+        import nmrflow
+        import project_config_reader
+        _, reviewed, _ = project_config_reader.read_project(project, rules=nmrflow.project_rules(), frozen=False)
+        self.assertEqual(reviewed['cores'], cores)
+        self.assertEqual(cfg['cores'], cores)
+        self.assertIn(f'cores = {cores}\n', (project/'project.ini').read_text(encoding='utf8'))
+        for template in ('nodes=1:ppn={cores}', 'select=1:ncpus={cores}'):
+            custom = dict(site, scheduler=dict(site['scheduler'], node_resource=template))
+            self.assertIn(template.format(cores=cores), scheduler_arguments(custom, cfg))
+
+    @unittest.skipUnless(Chem,'RDKit not installed')
+    def test_legacy_cli_follows_explicit_budget(self):
+        import project_console
+        root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        site=json.loads((v62_setup.ROOT/'config/cluster.example.json').read_bytes())
+        site.update(resource_bundle=str(root), python=sys.executable)
+        (root/'isostat').write_text('dummy')
+        source=root/'Diol.sdf'
+        source.write_text(structure())
+        for cores in (8,16):
+            project=root/('legacy'+str(cores))
+            args=['project_console.py','prepare',str(project),'--inputs',str(source),
+                  '--task-preset','economy_nmr']
+            if cores==16:
+                args += ['--cores','16']
+            with patch.object(project_console,'load_site',return_value=site),patch.object(sys,'argv',args):
+                project_console.main()
+            cfg=json.loads((project/'job.json').read_bytes())
+            self.assertNotIn('v62',cfg)
+            self.check_budget(site, project, cfg, cores)
+            self.assertFalse((project/'提交记录.json').exists())
 
     @unittest.skipUnless(Chem,'RDKit not installed')
     def test_workbench_exports_reviewed_choices(self):

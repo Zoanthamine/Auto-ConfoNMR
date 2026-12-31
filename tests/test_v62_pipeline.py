@@ -104,6 +104,23 @@ class ProtocolTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'COSMO-RS'):
             nmrflow.orca_input(config(True, sp_solvation='cosmors'))
 
+    def test_cli_budget_strict_and_managed_grant_unchanged(self):
+        import project_console
+        import v62_request
+        for layer in (False, True):
+            cfg = dict(config(layer), cores=16)
+            project_options.validate_config(cfg)
+            plan = v62_request.options('v62_polyol' if layer else 'v62', cfg['solvent'], cfg['v62']['N_dft'])
+            with self.assertRaisesRegex(ValueError, 'managed'):
+                v62_request.check_job(cfg, plan)
+            for invalid in (0, 1, 15, 24, True, 16., '16'):
+                with self.subTest(cores=invalid), self.assertRaises(ValueError):
+                    v.validate(dict(cfg, cores=invalid))
+            with self.assertRaisesRegex(ValueError, 'MaxCore'):
+                project_options.validate_config(dict(cfg, memory_gb=24))
+        with self.assertRaises(ValueError):
+            project_console.prepare(None, [], _pbs_target=object(), cores=16)
+
     def test_routes(self):
         for layer in (True, False):
             cfg = config(layer)
@@ -215,7 +232,8 @@ class SimulatedRuntime:
     resume = True
     ensemble = None
 
-    def __init__(self, geom, fail_rescue=False):
+    def __init__(self, geom, fail_rescue=False, cores=8):
+        self.cores = cores
         self.geom = geom
         self.fail_rescue = fail_rescue
         self.calls = []
@@ -232,6 +250,8 @@ class SimulatedRuntime:
     def command(self, argv, cwd, log, env=None, stdin=None):
         self.calls.append(cwd.name)
         if '--v4' in argv:
+            assert argv[argv.index('-T')+1] == str(self.cores)
+            assert env['OMP_NUM_THREADS'] == f'{self.cores},1'
             assert env['CREST_EXTXYZ'] == '0' and '--noextxyz' in argv and '--gfn2//gfnff' in argv
             (cwd/'crest_conformers.xyz').write_text(proxy.xyz_text(self.geom, 'energy= -10.0')
                                                     +proxy.xyz_text(self.geom, '-10.0'))
@@ -240,7 +260,12 @@ class SimulatedRuntime:
         elif '-E' in argv:
             log.write_text('Shermo 2.4.1\nSum of electronic energy and thermal correction to G: -9.8')
         else:
+            assert env['OMP_NUM_THREADS'] == str(self.cores)
+            if '--version' not in argv:
+                assert argv[argv.index('-P')+1] == str(self.cores)
             text = 'xtb version 6.6.1\nnormal termination of xtb\nTOTAL ENERGY -10. Eh\n'
+            if '--version' not in argv:
+                text += f'omp threads : {self.cores}\n'
             if '--alpb' in argv:
                 text += 'GFN2-xTB/ALPB '+argv[argv.index('--alpb')+1]+'\n'
             if '--opt' in argv or '--bhess' in argv:
@@ -248,7 +273,7 @@ class SimulatedRuntime:
                 text += 'GEOMETRY OPTIMIZATION CONVERGED\n'
             if '--bhess' in argv:
                 assert '--alpb' not in argv
-                text += 'Biased Numerical Hessian\nomp threads : 8\n'
+                text += 'Biased Numerical Hessian\n'
                 (cwd/'vibspectrum').write_text(''.join(f'{i+1} {0 if i < 6 else 500}\n'
                                                       for i in range(3*len(self.geom))))
             log.write_text(text)
@@ -333,11 +358,36 @@ class OfflinePipeline(unittest.TestCase):
             proxy.read_crest(self.root, 'Version 3.1.0 CREST terminated normally '
                             'Static metadynamics (sMTD) Genetic crossing (GC)')
 
-    def calculate(self, layer, fail=False):
-        cfg = config(layer)
+    def test_wrong_sph_thread_count(self):
+        cfg = dict(config(), cores=16)
+        reply = 'xtb version 6.6.1\nnormal termination of xtb\nBiased Numerical Hessian\n'
+        for count in ('8', '16\nomp threads : 8', ''):
+            with patch.object(proxy, '_stage', return_value=reply+'omp threads : '+count), self.assertRaises(ValueError):
+                proxy.xtb(cfg, self.root, self.geom, 'sph')
+
+    def test_omol_uses_requested_threads(self):
+        from unittest.mock import MagicMock
+        import hashlib
+        torch = MagicMock()
+        model = torch.load.return_value.double.return_value.eval.return_value
+        model.heads, model.embedding_specs = ['omol'], ['total_spin', 'total_charge']
+        data = self.path.read_bytes()
+        with patch.dict(sys.modules, torch=torch), patch.object(proxy, '_memory'), \
+                patch.object(proxy, 'MODEL_SHA256', hashlib.sha256(data).hexdigest()):
+            for cores in (8, 16):
+                torch.get_num_threads.return_value = cores
+                proxy.Omol(self.path, cores)
+                torch.set_num_threads.assert_called_with(cores)
+            torch.get_num_threads.return_value = 8
+            with self.assertRaisesRegex(ValueError,'OMol thread'):
+                proxy.Omol(self.path, 16)
+
+    def calculate(self, layer, fail=False, cores=8):
+        cfg = dict(config(layer), cores=cores)
+        project_options.validate_config(cfg)
         cfg['candidates'][0]['input'] = str(self.path)
         run = self.root/'A'
-        port = SimulatedRuntime(self.geom, fail)
+        port = SimulatedRuntime(self.geom, fail, cores)
         with ExitStack() as stack:
             stack.enter_context(science_runtime._bind(port))
             stack.enter_context(patch.object(proxy, 'preflight'))
@@ -346,10 +396,14 @@ class OfflinePipeline(unittest.TestCase):
             for _ in range(2):
                 nmrflow.run_candidate(cfg['candidates'][0], cfg, run, self.root)
                 self.assertTrue(nmrflow.candidate_complete(run))
+        model.assert_called_once_with(cfg['software']['mace_model'], cores)
         self.assertEqual(port.calls.count('opt3'), 1)
         self.assertEqual(port.calls[-4:], ['rescue_sp', 'rescue_freq', 'shermo', 'nmrNMR_fast'])
         manifest = json.loads((run/'conformers.json').read_text())
         self.assertEqual(manifest['nmr_ids'], ['c0001'])
+        self.assertEqual(manifest['config']['cores'], cores)
+        for timing in manifest['v62_summary']['stages'].values():
+            self.assertAlmostEqual(timing['allocated_core_h'], timing['wall_s']*cores/3600)
         self.assertAlmostEqual(sum(manifest['v62_summary']['HB_populations'].values()), 1.)
         data = dict(v62=dict(A=manifest['v62_summary']))
         self.assertIn('V6.2', diagnostic_report._v62_section(data, html.escape))
@@ -365,6 +419,12 @@ class OfflinePipeline(unittest.TestCase):
 
     def test_polyol_chain_and_cached_evidence(self):
         self.calculate(True)
+
+    def test_sixteen_core_standard(self):
+        self.calculate(False, cores=16)
+
+    def test_sixteen_core_polyol(self):
+        self.calculate(True, cores=16)
 
     def test_failed_rescue_is_visible(self):
         with self.assertRaisesRegex(ValueError, 'No valid'):

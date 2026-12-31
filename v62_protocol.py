@@ -5,6 +5,7 @@ import json
 from science_runtime import digest, require
 
 PROTOCOL = 'AutoConfoNMR_V6.2'
+CPU_OPTIONS = (8, 16)
 ENGINE = 'crest_v4_gfn2_gfnff'
 KCAL = 627.509474
 MODEL_SHA256 = '9b64b4fd5153ca578c694abc57806d8111050de6ff652e695c9b525bc4d36469'
@@ -60,9 +61,10 @@ def validate(cfg):
             'COSMO-RS reserved for polyol')
     for key, value in fixed(cfg).items():
         require(cfg.get(key) == value, 'Incompatible V6.2 setting: '+key)
-    require(cfg['cores'] == 8 and cfg['charge'] == 0 and cfg['multiplicity'] == 1 and
+    require(type(cfg.get('cores')) is int and cfg['cores'] in CPU_OPTIONS, 'V6.2 requires 8 or 16 CPU cores')
+    require(cfg['charge'] == 0 and cfg['multiplicity'] == 1 and
             all(str(c['input']).lower().endswith('.sdf') for c in cfg['candidates']),
-            'V6.2 requires 8 cores, neutral singlets and explicit-H SDF files')
+            'V6.2 requires neutral singlets and explicit-H SDF files')
     require(cfg['methods'] == ['NMR_fast'] and cfg['calibration'] == 'orca7_stx150_schemeC'
             and cfg['shermo'] == THERMO and cfg['openconf']['enabled'] is False
             and cfg.get('hbond_profile', 'off') in ('off', 'polyol')

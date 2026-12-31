@@ -144,6 +144,12 @@ class SetupTests(unittest.TestCase):
             cmd = call.call_args.args[0]
             self.assertIn('prepare',cmd)
             self.assertNotIn('submit',cmd)
+            self.assertEqual(cmd[cmd.index('--cores')+1],'8')
+            setup.main(['new','--project',str(self.dir/'proj16'),'--structure',str(sdf),'--solvent','dmso',
+                        '--profile','polyol','--n-dft','6','--cores','16'])
+            cmd16 = call.call_args.args[0]
+            self.assertEqual(cmd16[cmd16.index('--cores')+1],'16')
+            self.assertNotIn('submit',cmd16)
             self.assertEqual(cmd[-6:],['--protocol','v6.2','--hbond-profile','off','--n-dft','6'])
 
     def test_archive_reproducible_and_private_paths_excluded(self):
