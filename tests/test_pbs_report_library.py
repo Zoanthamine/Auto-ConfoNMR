@@ -189,7 +189,7 @@ class GrantTests(unittest.TestCase):
     def freeze(self, mode):
         import os
         import test_pbs_live_station as station
-        from report_publication import project_reader
+        from report_publication import project_reader, render_resources
         from science_config import resolve_calculation_paths
         from hashlib import sha256
 
@@ -206,10 +206,11 @@ class GrantTests(unittest.TestCase):
         if os.name == "nt":
             # PrivateSite skips the Linux line-ending checks on Windows.
             self.enterContext(patch("pbs_report_site.private"))
+            from runtime_files import pbs_frozen_names
             plan["files"] = {name: sha256((project / name).read_bytes()).hexdigest()
-                             for name in ("job.json", "pbs-freeze.json", "inputs/Sample.sdf")}
+                             for name in pbs_frozen_names(project)}
             path.write_text(json.dumps(plan), encoding="utf8")
-        self.inputs = dict(schema=1, authority="pbs", freeze_id=None, resources={"runtime": "fixture"},
+        self.inputs = dict(schema=1, authority="pbs", freeze_id=None, resources=render_resources(),
                            config=resolve_calculation_paths(project_reader()(project)[1], project),
                            samples=[dict(sample="single", paired=False)],
                            candidates={"Sample": dict(input_sha256=plan["files"]["inputs/Sample.sdf"],
@@ -298,14 +299,15 @@ class GrantTests(unittest.TestCase):
             else:
                 self.assertRaisesRegex(ValueError, "reference SDF", self.inspect)
 
-    def test_endpoint_whitelist_expiry_replacement_and_pending_publication(self):
+    def registered(self, mode):
         import time
         from pbs_report_site import ReportDesk
 
-        root = self.freeze("refine")
+        root = self.freeze(mode)
         project = self.project
         self.publish()
-        proof, mode, projection = self.inspect()
+        proof, actual_mode, projection = self.inspect()
+        self.assertEqual(actual_mode, mode)
         row = dict(pin=projection.pin, proof=proof, project=project.name, mode=mode)
         grant = dict(entries=[row], root=str(root), recipient=self.owner, expires=int(time.time())+900)
         path = root / "pbs-reports.json"
@@ -319,7 +321,160 @@ class GrantTests(unittest.TestCase):
         entry, = catalog(call, proof)
         self.assertNotIn("project", entry)
         source = Remote(call, entry)
-        library = Library(root/"private")
+        return project, call, entry, source, Library(root/"private"), path
+
+    def verify_delivery_after_changes(self, mode):
+        project, call, entry, source, library, grant = self.registered(mode)
+        pin, proof = entry["pin"], entry["proof"]
+        frozen = json.loads((project / "preflight.json").read_bytes())["files"]
+        grant_before = grant.read_bytes()
+        library.save(source)
+        for name in ("project.ini", "程序版本SHA256.json"):
+            with self.subTest(mode=mode, name=name):
+                path = project / name
+                original = path.read_bytes()
+                if name == "project.ini":
+                    changed = original.replace(b"cores = 4", b"cores = 3")
+                else:
+                    versions = json.loads(original)
+                    versions["nmrflow.py"] = "0"*64
+                    changed = json.dumps(versions).encode()
+                self.assertNotEqual(original, changed)
+                try:
+                    path.write_bytes(changed)
+                    self.assertRaisesRegex(ValueError, "Frozen file", self.inspect)
+                    self.assertRaises(ValueError, source.check, final=True)
+                    self.assertRaises(ValueError, Remote, call, entry)
+                    self.assertRaises(ValueError, source.read, next(iter(source.index["files"])), 0)
+                    self.assertRaises(ValueError, library.save, source)
+                    self.assertEqual(grant.read_bytes(), grant_before)
+                    self.assertEqual(path.read_bytes(), changed)
+                    self.assertTrue(library.open(pin, proof).preview())
+                finally:
+                    path.write_bytes(original)
+                current, kind, report = self.inspect()
+                self.assertEqual((current, kind, report.pin), (proof, mode, pin))
+                self.assertEqual(library.save(Remote(call, entry))["received"], 0)
+        # Recheck every other frozen member, including scripts and preview decks.
+        for name in sorted(frozen.keys() - {"project.ini", "程序版本SHA256.json"}):
+            with self.subTest(mode=mode, name=name):
+                path = project / name
+                original = path.read_bytes()
+                try:
+                    path.write_bytes(original + b"\n")
+                    self.assertRaises(ValueError, self.inspect)
+                    self.assertRaises(ValueError, source.check, final=True)
+                finally:
+                    path.write_bytes(original)
+        source.check(final=True)
+
+    def test_quick_frozen_inventory_during_delivery(self):
+        self.verify_delivery_after_changes("quick")
+
+    def test_refine_frozen_inventory_during_delivery(self):
+        self.verify_delivery_after_changes("refine")
+
+    def test_missing_and_unexpected_frozen_members_block_delivery(self):
+        project, _, _, source, _, _ = self.registered("refine")
+        preflight = project / "preflight.json"
+        before = preflight.read_bytes()
+
+        def rejected():
+            self.assertRaises(ValueError, self.inspect)
+            self.assertRaises(ValueError, source.check, final=True)
+
+        # Never omit a required file or accept an arbitrary path from preflight.
+        for key in ("project.ini", "../foreign"):
+            with self.subTest(key=key):
+                record = json.loads(before)
+                if key == "project.ini":
+                    del record["files"][key]
+                else:
+                    record["files"][key] = "1"*64
+                try:
+                    preflight.write_bytes(json.dumps(record).encode())
+                    self.assertRaisesRegex(ValueError, "inventory", self.inspect)
+                    rejected()
+                finally:
+                    preflight.write_bytes(before)
+        try:
+            preflight.write_bytes(b'{"files":{},' + before[1:])
+            self.assertRaisesRegex(ValueError, "Duplicate", self.inspect)
+        finally:
+            preflight.write_bytes(before)
+        for name in ("inputs/extra.sdf", "参数预览/extra.inp"):
+            extra = project / name
+            with self.subTest(extra=name):
+                self.assertFalse(extra.exists())
+                try:
+                    extra.write_bytes(b"unexpected")
+                    rejected()
+                finally:
+                    extra.unlink()
+        deck = project / "参数预览/NMR_fast.inp"
+        original = deck.read_bytes()
+        try:
+            deck.unlink()
+            rejected()
+        finally:
+            deck.write_bytes(original)
+        # Runtime submission history is outside both immutable inventories.
+        (project / "workflow/submissions.tsv").write_bytes(b"synthetic\n")
+        self.assertEqual(self.inspect()[2].pin, source.pin)
+        source.check(final=True)
+
+    def test_workflow_and_publication_must_match_frozen_programs(self):
+        from hashlib import sha256
+
+        project, call, entry, source, _, _ = self.registered("refine")
+        for name in ("nmrflow.py", "config/cluster.json", "resources/isostat"):
+            with self.subTest(workflow=name):
+                path = project / "workflow" / name
+                original = path.read_bytes()
+                try:
+                    path.write_bytes(original + b"\n")
+                    self.assertRaises(ValueError, self.inspect)
+                    self.assertRaises(ValueError, source.check, final=True)
+                finally:
+                    path.write_bytes(original)
+                self.assertEqual(Remote(call, entry).pin, source.pin)
+
+        # Changing the manifest and its preflight file hash together must
+        # still disagree with the independent freeze receipt.
+        manifest = project / "程序版本SHA256.json"
+        preflight = project / "preflight.json"
+        before, proof = manifest.read_bytes(), preflight.read_bytes()
+        record = json.loads(proof)
+        altered = dict(json.loads(before), unexpected="0"*64)
+        try:
+            manifest.write_bytes(json.dumps(altered).encode())
+            record["files"][manifest.name] = sha256(manifest.read_bytes()).hexdigest()
+            preflight.write_bytes(json.dumps(record).encode())
+            with self.subTest(workflow="extra manifest key"):
+                self.assertRaises(ValueError, self.inspect)
+        finally:
+            manifest.write_bytes(before)
+            preflight.write_bytes(proof)
+        source.check(final=True)
+
+        resources = self.inputs["resources"]
+        for key, change in (("nmrflow.py", "0"*64), ("VERSION", None), ("foreign.py", "0"*64)):
+            with self.subTest(resource=key):
+                self.inputs["resources"] = dict(resources)
+                if change is None:
+                    del self.inputs["resources"][key]
+                else:
+                    self.inputs["resources"][key] = change
+                self.publish()
+                self.assertRaisesRegex(ValueError, "resources", self.inspect)
+        self.inputs["resources"] = resources
+        self.publish()
+        self.assertEqual(self.inspect()[1], "refine")
+
+    def test_endpoint_whitelist_expiry_replacement_and_pending_publication(self):
+        project, call, row, source, library, path = self.registered("refine")
+        grant = json.loads(path.read_bytes())
+        proof = row["proof"]
         library.save(source)
         original = (project / "inputs/Sample.sdf").read_bytes()
         (project / "inputs/Sample.sdf").write_bytes(original + b"\n")
@@ -331,4 +486,4 @@ class GrantTests(unittest.TestCase):
         self.assertRaises(ValueError, source.check, final=True)
         self.assertEqual(len(library.open(row["pin"], proof).preview()["files"]), 1)
         path.write_text(json.dumps(dict(grant,expires=0)), encoding="utf8")
-        self.assertRaises(ValueError, desk.handle,"reports",{})
+        self.assertRaises(ValueError, call, "reports")

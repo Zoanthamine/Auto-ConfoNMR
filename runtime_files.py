@@ -6,6 +6,29 @@ from pathlib import Path
 from evidence_files import _checked, _read_member
 
 
+EXTERNAL_RESOURCES = ("isostat",)
+PBS_ENTRY_SCRIPTS = ("workflow/run_nmr.pbs", "workflow/submit.sh", "workflow/cluster_runtime.sh",
+                     "01_submit.sh", "02_status.sh", "03_compare.sh", "04_collect.sh")
+
+
+def pbs_frozen_names(project):
+    """Enumerate the wizard's preflight scope, never paths supplied by a receipt."""
+    names = {"job.json", "project.ini", "程序版本SHA256.json", "计算方案.md", "pbs-freeze.json",
+             *PBS_ENTRY_SCRIPTS}
+    for folder in ("inputs", "参数预览"):
+        root = project / folder
+        try:
+            _checked(root, directory=True)
+        except FileNotFoundError:
+            if folder == "参数预览":  # Conformer-only jobs may have no ORCA decks.
+                continue
+            raise ValueError("Missing frozen inputs directory") from None
+        for path in root.iterdir():
+            if folder == "inputs" or path.name.endswith(".inp"):
+                names.add(path.relative_to(project).as_posix())
+    return names
+
+
 def require_runtime_path(value):
     """Disposable simulator roots are never valid PBS installation inputs."""
     path = Path(value).expanduser()
@@ -55,6 +78,12 @@ _PBS = frozenset({"submit.sh", "run_nmr.pbs"})
 def runtime_paths(*, pbs):
     """Return relative POSIX names of files supplied by the installation."""
     return _COMMON | _PBS if pbs else _COMMON
+
+
+def report_resource_paths():
+    """POSIX keys recorded in a report's resource fingerprints."""
+    return sorted(name for name in runtime_paths(pbs=False)
+                  if name.endswith((".json", ".py")) or name == "VERSION")
 
 
 def verify_report_runtime(project):

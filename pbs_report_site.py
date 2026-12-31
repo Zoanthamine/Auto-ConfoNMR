@@ -11,7 +11,8 @@ import time
 from pbs_release import BLOCK, Export, Origin, Release, digest, require
 from personal_site import check_parents
 from report_origin import fingerprint
-from runtime_files import _checked, _read_member
+from runtime_files import (EXTERNAL_RESOURCES, _checked, _read_member, pbs_frozen_names,
+                           report_resource_paths, runtime_paths)
 import report_index
 
 
@@ -74,17 +75,47 @@ class Projection:
         return dict(pin=self.pin, data=base64.b64encode(block).decode("ascii"))
 
 
+def _unique_fields(pairs):
+    obj = dict(pairs)
+    require(len(obj) == len(pairs), "Duplicate frozen field")
+    return obj
+
+
+def _frozen_records(project, files):
+    names = pbs_frozen_names(project)
+    require(isinstance(files, dict) and files.keys() == names, "Frozen file inventory changed")
+    records = {}
+    for name in sorted(names):
+        raw = _read_member(project, name)
+        require(raw and sha256(raw).hexdigest() == files[name]
+                and _checked(project / name, directory=False).st_nlink == 1, "Frozen file changed: " + name)
+        if name in ("pbs-freeze.json", "job.json", "程序版本SHA256.json"):
+            records[name] = json.loads(raw, object_pairs_hook=_unique_fields)
+    return records
+
+
+def _check_workflow(project, recorded, receipt, owner, resources):
+    # The lightweight report installation need not contain the scientific
+    # runtime. Verify the project's own snapshot without importing any of it.
+    names = runtime_paths(pbs=True) | {"config/cluster.json", "cluster_runtime.sh",
+                                      *("resources/" + name for name in EXTERNAL_RESOURCES)}
+    require(isinstance(recorded, dict) and recorded.keys() == {str(Path(n)) for n in names}
+            and fingerprint(recorded) == receipt["workflow_sha256"]
+            and recorded[str(Path("config/cluster.json"))] == owner["site"], "Different frozen workflow")
+    expected = {name: recorded[str(Path(name))] for name in report_resource_paths()}
+    require(resources == expected, "Published resources differ from frozen workflow")
+    for name in sorted(names):
+        raw = _read_member(project, "workflow/" + name)
+        require(sha256(raw).hexdigest() == recorded[str(Path(name))],
+                "Frozen workflow file changed: " + name)
+
+
 def _check_freeze(project, owner, record, inputs, kind, cid):
     """Bind the publication to the independent wizard freeze before issuing any pin."""
     files = record["files"]
-
-    def read(name):
-        raw = _read_member(project, name)
-        require(sha256(raw).hexdigest() == files.get(name), "Frozen file changed: " + name)
-        return raw
-
-    receipt = json.loads(read("pbs-freeze.json"))
-    job = json.loads(read("job.json"))
+    records = _frozen_records(project, files)
+    receipt = records["pbs-freeze.json"]
+    job = records["job.json"]
     plan = record["plan"]
     require(record["version"] == 1 and receipt == record["receipt"]
             and receipt["owner"] == owner and receipt["project"] == project.name
@@ -109,15 +140,16 @@ def _check_freeze(project, owner, record, inputs, kind, cid):
     sdf = f"inputs/{cid}.sdf"
     require(name in (sdf, f"inputs/{cid}.pdb"), "Unexpected candidate path")
     evidence = inputs["candidates"][cid]
-    require(evidence["input_sha256"] == sha256(read(name)).hexdigest(), "Different candidate input")
+    require(evidence["input_sha256"] == files[name], "Different candidate input")
     if name != sdf:
-        require(evidence.get("sdf_sha256") == sha256(read(sdf)).hexdigest(), "Different reference SDF")
+        require(evidence.get("sdf_sha256") == files[sdf], "Different reference SDF")
     else:
         require("sdf_sha256" not in evidence, "Unexpected reference SDF")
     # The publisher resolves these two paths. Compare all remaining settings unchanged.
     resolved = dict(job, output=str(project / job["output"]),
                     candidates=[dict(candidate, input=str(project / name))])
     require(fingerprint(inputs["config"]) == fingerprint(resolved), "Published configuration differs from freeze")
+    _check_workflow(project, records["程序版本SHA256.json"], receipt, plan["owner"], inputs["resources"])
 
 
 def inspect_project(project, owner, authorize):
@@ -125,7 +157,7 @@ def inspect_project(project, owner, authorize):
     private(project, directory=True)
     require(not os.path.lexists(project / ".pbs-publishing"), "Incomplete project publication")
     require(re.fullmatch(r"p-[a-f0-9]{24}", project.name), "Not a wizard project")
-    record = json.loads(_read_member(project, "preflight.json"))
+    record = json.loads(_read_member(project, "preflight.json"), object_pairs_hook=_unique_fields)
     plan = record["plan"]
     proof = sha256(json.dumps(record, sort_keys=True, allow_nan=False,
                               separators=(",", ":")).encode()).hexdigest()

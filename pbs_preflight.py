@@ -11,7 +11,7 @@ from rdkit import Chem
 import nmrflow
 from orca7 import shielding_maxcore
 from pbs_material import molecule
-from runtime_files import _read_member
+from runtime_files import PBS_ENTRY_SCRIPTS, _read_member, pbs_frozen_names
 from sampling import classify_molecule, imtd_options_for
 
 
@@ -83,17 +83,12 @@ def _dry(p, slot, cfg, mol):
 
 
 def inventory(p):
-    scripts = ["workflow/run_nmr.pbs", "workflow/submit.sh", "workflow/cluster_runtime.sh",
-               "01_submit.sh", "02_status.sh", "03_compare.sh", "04_collect.sh"]
-    files = ["job.json", "project.ini", "程序版本SHA256.json", "计算方案.md", "pbs-freeze.json", *scripts]
-    files += [x.relative_to(p).as_posix() for x in (p / "inputs").iterdir()]
-    files += [x.relative_to(p).as_posix() for x in (p / "参数预览").glob("*.inp")]
     hashes = {}
-    for name in files:
+    for name in sorted(pbs_frozen_names(p)):
         raw = _read_member(p, name)
         _check(raw and b"\r" not in raw and not raw.startswith(b"\xef\xbb\xbf"))
         hashes[name] = sha256(raw).hexdigest()
-    return scripts, hashes
+    return list(PBS_ENTRY_SCRIPTS), hashes
 
 
 def preflight(p, slot, site, spec):

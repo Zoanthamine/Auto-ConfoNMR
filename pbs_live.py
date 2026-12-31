@@ -56,9 +56,18 @@ _LISTEN = """limit => {
         pending = item
         main.querySelectorAll('button,input,select').forEach(el => el.disabled = true)
     }
-    return {take: async () => {
+    return {take: async reportsClosed => {
         const item = pending
-        if (!item) return null
+        if (!item) {
+            // Keep this listener alive across close. Even a click arriving just
+            // after the poll must survive until the next tick.
+            if (reportsClosed) {
+                main.querySelector('[data-report-notice]')?.remove()
+                main.querySelectorAll('[data-action=status],[data-action=reports]')
+                    .forEach(b => b.disabled = false)
+            }
+            return null
+        }
         if (item.file) {
             const reader = new FileReader()
             item.content = await new Promise(resolve => {
@@ -180,15 +189,15 @@ class ProjectPanel:
                     self.child = None
                 self._render()
                 return
+            reports_closed = False
             if self.child:
                 if not self.child.page.is_closed():
                     self.child.tick()
                 if self.child.page.is_closed():
                     self.child.close()
                     self.child = None
-                    self._render()
-                    return
-            item = self.listener.evaluate("listener => listener.take()")
+                    reports_closed = True
+            item = self.listener.evaluate("(listener, closed) => listener.take(closed)", reports_closed)
             if item is not None:
                 self.guard()
                 self._process(item)

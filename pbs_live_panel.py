@@ -95,7 +95,7 @@ def project_panel(s, *, english=False, busy=False, failure=None):
         }.get(failure, t("当前操作已失效，请重新核对。", "Expired decision. Review again."))
         view.append('<p class="alert" role="alert">' + message + '</p>')
     if s.get("reports_open"):
-        view += ['<p class="note" role="status">',
+        view += ['<p class="note" role="status" data-report-notice>',
                  t("报告窗口已打开。为保护取回进度，关闭报告窗口后可刷新工程状态。",
                    "Reports are open. Close the report window to refresh project status without interrupting transfers."),
                  '</p>']

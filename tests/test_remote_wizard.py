@@ -680,6 +680,44 @@ class ReportReviewTests(unittest.TestCase):
         panel.tick()
         self.assertEqual(self.ops, ["connect", "preview", "status"])
 
+    def test_first_parent_click_after_report_close(self):
+        from pbs_reports import Reports
+
+        def factory(window, guard, proof, english):
+            return Reports(window.context.new_page(), guard, self.lib, self.host.call, proof, english)
+
+        for delay in (0, 100, 150, None):
+            for action in ("logout", "language"):
+                with self.subTest(delay=delay, action=action):
+                    panel = self.project(factory)
+                    parent = panel.window
+                    before = panel.model.view()
+                    parent.click("[data-action=reports]")
+                    panel.tick()
+                    panel.child.page.close()
+                    if delay is None:
+                        panel.tick()  # Control: the parent already observed the close.
+                    elif delay:
+                        parent.wait_for_timeout(delay)
+                    parent.click(f"[data-action={action}]")
+                    for _ in range(2):
+                        panel.tick()
+                        self.assertIsNone(panel.child)
+                        self.assertEqual(self.ops, ["connect", "preview"])
+                        self.assertFalse(self.host.log)
+                        expect(parent.locator("[data-action=reports]")).to_be_enabled()
+                        expect(parent.locator("[role=status]")).to_have_count(0)
+                        if action == "logout":
+                            self.assertEqual(panel.model.view(), dict(step="offline", revision=before["revision"]+1))
+                            self.assertIsNone(panel.model.frozen_proof)
+                        else:
+                            self.assertEqual(panel.model.view(), before)
+                            self.assertEqual(panel.model.frozen_proof, self.host.row["proof"])
+                            expect(parent.locator("[data-action=logout]")).to_have_text("Disconnect", timeout=500)
+                            expect(parent.locator("[data-action=status]")).to_be_enabled()
+                    panel.close()
+                    parent.close()
+
     def test_refresh_during_transfer_and_reading(self):
         from threading import Event
         from pbs_reports import Reports
