@@ -154,6 +154,49 @@ function portableBody(buffer){
   });
 })();
 
+function applyProjectOptions(d,practice=false){
+  const m=d.manifest;
+  el('solvent').value=d.effective_solvent;
+  el('clustering_profile').value=m.clustering_profile;
+  if(m.opt_engine)el('opt_engine').value=m.opt_engine;
+  if(m.opt_solvation)el('opt_solvation').value=m.opt_solvation;
+  if(m.budget_profile){el('budget').value=m.budget_profile;onBudgetChange();}
+  el('cap').value=m.cap!=null?m.cap:'';
+  el('gfn2_win').value=m.gfn2_energy_window_kcal!=null?m.gfn2_energy_window_kcal:'';
+  if(m.sampling_engine)el('sampling_engine').value=m.sampling_engine;
+  if(m.sampling_solvation)el('sampling_solvation').value=m.sampling_solvation;
+  if(m.openconf_enabled!==undefined)el('openconf_enabled').value=String(Boolean(m.openconf_enabled));
+  if(el('calibration'))el('calibration').value=m.calibration||'orca7_stx150_schemeC';
+  if(el('polyolProfile'))el('polyolProfile').checked=m.hbond_profile==='polyol';
+  if(el('hbondSlots'))el('hbondSlots').value=m.hbond_reserve_slots!=null?m.hbond_reserve_slots:'';
+  if(el('hbondSpWindow'))el('hbondSpWindow').value=m.sp_freq_window_kcal!=null?m.sp_freq_window_kcal:'';
+  if(m.task_preset&&taskPresets[m.task_preset]){
+    el('task_preset').value=m.task_preset;applyTaskPreset(taskPresets[m.task_preset]);
+  }else{el('task_preset').value='custom'}
+  setPortableAnalysis(d.restored_analysis,d.omitted_analysis);
+  if(practice)resetPortableAnalysis();
+  // Keep the sender's order. New selections follow it in normal UI order.
+  state.methodOrder=Array.from(new Set(d.effective_methods.concat(nmrIds)));
+  nmrIds.forEach(function(id){el('nmr_'+id).checked=d.effective_methods.includes(id)});
+  var modules=d.effective_modules;
+  moduleIds.forEach(function(id){el('mod_'+id).checked=modules[id]});
+  el('conformer_weight').value=modules.conformer_weight;
+  el('ecd_states').value=modules.ecd_states;
+  // Valid solvents or method sets may have no matching shortcut in the form.
+  function selectImported(field,value,label){
+    field.querySelector('option[data-imported]')?.remove();
+    if(!Array.from(field.options).some(option=>option.value===value)){
+      const option=new Option(label,value);
+      option.dataset.imported='true';
+      field.add(option);
+    }
+    field.value=value;
+  }
+  selectImported(el('ecd_solvent'),modules.ecd_solvent,modules.ecd_solvent);
+  selectImported(el('ecd_tier'),modules.ecd_methods.join(','),'M'+modules.ecd_methods.join(' + M'));
+  updateTaskControls();
+}
+
 async function importStudioBundle(input,practice=false){
   var file=input.files&&input.files[0];if(!file)return;
   changeStudioDraft(input);
@@ -186,45 +229,9 @@ async function importStudioBundle(input,practice=false){
       if(request!==state.draftVersion)return;
       if(inspection.ok===false)throw new Error(inspection.error);
     }
-    el('solvent').value=d.effective_solvent;
-    el('clustering_profile').value=m.clustering_profile;
     if(m.charge!==undefined)el('charge').value=m.charge;
     if(m.multiplicity!==undefined)el('multiplicity').value=m.multiplicity;
-    if(m.opt_engine)el('opt_engine').value=m.opt_engine;
-    if(m.opt_solvation)el('opt_solvation').value=m.opt_solvation;
-    if(m.budget_profile){el('budget').value=m.budget_profile;onBudgetChange();}
-    el('cap').value=m.cap!=null?m.cap:'';
-    el('gfn2_win').value=m.gfn2_energy_window_kcal!=null?m.gfn2_energy_window_kcal:'';
-    if(m.sampling_engine)el('sampling_engine').value=m.sampling_engine;
-    if(m.sampling_solvation)el('sampling_solvation').value=m.sampling_solvation;
-    if(m.openconf_enabled!==undefined)el('openconf_enabled').value=String(Boolean(m.openconf_enabled));
-    if(el('calibration'))el('calibration').value=m.calibration||'orca7_stx150_schemeC';
-    if(el('polyolProfile'))el('polyolProfile').checked=m.hbond_profile==='polyol';
-    if(el('hbondSlots'))el('hbondSlots').value=m.hbond_reserve_slots!=null?m.hbond_reserve_slots:'';
-    if(el('hbondSpWindow'))el('hbondSpWindow').value=m.sp_freq_window_kcal!=null?m.sp_freq_window_kcal:'';
-    if(m.task_preset&&taskPresets[m.task_preset]){
-      el('task_preset').value=m.task_preset;applyTaskPreset(taskPresets[m.task_preset]);
-    }else{el('task_preset').value='custom'}
-    setPortableAnalysis(d.restored_analysis,d.omitted_analysis);
-    if(practice)resetPortableAnalysis();
-    // Keep the sender's order. New selections follow it in normal UI order.
-    state.methodOrder=Array.from(new Set(d.effective_methods.concat(nmrIds)));
-    nmrIds.forEach(function(id){el('nmr_'+id).checked=d.effective_methods.includes(id)});
-    var modules=d.effective_modules;
-    moduleIds.forEach(function(id){el('mod_'+id).checked=modules[id]});
-    el('conformer_weight').value=modules.conformer_weight;
-    el('ecd_states').value=modules.ecd_states;
-    el('ecd_solvent').value=modules.ecd_solvent;
-    // A valid v1 combination may have no matching shortcut in the form.
-    var tier=el('ecd_tier'), value=modules.ecd_methods.join(',');
-    tier.querySelector('option[data-imported]')?.remove();
-    if(!Array.from(tier.options).some(function(o){return o.value===value})){
-      var option=new Option('M'+modules.ecd_methods.join(' + M'),value);
-      option.dataset.imported='true';
-      tier.add(option);
-    }
-    tier.value=value;
-    updateTaskControls();
+    applyProjectOptions(d,practice);
     if(d.config_only){
       updatePrepareSummary();
       showToast('已仅载入建项配置，未恢复结构、峰表或归属。','success');

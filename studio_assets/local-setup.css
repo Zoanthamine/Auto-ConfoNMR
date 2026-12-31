@@ -10,3 +10,10 @@
 #localAssist pre{max-height:22rem;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere}
 #localReview{padding:.8rem;background:#fff5d9;margin-top:.8rem;border-radius:8px}
 #localStatus{overflow-wrap:anywhere}
+#localSources{padding:1rem;margin:.65rem 0;background:#f4faf8;border:1px solid #b5d3cd;border-radius:10px}
+#localSources p{margin:.45rem 0;overflow-wrap:anywhere}
+#sourcePath{display:block;overflow-wrap:anywhere;padding:.5rem .65rem;background:white;border-radius:5px}
+#localSources .row{gap:.3rem;flex-wrap:wrap;margin:.15rem 0 .55rem}
+#localSources button{margin:.15rem 0;white-space:normal}
+#localSources button[data-choice=later]{margin-left:auto}
+#sourceHint:empty{display:none}

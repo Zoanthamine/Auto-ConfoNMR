@@ -49,13 +49,15 @@ class InventoryTests(unittest.TestCase):
                           "packaging/ubuntu/smoke.py", "packaging/windows/build.py", "packaging/windows/probe.py",
                           "check_population.py", "check_sc03.py", "replay_population.py",
                           "replay_rc2.py", "sts_sensitivity.py", "site_card.py"})
-        for name in ("studio_setup.py", "web_studio.py", "task_host.py", "release_summary.py"):
+        for name in ("studio_setup.py", "web_studio.py", "task_host.py", "release_summary.py",
+                     "download_sources.py", "settings_transfer.py", "studio_assets/settings.js",
+                     "studio_assets/source-panel.js"):
             self.assertIn(name, desktop["files"])
             self.assertNotIn(name, remote["files"])
             self.assertNotIn(name, snapshot["files"])
 
     def test_isolated_imports_from_the_three_manifests(self):
-        for role, modules in [("desktop", "studio_setup task_host release_summary"),
+        for role, modules in [("desktop", "studio_setup task_host release_summary desktop_host local_desktop"),
                               ("remote", "local_project wsl_entry managed_service"),
                               ("snapshot", "nmrflow project_console pbs_qstat")]:
             with self.subTest(role=role), tempfile.TemporaryDirectory() as dst:

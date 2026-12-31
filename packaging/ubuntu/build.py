@@ -1,8 +1,10 @@
-"""Build an unsigned Jammy desktop installer from a reviewed internal kit.
+"""Build an unsigned Jammy desktop installer and its bilingual pre-install guide.
 
 Run on Linux with Python 3.12. No downloads, root privileges or install hooks.
 """
 import argparse
+from contextlib import contextmanager
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -51,10 +53,25 @@ def unpack(kit, pin, image):
     return info
 
 
+@contextmanager
+def new_file(path):
+    """Never replace an existing output, even if it appeared after preflight."""
+    stream = path.open("xb")
+    identity = os.fstat(stream.fileno())
+    try:
+        with stream:
+            yield stream
+    except BaseException:
+        if os.path.lexists(path) and os.path.samestat(identity, path.lstat()):
+            path.unlink()
+        raise
+
+
 def build(kit, pin, output, revision):
     require(sys.platform == "linux" and platform.machine() == "x86_64" and os.getuid() != 0,
             "Use an unprivileged x86-64 Linux builder")
-    require(output.suffix == ".deb" and not os.path.lexists(output) and revision > 0,
+    require(output.suffix == ".deb" and not os.path.lexists(output)
+            and type(revision) is int and revision > 0,
             "Choose a new .deb file and positive internal revision")
     with tempfile.TemporaryDirectory() as work:
         stage = Path(work) / "stage"
@@ -82,8 +99,14 @@ def build(kit, pin, output, revision):
         version = info["version"].replace("-rc", "~rc")
         require(re.fullmatch(r"\d+(\.\d+)*(~rc\d+)?", version), "Unsupported desktop version")
         version = f"{version}+internal{revision}"
-        (control / "control").write_text((HERE / "control.in").read_text("utf8").format(
-            version=version, commit=info["commit"], size=size, kit=pin), "utf8")
+        metadata = (HERE / "control.in").read_text("utf8").format(
+            version=version, commit=info["commit"], size=size, kit=pin)
+        (control / "control").write_text(metadata, "utf8")
+        guide = output.with_name(f"{output.stem}.{version}.install.txt")
+        require(not os.path.lexists(guide), "Choose a new installation guide path")
+        instructions = (HERE / "install.txt").read_text("utf8")
+        dependencies = re.search(r"^Depends: .+(?:\n[ \t].+)*", metadata, re.MULTILINE)
+        require(instructions.strip() and dependencies, "Missing installation guidance or dependencies")
         # Public readability is required for an ordinary user of a root-owned /opt.
         for p in [stage, *stage.rglob("*")]:
             p.chmod(0o755 if p.is_dir() or p.stat().st_mode & 0o111 else 0o644)
@@ -92,12 +115,22 @@ def build(kit, pin, output, revision):
         subprocess.run(["/usr/bin/dpkg-deb", "--root-owner-group", "-Zgzip", "-z1",
                         "--build", stage, result], check=True, stdout=subprocess.PIPE,
                        env=dict(SOURCE_DATE_EPOCH="1704067200", PATH="/usr/bin:/bin", LC_ALL="C"))
-        with output.open("xb") as out, result.open("rb") as src:
-            shutil.copyfileobj(src, out, 1024 * 1024)
         sha = digest(result)
-        require(sha == digest(output), "Deb transfer incomplete")
+        text = (f"confonmr-internal {version}\ndeb SHA-256  {sha}\n\n"
+                f"{instructions.rstrip()}\n\n直接系统依赖 / Direct system dependencies\n"
+                f"{dependencies.group()}\n").encode("utf8")
+        # The guide stays outside the deb so it can be read before installation.
+        with new_file(guide) as note, new_file(output) as out, result.open("rb") as src:
+            note.write(text)
+            note.flush()
+            shutil.copyfileobj(src, out, 1024 * 1024)
+            out.flush()
+            require(sha == digest(output), "Deb transfer incomplete")
+            guide_sha = digest(guide)
+            require(guide_sha == hashlib.sha256(text).hexdigest(), "Guide transfer incomplete")
         return dict(commit=info["commit"], version=version, sha256=sha, kit_sha256=pin,
-                    bytes=output.stat().st_size, files=len(files), production_release=False)
+                    bytes=output.stat().st_size, files=len(files), production_release=False,
+                    install_guide=guide.name, install_guide_sha256=guide_sha)
 
 
 if __name__ == "__main__":

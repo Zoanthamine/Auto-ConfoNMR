@@ -37,6 +37,11 @@ REASONS = {
     "system": "需要系统授权以启用 WSL，可能需要重启。完成后重新打开向导。",
     "restart": "请自行决定何时重启 Windows。重启后重新打开向导复查。",
     "system_unknown": "系统安装结果仍不确定，请先核实 Windows 组件。不会重复安装。",
+    "certificate": "系统报告证书错误。请管理员核对证书、代理和系统时间，再检查原安装状态。请勿重复安装。",
+    "network": "系统未能解析或连接下载主机。请核对网络并先检查原安装状态。请勿重复安装。",
+    "system_offline": "请由管理员按系统离线流程启用 WSL，完成后重新检查本机。应用不会运行外部系统安装包。",
+    "distro_offline": "请按系统离线指引安装并完成 Ubuntu 首次设置，再检查本机并选择已有的 WSL2 实例。",
+    "web_unavailable": "无法确认此版 WSL 支持通过官方网络渠道安装发行版。请改选默认渠道、离线指引或已有实例。",
     "elevation_declined": "系统授权已取消，可稍后重新确认。",
     "elevation_failed": "系统授权失败，请核对管理员权限。",
     "wsl_unavailable": "已发现 WSL 注册信息，但无法确认服务状态，请检查 Windows 组件。",
@@ -77,11 +82,35 @@ def _reply(code, *, state="blocked", **values):
                 can_model=True, can_install=False, options=[], pending=None) | values
 
 
+def _install_issue(exit_code, fallback):
+    """Recognize only explicit WinHTTP errors or the corresponding HRESULT_FROM_WIN32.
+
+    https://learn.microsoft.com/windows/win32/winhttp/error-messages
+    The diagnostic does not prove whether a system change was committed.
+    """
+    if type(exit_code) is not int or not -(1 << 31) <= exit_code < (1 << 32):
+        return fallback
+    code = exit_code & 0xffffffff
+    if code >> 16 == 0x8007:
+        code &= 0xffff
+    if code in (12037, 12038, 12045, 12057, 12169, 12170, 12175, 12179):
+        return "certificate"
+    if code in (12007, 12029):
+        return "network"
+    if code == 12002:
+        return "timeout"
+    return fallback
+
+
+def _supported(row):
+    return row["version"] == 2 and row["flavor"].lower() in ("", "ubuntu")
+
+
 def _find(rows, name, registration=None):
     require(isinstance(name, str) and native.NAME.fullmatch(name), "invalid_selection")
     row = next((row for row in rows if row["name"] == name), None)
     require(row and (registration is None or row["registration"] == registration), "changed")
-    require(row["version"] == 2 and row["flavor"].lower() in ("", "ubuntu"), "unsupported")
+    require(_supported(row), "unsupported")
     return row
 
 
@@ -199,9 +228,10 @@ def _guard(call):
 class WindowsSetup:
     """One private record per desktop installation. Resume never installs, boots or edits."""
 
-    def __init__(self, state_dir):
+    def __init__(self, state_dir, *, sources=None):
         self.directory = Path(state_dir)
         self.record = self.directory / "wsl-v1.json"
+        self.sources = sources
 
     def _load(self, account):
         if not os.path.lexists(self.directory):
@@ -239,10 +269,11 @@ class WindowsSetup:
             os.fsync(target.fileno())
         os.replace(target.name, self.record)
 
-    def _view(self, facts, item):
+    def _view(self, facts, item, source=None):
         rows = facts["options"]
         # Exclude volatile free space from approval identity. Capacity is remeasured on use.
         basis = [facts[k] for k in ("account", "boot", "wsl", "custom", "vmp")]
+        basis.extend([source.revision if source else None, facts.get("web_download", False)])
         basis.extend([item, sorted(rows, key=lambda r: r["name"])])
         revision = hashlib.sha256(json.dumps(basis, sort_keys=True).encode()).hexdigest()
         values = dict(options=rows, can_install=facts["free_bytes"] >= native.INSTALL_BYTES
@@ -270,21 +301,35 @@ class WindowsSetup:
                     values["can_install"] = True
                     return _reply("initialize", state="confirm", pending=phase, **values)
                 values["can_install"] = False
-            else:
-                return _reply("register", state="confirm", pending="register", **values)
         if facts["wsl"] and facts["vmp"] != 1:
             return _reply("vmp_unavailable", **values)
-        if rows:
-            return _reply("select", state="select", **values)
-        if not values["can_install"]:
+        # There is no independently trusted MSI or .wsl in this release. In
+        # offline mode leave registration to the OS, never run a user file.
+        if source and (not item or item["phase"] != "complete"):
+            reason = None
+            if not facts["wsl"] and source.system == "offline":
+                reason = "system_offline"
+            elif facts["wsl"] and source.distro == "offline":
+                reason = "distro_offline"
+            elif facts["wsl"] and source.distro == "web" and not facts.get("web_download"):
+                reason = "web_unavailable"
+            if reason:
+                values["can_install"] = False
+                return _reply(reason, state="select" if rows else "blocked", **values)
+        if not values["can_install"] and not any(_supported(row) for row in rows):
             return _reply("windows_space" if facts["free_bytes"] < native.INSTALL_BYTES
                           else "unsupported_launcher", **values)
+        if item and item["phase"] != "complete" and values["can_install"]:
+            return _reply("register", state="confirm", pending="register", **values)
+        if rows:
+            return _reply("select", state="select", **values)
         return _reply("empty" if facts["wsl"] else "system", state="confirm", **values)
 
     def inspect(self):
         def read():
+            source = self.sources.load() if self.sources else None
             facts = native.host()
-            return self._view(facts, self._load(facts["account"]))
+            return self._view(facts, self._load(facts["account"]), source)
         return _guard(read)
 
     def resume(self):
@@ -296,13 +341,17 @@ class WindowsSetup:
         return _guard(lambda: self._prepare(distro, expected))
 
     def _prepare(self, distro, expected):
+        source = self.sources.load() if self.sources else None
         facts = native.host()
         item = self._load(facts["account"])
-        view = self._view(facts, item)
+        view = self._view(facts, item, source)
         if expected is not None:
             require(expected.get("revision") == view["revision"], "changed")
-        if view["state"] in ("blocked", "restart"):
+        if view["state"] in ("blocked", "restart") or (distro == "new" and
+                view["code"] in ("web_unavailable", "system_offline", "distro_offline")):
             return view
+        if source:
+            source.check()
         if distro != "new":
             row = _find(facts["options"], distro)
             if not item or item["name"].casefold() != distro.casefold() or item["phase"] == "complete":
@@ -327,6 +376,8 @@ class WindowsSetup:
                 item = dict(name="ConfoNMR-26.04-" + secrets.token_hex(8), account=facts["account"],
                             boot=facts["boot"], registration="", phase="register")
             if not facts["wsl"]:
+                if source:
+                    source.check()
                 self._save(item, "system")
                 try:
                     code = native.install_system()
@@ -340,11 +391,11 @@ class WindowsSetup:
                     require(current["account"] == facts["account"], "changed")
                     if current["wsl"] and current["vmp"] == 1 and current["hypervisor"]:
                         self._save(item, "register")
-                        return self._view(current, item)
+                        return self._view(current, item, source)
                 if code in (0, 3010):
                     self._save(item, "restart")
                     return _reply("restart", state="restart", pending="restart")
-                raise Blocked("system_unknown")
+                raise Blocked(_install_issue(code, "system_unknown"))
             name = item["name"]
             cloud = Path.home() / ".cloud-init" / (name + ".user-data")
             if item["phase"] in ("initialize", "registering", "complete"):
@@ -376,8 +427,13 @@ class WindowsSetup:
                 except FileExistsError as exc:
                     raise Blocked("cloud_conflict") from exc
             _verify_cloud(cloud, item)
+            if source:
+                source.check()
             self._save(item, "registering")
-            require(native.register(name) == 0, "register_unknown")
+            code = (native.register(name, web=True) if source and source.distro == "web"
+                    else native.register(name))
+            if type(code) is not int or code != 0:
+                raise Blocked(_install_issue(code, "register_unknown"))
             row = _find(native.inventory(), name)
             self._save(item, "initialize", registration=row["registration"])
             return _reply("initialize", state="confirm", pending="initialize")

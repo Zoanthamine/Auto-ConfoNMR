@@ -55,6 +55,8 @@ Earlier project trials did not show consistent discrimination from ANN-PRA or DP
 
 ## Installation
 
+For restricted downloads, open **Downloads and offline setup** in the desktop wizard. To move preferences to another machine, use **Transfer settings** in the workbench. See [source choices, migration and recovery](docs/desktop-preferences.md#english).
+
 ### Internal desktop installation and rollback
 
 This repository provides source code. Unsigned `INTERNAL-TEST` installers are restricted to authorized, isolated development. Production trials, software downloads and public packaging remain disabled. If you have an internal installer, compare its full SHA-256 with an independently trusted record. The next section covers running ordinary Web Studio from source.

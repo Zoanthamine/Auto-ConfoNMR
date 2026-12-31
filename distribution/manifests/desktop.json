@@ -21,6 +21,7 @@
     "desktop_bootstrap.py",
     "desktop_host.py",
     "diagnostic_report.py",
+    "download_sources.py",
     "dp5_single.py",
     "ecd.py",
     "ecd_compare.py",
@@ -156,6 +157,7 @@
     "science_config.py",
     "science_formats.py",
     "science_runtime.py",
+    "settings_transfer.py",
     "shift_statistics.py",
     "site_adapters.py",
     "site_doctor.py",
@@ -186,6 +188,8 @@
     "studio_assets/report-preview.js",
     "studio_assets/report-zip.js",
     "studio_assets/requests.js",
+    "studio_assets/settings.js",
+    "studio_assets/source-panel.js",
     "studio_assets/tasks.css",
     "studio_assets/tasks.html",
     "studio_assets/tasks.js",
@@ -243,7 +247,7 @@
   "role": "desktop",
   "schema": 1,
   "tree": {
-    "bytes": 3287943,
-    "sha256": "766c99fe8690736002e4f5ecdee457444cff4c7ae41b42ff4e67531133abd757"
+    "bytes": 3367174,
+    "sha256": "99ad63703cdd6b07e6e2e1b8df5b8774eca7c897a9d5b75f8c2aae95c16ba47b"
   }
 }

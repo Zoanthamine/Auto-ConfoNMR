@@ -39,7 +39,9 @@ def save_export(download, folder):
     if suffix not in {".zip", ".sdf", ".csv", ".json", ".mol", ".pdb", ".xyz", ".txt", ".sha256",
                       ".html", ".xlsx", ".pdf", ".png", ".svg"}:
         suffix = ".bin"
-    destination = folder / ("ConfoNMR-" + uuid4().hex[:12] + suffix)
+    prefix = ("Auto-ConfoNMR-settings-" if download.suggested_filename == "Auto-ConfoNMR-settings.json"
+              else "ConfoNMR-")
+    destination = folder / (prefix + uuid4().hex[:12] + suffix)
     with source.open("rb") as src:
         dst = destination.open("xb")
         try:
@@ -116,8 +118,40 @@ def route_desktop(route, server, on_blocked=None):
     route.fulfill(status=200, headers=headers, body=body)
 
 
+def bind_settings(page, url, owner, root=None, *, limits=None):
+    """Only the exact workbench window may review or change personal preferences."""
+    from settings_transfer import SettingsTransfer
+
+    def guard():
+        if page.is_closed() or page.url != url + "/" or page.main_frame.url != page.url or identity() != owner:
+            raise PermissionError("expired")
+
+    transfer = SettingsTransfer(root, guard=guard, limits=limits)
+
+    def invoke(source, payload):
+        try:
+            if type(payload) is not dict or not approved(source, page, url, owner, "model"):
+                raise PermissionError("expired")
+            guard()
+            result = transfer.handle(payload)
+            guard()
+            return result
+        except Exception:
+            transfer.invalidate()
+            return {"ok": False, "code": "expired"}
+
+    def navigated(frame):
+        if frame is page.main_frame:
+            transfer.invalidate()
+
+    page.on("framenavigated", navigated)
+    page.on("close", lambda *_: transfer.invalidate())
+    page.expose_binding("desktopSettings", invoke)
+
+
 @contextmanager
-def session(exports, *, projects=None, observe=None, on_blocked=None, remote_panel=None, headless=False):
+def session(exports, *, projects=None, observe=None, on_blocked=None, remote_panel=None, headless=False,
+            settings_root=None):
     from playwright.sync_api import sync_playwright
     import web_studio
     import studio_setup
@@ -144,14 +178,21 @@ def session(exports, *, projects=None, observe=None, on_blocked=None, remote_pan
             workbench = start(False)
             page = context(workbench).new_page()
             current_target = None
+            diagnosis = None
+
+            def current_limits():
+                if diagnosis and current_target == "local" and wizards and not wizards[-1].is_closed():
+                    return diagnosis()
+
             def open_wizard(source, target="local"):
-                nonlocal current_target
+                nonlocal current_target, diagnosis
                 if not approved(source, page, workbench.url, owner, target):
                     return False
                 target = "pbs" if target == "pbs" else "local"
                 if wizards and current_target == target and not wizards[-1].is_closed():
                     wizards[-1].bring_to_front()
                     return True
+                diagnosis = None
                 if wizards:
                     wizards.pop().context.close()
                 if len(servers) > 1:
@@ -189,7 +230,7 @@ def session(exports, *, projects=None, observe=None, on_blocked=None, remote_pan
                         server.control.enable_projects(owner, projects)
                     elif target == "local":
                         import local_desktop
-                        local_desktop.bind(wizard, server, owner, identity)
+                        diagnosis = local_desktop.bind(wizard, server, owner, identity, settings_root=settings_root)
                     def export_report(popup, download):
                         if popup.url == server.url + "/viewer" and identity() == owner:
                             try:
@@ -228,6 +269,7 @@ def session(exports, *, projects=None, observe=None, on_blocked=None, remote_pan
                         b.style.cssText='position:fixed;bottom:12px;right:12px;z-index:9999;background:#163d40;color:white;padding:10px;max-width:85vw;overflow-wrap:anywhere'
                         document.body.appendChild(b)
                     }""", message)
+            bind_settings(page, workbench.url, owner, settings_root, limits=current_limits)
             page.expose_binding("requestEnvironment", open_wizard)
             page.on("download", downloaded)
             response = page.goto(workbench.url + "/")
