@@ -1,0 +1,139 @@
+"""Read-only delivery of individually approved, redacted PBS publications."""
+from dataclasses import asdict
+import base64
+from hashlib import sha256
+import json
+import os
+from pathlib import Path
+import re
+import time
+
+from pbs_release import BLOCK, Export, Origin, Release, digest, require
+from personal_site import check_parents
+from report_origin import fingerprint
+from runtime_files import _checked, _read_member
+import report_index
+
+
+LIMIT = 32 * 1024 * 1024
+ACTIONS = {"reports": set(), "review-report": {"pin"}, "check-report": {"pin"},
+           "report-block": {"pin", "file", "number"}}
+
+
+def private(path, *, directory):
+    check_parents(path)
+    st = _checked(path, directory=directory)
+    require(st.st_uid == os.geteuid() and not st.st_mode & 0o077 and
+            (directory or st.st_nlink == 1), "Expected a private site entry")
+
+
+def _clean(data, html):
+    text = data.decode("utf8")
+    if html:
+        text = re.sub(r"<p>结果目录：[^<]*</p>", "", text)
+    require(not re.search(r"(?i)(?:file://|/(?:home|public|scratch|users|data|tmp|work|mnt)/|"
+                          r"[a-z]:\\|BEGIN [A-Z ]*PRIVATE KEY|Job Id:|(?:\d{1,3}\.){3}\d{1,3}:\d+)", text),
+            "Review private fields on site")
+    return text.encode("utf8")
+
+
+class Projection:
+    """Regenerate a bounded public subset before a byte can leave the site."""
+    def __init__(self, export):
+        require(export.scope == "derived", "No raw packages")
+        self.export = export
+        self.release = export.release
+        idx = export.index
+        pages = set(idx["pages"].values())
+        links = [n for n in idx["attachments"] if n.endswith((".csv", ".svg"))]
+        names = sorted(pages.union(links))
+        require(len(names) <= 64 and sum(idx["files"][n]["size"] for n in names) <= LIMIT,
+                "Large report needs site review")
+        self.content, files = {}, {}
+        for name in names:
+            raw = b"".join(export.read(name, i) for i in range(len(idx["files"][name]["blocks"])))
+            data = _clean(raw, name in pages)
+            self.content[name] = data
+            files[name] = dict(size=len(data), sha256=sha256(data).hexdigest(),
+                               blocks=[sha256(data[i:i+BLOCK]).hexdigest() for i in range(0, len(data), BLOCK)])
+        self.index = dict(idx, files=files, attachments=links,
+                          excluded=idx["excluded"] + len(idx["files"]) - len(names))
+        self.pin = fingerprint(self.index)
+
+    def respond(self, action, request):
+        require(request.keys() == ACTIONS[action] and request["pin"] == self.pin, "Changed export")
+        self.export.check(final=True)
+        if action == "review-report":
+            return dict(pin=self.pin, index=self.index, release=asdict(self.release))
+        if action == "check-report":
+            return dict(pin=self.pin)
+        name, i = request["file"], request["number"]
+        require(type(name) is str and name in self.content and type(i) is int and
+                0 <= i < len(self.index["files"][name]["blocks"]), "Unapproved block")
+        block = self.content[name][i*BLOCK:(i+1)*BLOCK]
+        return dict(pin=self.pin, data=base64.b64encode(block).decode("ascii"))
+
+
+def inspect_project(project, owner, authorize):
+    """Site-side review helper. No job creation and no mutation of the grant."""
+    private(project, directory=True)
+    require(re.fullmatch(r"p-[a-f0-9]{24}", project.name), "Not a wizard project")
+    record = json.loads(_read_member(project, "preflight.json"))
+    plan = record["plan"]
+    proof = sha256(json.dumps(record, sort_keys=True, allow_nan=False,
+                              separators=(",", ":")).encode()).hexdigest()
+    require(plan["owner"]["user"] == owner and len(plan["groups"]) == 1, "Wrong subject")
+    cid, = plan["groups"][0]
+    pointer = json.loads(_read_member(project / "results", "latest.json"))
+    manifest = report_index.verified(project / "results", pointer)
+    sample, = manifest["samples"]
+    inputs = manifest["inputs"]
+    auto = json.loads(_read_member(project, "过程文件/automatic_postprocess.json"))
+    kind = {"conformers_only": "quick", "prediction": "refine"}[auto["result"]["status"]]
+    require(auto["status"] == "complete" and auto["result"]["version"] == pointer["version"]
+            and auto["result"]["input_sha256"] == pointer["input_sha256"]
+            and sample["status"] == "complete" and not sample.get("paired")
+            and list(inputs["candidates"]) == [cid], "Incomplete or mixed publication")
+    # Admission and terminal evidence are reviewed on site before pinning a release.
+    # Keep identities, execution receipts and the absolute path out of the reply.
+    origin = Origin(fingerprint(str(project.parent)), fingerprint(owner), fingerprint(project.name),
+                    fingerprint(inputs["resources"]), inputs["candidates"][cid]["input_sha256"],
+                    fingerprint(inputs["config"]), (cid,), (sample["sample"],))
+    release = Release(origin, fingerprint([proof, kind, pointer]), **pointer)
+    return proof, kind, Projection(Export(project, release, "derived", authorize=authorize))
+
+
+class ReportDesk:
+    def __init__(self, source, owner):
+        self.base, self.owner = source.parent, owner
+
+    def grant(self):
+        private(self.base, directory=True)
+        private(self.base / "pbs-reports.json", directory=False)
+        g = json.loads(_read_member(self.base, "pbs-reports.json"))
+        require(g.keys() == {"expires", "root", "entries", "recipient"} and
+                g["recipient"] == self.owner and type(g["expires"]) is int and time.time() < g["expires"]
+                and type(g["entries"]) is list and 1 <= len(g["entries"]) <= 32, "No active grant")
+        root = Path(g["root"])
+        require(root.is_absolute() and root.resolve(strict=True) == root, "Invalid projects root")
+        private(root, directory=True)
+        for row in g["entries"]:
+            require(row.keys() == {"project", "pin", "proof", "mode"} and digest(row["pin"])
+                    and digest(row["proof"]) and row["mode"] in ("quick", "refine")
+                    and re.fullmatch(r"p-[0-9a-f]{24}", row["project"]), "Unapproved report")
+        return g
+
+    def handle(self, action, request):
+        require(action in ACTIONS and type(request) is dict and request.keys() == ACTIONS[action],
+                "Unregistered request")
+        approved = self.grant()
+        if action == "reports":
+            return {"items": [{k: r[k] for k in ("pin", "proof", "mode")} for r in approved["entries"]]}
+        row, = [r for r in approved["entries"] if request["pin"] == r["pin"]]
+        project = Path(approved["root"]) / row["project"]
+        proof, mode, report = inspect_project(project, self.owner,
+                                              lambda _r, scope: scope == "derived" and self.grant() == approved)
+        require((proof, mode) == (row["proof"], row["mode"]), "Wrong project")
+        result = report.respond(action, request)
+        require(self.grant() == approved, "Grant changed")
+        return result

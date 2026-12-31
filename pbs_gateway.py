@@ -52,11 +52,15 @@ def main(message):
         prefix = Path(sys.executable).parent.parent
         packages = prefix / "lib" / ("python%d.%d" % sys.version_info[:2]) / "site-packages"
         sys.path.extend([str(source), str(packages)])
-        from pbs_station import Station
         stage = "policy"
-        station = Station(source, user, runtime)
-        stage = "action"
         action = message["action"]
+        if action in ("reports", "review-report", "check-report", "report-block"):
+            from pbs_report_site import ReportDesk
+            station = ReportDesk(source, user)
+        else:
+            from pbs_station import Station
+            station = Station(source, user, runtime)
+        stage = "action"
         if action in ("create", "submit"):
             # Private on-site log only after an explicit write decision.
             with tempfile.NamedTemporaryFile(prefix=".wizard-", suffix=".log", mode="w",

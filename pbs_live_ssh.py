@@ -7,6 +7,7 @@ import subprocess
 import tempfile
 
 from pbs_ssh import _argv, _registered_key, _unique
+from pbs_report_site import ACTIONS
 from runtime_files import _read_member, runtime_paths
 
 
@@ -18,12 +19,18 @@ STATION = {"pbs_access", "pbs_environment", "pbs_resources", "pbs_probe", "pbs_p
 def _message(profile, action, request):
     allowed = {"connect": set(), "preview": {"seal", "spec"}, "status": {"seal", "spec"},
                "create": {"seal", "spec", "data", "proof"}, "submit": {"seal", "spec", "proof"}}
+    allowed.update(ACTIONS)
     if action not in allowed or request.keys() != allowed[action]:
         raise PermissionError("Invalid PBS request")
     if action == "create":
         request = dict(request, data=base64.b64encode(request["data"]).decode("ascii"))
     root = Path(__file__).resolve().parent
-    files = runtime_paths(pbs=True) | {name + ".py" for name in STATION}
+    if action in ACTIONS:
+        files = {name + ".py" for name in ("pbs_report_site", "pbs_release", "pbs_receipts",
+                 "pbs_qstat", "personal_site", "managed_contract", "runtime_files", "evidence_files",
+                 "report_index", "report_origin")}
+    else:
+        files = runtime_paths(pbs=True) | {name + ".py" for name in STATION}
     hashes = {name: sha256(_read_member(root, name)).hexdigest() for name in sorted(files)}
     args = dict(action=action, request=request, hashes=hashes,
                 account=sha256(profile.user.encode()).hexdigest(),
@@ -43,6 +50,7 @@ def exchange(profile, action, **request):
         result = subprocess.run(_argv(profile, known), input=program, capture_output=True,
                                 timeout=180 if action in ("create", "submit") else 55,
                                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-    if result.returncode or result.stderr or not 0 < len(result.stdout) <= 16384:
+    limit = 512 * 1024 if action in ACTIONS else 16384
+    if result.returncode or result.stderr or not 0 < len(result.stdout) <= limit:
         raise ConnectionError("No verified station acknowledgement")
     return json.loads(result.stdout, object_pairs_hook=_unique)

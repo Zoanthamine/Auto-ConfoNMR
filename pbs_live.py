@@ -74,11 +74,16 @@ _LISTEN = """limit => {
 
 
 class ProjectPanel:
-    def __init__(self, make_model):
+    def __init__(self, make_model, reports=None):
         self.make_model = make_model
+        self.reports = reports
+        self.child = None
         self.window = self.model = self.listener = None
 
     def close(self):
+        if self.child:
+            self.child.close()
+            self.child = None
         if self.model:
             view = self.model.view()
             self.model.act("logout", view["revision"])
@@ -95,6 +100,7 @@ class ProjectPanel:
     def _render(self, *, failure=None, busy=False):
         self.guard()
         state = self.model.view()
+        state["reports"] = self.reports is not None
         self.revision = state["revision"]
         if self.listener is not None:
             self.listener.dispose()
@@ -111,6 +117,19 @@ class ProjectPanel:
             self.english = not self.english
             self._render()
             return
+        if action == "reports" and self.reports:
+            state = self.model.view()
+            if state["step"] not in ("offline", "complete", "missing") or revision != state["revision"]:
+                raise PermissionError
+            if self.child:
+                self.child.close()
+            proof = self.model.reply["proof"] if self.model.reply else None
+            self.child = self.reports(self.window, self.guard, proof, self.english)
+            self._render()
+            return
+        if self.child:
+            self.child.close()
+            self.child = None
         kwargs = {}
         self._render(busy=True)
         if action == "preview":
@@ -139,8 +158,17 @@ class ProjectPanel:
         try:
             self.guard()
             if self.model.view()["revision"] != self.revision:
+                if self.child:
+                    self.child.close()
+                    self.child = None
                 self._render()
                 return
+            if self.child:
+                if self.child.page.is_closed():
+                    self.child.close()
+                    self.child = None
+                else:
+                    self.child.tick()
             item = self.listener.evaluate("listener => listener.take()")
             if item is not None:
                 self.guard()
@@ -153,7 +181,13 @@ class ProjectPanel:
 
 
 def gui(profile):
-    panel = ProjectPanel(lambda: session(profile))
+    from pbs_reports import Reports, local_library
+
+    def reports(window, guard, proof, english):
+        return Reports(window.context.new_page(), guard, local_library(),
+                       lambda action, **kw: exchange(profile, action, **kw), proof, english)
+
+    panel = ProjectPanel(lambda: session(profile), reports)
     try:
         with desktop_host.session(Path.home() / "Downloads/Auto-ConfoNMR",
                                   remote_panel=panel.bind) as (page, windows, browser):

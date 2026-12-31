@@ -434,3 +434,76 @@ class LiveProjectWindowTests(unittest.TestCase):
             panel.tick()
             self.assertTrue(w.is_closed())
             self.assertIsNone(panel.model)
+
+
+class ReportWindowTests(unittest.TestCase):
+    def test_report_gate_and_offline_reopen(self):
+        from pbs_live import ProjectPanel
+        from pbs_live_contract import ProjectSession
+        from pbs_reports import Reports, Library
+        from test_pbs_live import REG
+        from test_pbs_report_library import Fixture
+
+        home = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        host, library = Fixture(home), Library(home / "reports")
+
+        def report_window(page, guard, proof, english):
+            return Reports(page.context.new_page(), guard, library, host.call, proof, english)
+
+        panel = ProjectPanel(lambda: ProjectSession(REG, lambda: 0, None), report_window)
+        self.addCleanup(panel.close)
+        with desktop_host.session(home, remote_panel=panel.bind, headless=True) as (bench, windows, browser):
+            bench.click('[data-target="pbs"]')
+            bench.click("#openEnvironment")
+            expect(bench.locator("#environmentHint")).to_contain_text("独立窗口")
+            w, = windows
+            w.click('[data-action=reports]')
+            panel.tick()
+            child = panel.child
+            page = child.page
+            self.assertFalse(page.evaluate("navigator.onLine"))
+            self.assertFalse(host.log)
+            page.set_viewport_size({"width": 390, "height": 840})
+
+            def click(op, step):
+                page.click("[data-do=" + op + "]", timeout=3500)
+                child.tick()
+                for _ in range(120):
+                    if not child.future:
+                        break
+                    page.wait_for_timeout(50)
+                    child.tick()
+                self.assertEqual(child.step, step)
+                self.assertFalse(page.locator("[role=alert]").count())
+                self.assertTrue(page.evaluate("document.documentElement.scrollWidth<=innerWidth"))
+
+            click("list", "list")
+            click("review", "review")
+            self.assertNotIn("report-block", host.log)
+            page.evaluate("document.querySelector('#accept').click()")
+            child.tick()
+            expect(page.locator("[data-do=receive]")).to_be_disabled()
+            page.check("#accept")
+            page.eval_on_selector("[data-do=receive]", "el => el.click()")
+            child.tick()
+            self.assertNotIn("report-block", host.log)
+            click("receive", "report")
+            frame = page.frame_locator("#report")
+            expect(frame.locator("h1")).to_contain_text("Simulation")
+            self.assertEqual(page.locator("#report").get_attribute("sandbox"), "allow-scripts")
+            click("file", "report")
+            expect(page.locator("#attachment")).to_contain_text("synthetic")
+            bench.click('[data-target="local"]')
+            panel.tick()
+            self.assertTrue(page.is_closed())
+
+            previous = list(host.log)
+            ctx = browser.new_context(offline=True)
+            page = ctx.new_page()
+            child = Reports(page, lambda: None, Library(library.base))
+            self.assertFalse(page.locator("[data-do=list]").count())
+            click("open", "report")
+            expect(page.frame_locator("#report").locator("h1")).to_contain_text("Simulation")
+            self.assertEqual(host.log, previous)
+            child.close()
+            ctx.close()

@@ -37,6 +37,7 @@ pbs_release pbs_delivery pbs_wizard pbs_panel
 pbs_inspection pbs_ssh pbs_probe pbs_readonly
 pbs_live pbs_live_panel pbs_live_ssh pbs_gateway pbs_live_contract pbs_material
 pbs_station pbs_site_policy pbs_preflight pbs_live_status
+pbs_report_site pbs_report_library pbs_reports
 """
 PAGES = """
 assignments.js destination.js locale.js model-options.js model-payload.js model-state.js

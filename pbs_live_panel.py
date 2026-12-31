@@ -171,6 +171,10 @@ def project_panel(s, *, english=False, busy=False, failure=None):
                 view += ['<p>', t("回执", "Receipt"), ' <code>', e(s["receipt"]), '</code></p>']
             view += ['<footer><small>', t("仅查询当前工程，报告留在站内。", "Read-only status. Reports stay on site."),
                      '</small>', button("status", "刷新状态", "Refresh status", True), '</footer>']
+    if s.get("reports") and step in ("offline", "complete", "missing"):
+        view += ['<footer><small>', t("取回需要独立登记。可离线查看已保存的版本。",
+                                     "Transfers require approval. Saved versions open offline."), '</small>',
+                 button("reports", "取回与本地报告", "Retrieve and view reports"), '</footer>']
     view += ['</section><aside>', t("断开或关闭窗口不会取消作业。重新连接，选择同一文件、编号和设置，可回到原工程。",
                                     "Disconnecting leaves jobs intact. Reconnect with the same file, ID and selections to reopen."),
              '</aside></main></html>']
