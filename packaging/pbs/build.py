@@ -13,7 +13,7 @@ if __name__ == '__main__':
 from runtime_files import _read_member, runtime_paths
 
 DIRECTORY = 'Auto-ConfoNMR-V6.2-PBS'
-INSTALL = {'00_v62.sh', 'v62_setup.py', 'config/cluster.example.json',
+INSTALL = {'00_v62.sh', 'v62_setup.py', 'v62_request.py', 'config/cluster.example.json',
            'docs/V6.2-kernel.zh-CN.md', 'requirements.txt', 'packaging/pbs/README.md'}
 
 

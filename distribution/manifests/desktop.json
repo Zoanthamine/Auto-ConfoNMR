@@ -181,6 +181,7 @@
     "studio_assets/model-payload.js",
     "studio_assets/model-setup.js",
     "studio_assets/model-state.js",
+    "studio_assets/pbs-plan.js",
     "studio_assets/portable.js",
     "studio_assets/report-preview.js",
     "studio_assets/report-zip.js",
@@ -223,6 +224,7 @@
     "v62_geometry.py",
     "v62_protocol.py",
     "v62_proxy.py",
+    "v62_request.py",
     "v62_setup.py",
     "verified_ensemble.py",
     "web_studio.py",
@@ -241,7 +243,7 @@
   "role": "desktop",
   "schema": 1,
   "tree": {
-    "bytes": 3264418,
-    "sha256": "811bba551ff52a9098096bde96b5003c9c0eadabbacb77103b17b37084744d49"
+    "bytes": 3273728,
+    "sha256": "77638f8fa72198d926925613bdcee9a8dcc2e362bffe0dcf0604e3d07175c038"
   }
 }

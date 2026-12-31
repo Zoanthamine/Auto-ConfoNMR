@@ -198,6 +198,31 @@
   </div>
 
   <h2 id="studioStep4">4 · 导出输入或直接建项</h2>
+  <div id="pbsRoute" hidden>
+    <label for="pbsProtocol">PBS 计算协议</label>
+    <select id="pbsProtocol">
+      <option value="v5">V5 · 原有建项与导出</option>
+      <option value="v62">V6.2 · 普通</option>
+      <option value="v62_polyol">V6.2 · 多氢键</option>
+    </select>
+  </div>
+  <section id="pbsV62" class="task-panel" hidden>
+    <div class="prepare-summary-head"><b>V6.2 · NMR_fast</b><span class="badge">PBS · 8 CPU</span></div>
+    <div class="form-grid">
+      <div class="field"><label for="pbsCID">PBS 候选编号</label><input id="pbsCID" maxlength="24" placeholder="Sample1"></div>
+      <div class="field"><label for="pbsSolvent">核磁溶剂</label><select id="pbsSolvent">{{solvent_options}}</select></div>
+      <div class="field"><label for="pbsDft">DFT 起点上限</label><input id="pbsDft" type="number" min="1" max="9999" step="1" value="6" required></div>
+    </div>
+    <div id="pbsPreview" class="prepare-summary" aria-live="polite"></div>
+    <p class="hint">只携带一个显式氢三维结构和计算选项。实验表、模型、账户和提交权限均不随方案导出。</p>
+    <div class="toolbar">
+      <button id="pbsPlanSave" type="button">导出 V6.2 方案 (.json)</button>
+      <button id="pbsPlanOpen" type="button" class="ghost">打开 PBS 向导</button>
+    </div>
+    <p class="hint">已登记站点可在向导载入方案。其他站点请在试用包中执行 bash 00_v62.sh，选择新建工程并输入方案路径。</p>
+    <div id="pbsFeedback" role="status"></div>
+  </section>
+  <div id="legacyPlan">
   <div class="task-panel">
     <div class="field">
       <label for="calibration">NMR 后处理标定档</label>
@@ -341,6 +366,7 @@
     <span class="hint">若需迁移到集群或其他电脑，推荐直接下载便携 ZIP（内含 cluster_bootstrap.sh，无需手填路径）。</span>
   </div>
   <pre id="prepareout" role="status">（尚未执行）</pre>
+  </div>
 </section>
 
 <section id="pane2" style="display:none">

@@ -320,11 +320,29 @@ def setup(args):
 
 def new_project(site, args):
     check_model(site['software']['mace_model'])
+    if not sys.stdin.isatty() and not (args.structure and args.project):
+        raise ValueError('非交互模式需要 --structure 和 --project')
+    source = Path(args.structure or _path('三维显式氢 SDF 或工作台 V6.2 JSON')).expanduser().absolute()
+    if source.is_file() and source.suffix.lower() == '.json':
+        from v62_request import decode, profile as requested_profile, LIMIT
+        if any(x is not None for x in (args.solvent, args.profile, args.n_dft, args.n_sph)):
+            raise ValueError('工作台方案已有模式、溶剂和预算，请移除重复选项')
+        with source.open('rb') as stream:
+            cid, data, plan = decode(stream.read(2*LIMIT+1))
+        print('V6.2', cid, plan['mode'], plan['solvent'], '8 CPU · DFT ≤', plan['n_dft'])
+        with tempfile.TemporaryDirectory(dir=ROOT) as temp:
+            sdf = Path(temp)/(cid+'.sdf')
+            sdf.write_bytes(data)
+            return _prepare(site, argparse.Namespace(**dict(vars(args), solvent=plan['solvent'],
+                            profile=requested_profile(plan['mode']), n_dft=plan['n_dft'])), sdf)
+    return _prepare(site, args, source)
+
+
+def _prepare(site, args, source):
     if not sys.stdin.isatty() and not all((args.structure, args.project, args.solvent, args.profile, args.n_dft)):
         raise ValueError('非交互模式需要 --structure --project --solvent --profile --n-dft')
-    source = Path(args.structure or _path('三维、显式氢开链或环状 SDF')).expanduser().absolute()
     if not source.is_file() or source.suffix.lower() != '.sdf':
-        raise ValueError('请提供 SDF 文件')
+        raise ValueError('请提供 SDF 或 V6.2 工作台 JSON 文件')
     solvent = args.solvent or _ask('溶剂英文名', 'chloroform')
     from solvent_options import canonical_solvent, crest_alpb_solvent
     solvent = canonical_solvent(solvent)
