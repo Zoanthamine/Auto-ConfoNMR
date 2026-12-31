@@ -76,7 +76,15 @@ def render_pbs(template: str, project: Path) -> str:
 
 def prepare(project,structures,charge=0,multiplicity=1,cap=None,nmr_profile='orca7',clustering_profile='coarse',modules=None,module_analysis=None,solvent='chloroform',budget_profile='rigid',opt_engine='orca_b97_3c',opt_solvation='none',sampling_engine='crest_gff_gfn2',sampling_solvation='alpb',openconf_enabled=True,gfn2_energy_window_kcal=None,experiment=None,task_preset=None,nmr_methods=None,*,pdb_companions=(),assignments=None,studio_commands=None,
             hbond_profile='off',hbond_reserve_slots=None,sp_freq_window_kcal=None,calibration=calibration_profiles.DEFAULT,
-            _pbs_target=None):
+            _pbs_target=None, v62=None):
+    if v62 is not None:
+        if (_pbs_target is not None or task_preset not in (None, 'economy_nmr')
+                or nmr_methods not in (None, ['NMR_fast']) or cap is not None or
+                sampling_engine != 'crest_gff_gfn2' or sampling_solvation != 'alpb'
+                or opt_engine != 'orca_b97_3c' or opt_solvation != 'none'
+                or gfn2_energy_window_kcal is not None or sp_freq_window_kcal is not None):
+            raise ValueError('V6.2 使用固定计算路线，请通过 --n-dft 和 --n-sph 调整预算')
+        task_preset = 'economy_nmr'
     if nmr_profile not in NMR_PROFILES or clustering_profile not in CLUSTERS:raise ValueError('无效方案，尚未建立项目')
     final = destination(project, ROOT)
     structures=[Path(p).resolve() for p in structures]
@@ -116,6 +124,11 @@ def prepare(project,structures,charge=0,multiplicity=1,cap=None,nmr_profile='orc
         cfg=json.loads((project/'job.json').read_text(encoding='utf-8'))
         cfg['software'] = dict(site['software'])
         cfg = project_config(cfg, task)
+        if v62 is not None:
+            from v62_protocol import configure
+            from project_options import validate_config
+            configure(cfg, **v62)
+            validate_config(cfg)
         if _pbs_target is not None:
             cfg.update(_pbs_target.budget())
         atomic_text(project/'job.json',json.dumps(cfg,ensure_ascii=False,indent=2)+'\n')
@@ -138,7 +151,7 @@ def prepare(project,structures,charge=0,multiplicity=1,cap=None,nmr_profile='orc
         preview_inputs(project,cfg,wf)
         install_entries(project,wf,site['python']);manifest(project,wf)
         try:
-            guide = _read_member(ROOT, 'docs/V5_ORCA7.md')
+            guide = _read_member(ROOT, 'docs/V6.2-kernel.zh-CN.md' if v62 is not None else 'docs/V5_ORCA7.md')
         except ValueError as exc:
             if not isinstance(exc.__cause__, FileNotFoundError):
                 raise
@@ -161,6 +174,8 @@ def prepare(project,structures,charge=0,multiplicity=1,cap=None,nmr_profile='orc
         version = (wf / 'VERSION').read_text(encoding='utf-8-sig').strip()
         if _pbs_target is not None:
             _pbs_target.seal(project, final)
+    if v62 is not None:
+        version += ' · 计算内核 V6.2'
     print(f'\nConfoNMR {version} 项目已建好：'+str(final)
           +'\n先核对 project.ini 和 计算方案.md，再运行 01_submit.sh 提交。'
           +'\n实验 CSV 可稍后补齐。操作步骤见 使用说明.md。')
@@ -491,7 +506,21 @@ def main():
     p.add_argument('--auto-assign',action='store_true',dest='auto_assign',help='缺assignments.csv时按SELF-02单调排序自动归属后比较')
     p.add_argument('--batch-size',type=int,default=4,dest='batch_size',help='提交时每批候选数，默认4；候选更多时拆成多作业并发')
     p.add_argument('--calibration', choices=calibration_profiles.PROFILES, help='建项标定档，或本次比较临时覆盖 INI')
+    p.add_argument('--protocol', choices=['v5', 'v6.2'], help='prepare --inputs 的计算内核，默认 v5')
+    p.add_argument('--n-dft', type=int, help='V6.2 DFT 数量，普通 15，多氢键 20')
+    p.add_argument('--n-sph', type=int, help='V6.2 代理 SPH 数量')
+    p.add_argument('--loose-opt-window-kcal', type=float)
+    p.add_argument('--lowe-imag-rescue-kcal', type=float)
+    p.add_argument('--sp-solvation', choices=['smd', 'cosmors'], help='COSMO-RS 保留接口，尚未开放计算')
     a=p.parse_args()
+    overrides = dict(N_dft=a.n_dft, N_sph=a.n_sph, loose_opt_window_kcal=a.loose_opt_window_kcal,
+                     lowE_imag_rescue_kcal=a.lowe_imag_rescue_kcal, sp_solvation=a.sp_solvation)
+    overrides = {k: v for k, v in overrides.items() if v is not None}
+    if overrides and a.protocol != 'v6.2':
+        p.error('V6.2 参数需要 --protocol v6.2')
+    if a.protocol and (a.action != 'prepare' or not a.project or not a.inputs or a.from_export):
+        p.error('--protocol 仅用于 prepare 新项目 --inputs ...')
+    v62 = overrides if a.protocol == 'v6.2' else None
     if a.action!='reconcile' and any(x is not None for x in (a.request,a.batch,a.finding,a.evidence,a.job_id)):
         p.error('核实参数仅限 reconcile')
     if a.prediction_only and (a.action != 'compare' or a.check_only or a.auto_assign):
@@ -512,7 +541,7 @@ def main():
                  if getattr(a, key) is not None}
             methods = ([mid.strip() for mid in a.nmr_methods.split(',')] if a.nmr_methods else []
                        ) if a.nmr_methods is not None else None
-            return prepare(a.project,a.inputs,a.charge,a.multiplicity,a.cap,a.nmr_profile,a.clustering_profile,m,{'top_n':a.top_n},solvent=a.solvent,budget_profile=a.budget_profile,opt_engine=a.opt_engine,opt_solvation=a.opt_solvation,sampling_engine=a.sampling_engine,sampling_solvation=a.sampling_solvation,openconf_enabled=(not a.no_openconf),gfn2_energy_window_kcal=a.gfn2_window,task_preset=a.task_preset,nmr_methods=methods,hbond_profile=a.hbond_profile,hbond_reserve_slots=a.hbond_slots,sp_freq_window_kcal=a.sp_freq_window,calibration=a.calibration or calibration_profiles.DEFAULT)
+            return prepare(a.project,a.inputs,a.charge,a.multiplicity,a.cap,a.nmr_profile,a.clustering_profile,m,{'top_n':a.top_n},solvent=a.solvent,budget_profile=a.budget_profile,opt_engine=a.opt_engine,opt_solvation=a.opt_solvation,sampling_engine=a.sampling_engine,sampling_solvation=a.sampling_solvation,openconf_enabled=(not a.no_openconf),gfn2_energy_window_kcal=a.gfn2_window,task_preset=a.task_preset,nmr_methods=methods,hbond_profile=a.hbond_profile,hbond_reserve_slots=a.hbond_slots,sp_freq_window_kcal=a.sp_freq_window,calibration=a.calibration or calibration_profiles.DEFAULT,v62=v62)
         project=input('新项目英文名称（例如NMR_Molecule_20261013）：').strip()
         if not re.fullmatch(r'[A-Za-z0-9_-]+',project):raise ValueError('项目名称只能含英文、数字、下划线或短横线')
         folder=Path(input('已上传PDB所在目录：').strip()).expanduser();files=sorted(folder.glob('*.pdb'))

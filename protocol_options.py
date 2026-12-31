@@ -3,6 +3,7 @@ import copy
 import math
 import re
 
+import v62_protocol
 from science_config import DEFAULT_ANALYSIS, DEFAULT_MODULES
 
 LAYOUT='orca7_v5'
@@ -144,13 +145,15 @@ def conformer_risk_warnings(cfg, config_dir):
             mol = Chem.RemoveHs(mol)
             donors = sum(mol.GetAtomWithIdx(i).GetAtomicNum() in (7, 8)
                          for (i,) in mol.GetSubstructMatches(Lipinski.HDonorSmarts))
-            if donors >= 2 and (flexible_profile or rdMolDescriptors.CalcNumRotatableBonds(mol)):
+            if donors >= 2 and (v62_protocol.enabled(cfg) or flexible_profile or rdMolDescriptors.CalcNumRotatableBonds(mol)):
                 affected.append(candidate['id'])
         except (OSError, ValueError, RuntimeError):
             continue  # Structure validation is handled by the main workflow.
     if not affected:
         return []
 
+    if v62_protocol.enabled(cfg):
+        return [f"极性溶剂 {solvent} 中候选 {', '.join(affected)} 有多个 O–H / N–H 供体，建议建项时添加 --hbond-profile polyol。"]
     risks = []
     if gas_phase:
         risks.append('气相优化可能过度稳定分子内氢键，使柔性构象塌缩')
@@ -168,7 +171,7 @@ def apply_choices(cfg,nmr_profile='orca7',clustering_profile='coarse'):
     from orca7 import branches
     if nmr_profile!='orca7':
         raise ValueError('Select orca7 for V5')
-    cfg.update(protocol='AutoConfoNMR_V5.0',method_layout=LAYOUT,nmr_profile=nmr_profile,
+    cfg.update(protocol=v62_protocol.PROTOCOL if v62_protocol.enabled(cfg) else 'AutoConfoNMR_V5.0',method_layout=LAYOUT,nmr_profile=nmr_profile,
                solvent=canonical_solvent(cfg.get('solvent','chloroform')),coupling_mode='JHH_fast',
                nmr_settings={'solvent_model':'CPCM','engine':'ORCA 7.0.0'},
                clustering_profile=clustering_profile,clustering=copy.deepcopy(CLUSTERS[clustering_profile]))
@@ -234,6 +237,14 @@ def overview(cfg, warnings=()):
     lines=['# AutoConfoNMR V5.0','',f"ORCA 7.0.0 · {cfg['cores']} cores · {cfg['solvent']}",
            f"Geometry {cfg['opt_engine']} · {cfg.get('opt_solvation')} · {cfg['shermo']['T']} K",
            f"Conformer cap {cfg['max_conformers']} · coverage {cfg['population_coverage']:.1%}"]
+    if v62_protocol.enabled(cfg):
+        p = cfg['v62']
+        lines[0] = '# AutoConfoNMR V6.2'
+        lines.extend([f"CREST V4 / GFN2-ALPB / OMol · SPH {p['N_sph']} · DFT {p['N_dft']}",
+                      f"D 窗 {p['loose_opt_window_kcal']} kcal/mol · {cfg['sp_solvation'].upper()} 单点",
+                      f"优化与频率 {cfg['opt_solvation']} · NMR_fast CPCM · STX150"])
+        if cfg.get('hbond_profile') == 'polyol':
+            lines.append('多氢键拓扑分层保底 · 开放态 D 窗 5.5 kcal/mol · 终点 SPH 窗 4.0 kcal/mol')
     for mid in cfg['methods']:
         lines.append('- '+mid+' '+SHIELD[mid]['route'].format(solvent=cfg['solvent']))
     if cfg.get('modules',{}).get('coupling'):

@@ -99,10 +99,15 @@ def _check_workflow(project, recorded, receipt, owner, resources):
     # runtime. Verify the project's own snapshot without importing any of it.
     names = runtime_paths(pbs=True) | {"config/cluster.json", "cluster_runtime.sh",
                                       *("resources/" + name for name in EXTERNAL_RESOURCES)}
+    # The pre-V6.2 snapshot on af311d5e has a distinct, pinned file enumerator.
+    # Keep checking the complete signed inventory and every recorded file.
+    legacy = '577e6dfaeafaf7e04ee4732a2b779a62030f912dfddb9ac0bb666614d50ae72f'
+    if isinstance(recorded, dict) and recorded.get('runtime_files.py') == legacy:
+        names = names - {'v62_protocol.py', 'v62_geometry.py', 'v62_proxy.py', 'v62_dft_funnel.py'}
     require(isinstance(recorded, dict) and recorded.keys() == {str(Path(n)) for n in names}
             and fingerprint(recorded) == receipt["workflow_sha256"]
             and recorded[str(Path("config/cluster.json"))] == owner["site"], "Different frozen workflow")
-    expected = {name: recorded[str(Path(name))] for name in report_resource_paths()}
+    expected = {name: recorded[str(Path(name))] for name in report_resource_paths() if name in names}
     require(resources == expected, "Published resources differ from frozen workflow")
     for name in sorted(names):
         raw = _read_member(project, "workflow/" + name)

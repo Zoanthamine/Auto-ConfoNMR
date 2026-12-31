@@ -6,6 +6,7 @@ import hashlib
 from importlib import import_module
 import json
 import calibration_profiles
+import v62_protocol
 import math
 import os
 from pathlib import Path
@@ -62,6 +63,10 @@ def candidate_complete(run, expected_identity=None):
         if not (isinstance(state, dict) and state.get('status') == 'complete' and manifest.is_file()
                 and ('conformers_sha256' not in state or state['conformers_sha256'] == digest(manifest))):
             return False
+        if v62_protocol.enabled(state.get('identity', {}).get('config', {})):
+            if not state.get('conformers_sha256'):
+                return False
+            v62_protocol.verify(run, json.loads(manifest.read_text(encoding='utf8')))
         if expected_identity is None:
             return True
         identity = state.get('identity', {})
@@ -145,7 +150,8 @@ def _orca_driver(cfg):
 
 def orca_opt_freq(template, geom, cfg, directory, stage):
     directory.mkdir(parents=True, exist_ok=True)
-    text = orca_opt_freq_input(template, cfg, geom)
+    variant = directory.name if stage == 'opt' and v62_protocol.enabled(cfg) else None
+    text = orca_opt_freq_input(template, cfg, geom, variant=variant)
     stem = artifact_stem(directory, cfg, 'Orca', stage)
     inp, log = directory / (stem + '.inp'), directory / (stem + '.log')
     xyz_out = directory / (stem + '.xyz')
@@ -245,8 +251,12 @@ def orca_sp(geom, cfg, directory):
     energy = float(values[0])
     require(math.isfinite(energy), 'Invalid ORCA energy')
     from solvent_options import metadata
+    solvation = metadata(cfg)
+    if v62_protocol.enabled(cfg):
+        require(re.search(r'Program Version\s+7\.0\.0\b', output), 'ORCA 7.0.0 required for SMD')
+        solvation = dict(model='SMD', solvent=cfg['solvent'])
     if not cached:
-        save(receipt, {'input_sha256': signature, 'output_sha256': digest(log),'solvation':metadata(cfg)})
+        save(receipt, {'input_sha256': signature, 'output_sha256': digest(log),'solvation':solvation})
         _cleanup_orca_scratch(directory)
     return energy
 
@@ -375,6 +385,17 @@ def run_candidate(candidate, cfg, run, config_dir=None):
     running = {'identity': identity, 'status': 'running'}
     if previous is not None:
         running['conformers_sha256'] = previous_hash
+    if v62_protocol.enabled(cfg):
+        from v62_dft_funnel import run_pipeline
+        v62_protocol.validate(cfg)
+        runtime.check_sampling(source, cfg, run/'sampling')
+        if previous is not None and saved['status'] == 'complete':
+            require(candidate_complete(run, identity), 'Invalid V6.2 evidence')
+            return CandidateResult(run.name, state, previous_hash)
+        save(state, running)
+        run_pipeline(cfg, candidate, run, _resources(), opt_freq=orca_opt_freq, sp=orca_sp,
+                     populations=populations, rejected_opt=RejectedOptimization)
+        return complete_candidate(run, identity)
     save(state, running)
     direct_xyz = source.suffix.lower() == '.xyz'
     sampling_dir = run/'sampling'
@@ -706,6 +727,11 @@ def check_requirements(cfg, modules, *, project_report=False):
     from sampling import sdf_reference
 
     inputs = [Path(c['input']) for c in cfg['candidates']]
+    if v62_protocol.enabled(cfg):
+        from v62_proxy import preflight, reference
+        preflight(cfg)
+        for source in inputs:
+            reference(source)
     needed = requirements(modules,
                           sampling=any(p.suffix.lower() != '.xyz' for p in inputs),
                           project_report=project_report,

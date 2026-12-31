@@ -2,7 +2,7 @@ import orca7
 from science_runtime import digest
 from science_formats import write_csv
 
-def workbook_exports(cfg,assembled,exports,statistics):
+def workbook_exports(cfg,assembled,exports,statistics, *, audits=None, polyol=None):
     """One workbook per method, independent probabilities and atom-level provenance."""
     from openpyxl import Workbook
     from openpyxl.styles import PatternFill,Font
@@ -64,6 +64,24 @@ def workbook_exports(cfg,assembled,exports,statistics):
                     for col,key in enumerate(r,1):signals.cell(1,col,key)
                 signals.append(list(r.values()))
                 allrows.append(r)
+        if audits:
+            sheet = book.create_sheet('V6.2 审计')
+            sheet.append(['候选', 'CREST', 'B2', 'GFN2', 'D 起点', 'A 去重', '频率', '有效', 'K',
+                          '覆盖率', 'ΔG_proxy,N (kcal/mol)', '氢键 0', '氢键 1', '氢键 2+', '警告'])
+            times = book.create_sheet('V6.2 用时')
+            times.append(['候选', '阶段', '墙钟秒', '分配核时'])
+            review = (polyol or {}).get('weight_robustness', {})
+            for cid, audit in audits.items():
+                flags = list(audit['flags']) + [key for key in ('weight_sensitive', 'scaled_combined_conflict')
+                                                if review.get(key)]
+                sheet.append([cid, *[audit[k] for k in ('ensemble_total', 'B2', 'GFN2', 'D', 'A', 'freq',
+                                                         'valid', 'K', 'coverage')],
+                              audit['deltaG_proxy_N'] if not audit['gap_unavailable'] else audit['gap_unavailable'],
+                              *[audit['HB_populations'][k] for k in ('0', '1', '2+')], ', '.join(flags)])
+                if flags:
+                    sheet.cell(sheet.max_row, 15).font = Font(bold=True, color='B42318')
+                for name, stage in audit['stages'].items():
+                    times.append([cid, name, stage['wall_s'], stage['allocated_core_h']])
         for sheet in book:
             sheet.freeze_panes='C2'
             sheet.auto_filter.ref=sheet.dimensions

@@ -297,7 +297,15 @@ def artifact_stem(directory, cfg, software, stage):
 
 def orca_input(cfg, geom, template):
     from solvent_options import orca_text
+    from v62_protocol import enabled
     text = orca_text(Path(template).read_text(encoding='utf-8'),cfg)
+    if enabled(cfg):
+        from solvent_options import canonical_solvent
+        require(cfg['sp_solvation'] == 'smd', 'COSMO-RS adapter pending site validation')
+        solvent = canonical_solvent(cfg['solvent'])
+        block = ' CPCM\n%cpcm\n  smd true\n  smdsolvent "'+solvent+'"\nend'
+        text, count = re.subn(r'(?i)[ \t]+CPCM\([^)]+\)', block, text)
+        require(count == 1 and 'wB97M-V' in text, 'Expected V6.2 single-point template')
     text = re.sub(r'%maxcore\s+\d+', '%maxcore {}'.format(cfg['orca_maxcore_mb']), text, flags=re.I)
     text = re.sub(r'nprocs\s+\d+', 'nprocs {}'.format(cfg['cores']), text, flags=re.I)
     text = re.sub(r'\* xyz\s+0\s+1', '* xyz {} {}'.format(cfg['charge'], cfg['multiplicity']), text)
@@ -306,7 +314,7 @@ def orca_input(cfg, geom, template):
     return text
 
 
-def orca_opt_freq_input(template, cfg, geom=None):
+def orca_opt_freq_input(template, cfg, geom=None, *, variant=None):
     from solvent_options import orca_text
     text = Path(template).read_text(encoding='utf-8').replace('\r\n', '\n')
     engine = cfg.get('opt_engine', 'orca_r2scan3c')
@@ -315,6 +323,11 @@ def orca_opt_freq_input(template, cfg, geom=None):
     method_line = routes[0]
     if engine in ORCA_OPT_ENGINES and ORCA_OPT_ENGINES[engine] != 'r2SCAN-3c':
         method_line = method_line.replace('r2SCAN-3c', ORCA_OPT_ENGINES[engine], 1)
+    if variant is not None:
+        from v62_protocol import enabled
+        require(enabled(cfg) and 'B97-3c Opt' in method_line, 'Invalid V6.2 optimization template')
+        route = {'opt1': 'DEFGRID1 LooseOpt', 'opt2': 'Opt', 'opt3': 'DEFGRID3 TightOpt'}[variant]
+        method_line = method_line.replace('B97-3c Opt', 'B97-3c '+route, 1)
     if method_line != routes[0]:
         text = text.replace(routes[0], method_line, 1)
     opt_model = {'model': 'CPCM'} if cfg.get('opt_solvation', 'none') == 'cpcm' else None

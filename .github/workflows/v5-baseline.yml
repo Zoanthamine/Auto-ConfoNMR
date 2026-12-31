@@ -63,6 +63,8 @@ jobs:
         run: python -m unittest discover -s tests -p "test_integration*.py" -v
       - name: Verify the standalone science modules and legacy API
         run: python -m unittest discover -s tests -p "test_science_boundary.py" -v
+      - name: V6.2 CPU protocol and offline candidate replay
+        run: python -m unittest discover -s tests -p "test_v62*.py" -v
       - name: Check the read-only task page against both data sources
         run: python -m unittest discover -s tests -p "test_task_query.py" -v
       - name: Run README examples and validate the simulated report

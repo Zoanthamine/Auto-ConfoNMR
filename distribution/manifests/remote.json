@@ -131,6 +131,10 @@
     "submit.sh",
     "task_requirements.py",
     "v5_workbook.py",
+    "v62_dft_funnel.py",
+    "v62_geometry.py",
+    "v62_protocol.py",
+    "v62_proxy.py",
     "verified_ensemble.py",
     "workflow_cli.py",
     "workflow_execution.py",
@@ -144,7 +148,7 @@
   "role": "remote",
   "schema": 1,
   "tree": {
-    "bytes": 2304129,
-    "sha256": "2172cc9d3799c0132efa7bc0c974cf4d3783875aed6b73ed6b34c93c87b4217e"
+    "bytes": 2358929,
+    "sha256": "03194147b84eae82f80c5a182f5ff9b58e5ac45bd1a8a72d14016e51cc18731f"
   }
 }

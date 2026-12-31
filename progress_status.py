@@ -143,12 +143,31 @@ def snapshot(project,cfg=None,output=None):
         cfg=json.loads(f.read_text(encoding='utf-8'))
     output=Path(output) if output else (project/cfg['output']).resolve()
     events=recent_events(project)
-    return {'project':str(project),'checked_at':datetime.now().isoformat(timespec='seconds'),
-            'candidates':[candidate_snapshot(c,cfg,output,events) for c in cfg['candidates']]}
+    rows = [candidate_snapshot(c, cfg, output, events) for c in cfg['candidates']]
+    result = {'project':str(project),'checked_at':datetime.now().isoformat(timespec='seconds'),
+              'candidates': rows}
+    if cfg.get('v62'):
+        outcomes = set()
+        for row in rows:
+            run = output/row['id']
+            for name in ('crest_status.json', 'crest_v4/timeout.json'):
+                status = read_json(run/'sampling'/name, row['warnings'])
+                if isinstance(status, dict) and status.get('stage') == 'crest_v4':
+                    outcomes.add(status.get('status'))
+            audit = read_json(run/'v62_audit.json', row['warnings']) or {}
+            row['warnings'].extend(audit.get('flags', []))
+            if 'K' in audit:
+                row.update(gfn2=audit['gfn2_count'],
+                           optimized=len(audit['endpoints']), positive_frequencies=len(audit['thermal']),
+                           rejected_frequencies=sum('imag_dropped' in x['reason'] for x in audit['exclusions']))
+        result['asymmetric_timeout'] = {'normal', 'timeout'} <= outcomes
+    return result
 
 
 def format_snapshot(data):
     lines=['项目：'+data['project'],'读取时间：'+data['checked_at']]
+    if data.get('asymmetric_timeout'):
+        lines.append('asymmetric_timeout · 部分候选 CREST 超时，禁止比较不完整候选集合')
     for r in data['candidates']:
         coverage='{:.2f}%'.format(r['coverage_percent']) if r['coverage_percent'] is not None else '待最终汇总'
         tasks=str(r['nmr_tasks'])+'/'+str(r['nmr_target_tasks']) if r['nmr_target_tasks'] is not None else str(r['nmr_tasks'])+'（目标待汇总）'
@@ -191,6 +210,8 @@ def main(argv=None):
     if args.html:
         project=Path(data['project'])
         text='<!doctype html><html lang="zh-CN"><meta charset="utf-8"><title>实时计算进度</title><style>body{font:16px sans-serif;margin:32px;line-height:1.6}pre{white-space:pre-wrap;overflow-wrap:anywhere}</style><h1>实时计算进度</h1><p>本页是02入口最近一次读取的快照；再次运行02后刷新本页。完整文件索引见计算总览.html。</p><pre>'+html.escape(format_snapshot(data)+'\n'+queue)+'</pre></html>'
+        if data.get('asymmetric_timeout'):
+            text = text.replace('<pre>', '<pre style="color:#b42318">', 1)
         fd,name=tempfile.mkstemp(prefix='.live_progress_',dir=str(project))
         try:
             with os.fdopen(fd,'w',encoding='utf-8') as f:f.write(text)

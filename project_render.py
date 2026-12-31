@@ -101,6 +101,12 @@ def preview_inputs(project,cfg,workflow,*,plan=None):
         if cfg.get('opt_engine','gaussian') in ORCA_OPT_ENGINES:
             publish('ORCA_优化_模板_含坐标占位符.inp',
                         orca_opt_freq_input(Path(workflow)/'resources/03_orca_opt_tem1.inp',cfg))
+            from v62_protocol import enabled
+            if enabled(cfg):
+                for variant, label in [('opt1', '粗优化'), ('opt3', '虚频补救')]:
+                    publish('ORCA_'+label+'_模板_含坐标占位符.inp',
+                            orca_opt_freq_input(Path(workflow)/'resources/03_orca_opt_tem1.inp',
+                                                cfg, variant=variant))
             publish('ORCA_频率_模板_含坐标占位符.inp',
                         orca_opt_freq_input(Path(workflow)/'resources/04_orca_freq_tem.inp',cfg))
             if plan is not None:

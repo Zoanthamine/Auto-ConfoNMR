@@ -586,6 +586,9 @@ def export(cfg, output, config_dir, destination=None, *, run_dp5=True, score_dp5
         cid = candidate['id']
         manifest = output/cid/'conformers.json'
         state = json.loads(manifest.read_text(encoding='utf-8'))
+        if cfg.get('v62'):
+            from v62_protocol import verify
+            verify(output/cid, state)
         manifest_states[cid] = state
         require(manifest_matches_config(state, cfg),
                 'Manifest/config mismatch for '+cid+'; finish pending calculations before exporting')
@@ -630,6 +633,7 @@ def export(cfg, output, config_dir, destination=None, *, run_dp5=True, score_dp5
                 cid, state['actual_nmr_coverage'], state['target_population_coverage'])
             coverage_warnings.append(warning)
             print(warning)
+    audits = {cid: state['v62_summary'] for cid, state in manifest_states.items()} if cfg.get('v62') else {}
     write_csv(exports/'per_conformer_shielding.csv',list(raw[0]),raw)
     average_rows = [{'candidate':c,'method':m,'atom':a,'element':el,'shielding_ppm':s}
                     for c,methods in averaged.items() for m,atoms in methods.items() for a,(el,s) in atoms.items()]
@@ -666,6 +670,7 @@ def export(cfg, output, config_dir, destination=None, *, run_dp5=True, score_dp5
         write_csv(exports/'auto_assignments.csv', list(auto['rows'][0]), auto['rows'])
     if auto is None and (not assignments.exists() or not experiments.exists()):
         save(exports/'comparison_status.json', {'status':'raw_exports_complete_assignment_required',
+             **({'v62': audits} if audits else {}),
              'needed':[str(assignments),str(experiments)],'provenance':provenance,'charge':cfg.get('charge', 0),
              'coverage_warnings':coverage_warnings, 'conformer_risk_warnings':conformer_warnings})
         print('Raw exports complete. Experimental assignments required for DP4+/STS.')
@@ -876,9 +881,13 @@ def export(cfg, output, config_dir, destination=None, *, run_dp5=True, score_dp5
             robustness = assess_weights(assembled, manifest_states, raw, statistics, parameters,
                                         (layout or {}).get('rerank_pairs', {}),
                                         temperature=cfg['shermo']['T'], independent=auto is None)
+        if cfg.get('v62'):
+            from v62_protocol import review_weights
+            review_weights(robustness, statistics)
         polyol_review = {'selection': {c: s.get('hbond_selection', {}) for c, s in manifest_states.items()},
                          'weight_robustness': robustness}
     save(exports/'comparison_results.json', {'protocol':cfg['protocol'],'statistics':statistics,
+         **({'v62': audits} if audits else {}),
          'charge': cfg.get('charge', 0),
          'methods': cfg['methods'],
          'solvent_provenance':policies,'assignment_mode':assignment_mode,
@@ -907,7 +916,7 @@ def export(cfg, output, config_dir, destination=None, *, run_dp5=True, score_dp5
          'assignments_sha256':digest(assignments_source),'experiment_sha256':digest(experiments),
          'interpretation':'Relative comparisons within the supplied candidates; custom protocol is not a validated standard probability.'})
     from v5_workbook import workbook_exports as export_v5
-    export_v5(cfg,assembled,exports,statistics)
+    export_v5(cfg,assembled,exports,statistics, audits=audits, polyol=polyol_review)
     if modules['dp5'] and run_dp5:
         if not callable(score_dp5):
             raise ValueError('DP5 enabled without a scoring adapter')
