@@ -64,6 +64,28 @@ class PublicationTests(StudioProjectCase):
     def build(self, path=None):
         pc.prepare(path or self.project, [self.input])
 
+    def test_pending_commands_preserve_every_file(self):
+        self.build()
+        (self.project / ".pbs-publishing").touch()
+
+        def evidence():
+            from hashlib import sha256
+            return {f: (sha256(f.read_bytes()).digest(), f.stat().st_mtime_ns)
+                    for f in self.project.rglob("*") if f.is_file()}
+
+        before = evidence()
+        with patch("subprocess.run") as run:
+            for op in ("submit", "status", "compare", "collect"):
+                argv = ["console", op, str(self.project)] + (["--check-only"] if op == "compare" else [])
+                with self.subTest(op=op), patch("sys.argv", argv), self.assertRaisesRegex(ValueError, "Incomplete PBS"):
+                    pc.main()
+                self.assertEqual(evidence(), before)
+            run.assert_not_called()
+        other = self.project.parent / "control"
+        self.build(other)
+        with patch("sys.argv", ["console", "collect", str(other)]):
+            pc.main()
+
     def test_pbs_missing_configuration_never_falls_back(self):
         from cluster_config import load_site
         with patch.object(pc, "load_site", lambda: load_site(self.project.parent / "absent.json")):

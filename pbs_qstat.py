@@ -196,15 +196,22 @@ def _classify_record(job_id, out):
 
 def queue_matches(requested, actual, record, destinations):
     """For a routed allocation, require both the frozen destination and the original queue."""
-    if actual == requested:
-        return True
-    if requested != "pub_cpu" or actual not in destinations:
+    if not destinations:
+        return actual == requested
+    # Routed qstat is requested with -1. Reject folded/ambiguous records at
+    # all three consumers, before interpreting any Variable_List assignment.
+    if requested != "pub_cpu" or re.search(r"^(?:\t| {5})", record, re.M):
         return False
+    states = re.findall(r"^ {0,4}job_state[ \t]*=[ \t]*([A-Z])[ \t]*$", record, re.M)
+    queues = re.findall(r"^ {0,4}queue[ \t]*=[ \t]*(\S+)[ \t]*$", record, re.M)
     variables = re.findall(r"^ {0,4}Variable_List[ \t]*=[ \t]*(.*)$", record, re.M)
-    if len(variables) != 1:
+    if len(states) != 1 or queues != [actual] or len(variables) > 1:
         return False
-    origins = [v for v in variables[0].split(",") if v.strip().startswith("PBS_O_QUEUE=")]
-    return origins == ["PBS_O_QUEUE=" + requested]
+    origins = [v.strip() for row in variables for v in row.split(",")
+               if re.match(r"(?i)^\s*PBS_O_QUEUE\b", v)]
+    if actual == requested:
+        return states[0] in ("Q", "H", "W") and origins in ([], ["PBS_O_QUEUE=" + requested])
+    return actual in destinations and origins == ["PBS_O_QUEUE=" + requested]
 
 
 def query_job(job, *, run, executable="qstat", env=None, unfolded=False):

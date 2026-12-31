@@ -270,6 +270,23 @@ class SchedulerContract(unittest.TestCase):
         self.assertEqual(files(self.project), before)
         self.assertEqual(self.jobs, [])
 
+    def test_routed_cancel_requires_unique_origin_after_dispatch(self):
+        import pbs_qstat
+        plan = console.preview_submission(self.project, 2)
+        console.submit(self.project, 2)
+        args = (self.project, plan["request"], 1, "1.test", ["A", "B"])
+        base = "Job Id: 1.test\n    Job_Owner = operator@host\n    queue = pub_cpu\n    job_state = R\n"
+        dest = base.replace("pub_cpu", "workers") + "    Variable_List = PBS_O_QUEUE=pub_cpu"
+        with patch("pbs_scheduler.torque_queues", return_value=("workers",)), patch("pbs_scheduler.query_job") as query:
+            for record in (base, dest + ",\n        PBS_O_QUEUE=other", dest + ",PBS_O_QUEUE=pub_cpu"):
+                query.return_value = pbs_qstat.JobState.ACTIVE, subprocess.CompletedProcess([], 0, record, "")
+                with self.assertRaises(ValueError):
+                    console.cancel_batch(*args)
+            self.assertFalse(self.canceled)
+            query.return_value = pbs_qstat.JobState.ACTIVE, subprocess.CompletedProcess([], 0, base.replace("= R", "= Q"), "")
+            console.cancel_batch(*args)
+            self.assertEqual(self.canceled, [["qdel", "1.test"]])
+
     def test_cancel_only_accepted_entire_batch_for_current_owner(self):
         plan = console.preview_submission(self.project, 2)
         console.submit(self.project, 2)
