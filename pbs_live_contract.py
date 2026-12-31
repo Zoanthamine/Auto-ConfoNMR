@@ -15,8 +15,8 @@ from orca7 import shielding_maxcore
 LIMIT = 131072
 MODES = ("quick", "refine")
 OBSERVABLE = ("accepted", "queued", "running", "finishing", "awaiting", "complete", "failed",
-              "missing", "unknown", "blocked")
-RESULTS = dict(preview=("review", "frozen", *OBSERVABLE), create=("frozen", "blocked"),
+              "missing", "unknown")
+RESULTS = dict(preview=("review", "blocked", "frozen", *OBSERVABLE), create=("frozen", "blocked"),
                submit=OBSERVABLE, status=OBSERVABLE)
 
 

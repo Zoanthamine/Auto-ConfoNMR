@@ -19,6 +19,7 @@ input:focus-visible,button:focus-visible,select:focus-visible{outline:3px solid 
 label.full{grid-column:1/-1}.confirm{border-radius:9px;padding:12px;background:#fff3d8;color:#704500;
 display:flex;gap:10px;align-items:center;cursor:pointer}input[type=checkbox]{accent-color:#006759;width:20px;height:20px}
 button:disabled{cursor:not-allowed;opacity:.5;box-shadow:none}.small{font-weight:400;color:#55717a}
+.site{margin:8px 0}.site code{font-size:14px;font-weight:600;color:#005748;letter-spacing:.04em}
 .grid div{display:flex;flex-direction:column;justify-content:center}
 .grid b{font-size:23px;font-variant-numeric:tabular-nums}
 .badge{color:#005748;background:#daf0e9;padding:5px 12px;border-radius:99px;font-weight:600}
@@ -66,17 +67,20 @@ def project_panel(s, *, english=False, busy=False, failure=None):
             f'<title>PBS · {title}</title><style>{_STYLE}{_EXTRA}</style>',
             f'<main data-step="{step}" data-revision="{s["revision"]}">',
             '<header><b>Auto-ConfoNMR · PBS</b><span>',
-            t("单候选计算", "Single candidate"), " ", e(s.get("site_tag", "")), "</span><div>",
+            t("单候选计算", "Single candidate"), "</span><div>",
             button("logout", "断开", "Disconnect") if pos else "",
             " ", button("language", "English", "中文"), "</div></header><nav>"]
+    active = 1 if step == "blocked" else pos
     for i, name in enumerate(steps):
-        style = "done" if i < pos else "active" if i == pos else ""
+        style = "done" if i < active else "active" if i == active else ""
         view.append(f'<div class="{style}"><span>0{i+1}</span>{t(*name)}</div>')
     view.append('</nav><section><div class="bar"><h1>' + title + '</h1>')
     if pos >= 2:
         view.append('<span class="badge">' + e(s["candidate"]) + " · " + e(s["atoms"])
                     + t(" 原子", " atoms") + '</span>')
     view.append('</div>')
+    if s.get("site_tag"):
+        view += ['<p class="site">', t("站点代号", "Site ID"), ' <code>', e(s["site_tag"]), '</code></p>']
     if failure:
         message = {
             "file": t("请检查文件、候选编号、显式氢、立体化学和三维坐标。未上传结构。",
@@ -157,17 +161,23 @@ def project_panel(s, *, english=False, busy=False, failure=None):
                      t("我确认按以上设置提交 1 个真实 PBS 作业，可能产生费用。", "I approve one real PBS job with these settings. Charges may apply."),
                      '</label><footer><small>', t("提交后请刷新状态，勿重复提交。", "Refresh status after submitting. Do not resubmit."),
                      '</small>', button("submit", "确认提交", "Submit job", True), '</footer>']
+        elif step == "blocked":
+            view += ['<p class="alert" role="alert">',
+                     t("建项尚未完成。请联系站方核查，再断开并重新连接原工程。预览摘要不能用于提交。",
+                       "Project setup is incomplete. Check with the site, then disconnect and reopen the same project. "
+                       "The preview digest cannot authorize submission."),
+                     '</p><p>', t("预览摘要", "Preview digest"), ' <code>', e(s["receipt"]), '</code></p>']
         else:
             if step == "awaiting":
                 view += ['<p class="alert" role="alert">', t("作业退出码为 0，所需文件尚未全部可读。请稍后刷新，持续缺失时在站内核对。请勿重投。",
                                                 "Exit code 0. Some required files are unavailable. Refresh later. Check persistent gaps on site. Do not resubmit."), '</p>']
-            if step in ("unknown", "missing", "blocked", "failed"):
+            if step in ("unknown", "missing", "failed"):
                 view += ['<p class="alert" role="alert">', t("请在站内核对记录。不要重新提交，队列记录消失不能证明成功。",
                                                 "Check on-site records. Do not resubmit. A missing queue record does not establish success."), '</p>']
             if step == "complete" or s.get("files"):
                 view += ['<p>', t("站内报告已核验", "On-site report verified"),
                          f' · {s["files"]} ', t("个文件", "files"), f' · {s["attachments"]} ', t("个附件", "attachments"), '</p>']
-            if step not in ("blocked", "unknown"):
+            if step != "unknown":
                 view += ['<small>', t("站内三份受理记录已生成并核对一致。", "Three matching admission records verified on site."),
                          '</small><code>pbs-requests.json · workflow/submissions.tsv · 提交记录.json</code>']
             if s.get("receipt"):

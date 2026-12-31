@@ -338,6 +338,82 @@ class ReadOnlyWindowTests(unittest.TestCase):
             self.assertIsNone(panel.model)
 
 
+class ProjectReviewWindowTests(unittest.TestCase):
+    def test_registered_site_and_unfinished_preview(self):
+        from pbs_live import ProjectPanel
+        from pbs_live_contract import ProjectSession
+        from test_pbs_inspection import demo_profile
+        from test_pbs_live import GRANT, REG
+        from test_pbs_live_station import fixture
+
+        profile = demo_profile()
+        tags = [profile.site_tag(), replace(profile, server="second").site_tag()]
+        self.assertNotEqual(*tags)
+        operations = []
+
+        def call(action, **request):
+            operations.append(action)
+            if action == "connect":
+                return GRANT
+            stage = preview if action == "preview" else "frozen"
+            return dict(stage=stage, proof="b"*64, files=0, attachments=0)
+
+        home = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        with desktop_host.session(home, headless=True) as (_, _, browser):
+            ctx = browser.new_context(offline=True, service_workers="block")
+            page = ctx.new_page()
+            page.set_default_timeout(4000)
+
+            def click(action):
+                page.locator(f'[data-action="{action}"]').click()
+                panel.tick()
+
+            def review():
+                click("connect")
+                page.set_input_files("#structure", dict(name="test.sdf", mimeType="chemical/x-mdl-sdfile",
+                                                       buffer=fixture()))
+                page.fill("#candidate", "Sample")
+                page.select_option("#mode", "refine")
+                click("preview")
+
+            for i, tag in enumerate(tags):
+                panel = ProjectPanel(lambda: ProjectSession(REG, lambda: 0, call), site_tag=tag)
+                panel.bind(page, lambda: None)
+                preview = "blocked"
+                review()
+                for label in ("预览摘要", "Preview digest"):
+                    expect(page.locator("main")).to_have_attribute("data-step", "blocked")
+                    text = page.locator("body").inner_text()
+                    self.assertIn(label, text)
+                    self.assertIn("b"*12, text)
+                    self.assertNotIn(tags[1-i], text)
+                    self.assertEqual(page.locator("[data-action=status],[data-action=submit],[data-action=create]").count(), 0)
+                    click("language")
+                self.assertIsNone(panel.model.frozen_proof)
+                click("logout")
+                preview = "review"
+                review()
+                for step in ("review", "frozen"):
+                    if step == "frozen":
+                        click("create")
+                    expect(page.locator("main")).to_have_attribute("data-step", step)
+                    for lang in ("zh-CN", "en"):
+                        self.assertEqual(page.locator("html").get_attribute("lang"), lang)
+                        for width in (1024, 651, 650, 390):
+                            page.set_viewport_size(dict(width=width, height=840))
+                            text = page.locator("body").inner_text()
+                            self.assertIn(tag, text, (width, lang, step))
+                            self.assertNotIn(tags[1-i], text)
+                            self.assertNotIn(profile.host, text)
+                            self.assertTrue(page.evaluate("document.documentElement.scrollWidth <= innerWidth"))
+                        click("language")
+                panel.close()
+                if not i:
+                    page = ctx.new_page()
+            self.assertEqual(operations, ["connect", "preview", "connect", "preview", "create"] * 2)
+            ctx.close()
+
+
 class LiveProjectWindowTests(unittest.TestCase):
     def test_transfer_review_confirm_and_recheck_in_offline_context(self):
         from pbs_live import ProjectPanel

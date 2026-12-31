@@ -62,6 +62,30 @@ class Decisions(unittest.TestCase):
             self.assertRaises(ValueError, registration, dict(GRANT, walltime=value))
         self.assertEqual(len(self.calls), 1)
 
+    def test_unfinished_project_needs_reconnect_not_status(self):
+        self.events.update(preview="blocked", status="blocked")
+        initial = self.preview()
+        self.assertEqual(initial["step"], "blocked")
+        self.assertEqual(initial["receipt"], "b"*12)
+        self.assertIsNone(self.model.frozen_proof)
+        for op in ("status", "status", "submit", "create"):
+            self.assertRaises(PermissionError, self.next, op, confirmed=True)
+            self.assertEqual(self.model.view(), initial)
+        self.assertEqual([op for op, _ in self.calls], ["connect", "preview"])
+        self.next("logout")
+        self.next("connect")
+        self.assertEqual(self.preview()["step"], "blocked")
+        self.now += GRANT["ttl"] + 1
+        expired = self.model.view()
+        self.assertEqual(expired["step"], "expired")
+        self.assertNotIn("receipt", expired)
+        self.assertRaises(PermissionError, self.next, "status")
+        self.events["preview"] = "frozen"
+        self.next("connect")
+        self.assertEqual(self.preview()["step"], "frozen")
+        self.assertEqual(self.model.frozen_proof, "b"*64)
+        self.assertEqual([op for op, _ in self.calls], ["connect", "preview"] * 3)
+
     def test_frozen_proof_survives_wrong_ack_and_repeated_refresh(self):
         self.preview()
         self.next("create")
