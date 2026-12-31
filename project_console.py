@@ -17,7 +17,7 @@ import shlex
 import tempfile
 from cluster_config import EXTERNAL_WORKBOOKS, load_site, install_resources, runtime_text, missing_resources
 from project_inputs import candidate_id
-from v62_protocol import CPU_OPTIONS
+from v62_protocol import parse_cores, valid_cores
 from project_render import (initialize, manifest, preview_inputs, publish_overview,
                             settings_text, write_module_selection)
 from pbs_qstat import classify_job, job_record_exists
@@ -79,7 +79,7 @@ def prepare(project,structures,charge=0,multiplicity=1,cap=None,nmr_profile='orc
             hbond_profile='off',hbond_reserve_slots=None,sp_freq_window_kcal=None,calibration=calibration_profiles.DEFAULT,
             _pbs_target=None, v62=None, cores=None):
     if cores is not None:
-        if _pbs_target is not None or type(cores) is not int or cores not in CPU_OPTIONS:
+        if _pbs_target is not None or not valid_cores(cores):
             raise ValueError('核数选项限个人命令行建项，受管工程请使用站点授权资源')
     if v62 is not None:
         if ((_pbs_target is not None and getattr(_pbs_target, 'v62_options', None) != v62)
@@ -135,14 +135,19 @@ def prepare(project,structures,charge=0,multiplicity=1,cap=None,nmr_profile='orc
         cfg = project_config(cfg, task)
         if cores is not None:
             cfg['cores'] = cores
+            # Retain the total memory budget. Only lower a new project's per-process
+            # cap if the stock template would breach the strict 85% safety margin.
+            if cores * cfg['orca_maxcore_mb'] * 100 >= cfg['memory_gb'] * 1024 * 85:
+                cfg['orca_maxcore_mb'] = cfg['memory_gb'] * 1024 * 80 // (100 * cores)
+                print(f"保留工程内存预算，每核 MaxCore 调整为 {cfg['orca_maxcore_mb']} MB，请复核。")
+        if _pbs_target is not None:
+            cfg.update(_pbs_target.budget())
         if v62 is not None:
             from v62_protocol import configure
             configure(cfg, **v62)
         if v62 is not None or cores is not None:
             from project_options import validate_config
             validate_config(cfg)
-        if _pbs_target is not None:
-            cfg.update(_pbs_target.budget())
         atomic_text(project/'job.json',json.dumps(cfg,ensure_ascii=False,indent=2)+'\n')
         atomic_text(project/'project.ini',settings_text(cfg))
         publish_overview(project, cfg)
@@ -518,7 +523,7 @@ def main():
     p.add_argument('--auto-assign',action='store_true',dest='auto_assign',help='缺assignments.csv时按SELF-02单调排序自动归属后比较')
     p.add_argument('--batch-size',type=int,default=4,dest='batch_size',help='提交时每批候选数，默认4；候选更多时拆成多作业并发')
     p.add_argument('--calibration', choices=calibration_profiles.PROFILES, help='建项标定档，或本次比较临时覆盖 INI')
-    p.add_argument('--cores', type=int, choices=CPU_OPTIONS, help='个人 PBS 新建工程的核数，默认 8')
+    p.add_argument('--cores', type=parse_cores, metavar='N', help='个人 PBS 新建工程核数，默认 8，至少 2')
     p.add_argument('--protocol', choices=['v5', 'v6.2'], help='prepare --inputs 的计算内核，默认 v5')
     p.add_argument('--n-dft', type=int, help='V6.2 DFT 数量，普通 15，多氢键 20')
     p.add_argument('--n-sph', type=int, help='V6.2 代理 SPH 数量')

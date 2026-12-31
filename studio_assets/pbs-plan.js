@@ -1,7 +1,14 @@
 // Keep the legacy Studio v1 payload and its defaults independent of the PBS v6.2 plan.
 el('pbsSolvent').querySelector('[value="pyridine"]')?.remove();
 const pbsText = (zh,en) => window._studioLang==='en' ? en : zh;
+function pbsCoreCount() {
+  const preset=el('pbsCores').value;
+  const raw=preset==='custom' ? el('pbsCustomCores').value : preset;
+  return /^[1-9][0-9]*$/.test(raw) && Number(raw)>=2 && Number(raw)<=1000000 ? Number(raw) : null;
+}
 function pbsPlan() {
+  const cores=pbsCoreCount();
+  if (!cores) throw Error(pbsText('手动核数须为至少 2 的整数。','Enter a whole number of at least 2 cores.'));
   const chosen=selectedVariants(), v=chosen[0];
   if (state.importing || state.pendingCandidates.size || chosen.length!==1 || !v.sdf_text)
     throw Error(pbsText('请在第 2 步只选择一个带显式氢的三维 SDF 候选。','Choose one explicit-H 3D SDF in step 2.'));
@@ -20,7 +27,9 @@ function pbsPlan() {
   if (new TextEncoder().encode(sdf).length>131072 || !sdf.trimEnd().endsWith('M  END\n$$$$') ||
       sdf.split('$$$$').length!==2 || sdf.includes('\0'))
     throw Error(pbsText('请用单个无额外属性记录的 SDF，最大 128 KiB。','Use one plain SDF up to 128 KiB.'));
-  return {format:'AutoConfoNMR-PBS-V6.2-1',candidate,mode,solvent,n_dft:n,sdf};
+  const plan={format:'AutoConfoNMR-PBS-V6.2-1',candidate,mode,solvent,n_dft:n,sdf};
+  if(cores!==8) Object.assign(plan,{format:'AutoConfoNMR-PBS-V6.2-2',cores});
+  return plan;
 }
 function renderPbsPlan() {
   const pbs=el('studioTarget').value==='pbs';
@@ -28,7 +37,10 @@ function renderPbsPlan() {
   el('pbsRoute').hidden=!pbs;
   el('pbsV62').hidden=!visible;
   el('legacyPlan').hidden=visible;
+  const manual=visible && el('pbsCores').value==='custom';
+  el('pbsCustomCoreField').hidden=el('pbsCustomCores').disabled=!manual;
   if(!visible)return;
+  el('pbsCoreBadge').textContent='PBS · '+(pbsCoreCount()??'—')+' CPU';
   const label=el('pbsPreview');
   try {
     const q=pbsPlan(), poly=q.mode==='v62_polyol', n=q.n_dft;
@@ -36,7 +48,7 @@ function renderPbsPlan() {
     const v=selectedVariants()[0];
     const hint=!poly && (v.hbond_donors??state.structureDescriptors?.hbond_donors)>=2 &&
       polarHbondSolvents.has(q.solvent) ? pbsText('建议复核多氢键模式。','Consider the multiple H bond mode.') : '';
-    const parts=[candidateId(v)+' → '+q.candidate+' · '+q.solvent+' · 0 / 1',
+    const parts=[candidateId(v)+' → '+q.candidate+' · '+q.solvent+' · 0 / 1 · '+(q.cores??8)+' CPU',
       'CREST V4 → GFN2/ALPB → OMol → SPH ≤ '+sph+' → DFT ≤ '+n,
       'B97-3c '+(poly?'CPCM':'gas')+' → SMD → Shermo → PBE0/pcSseg-1 · CPCM',hint];
     label.replaceChildren(...parts.filter(Boolean).map(text=>{const p=document.createElement('p');p.textContent=text;return p;}));

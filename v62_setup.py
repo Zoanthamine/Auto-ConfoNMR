@@ -14,7 +14,7 @@ from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 from cluster_config import load_site, missing_resources
-from v62_protocol import CPU_OPTIONS, MODEL_SHA256
+from v62_protocol import CPU_DEFAULT, MODEL_SHA256, parse_cores
 
 ROOT = Path(__file__).resolve().parent
 PROFILE = ROOT/'config/cluster.v62.json'
@@ -214,7 +214,7 @@ def _manual_site():
         software[key] = _path(label, shutil.which(exe) or '')
     mpi = shutil.which('mpirun')
     software['openmpi'] = _path('Open MPI 根目录', Path(mpi).parent.parent if mpi else '')
-    print('当前流程限定 pub_cpu，个人命令行单节点默认 8 核，支持显式选择 16 核。Torque 路由站点需登记实际执行队列。')
+    print('当前流程限定 pub_cpu，个人命令行单节点默认 8 核，支持自定义核数。Torque 路由站点需登记实际执行队列。')
     queues = input('执行队列，逗号分隔，无路由则留空 > ').strip()
     scheduler = dict(type='pbs', queue='pub_cpu', walltime='24:00:00',
                      node_resource='nodes=1:ppn={cores}', extra_qsub_args=[])
@@ -329,7 +329,10 @@ def new_project(site, args):
             raise ValueError('工作台方案已有模式、溶剂和预算，请移除重复选项')
         with source.open('rb') as stream:
             cid, data, plan = decode(stream.read(2*LIMIT+1))
-        print('V6.2', cid, plan['mode'], plan['solvent'], args.cores, 'CPU · DFT ≤', plan['n_dft'])
+        if 'cores' in plan and args.cores is not None and args.cores != plan['cores']:
+            raise ValueError('核数与已导出方案不一致，请复核工作台设置')
+        args.cores = plan.get('cores', args.cores)
+        print('V6.2', cid, plan['mode'], plan['solvent'], args.cores or CPU_DEFAULT, 'CPU · DFT ≤', plan['n_dft'])
         with tempfile.TemporaryDirectory(dir=ROOT) as temp:
             sdf = Path(temp)/(cid+'.sdf')
             sdf.write_bytes(data)
@@ -372,7 +375,7 @@ print('POLYOL' if n >= 2 and sys.argv[2] in POLAR_HBOND_SOLVENTS else 'PLAIN')
     project = args.project or _path('新项目目录', Path(site['projects_root'])/(source.stem+'_v62'))
     cmd = [site['python'], '-B', str(ROOT/'project_console.py'), 'prepare',
            str(Path(project).expanduser().absolute()), '--inputs', str(source), '--solvent', solvent,
-           '--cores', str(args.cores), '--protocol', 'v6.2', '--hbond-profile', profile, '--n-dft', str(n)]
+           '--cores', str(args.cores or CPU_DEFAULT), '--protocol', 'v6.2', '--hbond-profile', profile, '--n-dft', str(n)]
     if args.n_sph is not None:
         cmd += ['--n-sph', str(args.n_sph)]
     subprocess.run(cmd, check=True)
@@ -400,7 +403,7 @@ def main(argv=None):
     new = actions.add_parser('new', allow_abbrev=False)
     for key in ('project', 'structure', 'solvent', 'profile'):
         new.add_argument('--'+key)
-    new.add_argument('--cores', type=int, choices=CPU_OPTIONS, default=8, help='个人站点单节点核数，默认 8')
+    new.add_argument('--cores', type=parse_cores, metavar='N', help='个人站点单节点核数，默认 8，至少 2')
     new.add_argument('--n-dft', type=int)
     new.add_argument('--n-sph', type=int)
     args = parser.parse_args(argv)

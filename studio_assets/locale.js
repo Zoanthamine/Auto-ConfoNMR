@@ -1,6 +1,9 @@
 var STUDIO_ZH_EN={
   'PBS 计算协议':'PBS protocol','V5 · 原有建项与导出':'V5 · standard setup and export',
   'V6.2 · 普通':'V6.2 · standard','V6.2 · 多氢键':'V6.2 · multiple H bonds',
+  '每项 CPU 核数':'CPU cores per job','手动核数':'Custom core count','手动设置':'Custom',
+  '8 核（默认）':'8 cores (default)','16 核':'16 cores',
+  '核数应用于每个 PBS 作业。使用受管向导时须匹配站点批准的资源档。':'Cores apply per PBS job. A managed wizard requires a matching approved allocation.',
   'PBS 候选编号':'PBS candidate ID','DFT 起点上限':'DFT starting structures',
   '导出 V6.2 方案 (.json)':'Export V6.2 plan (.json)','打开 PBS 向导':'Open PBS wizard',
   '只携带一个显式氢三维结构和计算选项。实验表、模型、账户和提交权限均不随方案导出。':'Only one explicit-H 3D structure and calculation settings are exported. No experiments, weights, account or permissions.',

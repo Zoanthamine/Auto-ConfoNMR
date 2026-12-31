@@ -207,12 +207,19 @@
     </select>
   </div>
   <section id="pbsV62" class="task-panel" hidden>
-    <div class="prepare-summary-head"><b>V6.2 · NMR_fast</b><span class="badge">PBS · 8 CPU</span></div>
+    <div class="prepare-summary-head"><b>V6.2 · NMR_fast</b><span class="badge" id="pbsCoreBadge">PBS · 8 CPU</span></div>
     <div class="form-grid">
       <div class="field"><label for="pbsCID">PBS 候选编号</label><input id="pbsCID" maxlength="24" placeholder="Sample1"></div>
       <div class="field"><label for="pbsSolvent">核磁溶剂</label><select id="pbsSolvent">{{solvent_options}}</select></div>
+      <div class="field"><label for="pbsCores">每项 CPU 核数</label>
+        <select id="pbsCores"><option value="8">8 核（默认）</option><option value="16">16 核</option><option value="custom">手动设置</option></select>
+      </div>
+      <div class="field" id="pbsCustomCoreField" hidden><label for="pbsCustomCores">手动核数</label>
+        <input id="pbsCustomCores" inputmode="numeric" pattern="[0-9]+" maxlength="7" placeholder="12" disabled>
+      </div>
       <div class="field"><label for="pbsDft">DFT 起点上限</label><input id="pbsDft" type="number" min="1" max="9999" step="1" value="6" required></div>
     </div>
+    <p class="hint">核数应用于每个 PBS 作业。使用受管向导时须匹配站点批准的资源档。</p>
     <div id="pbsPreview" class="prepare-summary" aria-live="polite"></div>
     <p class="hint">只携带一个显式氢三维结构和计算选项。实验表、模型、账户和提交权限均不随方案导出。</p>
     <div class="toolbar">

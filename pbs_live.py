@@ -27,29 +27,57 @@ _LISTEN = """limit => {
     const field = id => document.getElementById(id)
     const mode = field('mode')
     if (mode && field('v62Dft')) {
+        const coreChoice = field('v62Cores'), custom = field('v62CustomCores')
+        const preset = field('preset'), preview = main.querySelector('[data-action=preview]')
+        let requested = null, previous = null, standardPreset = preset.value
+        const setCores = n => {
+            coreChoice.value = n===8 || n===16 ? String(n) : 'custom'
+            custom.value = coreChoice.value==='custom' ? String(n) : ''
+        }
+        setCores(8)
         const sync = () => {
             const advanced = ['v62','v62_polyol'].includes(mode.value)
             main.querySelectorAll('[data-v62]').forEach(x => x.hidden = !advanced)
             field('v62Solvent').disabled = field('v62Dft').disabled = !advanced
-            const presets = Array.from(field('preset').options)
-            presets.forEach(o => o.disabled = advanced && o.dataset.cores !== '8')
-            if (presets.some(o => o.disabled && o.selected))
-                field('preset').value = presets.find(o => !o.disabled).value
+            const manual = advanced && coreChoice.value === 'custom'
+            field('customCoreField').hidden = custom.disabled = !manual
+            coreChoice.disabled = !advanced
+            const value = manual ? custom.value : coreChoice.value
+            const cores = /^[1-9][0-9]*$/.test(value) ? Number(value) : 0
+            const options = Array.from(preset.options)
+            if (advanced && previous===false) standardPreset = preset.value
+            for (const o of options) {
+                const usable = !advanced || (o.dataset.v62Ok==='1' && Number(o.dataset.cores)===cores)
+                o.disabled = o.hidden = !usable
+            }
+            if (!advanced && previous===true) preset.value = standardPreset
+            if (!preset.selectedOptions.length || preset.selectedOptions[0].disabled)
+                preset.value = options.find(o => !o.disabled)?.value ?? ''
+            const blocked = advanced && (!preset.value || (requested!==null && requested!==cores))
+            field('coreWarning').hidden = !blocked
+            preview.disabled = blocked
+            previous = advanced
         }
-        mode.onchange = sync
+        mode.onchange = coreChoice.onchange = custom.oninput = sync
         sync()
         field('structure').onchange = async () => {
             const file = field('structure').files[0]
+            if (requested!==null) setCores(8)
+            requested = null
+            sync()
             if (!file || file.size>limit || !file.name.toLowerCase().endsWith('.json')) return
             try {
                 const plan = JSON.parse(await file.text())
                 if (pending || file!==field('structure').files[0] || !main.isConnected ||
-                    plan.format!=='AutoConfoNMR-PBS-V6.2-1' ||
+                    !['AutoConfoNMR-PBS-V6.2-1','AutoConfoNMR-PBS-V6.2-2'].includes(plan.format) ||
                     !Array.from(mode.options).some(o => o.value===plan.mode)) return
                 field('candidate').value = plan.candidate
                 mode.value = plan.mode
                 field('v62Solvent').value = plan.solvent
                 field('v62Dft').value = plan.n_dft
+                if (plan.format==='AutoConfoNMR-PBS-V6.2-2')
+                    requested = Number.isInteger(plan.cores) ? plan.cores : 0
+                setCores(requested ?? 8)
                 sync()
             } catch { /* Host decoder rejects malformed requests before connecting. */ }
         }
@@ -76,6 +104,8 @@ _LISTEN = """limit => {
                 item.mode = field('mode').value
                 item.preset = Number(field('preset').value)
                 if (['v62','v62_polyol'].includes(item.mode)) {
+                    const selected = field('v62Cores').value
+                    item.cores = Number(selected==='custom' ? field('v62CustomCores').value : selected)
                     item.solvent = field('v62Solvent').value
                     item.n_dft = field('v62Dft').valueAsNumber
                 }
@@ -195,7 +225,8 @@ class ProjectPanel:
             try:
                 raw = base64.b64decode(item["content"], validate=True)
                 spec, data = describe(raw, item["candidate"], item["mode"], item["preset"],
-                                      solvent=item.get("solvent"), n_dft=item.get("n_dft"))
+                                      solvent=item.get("solvent"), n_dft=item.get("n_dft"),
+                                      cores=item.get("cores", 8))
                 kwargs.update(spec=spec, data=data)
             except Exception:
                 self._render(failure="file")

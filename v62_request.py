@@ -3,17 +3,25 @@ import json
 import re
 
 from solvent_options import CREST_ALPB_SOLVENTS
+from v62_protocol import CPU_DEFAULT, valid_cores
 
 MODES = ('v62', 'v62_polyol')
 FORMAT = 'AutoConfoNMR-PBS-V6.2-1'
+FORMAT_CORES = 'AutoConfoNMR-PBS-V6.2-2'
 LIMIT = 131072
 
 
-def options(mode, solvent, n_dft):
+def options(mode, solvent, n_dft, cores=CPU_DEFAULT):
     if (mode not in MODES or type(solvent) is not str or solvent not in CREST_ALPB_SOLVENTS
             or type(n_dft) is not int or not 1 <= n_dft <= 9999):
         raise ValueError('V6.2 requires a supported ALPB solvent and a positive DFT budget')
-    return dict(mode=mode, solvent=solvent, n_dft=n_dft)
+    if not valid_cores(cores):
+        raise ValueError('Invalid V6.2 core count')
+    plan = dict(mode=mode, solvent=solvent, n_dft=n_dft)
+    # Keep the original 8-core structure, freeze receipts and project identities.
+    if cores != CPU_DEFAULT:
+        plan['cores'] = cores
+    return plan
 
 
 def profile(mode):
@@ -23,7 +31,7 @@ def profile(mode):
 
 
 def review(spec):
-    return options(spec['mode'], spec['solvent'], spec['n_dft'])
+    return options(spec['mode'], spec['solvent'], spec['n_dft'], spec.get('cores', CPU_DEFAULT))
 
 
 def decode(raw):
@@ -36,8 +44,11 @@ def decode(raw):
     if type(raw) is not bytes or not 0 < len(raw) <= 2*LIMIT:
         raise ValueError('Invalid PBS plan size')
     item = json.loads(raw.decode('utf8'), object_pairs_hook=unique)
-    if (type(item) is not dict or item.keys() != {'format','candidate','mode','solvent','n_dft','sdf'}
-            or item['format'] != FORMAT or type(item['candidate']) is not str
+    if type(item) is not dict or item.get('format') not in (FORMAT, FORMAT_CORES):
+        raise ValueError('Unknown V6.2 plan format')
+    extra = {'cores'} if item['format'] == FORMAT_CORES else set()
+    if (item.keys() != extra | {'format','candidate','mode','solvent','n_dft','sdf'}
+            or type(item['candidate']) is not str
             or not re.fullmatch('[A-Za-z][A-Za-z0-9_]{0,23}', item['candidate'])
             or type(item['sdf']) is not str):
         raise ValueError('Expected one V6.2 Studio structure and its calculation choices')
@@ -45,7 +56,11 @@ def decode(raw):
     if (not 1 <= len(data) <= LIMIT or b'\0' in data or b'\r' in data or data.count(b'$$$$') != 1
             or data.count(b'M  END') != 1 or not data.rstrip().endswith(b'M  END\n$$$$')):
         raise ValueError('Expected one SDF structure without extra records')
-    return item['candidate'], data, review(item)
+    plan = review(item)
+    if 'cores' in item:
+        # An explicit request stays pinned even for an external v2 plan asking for 8.
+        plan['cores'] = item['cores']
+    return item['candidate'], data, plan
 
 
 def check_job(job, plan):
@@ -54,9 +69,8 @@ def check_job(job, plan):
     if not enabled(job):
         raise ValueError('Missing V6.2 protocol')
     validate(job)
-    # This handoff is for registered projects. CLI resources are not a station grant.
-    if job['cores'] != 8:
-        raise ValueError('The managed V6.2 wizard requires 8 cores')
+    if not valid_cores(plan.get('cores', CPU_DEFAULT)) or job['cores'] != plan.get('cores', CPU_DEFAULT):
+        raise ValueError('The managed V6.2 core count differs from the reviewed plan')
     mode, n = plan['mode'], plan['n_dft']
     poly = profile(mode) == 'polyol'
     if (job['solvent'] != plan['solvent'] or job.get('hbond_profile', 'off') != profile(mode)

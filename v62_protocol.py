@@ -5,7 +5,7 @@ import json
 from science_runtime import digest, require
 
 PROTOCOL = 'AutoConfoNMR_V6.2'
-CPU_OPTIONS = (8, 16)
+CPU_DEFAULT = 8
 ENGINE = 'crest_v4_gfn2_gfnff'
 KCAL = 627.509474
 MODEL_SHA256 = '9b64b4fd5153ca578c694abc57806d8111050de6ff652e695c9b525bc4d36469'
@@ -17,6 +17,17 @@ FIXED = dict(protocol=PROTOCOL, sampling_engine=ENGINE, sampling_solvation='alpb
              opt_solvation='none')
 THERMO = dict(T=298.15, P=1., ilowfreq=2, intpvib=100, sclZPE=1., sclheat=1.,
               sclS=1., sclCV=1., conc=0, imode=0, defmass=3)
+
+
+def valid_cores(value):
+    """Single-node parallel jobs use the same integer range as registered PBS options."""
+    return type(value) is int and 2 <= value <= 10**6
+
+
+def parse_cores(text):
+    if not text.isascii() or not text.isdecimal() or not valid_cores(int(text)):
+        raise ValueError('Expected a parallel CPU count of at least 2')
+    return int(text)
 
 
 def enabled(cfg):
@@ -61,7 +72,7 @@ def validate(cfg):
             'COSMO-RS reserved for polyol')
     for key, value in fixed(cfg).items():
         require(cfg.get(key) == value, 'Incompatible V6.2 setting: '+key)
-    require(type(cfg.get('cores')) is int and cfg['cores'] in CPU_OPTIONS, 'V6.2 requires 8 or 16 CPU cores')
+    require(valid_cores(cfg.get('cores')), 'V6.2 requires at least 2 CPU cores')
     require(cfg['charge'] == 0 and cfg['multiplicity'] == 1 and
             all(str(c['input']).lower().endswith('.sdf') for c in cfg['candidates']),
             'V6.2 requires neutral singlets and explicit-H SDF files')

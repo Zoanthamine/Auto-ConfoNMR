@@ -113,7 +113,7 @@ class ProtocolTests(unittest.TestCase):
             plan = v62_request.options('v62_polyol' if layer else 'v62', cfg['solvent'], cfg['v62']['N_dft'])
             with self.assertRaisesRegex(ValueError, 'managed'):
                 v62_request.check_job(cfg, plan)
-            for invalid in (0, 1, 15, 24, True, 16., '16'):
+            for invalid in (-1, 0, 1, 1000001, True, 16., '16'):
                 with self.subTest(cores=invalid), self.assertRaises(ValueError):
                     v.validate(dict(cfg, cores=invalid))
             with self.assertRaisesRegex(ValueError, 'MaxCore'):

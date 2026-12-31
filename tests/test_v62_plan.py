@@ -29,12 +29,21 @@ class PlanTests(unittest.TestCase):
         import project_console
         for args in (['submit','existing','--cores','16'],
                      ['prepare','new','--from-export','plan.json','--cores','16'],
-                     ['prepare','new','--inputs','A.sdf','--cores','15']):
+                     ['prepare','new','--inputs','A.sdf','--cores','1']):
             with patch.object(sys,'argv',['project_console.py',*args]), redirect_stderr(StringIO()), \
                     patch.object(project_console,'prepare') as prepare, self.assertRaises(SystemExit) as failure:
                 project_console.main()
             self.assertEqual(failure.exception.code, 2)
             prepare.assert_not_called()
+
+    def test_explicit_cpu_format(self):
+        plan = dict(format=q.FORMAT_CORES, candidate='G1', mode='v62', solvent='dmso', n_dft=6,
+                    sdf='x\nM  END\n$$$$\n')
+        self.assertRaises(ValueError, q.decode, json.dumps(plan).encode())
+        for n in [True, 1, 0, None, 16.0, '16', 1000001, -2]:
+            self.assertRaises(ValueError,q.decode,json.dumps(dict(plan,cores=n)).encode())
+        for n in (8,12,16,32):
+            self.assertEqual(q.decode(json.dumps(dict(plan,cores=n)).encode())[2]['cores'],n)
 
     def test_payload_shape_and_ranges(self):
         data = dict(format=q.FORMAT, candidate='G1', mode='v62_polyol', solvent='dmso', n_dft=6,
@@ -57,13 +66,15 @@ class PlanTests(unittest.TestCase):
             site.update(resource_bundle=str(root),python=sys.executable)
             site['software'].update(xtb='/tools/xtb', mace_model='/tools/omol')
             (root/'isostat').write_text('dummy')
-            for mode, cores in ((m, k) for m in q.MODES for k in (8, 16)):
+            for mode, cores in ((m, k) for m in q.MODES for k in (8, 12, 16, 32)):
                 project = root/(mode+str(cores))
                 raw=dict(format=q.FORMAT,candidate='Glc',mode=mode,solvent='dmso',n_dft=6,sdf=structure())
+                if cores in (12,32):
+                    raw.update(format=q.FORMAT_CORES,cores=cores)
                 path=root/'plan.json'
                 path.write_text(json.dumps(raw))
                 cmd=['new','--structure',str(path),'--project',str(project)]
-                if cores != 8:
+                if cores == 16:
                     cmd += ['--cores', str(cores)]
                 real_run=v62_setup.subprocess.run
                 def freeze(argv,**kwargs):
@@ -76,6 +87,9 @@ class PlanTests(unittest.TestCase):
                         patch.object(v62_setup.subprocess,'run',side_effect=freeze):
                     with self.assertRaisesRegex(ValueError,'重复'):
                         v62_setup.main(cmd+['--solvent','methanol'])
+                    if cores in (12,32):
+                        with self.assertRaisesRegex(ValueError,'核数'):
+                            v62_setup.main(cmd+['--cores','8'])
                     v62_setup.main(cmd)
                 cfg=json.loads((project/'job.json').read_bytes())
                 self.assertEqual((cfg['cores'], cfg['v62']['N_sph'], cfg['v62']['N_dft']),
@@ -87,7 +101,7 @@ class PlanTests(unittest.TestCase):
                 import pbs_preflight
                 pbs_preflight._v62_decks(project, cfg)
                 mol = Chem.MolFromMolBlock(raw['sdf'], removeHs=False)
-                for reported in (cores, 24-cores):
+                for reported in (cores, 8 if cores != 8 else 16):
                     slot = root/(project.name+'-dry-'+str(reported))
                     slot.mkdir()
                     msg = ('Version 3.1.0\nDry run was requested\n--v4 : iMTD-sMTD\n'
@@ -108,6 +122,8 @@ class PlanTests(unittest.TestCase):
         import project_config_reader
         _, reviewed, _ = project_config_reader.read_project(project, rules=nmrflow.project_rules(), frozen=False)
         self.assertEqual(reviewed['cores'], cores)
+        self.assertEqual(reviewed['memory_gb'], 60)
+        self.assertEqual(reviewed['orca_maxcore_mb'], 1536 if cores==32 else 3000)
         self.assertEqual(cfg['cores'], cores)
         self.assertIn(f'cores = {cores}\n', (project/'project.ini').read_text(encoding='utf8'))
         for template in ('nodes=1:ppn={cores}', 'select=1:ncpus={cores}'):
@@ -160,6 +176,24 @@ class PlanTests(unittest.TestCase):
             cid,data,plan=q.decode(started.value.path().read_bytes())
             self.assertEqual((cid,plan),('Diol',q.options('v62_polyol','dmso',6)))
             self.assertIn(b'M  END',data)
+            expect(page.locator('#pbsCores')).to_have_value('8')
+            expect(page.locator('#pbsCustomCores')).to_be_hidden()
+            self.assertEqual(json.loads(started.value.path().read_bytes())['format'],q.FORMAT)
+            for option, n in [('16',16),('custom',12)]:
+                page.select_option('#pbsCores',option)
+                if option=='custom':
+                    expect(page.locator('#pbsCustomCores')).to_be_visible()
+                    for bad in ('','0','1','2.5','-2','1e1','1000001'):
+                        page.fill('#pbsCustomCores',bad)
+                        expect(page.locator('#pbsPlanSave')).to_be_disabled()
+                    page.fill('#pbsCustomCores',str(n))
+                expect(page.locator('#pbsCoreBadge')).to_contain_text(f'{n} CPU')
+                expect(page.locator('#pbsPreview')).to_contain_text(f'{n} CPU')
+                with page.expect_download() as saved:
+                    page.click('#pbsPlanSave')
+                raw=saved.value.path().read_bytes()
+                self.assertEqual(json.loads(raw)['format'],q.FORMAT_CORES)
+                self.assertEqual(q.decode(raw)[2],q.options('v62_polyol','dmso',6,n))
             page.select_option('#pbsProtocol','v62')
             expect(page.locator('#pbsPreview')).to_contain_text('SPH ≤ 40')
             page.click('[data-target="local"]')

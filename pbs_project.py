@@ -136,7 +136,7 @@ class Upload:
                               budget=target.budget(), input=self.input_sha256, scope=scope)
         self.v62 = v62_request.review(v62) if v62 is not None else None
         if self.v62 is not None:
-            _require(self.target.cores == 8 and scope == "structures" and len(self.manifest["candidates"]) == 1
+            _require(self.target.cores == self.v62.get("cores", 8) and scope == "structures" and len(self.manifest["candidates"]) == 1
                      and "sdf" in self.manifest["candidates"][0] and self.manifest["solvent"] == self.v62["solvent"]
                      and not quick_conformers(self.manifest["modules"]))
             self._identity["v62"] = dict(self.v62)
