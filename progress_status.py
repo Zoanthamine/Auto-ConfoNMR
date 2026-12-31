@@ -61,7 +61,15 @@ def stage_label(cwd,run):
     labels={'freq':'频率','sp':'ORCA单点','crest_gff':'CREST GFN-FF搜索','crest_gfn2':'CREST GFN2搜索',
             'gfn2_crest':'CREST 池 GFN2 精修','gfn2_openconf':'OpenConf 池 GFN2 精修','gfn2':'GFN2聚类',
             'coupling':'J耦合','coupling_du4':'CH2 DU4耦合','coupling_shielding':'J分支屏蔽'}
-    if re.fullmatch(r'nmr\d+',stage):label=stage.upper()
+    if len(parts) == 3 and parts[0] == 'sampling' and re.fullmatch(r'c\d+', parts[1]):
+        label = {'opt':'GFN2/ALPB 优化', 'alpb':'GFN2 溶液单点', 'gas':'GFN2 气相单点',
+                 'sph':'代理 SPH'}.get(stage, stage)
+    elif stage == 'crest_v4':label='CREST V4 搜索'
+    elif stage == 'sph':label='终点 SPH'
+    elif stage == 'rescue_freq':label='补救频率'
+    elif stage == 'rescue_sp':label='补救单点'
+    elif stage.startswith('nmrNMR_'):label=stage[3:]
+    elif re.fullmatch(r'nmr\d+',stage):label=stage.upper()
     elif re.fullmatch(r'opt\d*',stage):label='DFT优化'+stage[3:]
     elif re.fullmatch(r'ecd\d+',stage):label=stage.upper()
     else:label=labels.get(stage,stage or '阶段切换')
@@ -90,6 +98,16 @@ def candidate_snapshot(candidate,cfg,output,events):
             key='opt' if re.fullmatch(r'opt\d*',stage.name) else stage.name
             stages.setdefault(key,set()).add(d.name)
     gfn2=manifest.get('ensemble_total') if manifest else None
+    if cfg.get('v62'):
+        audit=read_json(run/'v62_audit.json',warnings)
+        gfn2=audit.get('gfn2_count') if isinstance(audit,dict) else None
+        if gfn2 is None and manifest:
+            gfn2=manifest.get('v62_summary',{}).get('GFN2')
+        for key, original in [('rescue_freq','freq'), ('rescue_sp','sp')]:
+            recovered=stages.get(key,set())
+            stages.setdefault(original,set()).update(recovered)
+            if original=='freq':
+                rejected.difference_update(recovered)
     if gfn2 is None:
         ensemble=next((f for f in (run/'sampling/gfn2.xyz',run/'sampling/gfn2/cluster.xyz') if f.is_file()),None)
         if ensemble:gfn2=xyz_count(ensemble,warnings)

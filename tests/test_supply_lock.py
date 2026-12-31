@@ -17,7 +17,7 @@ from test_supply_verify import TARGETS
 
 # Human-reviewed additions to the existing project snapshot. Never glob membership.
 COMMON = """
-project_freeze managed_publication
+project_freeze managed_publication v62_setup
 attempt_artifacts candidate_accounting candidate_evidence candidate_identity candidate_refinement
 effective_plan ledger_capacity ledger_dispatch ledger_project ledger_store local_ledger local_project
 managed_host managed_jobs managed_recovery managed_reports managed_resources managed_unit managed_v5

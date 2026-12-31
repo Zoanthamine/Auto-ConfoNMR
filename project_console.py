@@ -104,7 +104,11 @@ def prepare(project,structures,charge=0,multiplicity=1,cap=None,nmr_profile='orc
     if len(structures)==1 and needs_workbooks:
         checks = [name for key, name in (('dp5', 'DP5'), ('ann_pra', 'ANN-PRA')) if task['modules'][key]]
         print('单候选报告会列出可用的位移误差。已选独立质检为 '+('、'.join(checks) or '无')+'。')
-    site=load_site() if _pbs_target is None else _pbs_target.configuration(final)
+    v62_site = ROOT/'config/cluster.v62.json'
+    if v62 is not None and v62_site.is_file():
+        site = load_site(v62_site)
+    else:
+        site = load_site() if _pbs_target is None else _pbs_target.configuration(final)
     missing=missing_resources(site,needs_workbooks)
     if missing:raise ValueError('外部资源缺少：'+', '.join(missing))
     reserved = (site.get('pbs_publication') == 'private_reserved' and

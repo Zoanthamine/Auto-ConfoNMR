@@ -135,6 +135,7 @@
     "v62_geometry.py",
     "v62_protocol.py",
     "v62_proxy.py",
+    "v62_setup.py",
     "verified_ensemble.py",
     "workflow_cli.py",
     "workflow_execution.py",
@@ -148,7 +149,7 @@
   "role": "remote",
   "schema": 1,
   "tree": {
-    "bytes": 2358929,
-    "sha256": "03194147b84eae82f80c5a182f5ff9b58e5ac45bd1a8a72d14016e51cc18731f"
+    "bytes": 2381426,
+    "sha256": "d92ff67710b4dba66e6f0197721e63af63ab2a8a2ad44d78f953185ec9536453"
   }
 }
