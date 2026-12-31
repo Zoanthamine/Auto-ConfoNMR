@@ -48,7 +48,22 @@ class PublicationTests(unittest.TestCase):
         result = json.loads(marker.read_bytes())["result"]
         report = self.project / result["samples"][0]["result"] / "诊断报告.html"
         report.unlink()
-        self.callback()
+        # A transient share violation while committing the new coupling folder must
+        # not leave the old receipt pointing at a report that no longer exists.
+        import os
+        rename = Path.rename
+        blocked = []
+
+        def share_violation(source, target):
+            if source.name.startswith(".coupling_pending_") and target.name == "coupling" and not blocked:
+                blocked.append(target)
+                raise PermissionError("transient Windows sharing conflict")
+            return rename(source, target)
+
+        with patch("science_runtime.os", wraps=os) as platform, patch.object(Path, "rename", share_violation):
+            platform.name = "nt"
+            self.callback()
+        self.assertEqual(len(blocked), 1)
         new = json.loads(marker.read_bytes())["result"]
         replacement = self.project / new["samples"][0]["result"] / "诊断报告.html"
         self.assertTrue(replacement.is_file(), "cache hit on deleted report")

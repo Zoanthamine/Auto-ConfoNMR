@@ -64,8 +64,8 @@
     "sha256": "93c5ebb7af4c927fe54cf3c5fc48c27096446cdf0b2c6c70957c1304ed0b0280"
   },
   "coupling.py": {
-    "bytes": 45015,
-    "sha256": "45df1039a7bc4801891922464fcb5219e17fa985e377aa035f22d28b7019b5df"
+    "bytes": 45046,
+    "sha256": "bf77542fdc146439e8102a0a6a6414fc8f339c4f6c4758efefaa510f5448f87b"
   },
   "coupling_methods.py": {
     "bytes": 8170,
