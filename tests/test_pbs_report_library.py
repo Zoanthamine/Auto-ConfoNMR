@@ -14,14 +14,13 @@ from simlab.delivery_flow import DeliveryLab
 
 
 class Fixture:
-    def __init__(self, root):
-        lab = DeliveryLab(root, site="1"*64, account="2"*64, project="3"*64, candidates=("A",), large=True)
+    def __init__(self, root, *, mode="refine", candidate="A", proof="4"*64):
+        lab = DeliveryLab(root, site="1"*64, account="2"*64, project="3"*64, candidates=(candidate,), large=True)
         lab.publish()
-        proof = "4"*64
-        release = replace(lab.release, execution=fingerprint([proof, "refine", lab.release.pointer]))
+        release = replace(lab.release, execution=fingerprint([proof, mode, lab.release.pointer]))
         self.enabled = True
         self.source = Projection(Export(lab.remote, release, "derived", authorize=lambda *_: self.enabled))
-        self.row = dict(pin=self.source.pin, proof=proof, mode="refine")
+        self.row = dict(pin=self.source.pin, proof=proof, mode=mode)
         self.fail = None
         self.log = []
 
@@ -71,6 +70,91 @@ class ReportFlow(unittest.TestCase):
         self.assertGreater(stats["reused"], 0)
         self.assertGreater(stats["received"], 0)
 
+    def test_process_exit_before_index_commit(self):
+        import subprocess
+        import sys
+        from dataclasses import asdict
+
+        # Keep an older receipt live throughout the interrupted transfer.
+        older = self.root / "older"
+        older.mkdir()
+        old = Fixture(older, mode="quick")
+        self.lib.save(Remote(old.call, old.row))
+        code = """
+import json, os, sys
+from pathlib import Path
+from unittest.mock import patch
+sys.path.insert(0, "tests")
+from test_pbs_report_library import Fixture
+from pbs_report_library import Library, Remote, _release
+from pbs_report_site import Projection
+from pbs_release import Export
+root = Path(sys.argv[1])
+row, release = json.load(sys.stdin)
+host = Fixture.__new__(Fixture)
+host.row, host.log, host.fail = row, [], None
+host.source = Projection(Export(root / "endpoint", _release(release), "derived", authorize=lambda *_: True))
+replace = os.replace
+def interrupt(src, dst):
+    if Path(dst).name == "index.json" and Path(dst).parent.name == "pending-" + row["pin"]:
+        os._exit(73)
+    return replace(src, dst)
+with patch("os.replace", interrupt):
+    Library(root / "desk").save(Remote(host.call, row))
+"""
+        run = subprocess.run([sys.executable, "-B", "-c", code, self.root],
+                             cwd=Path(__file__).resolve().parents[1], timeout=45,
+                             input=json.dumps([self.host.row, asdict(self.host.source.release)]).encode())
+        self.assertEqual(run.returncode, 73)
+        self.assertEqual(len(self.lib.entries()), 1)
+        self.assertTrue(self.lib.open(old.row["pin"]).preview())
+        for _ in range(2):
+            src = self.remote()
+            stats = self.lib.save(src)
+            self.assertEqual((stats["received"], stats["reused"]), (0, src.size))
+        self.assertNotIn("report-block", self.host.log)
+        self.assertEqual(sum(e["pin"] == self.pin for e in self.lib.entries()), 1)
+        self.assertTrue(self.lib.open(self.pin).preview())
+        self.assertTrue(self.lib.open(old.row["pin"]).preview())
+
+    def test_unknown_staging_file_is_never_removed_or_published(self):
+        self.host.fail = 3
+        self.assertRaises(ConnectionError, self.lib.save, self.remote())
+        extra = self.lib.cache / self.pin / ("pending-" + self.pin) / "tmp-unknown"
+        extra.write_bytes(b"unknown")
+        self.assertRaisesRegex(ValueError, "inventory", self.lib.save, self.remote())
+        self.assertEqual(extra.read_bytes(), b"unknown")
+        self.assertFalse(self.lib.entries())
+
+    def test_mode_and_legacy_receipts(self):
+        for mode in ("quick", "refine"):
+            root = self.root / mode
+            root.mkdir()
+            host = Fixture(root, mode=mode)
+            lib = Library(root / "lib")
+            pin, proof = host.row["pin"], host.row["proof"]
+            lib.save(Remote(host.call, host.row))
+            host.log.clear()
+            self.assertEqual(Library(lib.base).entries()[0]["mode"], mode)
+            self.assertTrue(lib.open(pin, proof).preview())
+            path = lib.registry / (pin + ".json")
+            row = json.loads(path.read_bytes())
+            row["mode"] = "refine" if mode == "quick" else "quick"
+            path.write_text(json.dumps(row))
+            self.assertEqual(lib.entries(), [None])
+            self.assertRaises(ValueError, lib.open, pin)
+            self.assertRaises(ValueError, lib.open, pin, proof)
+            del row["schema"], row["proof"]
+            path.write_text(json.dumps(row))
+            self.assertIsNone(lib.entries()[0]["mode"])
+            self.assertFalse(lib.entries(proof))
+            self.assertRaises(ValueError, lib.open, pin, proof)
+            self.assertTrue(lib.open(pin).preview())
+            self.assertFalse(host.log)
+            self.assertEqual(lib.save(Remote(host.call, host.row))["received"], 0)
+            self.assertEqual(lib.entries(proof)[0]["mode"], mode)
+            self.assertRaises(ValueError, lib.open, pin, "9"*64)
+
     def test_expired_and_revoked(self):
         r = self.remote()
         r.until = 0
@@ -102,38 +186,132 @@ class ReportFlow(unittest.TestCase):
 
 
 class GrantTests(unittest.TestCase):
-    def test_endpoint_whitelist_expiry_replacement_and_pending_publication(self):
+    def freeze(self, mode):
         import os
-        import time
-        from pbs_report_site import ReportDesk, inspect_project
+        import test_pbs_live_station as station
+        from report_publication import project_reader
+        from science_config import resolve_calculation_paths
+        from hashlib import sha256
+
+        case = station.PrivateSite()
+        self.addCleanup(case.doCleanups)
+        case.setUp()
+        case.spec["mode"] = mode
+        case.create()
+        self.project, = case.root.glob("p-*")
+        project = self.project
+        path = project / "preflight.json"
+        plan = json.loads(path.read_bytes())
+        self.owner = plan["plan"]["owner"]["user"]
+        if os.name == "nt":
+            # PrivateSite skips the Linux line-ending checks on Windows.
+            self.enterContext(patch("pbs_report_site.private"))
+            plan["files"] = {name: sha256((project / name).read_bytes()).hexdigest()
+                             for name in ("job.json", "pbs-freeze.json", "inputs/Sample.sdf")}
+            path.write_text(json.dumps(plan), encoding="utf8")
+        self.inputs = dict(schema=1, authority="pbs", freeze_id=None, resources={"runtime": "fixture"},
+                           config=resolve_calculation_paths(project_reader()(project)[1], project),
+                           samples=[dict(sample="single", paired=False)],
+                           candidates={"Sample": dict(input_sha256=plan["files"]["inputs/Sample.sdf"],
+                                                      manifest="2"*64, artifacts="3"*64)})
+        self.status = "prediction" if mode == "refine" else "conformers_only"
+        return case.root
+
+    def publish(self, *, paired=False):
         from simlab.delivery_flow import render
         import report_store
-        import report_index
 
-        root = Path(self.enterContext(TemporaryDirectory())).resolve()
-        lab = DeliveryLab(root, candidates=("A",))
-        lab.publish()
-        project = root / ("p-" + "1"*24)
-        project.mkdir(mode=0o700)
-        inputs = report_index.latest(lab.remote)["inputs"]
-        inputs.update(resources={"runtime": "fixture"})
-        report_store.publish(project, lambda: inputs, lambda *args: render(*args, large=False))
-        manifest = report_index.latest(project)
-        auto = dict(status="complete", result=dict(version=manifest["version"], status="prediction",
+        def build(*args):
+            rows, files = render(*args, large=False)
+            if paired is not None:
+                rows[0]["paired"] = paired
+            return rows, files
+
+        manifest = report_store.publish(self.project, lambda: self.inputs, build)
+        auto = dict(status="complete", result=dict(version=manifest["version"], status=self.status,
                     input_sha256=manifest["input_sha256"], samples=manifest["samples"]))
-        (project / "过程文件").mkdir()
-        (project / "过程文件/automatic_postprocess.json").write_text(json.dumps(auto), encoding="utf8")
-        plan = dict(plan=dict(owner=dict(user="approved"), groups=[["A"]]))
-        (project / "preflight.json").write_text(json.dumps(plan), encoding="utf8")
-        if os.name == "nt":
-            self.enterContext(patch("pbs_report_site.private"))
-        proof, mode, projection = inspect_project(project, "approved", lambda *_: True)
+        out = self.project / "过程文件"
+        out.mkdir(exist_ok=True)
+        (out / "automatic_postprocess.json").write_text(json.dumps(auto), encoding="utf8")
+
+    def inspect(self):
+        from pbs_report_site import inspect_project
+        return inspect_project(self.project, self.owner, lambda *_: True)
+
+    def test_quick_and_same_name_wrong_input_or_protocol(self):
+        self.freeze("quick")
+        self.publish()
+        self.assertEqual(self.inspect()[1], "quick")
+        source = self.inputs["candidates"]["Sample"]
+        original = source["input_sha256"]
+        source["input_sha256"] = "0"*64
+        self.publish()
+        self.assertRaisesRegex(ValueError, "candidate input", self.inspect)
+        source["input_sha256"] = original
+        self.status = "prediction"
+        self.publish()
+        self.assertRaisesRegex(ValueError, "mode", self.inspect)
+
+    def test_refine_requires_exact_method_and_unpaired_evidence(self):
+        self.freeze("refine")
+        self.publish(paired=None)
+        self.assertRaisesRegex(ValueError, "mixed publication", self.inspect)
+        self.inputs["config"]["methods"].append("NMR_acc")
+        self.publish()
+        self.assertRaisesRegex(ValueError, "configuration", self.inspect)
+        self.inputs["config"]["methods"].pop()
+        self.publish()
+        self.assertEqual(self.inspect()[1], "refine")
+        (self.project / "job.json").write_bytes(b"{}")
+        self.assertRaisesRegex(ValueError, "Frozen file", self.inspect)
+
+    def test_pdb_requires_matching_frozen_reference_sdf(self):
+        from hashlib import sha256
+        from science_config import resolve_calculation_paths
+
+        self.freeze("refine")
+        project = self.project
+        record = json.loads((project / "preflight.json").read_bytes())
+
+        def write(name, data):
+            (project / name).write_bytes(data)
+            record["files"][name] = sha256(data).hexdigest()
+
+        name = "inputs/Sample.pdb"
+        write(name, b"REMARK synthetic primary input\nEND\n")
+        job = json.loads((project / "job.json").read_bytes())
+        job["candidates"][0]["input"] = name
+        write("job.json", json.dumps(job).encode())
+        record["plan"]["settings"] = fingerprint(job)
+        record["receipt"]["config_sha256"] = record["files"]["job.json"]
+        write("pbs-freeze.json", json.dumps(record["receipt"]).encode())
+        (project / "preflight.json").write_bytes(json.dumps(record).encode())
+        self.inputs["config"] = resolve_calculation_paths(job, project)
+        source = self.inputs["candidates"]["Sample"]
+        source["input_sha256"] = record["files"][name]
+        for value in (None, "0"*64, record["files"]["inputs/Sample.sdf"]):
+            if value is not None:
+                source["sdf_sha256"] = value
+            self.publish()
+            if value == record["files"]["inputs/Sample.sdf"]:
+                self.assertEqual(self.inspect()[1], "refine")
+            else:
+                self.assertRaisesRegex(ValueError, "reference SDF", self.inspect)
+
+    def test_endpoint_whitelist_expiry_replacement_and_pending_publication(self):
+        import time
+        from pbs_report_site import ReportDesk
+
+        root = self.freeze("refine")
+        project = self.project
+        self.publish()
+        proof, mode, projection = self.inspect()
         row = dict(pin=projection.pin, proof=proof, project=project.name, mode=mode)
-        grant = dict(entries=[row], root=str(root), recipient="approved", expires=int(time.time())+900)
+        grant = dict(entries=[row], root=str(root), recipient=self.owner, expires=int(time.time())+900)
         path = root / "pbs-reports.json"
         path.write_text(json.dumps(grant), encoding="utf8")
         path.chmod(0o600)
-        desk = ReportDesk(root/"src", "approved")
+        desk = ReportDesk(root/"src", self.owner)
         def call(op, **req):
             return json.loads(json.dumps(desk.handle(op, req)))
         self.assertRaises(ValueError, ReportDesk(root/"src", "another").handle,"reports",{})
@@ -143,6 +321,11 @@ class GrantTests(unittest.TestCase):
         source = Remote(call, entry)
         library = Library(root/"private")
         library.save(source)
+        original = (project / "inputs/Sample.sdf").read_bytes()
+        (project / "inputs/Sample.sdf").write_bytes(original + b"\n")
+        self.assertRaisesRegex(ValueError, "Frozen file", source.check, final=True)
+        (project / "inputs/Sample.sdf").write_bytes(original)
+        source.check(final=True)
         mark = project/".pbs-publishing"
         mark.touch()
         self.assertRaises(ValueError, source.check, final=True)

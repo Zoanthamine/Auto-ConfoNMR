@@ -54,6 +54,42 @@ _LISTENER = """() => {
 }"""
 
 
+_READER = """<script>
+document.addEventListener('click', event => {
+  const a = event.target.closest('a[href^="#"]:not([data-file-key])')
+  if (!a) return
+  event.preventDefault()
+  let id
+  try { id = decodeURIComponent(a.getAttribute('href').slice(1)) } catch { return }
+  document.getElementById(id)?.scrollIntoView({behavior:'instant', block:'start'})
+}, true)
+// Capture the nearest visible section before the report translates its text.
+window.addEventListener('message', e => {
+  if (e.source !== parent || e.data?.type !== 'autoconfonmr-set-lang' || !scrollY) return
+  const anchors = [...document.querySelectorAll('section[id],h1[id],h2[id],h3[id],div[id]')]
+  const near = anchors.map(el => [el, el.getBoundingClientRect()])
+    .filter(([,r]) => r.height && r.top < innerHeight && r.bottom > 0)
+    .sort((a,b) => Math.abs(a[1].top) - Math.abs(b[1].top))[0]
+  if (near) requestAnimationFrame(() => {
+    if (near[0].isConnected) scrollBy({top:near[0].getBoundingClientRect().top - near[1].top,behavior:'instant'})
+  })
+})
+</script>"""
+
+_LANGUAGE = """(frame, {lang, labels, html}) => {
+  const send = () => frame.contentWindow.postMessage({type:'autoconfonmr-set-lang',lang}, '*')
+  document.documentElement.lang = lang === 'en' ? 'en' : 'zh-CN'
+  for (const [selector, text] of Object.entries(labels)) {
+    const el = document.querySelector(selector)
+    if (el) el.textContent = text
+  }
+  if (html) {
+    frame.onload = send
+    frame.srcdoc = html
+  } else send()
+}"""
+
+
 def local_library():
     return Library(Path.home() / ".confonmr-pbs-reports")
 
@@ -77,7 +113,11 @@ class Reports:
         self.pool = ThreadPoolExecutor(max_workers=1)
         self.stop = Event()
         self.rows, self.step, self.done = [], "home", 0
-        self.render()
+        try:
+            self.render()
+        except Exception:
+            self.close()
+            raise
 
     def close(self):
         self.stop.set()
@@ -128,8 +168,9 @@ class Reports:
                 if not row:
                     view += ['<p class="warn">', t("一份登记损坏。", "Damaged receipt."), '</p>']
                     continue
-                view += ['<div class="bar"><div><b>', escape(row["sample"]), " · ", self.mode(row),
-                         '</b><br><code>', escape(row["version"]), '</code></div>',
+                view += ['<div class="bar"><div><b>', escape(row["candidate"]), ' · ', self.mode(row),
+                         '</b><br>', escape(row["sample"]), ' · ', t("版本 ", "Pin "), '<code>', row["pin"][:12],
+                         '</code><br><code>', escape(row["version"]), '</code></div>',
                          button("open", "离线查看", "Open offline", row["pin"]), '</div>']
             view += ['</section>']
         elif self.step == "list":
@@ -138,13 +179,15 @@ class Reports:
                 view += ['<p>', t("没有匹配的交付登记，请在站内核对权限。", "No matching approval. Check with the site."), '</p>']
             for row in self.rows:
                 view += ['<div class="bar"><div><b>', self.mode(row), '</b><br><code>',
-                         t("建项凭据 ", "Project receipt "), row["proof"][:12], ' · ', row["pin"][:12],
+                         t("建项凭据 ", "Project receipt "), row["proof"][:12], t(" · 版本 ", " · Pin "), row["pin"][:12],
                          '</code></div>', button("review", "预览取回范围", "Review scope", row["pin"], True), '</div>']
             view += ['</section>']
         elif self.step == "review":
             src = self.remote
             view += ['<section><h1>', t("确认取回", "Review transfer"), '</h1><p>',
-                     escape(src.release.origin.samples[0]), " · ", self.mode(src.row),
+                     '<b>', escape(src.release.origin.candidates[0]), '</b> · ', self.mode(src.row), '<br>',
+                     escape(src.release.origin.samples[0]), ' · ', t("建项凭据 ", "Project receipt "),
+                     '<code>', src.row["proof"][:12], '</code>', t(" · 版本 ", " · Pin "), '<code>', src.pin[:12], '</code>',
                      '</p><code>', src.release.version, '</code><div class="grid">']
             for value, label in [(src.size, t("总字节", "Bytes")), (len(src.index["files"]), t("取回文件", "Included")),
                                  (src.index["excluded"], t("仅留站内", "Excluded"))]:
@@ -162,12 +205,10 @@ class Reports:
                      button("receive", "确认取回或续传", "Download or resume", primary=True), '</footer></section>']
         elif self.step == "report":
             result = self.reader.preview()
-            view += ['<section><h1>', t("本地诊断报告", "Local diagnostic report"), '</h1><code>',
-                     escape(self.reader.version), '</code>']
+            view += ['<section><h1></h1><code>', escape(self.reader.version), '</code>']
             if self.stats:
-                view += ['<p>', t("已核验 · 本次接收 ", "Verified · received "), str(self.stats["received"]),
-                         ' B · ', t("复用 ", "reused "), str(self.stats["reused"]), ' B</p>']
-            view += ['<small>', t("仅站内文件 ", "On-site only "), str(result["excluded"]), '</small><div class="files">']
+                view.append('<p id="stats"></p>')
+            view += ['<small id="excluded"></small><div class="files">']
             for key, info in result["files"].items():
                 view.append(button("file", info["name"], info["name"], key))
             view += ['</div><div id="attachment"></div><iframe id="report" sandbox="allow-scripts" title="PBS"></iframe></section>']
@@ -177,9 +218,29 @@ class Reports:
         self.page.set_content("".join(view))
         self.listener = self.page.evaluate_handle(_LISTENER)
         if self.step == "report" and not busy:
-            self.page.locator("#report").evaluate("(el, html) => { el.srcdoc = html }", REPORT_PREFIX + _CLICK + result["html"])
+            self.report_language(REPORT_PREFIX + _CLICK + _READER + result["html"])
+
+    def report_language(self, html=None):
+        t = self.t
+        labels = {"title": "PBS · " + t("报告库", "Report library"),
+                  "[data-do=home]": t("本地报告", "Local reports"),
+                  "[data-do=language]": t("English", "中文"),
+                  "h1": t("本地诊断报告", "Local diagnostic report"),
+                  "#excluded": t("仅站内文件 ", "On-site only ") + str(self.reader.excluded),
+                  "#truncated": t("只预览前 64 KiB", "First 64 KiB only")}
+        if self.stats:
+            labels["#stats"] = (t("已核验 · 本次接收 ", "Verified · received ") + str(self.stats["received"])
+                                + " B · " + t("复用 ", "reused ") + str(self.stats["reused"]) + " B")
+        self.page.locator("#report").evaluate(_LANGUAGE, dict(lang=t("zh", "en"), labels=labels, html=html))
+
+    def resume_reader(self):
+        self.page.evaluate("document.querySelectorAll('button').forEach(e=>e.disabled=false)")
+        self.listener.dispose()
+        self.listener = self.page.evaluate_handle(_LISTENER)
 
     def mode(self, row):
+        if row["mode"] is None:
+            return self.t("模式待核对 · 重新核验同版可补齐", "Mode unverified · verify this version again")
         return self.t("构象快筛", "Quick screen") if row["mode"] == "quick" else "NMR_fast"
 
     def receive(self):
@@ -205,13 +266,17 @@ class Reports:
         elif self.pending == "review":
             self.remote = value
         else:
-            self.reader = self.library.open(self.remote.pin)
+            self.reader = self.library.open(self.remote.pin, self.proof)
             self.stats = value
         self.step = self.pending
 
     def act(self, op, key):
         if op == "language":
             self.english = not self.english
+            if self.step == "report":
+                self.report_language()
+                self.resume_reader()
+                return
         elif op == "home":
             self.step, self.reader, self.stats, self.remote = "home", None, None, None
         elif op == "list" and self.step == "home" and self.call:
@@ -231,15 +296,13 @@ class Reports:
             if obj.media == "text/csv":
                 html = '<pre>' + escape(obj.content[:65536].decode("utf-8-sig", errors="replace")) + '</pre>'
                 if len(obj.content) > 65536:
-                    html += self.t("只预览前 64 KiB", "First 64 KiB only")
+                    html += '<small id="truncated">' + self.t("只预览前 64 KiB", "First 64 KiB only") + '</small>'
             elif obj.media == "image/svg+xml":
                 html = '<img alt="plot" src="data:image/svg+xml;base64,' + base64.b64encode(obj.content).decode() + '">'
             else:
                 raise PermissionError
             self.page.locator("#attachment").evaluate("(el,t)=>{el.innerHTML=t;el.scrollIntoView()}", html)
-            self.page.evaluate("document.querySelectorAll('button').forEach(e=>e.disabled=false)")
-            self.listener.dispose()
-            self.listener = self.page.evaluate_handle(_LISTENER)
+            self.resume_reader()
             return
         else:
             raise PermissionError

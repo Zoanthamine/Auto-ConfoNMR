@@ -74,6 +74,52 @@ class Projection:
         return dict(pin=self.pin, data=base64.b64encode(block).decode("ascii"))
 
 
+def _check_freeze(project, owner, record, inputs, kind, cid):
+    """Bind the publication to the independent wizard freeze before issuing any pin."""
+    files = record["files"]
+
+    def read(name):
+        raw = _read_member(project, name)
+        require(sha256(raw).hexdigest() == files.get(name), "Frozen file changed: " + name)
+        return raw
+
+    receipt = json.loads(read("pbs-freeze.json"))
+    job = json.loads(read("job.json"))
+    plan = record["plan"]
+    require(record["version"] == 1 and receipt == record["receipt"]
+            and receipt["owner"] == owner and receipt["project"] == project.name
+            and plan["owner"]["project"] == str(project)
+            and receipt["config_sha256"] == files["job.json"] and plan["settings"] == fingerprint(job)
+            and receipt["candidates"] == 1 and receipt["scope"] == "structures", "Different frozen project")
+    require(receipt["kind"] == kind, "Callback mode differs from freeze")
+    modules = job["modules"]
+    expected = ("conformers", "gfn2_energy", [], 4) if kind == "quick" else ("nmr", "free_energy", ["NMR_fast"], 1)
+    require((modules["base"], modules["conformer_weight"], job["methods"], job["max_conformers"]) == expected
+            and not any(modules[k] for k in ("coupling", "ecd", "ann_pra", "dp5"))
+            and job["sampling_engine"] == "crest_gfn2_quick" and job["opt_engine"] == "orca_b97_3c"
+            and job["solvent"] == "chloroform" and job["sampling_solvation"] == "alpb"
+            and job["opt_solvation"] == "none" and not job["openconf"]["enabled"]
+            and job["gfn2_energy_window_kcal"] == 4.0 and job["shermo"]["T"] == 298.15
+            and not job.get("allow_local_compute") and job.get("hbond_profile", "off") == "off"
+            and job["charge"] == 0 and job["multiplicity"] == 1, "Unsupported wizard protocol")
+    candidate, = job["candidates"]
+    require(candidate["id"] == cid and re.fullmatch(r"[A-Za-z][A-Za-z0-9_]{0,23}", cid)
+            and job["output"] == "过程文件", "Different candidate or output")
+    name = Path(candidate["input"]).as_posix()
+    sdf = f"inputs/{cid}.sdf"
+    require(name in (sdf, f"inputs/{cid}.pdb"), "Unexpected candidate path")
+    evidence = inputs["candidates"][cid]
+    require(evidence["input_sha256"] == sha256(read(name)).hexdigest(), "Different candidate input")
+    if name != sdf:
+        require(evidence.get("sdf_sha256") == sha256(read(sdf)).hexdigest(), "Different reference SDF")
+    else:
+        require("sdf_sha256" not in evidence, "Unexpected reference SDF")
+    # The publisher resolves these two paths. Compare all remaining settings unchanged.
+    resolved = dict(job, output=str(project / job["output"]),
+                    candidates=[dict(candidate, input=str(project / name))])
+    require(fingerprint(inputs["config"]) == fingerprint(resolved), "Published configuration differs from freeze")
+
+
 def inspect_project(project, owner, authorize):
     """Site-side review helper. No job creation and no mutation of the grant."""
     private(project, directory=True)
@@ -90,12 +136,20 @@ def inspect_project(project, owner, authorize):
     sample, = manifest["samples"]
     inputs = manifest["inputs"]
     auto = json.loads(_read_member(project, "过程文件/automatic_postprocess.json"))
-    kind = {"conformers_only": "quick", "prediction": "refine"}[auto["result"]["status"]]
+    kind = {"conformers_only": "quick", "prediction": "refine"}.get(auto["result"].get("status"))
+    require(kind is not None, "Missing or unsupported callback status")
     require(auto["status"] == "complete" and auto["result"]["version"] == pointer["version"]
             and auto["result"]["input_sha256"] == pointer["input_sha256"]
             and auto["result"]["samples"] == manifest["samples"]
-            and sample["status"] == "complete" and not sample.get("paired")
+            and sample["status"] == "complete" and sample.get("paired") is False
             and list(inputs["candidates"]) == [cid], "Incomplete or mixed publication")
+    plan_sample, = inputs["samples"]
+    require(plan_sample["sample"] == sample["sample"] and plan_sample.get("paired") is False,
+            "Missing unpaired sample evidence")
+    try:
+        _check_freeze(project, owner, record, inputs, kind, cid)
+    except (KeyError, TypeError, AttributeError) as exc:
+        raise ValueError("Missing frozen input or protocol evidence") from exc
     # Admission and terminal evidence are reviewed on site before pinning a release.
     # Keep identities, execution receipts and the absolute path out of the reply.
     origin = Origin(fingerprint(str(project.parent)), fingerprint(owner), fingerprint(project.name),

@@ -106,6 +106,13 @@ class Library:
         require(ticket.index_sha256 == pin and ticket.release == release.key and ticket.scope == "derived"
                 and ticket.origin == release.origin.key and ticket.version == release.version
                 and row["mode"] in ("quick", "refine"), "Mismatched registration")
+        if row.keys() == {"ticket", "release", "mode"}:
+            # V1 receipts lack the independent proof. Keep verified bytes usable
+            # offline without presenting a protocol or selecting a project.
+            return None, release, ticket
+        require(row.get("schema") == 2 and digest(row.get("proof"))
+                and release.execution == fingerprint([row["proof"], row["mode"], release.pointer]),
+                "Unverified report mode")
         return row["mode"], release, ticket
 
     def entries(self, proof=None):
@@ -113,9 +120,10 @@ class Library:
         for path in sorted(self.registry.glob("*.json")):
             try:
                 mode, release, ticket = self._load(path.stem)
-                if proof is not None and release.execution != fingerprint([proof, mode, release.pointer]):
+                if proof is not None and (mode is None or release.execution != fingerprint([proof, mode, release.pointer])):
                     continue
-                items.append(dict(mode=mode, sample=release.origin.samples[0], version=ticket.version,
+                items.append(dict(mode=mode, sample=release.origin.samples[0], candidate=release.origin.candidates[0],
+                                  version=ticket.version,
                                   pin=ticket.index_sha256))
             except (ValueError, KeyError, TypeError, OSError, AttributeError):
                 items.append(None)
@@ -138,7 +146,10 @@ class Library:
             require(saved == ticket, "Unexpected registration")
             self._open(source.release, ticket)
             source.check()
-            write_record(path, dict(ticket=asdict(saved), release=asdict(source.release), mode=source.row["mode"]))
+            require(source.release.execution == fingerprint([source.row["proof"], source.row["mode"],
+                                                             source.release.pointer]), "Changed transfer identity")
+            write_record(path, dict(schema=2, proof=source.row["proof"], ticket=asdict(saved),
+                                    release=asdict(source.release), mode=source.row["mode"]))
             return stats
 
     def _open(self, release, ticket):
@@ -148,6 +159,6 @@ class Library:
 
     def open(self, pin, proof=None):
         mode, release, ticket = self._load(pin)
-        require(proof is None or release.execution == fingerprint([proof, mode, release.pointer]),
+        require(proof is None or (mode is not None and release.execution == fingerprint([proof, mode, release.pointer])),
                 "Wrong frozen receipt")
         return self._open(release, ticket)

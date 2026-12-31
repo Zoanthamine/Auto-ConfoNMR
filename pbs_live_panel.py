@@ -50,7 +50,8 @@ def project_panel(s, *, english=False, busy=False, failure=None):
 
     def button(action, zh, en, primary=False):
         cls = ' class="primary"' if primary else ""
-        disabled = " disabled" if busy or action == "submit" else ""
+        locked = s.get("reports_open") and action in ("status", "reports")
+        disabled = " disabled" if busy or action == "submit" or locked else ""
         return f'<button type="button" data-action="{action}"{cls}{disabled}>{t(zh, en)}</button>'
 
     step = s["step"]
@@ -83,6 +84,8 @@ def project_panel(s, *, english=False, busy=False, failure=None):
         view += ['<p class="site">', t("站点代号", "Site ID"), ' <code>', e(s["site_tag"]), '</code></p>']
     if failure:
         message = {
+            "reports": t("报告库未能打开。请检查本机目录和读写权限后重试。原工程已保留。",
+                         "Could not open reports. Check the local folder and permissions, then retry. Project retained."),
             "file": t("请检查文件、候选编号、显式氢、立体化学和三维坐标。未上传结构。",
                       "Check the file, identifier, explicit H, stereochemistry and 3D coordinates. Nothing uploaded."),
             "preview": t("预览未通过。请核对站点批准的结构、原编号和资源档，重新连接。",
@@ -91,6 +94,11 @@ def project_panel(s, *, english=False, busy=False, failure=None):
                          "Check the pinned host, installed version, policy expiry and site environment.")
         }.get(failure, t("当前操作已失效，请重新核对。", "Expired decision. Review again."))
         view.append('<p class="alert" role="alert">' + message + '</p>')
+    if s.get("reports_open"):
+        view += ['<p class="note" role="status">',
+                 t("报告窗口已打开。为保护取回进度，关闭报告窗口后可刷新工程状态。",
+                   "Reports are open. Close the report window to refresh project status without interrupting transfers."),
+                 '</p>']
     if busy:
         view.extend(['<p role="status">', t("正在核对，请保持窗口打开…", "Checking. Keep this window open…"),
                      '</p></section></main></html>'])
