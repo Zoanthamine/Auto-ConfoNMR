@@ -46,8 +46,10 @@ sites keep the default behavior. Use a new project after changing either option.
   inside `scheduler`, using the actual execution queues approved by the site.
   Verify that `qstat -f -1 JOB` works on the login and worker nodes. A routed
   record must also have one unambiguous `PBS_O_QUEUE=pub_cpu` inside
-  `Variable_List`. If the site requires `PBS_SERVER`, set its hostname in
-  the login environment before preview, submission and inspection. The submitter
+  `Variable_List`. The desktop inspection and project gateways both discard
+  inherited `PBS_SERVER`. Set `server` explicitly in the private registration
+  for a specific service. Omitting it selects the PBS client default. For
+  standalone CLI use, set the same value in the login environment. The submitter
   passes that binding to the worker. Keep the normal queue and resource rules.
   Once completed jobs have left the queue, this Torque mode also recognizes
   status 153 with empty stdout and only `qstat: Unknown Job Id Error <full-id>`

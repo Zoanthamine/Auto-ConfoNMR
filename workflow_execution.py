@@ -258,7 +258,7 @@ def _running(job, node, cores, queue, *, project=None):
     require(state == JobState.ACTIVE and ("Job Id: " + job) in record.splitlines()
             and field("job_state") == "R"
             and re.fullmatch(re.escape(user) + r"@[^@\s]+", field("Job_Owner"))
-            and (not queue or queue_matches(queue, field("queue"), record,
+            and (not queue or queue_matches(queue, field("queue"), reply.stdout,
                                              pbs_scheduler.torque_queues(project))),
             "Different PBS allocation identity")
     seen = set()

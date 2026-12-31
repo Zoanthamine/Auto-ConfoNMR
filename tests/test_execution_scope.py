@@ -317,7 +317,13 @@ class BatchTests(unittest.TestCase):
         self.query.side_effect = None
         base = self.reply.replace("queue = pub_cpu", "queue = workers")
         original = "    Variable_List = PBS_O_QUEUE=pub_cpu,PBS_O_HOME=/home/operator\n"
+        for record in (self.reply, self.reply + original):
+            self.query.return_value = subprocess.CompletedProcess([], 0, record, "")
+            with self.assertRaises(ValueError):
+                self.enter()
         for extra in ("", original.replace("pub_cpu", "other"), original * 2,
+                      original.replace("PBS_O_HOME=/home/operator", "        PBS_O_QUEUE=other").replace(", ", ",\n "),
+                      original.replace("PBS_O_HOME=/home/operator", "\n\tPBS_O_QUEUE=pub_cpu"),
                       original.replace("PBS_O_HOME", "PBS_O_QUEUE"),
                       original.replace("PBS_O_QUEUE", "LABEL=PBS_O_QUEUE")):
             self.query.return_value = subprocess.CompletedProcess([], 0, base + extra, "")
