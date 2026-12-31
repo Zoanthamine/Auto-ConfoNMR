@@ -1,6 +1,6 @@
 """T27. Exercise the public boundaries, including the actual PBS final callback."""
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import redirect_stdout
+from contextlib import contextmanager, redirect_stdout
 from copy import deepcopy
 import io
 import json
@@ -14,6 +14,46 @@ import nmrflow
 import project_console as console
 from test_gaussian_disabled import make_project
 from test_recovery_flow import FlowCase
+
+
+@contextmanager
+def transient_sharing_conflicts(*modules):
+    """Deny the first promotion of each requested output on every test platform."""
+    import os
+    rename = Path.rename
+    blocked = set()
+
+    def share_violation(source, target):
+        name = Path(target).name
+        if name in modules and source.name.startswith(f".{name}_pending_") and name not in blocked:
+            blocked.add(name)
+            raise PermissionError("transient Windows sharing conflict")
+        return rename(source, target)
+
+    with patch("science_runtime.os", wraps=os) as platform, patch.object(Path, "rename", share_violation):
+        platform.name = "nt"
+        yield blocked
+
+
+class WindowsPublicationTests(unittest.TestCase):
+    def test_ecd_share_violation(self):
+        import test_ecd_v5
+        with tempfile.TemporaryDirectory() as tmp, transient_sharing_conflicts("ecd") as blocked:
+            test_ecd_v5.check(Path(tmp))
+        self.assertEqual(blocked, {"ecd"})
+
+    def test_no_overwrite_or_unbounded_retry(self):
+        from unittest.mock import Mock
+        from science_runtime import publish_directory
+        for exists, attempts in [(True, 1), (False, 6)]:
+            source, target = Mock(), Mock()
+            source.rename.side_effect = PermissionError("locked")
+            target.exists.return_value = exists
+            with patch("science_runtime.os") as platform, patch("science_runtime.time.sleep"):
+                platform.name = "nt"
+                self.assertRaises(PermissionError, publish_directory, source, target)
+            self.assertEqual(source.rename.call_count, attempts)
+            source.replace.assert_not_called()
 
 
 class PublicationTests(unittest.TestCase):
@@ -48,22 +88,9 @@ class PublicationTests(unittest.TestCase):
         result = json.loads(marker.read_bytes())["result"]
         report = self.project / result["samples"][0]["result"] / "诊断报告.html"
         report.unlink()
-        # A transient share violation while committing the new coupling folder must
-        # not leave the old receipt pointing at a report that no longer exists.
-        import os
-        rename = Path.rename
-        blocked = []
-
-        def share_violation(source, target):
-            if source.name.startswith(".coupling_pending_") and target.name == "coupling" and not blocked:
-                blocked.append(target)
-                raise PermissionError("transient Windows sharing conflict")
-            return rename(source, target)
-
-        with patch("science_runtime.os", wraps=os) as platform, patch.object(Path, "rename", share_violation):
-            platform.name = "nt"
+        with transient_sharing_conflicts("conformers", "coupling") as blocked:
             self.callback()
-        self.assertEqual(len(blocked), 1)
+        self.assertEqual(blocked, {"conformers", "coupling"})
         new = json.loads(marker.read_bytes())["result"]
         replacement = self.project / new["samples"][0]["result"] / "诊断报告.html"
         self.assertTrue(replacement.is_file(), "cache hit on deleted report")

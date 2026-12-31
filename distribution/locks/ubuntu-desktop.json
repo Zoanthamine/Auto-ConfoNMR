@@ -46,8 +46,8 @@
       "distribution": "bundle",
       "license": "LICENSE + LICENSE_NOTICE.md",
       "observed": {
-        "bytes": 3287881,
-        "sha256": "67e5e6c71bd586f3d0ec5174ee3cdd55656894ea21e379e0299a8b026e314179"
+        "bytes": 3287943,
+        "sha256": "766c99fe8690736002e4f5ecdee457444cff4c7ae41b42ff4e67531133abd757"
       },
       "review": {
         "acquisition": "disabled",
@@ -55,7 +55,7 @@
           "model",
           "population"
         ],
-        "bytes": 3287881,
+        "bytes": 3287943,
         "fallback": "keep previous verified version, recheck matching offline kit",
         "license_basis": "LICENSE + LICENSE_NOTICE.md",
         "measurement": "observed",
@@ -63,7 +63,7 @@
         "platform": "ubuntu-desktop",
         "route": "bundle",
         "scope": "qualification evidence only, consult the actual INTERNAL-TEST image for installed versions",
-        "sha256": "67e5e6c71bd586f3d0ec5174ee3cdd55656894ea21e379e0299a8b026e314179"
+        "sha256": "766c99fe8690736002e4f5ecdee457444cff4c7ae41b42ff4e67531133abd757"
       },
       "rollback": null,
       "source": "manifests/desktop.json",
