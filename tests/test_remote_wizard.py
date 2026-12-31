@@ -510,3 +510,464 @@ class LiveProjectWindowTests(unittest.TestCase):
             panel.tick()
             self.assertTrue(w.is_closed())
             self.assertIsNone(panel.model)
+
+
+class ReportWindowTests(unittest.TestCase):
+    def test_report_gate_and_offline_reopen(self):
+        from pbs_live import ProjectPanel
+        from pbs_live_contract import ProjectSession
+        from pbs_reports import Reports, Library
+        from test_pbs_live import REG
+        from test_pbs_report_library import Fixture
+
+        home = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        host, library = Fixture(home), Library(home / "reports")
+
+        def report_window(page, guard, proof, english):
+            return Reports(page.context.new_page(), guard, library, host.call, proof, english)
+
+        panel = ProjectPanel(lambda: ProjectSession(REG, lambda: 0, None), report_window)
+        self.addCleanup(panel.close)
+        with desktop_host.session(home, remote_panel=panel.bind, headless=True) as (bench, windows, browser):
+            bench.click('[data-target="pbs"]')
+            bench.click("#openEnvironment")
+            expect(bench.locator("#environmentHint")).to_contain_text("独立窗口")
+            w, = windows
+            w.click('[data-action=reports]')
+            panel.tick()
+            child = panel.child
+            page = child.page
+            self.assertFalse(page.evaluate("navigator.onLine"))
+            self.assertFalse(host.log)
+            page.set_viewport_size({"width": 390, "height": 840})
+
+            def click(op, step):
+                page.click("[data-do=" + op + "]", timeout=3500)
+                child.tick()
+                for _ in range(120):
+                    if not child.future:
+                        break
+                    page.wait_for_timeout(50)
+                    child.tick()
+                self.assertEqual(child.step, step)
+                self.assertFalse(page.locator("[role=alert]").count())
+                self.assertTrue(page.evaluate("document.documentElement.scrollWidth<=innerWidth"))
+
+            click("list", "list")
+            click("review", "review")
+            self.assertNotIn("report-block", host.log)
+            page.evaluate("document.querySelector('#accept').click()")
+            child.tick()
+            expect(page.locator("[data-do=receive]")).to_be_disabled()
+            page.check("#accept")
+            page.eval_on_selector("[data-do=receive]", "el => el.click()")
+            child.tick()
+            self.assertNotIn("report-block", host.log)
+            click("receive", "report")
+            frame = page.frame_locator("#report")
+            expect(frame.locator("h1")).to_contain_text("Simulation")
+            self.assertEqual(page.locator("#report").get_attribute("sandbox"), "allow-scripts")
+            click("file", "report")
+            expect(page.locator("#attachment")).to_contain_text("synthetic")
+            bench.click('[data-target="local"]')
+            panel.tick()
+            self.assertTrue(page.is_closed())
+
+            previous = list(host.log)
+            ctx = browser.new_context(offline=True)
+            page = ctx.new_page()
+            child = Reports(page, lambda: None, Library(library.base))
+            self.assertFalse(page.locator("[data-do=list]").count())
+            click("open", "report")
+            expect(page.frame_locator("#report").locator("h1")).to_contain_text("Simulation")
+            self.assertEqual(host.log, previous)
+            child.close()
+            ctx.close()
+
+
+class ReportReviewTests(unittest.TestCase):
+    def setUp(self):
+        from test_pbs_report_library import Fixture
+        from pbs_reports import Library
+        self.home = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        self.host = Fixture(self.home)
+        self.lib = Library(self.home / "reports")
+        _, _, browser = self.enterContext(desktop_host.session(self.home / "exports", headless=True))
+        self.ctx = browser.new_context(offline=True, accept_downloads=False, service_workers="block")
+        self.addCleanup(self.ctx.close)
+        self.ctx.set_default_timeout(6000)
+        self.ctx.route("**/*", lambda route: route.abort())
+
+    def click(self, child, op, step, *, key=None):
+        selector = f'[data-do="{op}"]'
+        if key:
+            selector += f'[data-key="{key}"]'
+        child.page.locator(selector).click()
+        child.tick()
+        self.settle(child, step)
+
+    def settle(self, child, step):
+        for _ in range(200):
+            if not child.future:
+                break
+            child.page.wait_for_timeout(50)
+            child.tick()
+        self.assertIsNone(child.future)
+        self.assertEqual(child.step, step)
+        expect(child.page.locator("[role=alert]")).to_have_count(0)
+        self.assertTrue(child.page.evaluate("document.documentElement.scrollWidth <= innerWidth"))
+
+    def project(self, make_child):
+        from pbs_live import ProjectPanel
+        from pbs_live_contract import ProjectSession
+        from test_pbs_live import GRANT, REG, SPEC, MATERIAL
+
+        self.ops = []
+        self.now = 1
+        def station(op, **kw):
+            self.ops.append(op)
+            if op == "connect":
+                return GRANT
+            return dict(stage="complete", proof=self.host.row["proof"], files=2, attachments=1)
+
+        def session():
+            model = ProjectSession(REG, lambda: self.now, station)
+            model.act("connect", 0)
+            model.act("preview", 1, spec=SPEC, data=MATERIAL)
+            return model
+
+        panel = ProjectPanel(session, make_child)
+        self.addCleanup(panel.close)
+        panel.bind(self.ctx.new_page(), lambda: None)
+        return panel
+
+    def test_library_errors_are_local_and_retryable(self):
+        from pbs_reports import Reports, Library
+        base = self.home / "new-library"
+        base.touch()
+        def factory(window, guard, proof, english):
+            lib = Library(base)
+            return Reports(window.context.new_page(), guard, lib, self.host.call, proof, english)
+        panel = self.project(factory)
+        w = panel.window
+        before = panel.model.view()
+        def attempt():
+            w.click("[data-action=reports]")
+            panel.tick()
+            self.assertEqual(panel.window, w)
+            self.assertFalse(w.is_closed())
+            self.assertIsNone(panel.child)
+            self.assertEqual(self.ctx.pages, [w])
+            self.assertEqual(panel.model.view(), before)
+            self.assertEqual(panel.model.frozen_proof, self.host.row["proof"])
+            expect(w.locator("[role=alert]")).to_contain_text("权限")
+
+        attempt()
+        base.unlink()
+        with patch("pbs_report_library._folder", side_effect=PermissionError("read-only")):
+            attempt()
+        with patch.object(Reports, "render", side_effect=RuntimeError("initialization failed")):
+            attempt()
+        with patch.object(Reports, "__init__", side_effect=OSError("after page creation")):
+            attempt()
+        w.click("[data-action=reports]")
+        panel.tick()
+        self.assertEqual(len(self.ctx.pages), 2)
+        self.assertIsNotNone(panel.child)
+        panel.child.page.close()
+        panel.tick()
+        w.click("[data-action=status]")
+        panel.tick()
+        self.assertEqual(self.ops, ["connect", "preview", "status"])
+
+    def test_first_parent_click_after_report_close(self):
+        from pbs_reports import Reports
+
+        def factory(window, guard, proof, english):
+            return Reports(window.context.new_page(), guard, self.lib, self.host.call, proof, english)
+
+        for delay in (0, 100, 150, None):
+            for action in ("logout", "language"):
+                with self.subTest(delay=delay, action=action):
+                    panel = self.project(factory)
+                    parent = panel.window
+                    before = panel.model.view()
+                    parent.click("[data-action=reports]")
+                    panel.tick()
+                    panel.child.page.close()
+                    if delay is None:
+                        panel.tick()  # Control: the parent already observed the close.
+                    elif delay:
+                        parent.wait_for_timeout(delay)
+                    parent.click(f"[data-action={action}]")
+                    for _ in range(2):
+                        panel.tick()
+                        self.assertIsNone(panel.child)
+                        self.assertEqual(self.ops, ["connect", "preview"])
+                        self.assertFalse(self.host.log)
+                        expect(parent.locator("[data-action=reports]")).to_be_enabled()
+                        expect(parent.locator("[role=status]")).to_have_count(0)
+                        if action == "logout":
+                            self.assertEqual(panel.model.view(), dict(step="offline", revision=before["revision"]+1))
+                            self.assertIsNone(panel.model.frozen_proof)
+                        else:
+                            self.assertEqual(panel.model.view(), before)
+                            self.assertEqual(panel.model.frozen_proof, self.host.row["proof"])
+                            expect(parent.locator("[data-action=logout]")).to_have_text("Disconnect", timeout=500)
+                            expect(parent.locator("[data-action=status]")).to_be_enabled()
+                    panel.close()
+                    parent.close()
+
+    def test_refresh_during_transfer_and_reading(self):
+        from threading import Event
+        from pbs_reports import Reports
+        wait, proceed = Event(), Event()
+        def call(op, **request):
+            if op == "report-block" and self.host.log.count(op) == 1:
+                wait.set()
+                if not proceed.wait(15):
+                    raise TimeoutError
+            return self.host.call(op, **request)
+        def factory(window, guard, proof, english):
+            return Reports(window.context.new_page(), guard, self.lib, call, proof, english)
+        panel = self.project(factory)
+        w = panel.window
+        w.click("[data-action=reports]")
+        panel.tick()
+        child = panel.child
+        self.click(child, "list", "list")
+        self.click(child, "review", "review")
+        child.page.check("#accept")
+        child.page.click("[data-do=receive]")
+        child.tick()
+
+        expected = ["connect", "preview"]
+        def blocked():
+            expect(w.locator("[data-action=status]")).to_be_disabled()
+            expect(w.locator("[role=status]")).to_contain_text("关闭报告窗口")
+            panel._process(dict(action="status", revision=panel.revision))
+            self.assertIs(panel.child, child)
+            self.assertFalse(child.page.is_closed())
+            self.assertEqual(panel.model.frozen_proof, self.host.row["proof"])
+            self.assertEqual(self.ops, expected)
+
+        try:
+            self.assertTrue(wait.wait(8))
+            blocked()
+            self.assertEqual(self.lib.entries(), [])
+        finally:
+            proceed.set()
+        self.settle(child, "report")
+        self.assertEqual(len(self.lib.entries()), 1)
+        blocked()
+        child.page.close()
+        panel.tick()
+        expect(w.locator("[data-action=status]")).to_be_enabled()
+        w.click("[data-action=status]")
+        panel.tick()
+        self.assertEqual(self.ops[-1], "status")
+        expected.append("status")
+        w.click("[data-action=reports]")
+        panel.tick()
+        self.click(panel.child, "open", "report")
+        child = panel.child
+        blocked()
+        w.click("[data-action=logout]")
+        panel.tick()
+        self.assertTrue(child.page.is_closed())
+        self.assertIsNone(panel.model.frozen_proof)
+
+    def test_expiry_or_switch_stops_pending_transfer(self):
+        from threading import Event
+        from pbs_reports import Reports
+        for change in ("expire", "switch", "logout"):
+            wait, proceed = Event(), Event()
+            def call(op, **kw):
+                if op == "report-block":
+                    wait.set()
+                    if not proceed.wait(15):
+                        raise TimeoutError
+                return self.host.call(op, **kw)
+            def factory(window, guard, proof, english):
+                return Reports(window.context.new_page(), guard, self.lib, call, proof, english)
+            panel = self.project(factory)
+            panel.window.click("[data-action=reports]")
+            panel.tick()
+            child = panel.child
+            self.click(child, "list", "list")
+            self.click(child, "review", "review")
+            child.page.check("#accept")
+            child.page.click("[data-do=receive]")
+            child.tick()
+            prior = self.host.log.count("report-block")
+            try:
+                self.assertTrue(wait.wait(8))
+                if change == "expire":
+                    self.now += 901
+                    panel.tick()
+                elif change == "switch":
+                    panel.bind(self.ctx.new_page(), lambda: None)
+                else:
+                    panel.window.click("[data-action=logout]")
+                    panel.tick()
+                self.assertTrue(child.page.is_closed())
+            finally:
+                proceed.set()
+            self.assertRaises(PermissionError, child.future.result, 8)
+            self.assertEqual(self.host.log.count("report-block"), prior + 1)
+            self.assertFalse(self.lib.entries())
+            self.assertNotIn("submit", self.ops)
+            panel.close()
+
+    def test_candidate_and_version_across_list_review_and_library(self):
+        from pbs_reports import Reports, Remote
+        from test_pbs_report_library import Fixture
+
+        hosts = {}
+        for i, cid in enumerate(("Xsample1", "Xsample2", "Xsample1")):
+            root = self.home / str(i)
+            root.mkdir()
+            host = Fixture(root, candidate=cid, proof=str(i+1)*64)
+            hosts[host.row["pin"]] = host
+            self.lib.save(Remote(host.call, host.row))
+        calls = []
+        def request(op, **kw):
+            calls.append(op)
+            if op == "reports":
+                return dict(items=[h.row for h in hosts.values()])
+            return hosts[kw["pin"]].call(op, **kw)
+        page = self.ctx.new_page()
+        child = Reports(page, lambda: None, self.lib, request)
+        self.addCleanup(child.close)
+        for english, width in ((False, 390), (True, 390), (True, 1024)):
+            page.set_viewport_size(dict(width=width, height=810))
+            if child.english != english:
+                self.click(child, "language", "home")
+            for pin, host in hosts.items():
+                name, = host.source.release.origin.candidates
+                saved = page.locator(".bar", has=page.locator('[data-do=open][data-key="' + pin + '"]'))
+                self.assertIn(name, saved.inner_text())
+                self.assertIn(pin[:12], saved.inner_text())
+            self.click(child, "list", "list")
+            for pin, host in hosts.items():
+                self.assertIn(pin[:12], page.locator("body").inner_text())
+                self.click(child, "review", "review", key=pin)
+                text = page.locator("body").inner_text()
+                for token in (host.source.release.origin.candidates[0], host.row["proof"][:12],
+                              pin[:12], host.source.release.version):
+                    self.assertIn(token, text)
+                self.click(child, "back", "list")
+            self.click(child, "home", "home")
+        self.assertEqual(calls, (["reports"] + ["review-report"]*3)*3)
+
+    def test_legacy_label_is_unverified_offline(self):
+        from pbs_reports import Reports, Remote
+
+        pin = self.host.row["pin"]
+        self.lib.save(Remote(self.host.call, self.host.row))
+        receipt = self.lib.registry / (pin + ".json")
+        row = json.loads(receipt.read_bytes())
+        del row["schema"], row["proof"]
+        receipt.write_bytes(json.dumps(row).encode())
+        page = self.ctx.new_page()
+        child = Reports(page, lambda: None, self.lib)
+        self.addCleanup(child.close)
+        for label in ("模式待核对", "Mode unverified"):
+            expect(page.locator("body")).to_contain_text(label)
+            expect(page.locator("body")).not_to_contain_text("NMR_fast")
+            self.click(child, "language", "home")
+        self.click(child, "open", "report")
+
+    def full_report(self):
+        import nmrflow
+        from test_report_publication import PublicationTests
+        from report_publication import publish_pbs
+        from pbs_report_site import Projection
+        from pbs_release import Export, Release, Origin
+        from report_origin import fingerprint
+        case = PublicationTests()
+        self.addCleanup(case.doCleanups)
+        case.setUp()
+        job = case.project / "job.json"
+        cfg = json.loads(job.read_bytes())
+        cfg["candidates"] = cfg["candidates"][:1]
+        nmrflow.save(job, cfg)
+        cfg = nmrflow.resolve_calculation_paths(cfg, case.project)
+        manifest = case.out / "A/conformers.json"
+        nmrflow.save(manifest, dict(json.loads(manifest.read_bytes()), config=cfg))
+        nmrflow.complete_candidate(case.out / "A", dict(config=cfg, candidate=cfg["candidates"][0]))
+        publish_pbs(case.project, cfg, prediction=True, callback=True)
+        pointer, data, page = case.latest()
+        origin = Origin("1"*64,"2"*64,"3"*64,"4"*64,"5"*64,"6"*64,("A",),("single",))
+        release = Release(origin, fingerprint(["4"*64, "refine", pointer]), **pointer)
+        return Projection(Export(case.project, release, "derived", authorize=lambda *_: True))
+
+    def test_sections_language_and_attachments_in_published_report(self):
+        from pbs_reports import Reports, Remote
+
+        self.host.source = self.full_report()
+        self.host.row["pin"] = self.host.source.pin
+        self.lib.save(Remote(self.host.call, self.host.row))
+        self.host.log.clear()
+        for english in (True, False):
+            page = self.ctx.new_page()
+            page.set_viewport_size(dict(width=1024, height=760))
+            child = Reports(page, lambda: None, self.lib, self.host.call, english=english)
+            self.addCleanup(child.close)
+            self.click(child, "open", "report")
+            frame = page.frame_locator("#report")
+            expect(frame.locator("nav.report-nav")).to_be_visible()
+            inner = page.frames[1]
+            lang = "en" if english else "zh"
+            inner.wait_for_function("lang => window._reportLang === lang", arg=lang)
+            self.assertEqual(inner.evaluate("self.origin"), "null")
+            self.assertEqual(inner.url, "about:srcdoc")
+            inner.evaluate("window.original = document")
+            csv_key = page.locator("[data-do=file]").filter(has_text=".csv").first.get_attribute("data-key")
+            self.click(child, "file", "report", key=csv_key)
+            expect(page.locator("#attachment pre")).to_be_visible()
+            for target in ("step1", "structure3d", "downloads"):
+                frame.locator(f'nav.report-nav a[href="#{target}"]').click()
+                inner.wait_for_function("""id => {
+                  const rect = document.getElementById(id).getBoundingClientRect()
+                  return rect.top < innerHeight && rect.bottom > 0
+                }""", arg=target)
+                self.assertIn(inner, page.frames)
+                self.assertTrue(inner.evaluate("document === window.original && document.body.innerText.length > 500"))
+                self.assertEqual(inner.url, "about:srcdoc")
+                if target == "structure3d":
+                    key = page.locator("[data-do=file]").filter(has_text=".svg").first.get_attribute("data-key")
+                    self.click(child, "file", "report", key=key)
+                    picture = page.locator("#attachment img")
+                    expect(picture).to_be_visible()
+                    picture.evaluate("el => window.previewImage = el")
+                    y = inner.evaluate("scrollY")
+                    self.assertGreater(y, 0)
+                    for next_lang in ("zh" if english else "en", lang):
+                        self.click(child, "language", "report")
+                        inner.wait_for_function("lang => window._reportLang === lang", arg=next_lang)
+                        expect(page.locator("h1")).to_have_text("本地诊断报告" if next_lang == "zh" else "Local diagnostic report")
+                        self.assertTrue(picture.evaluate("el => el === window.previewImage"))
+                        self.assertTrue(inner.evaluate("document === window.original && scrollY > 0"))
+                        self.assertTrue(inner.evaluate("""() => {
+                            const r = document.querySelector('#structure3d').getBoundingClientRect()
+                            return r.top < innerHeight && r.bottom > 0
+                        }"""))
+            inner.evaluate("""() => {
+                const a = document.createElement('a')
+                a.href = '#absent-section'
+                document.body.append(a)
+                a.click()
+            }""")
+            self.assertTrue(inner.evaluate("document === window.original"))
+            link = frame.locator(f'a[data-file-key="{csv_key}"]').first
+            link.evaluate("""el => {
+                for (let p = el.parentElement; p; p = p.parentElement)
+                    if (p.tagName === 'DETAILS') p.open = true
+            }""")
+            link.click()
+            page.wait_for_function("() => !!document.querySelector('[data-do=file]:disabled')")
+            child.tick()
+            expect(page.locator("#attachment pre")).to_be_visible()
+            self.assertFalse(self.host.log)
+            child.close()

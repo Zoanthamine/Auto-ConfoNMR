@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import secrets
 import shutil
+import tempfile
 
 from diagnostic_report import registered_links
 from pbs_release import BLOCK, digest, require, safe_paths
@@ -119,7 +120,12 @@ def _stage(source, folder, index):
             stream.flush()
             os.fsync(stream.fileno())
     check_parents(folder / "index.json")
-    write_record(folder / "index.json", index)
+    # Interrupted writes must never leave a foreign file in the strict inventory.
+    # The transfer root is private and checked to be on the staging volume.
+    with tempfile.TemporaryDirectory(dir=folder.parent, prefix=".index-") as scratch:
+        temp = Path(scratch) / "index.json"
+        write_record(temp, index)
+        os.replace(temp, folder / "index.json")
     return received, reused
 
 

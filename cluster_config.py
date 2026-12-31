@@ -6,10 +6,9 @@ from pathlib import Path
 import re
 import shlex
 import sys
-from runtime_files import _read_member, require_runtime_path
+from runtime_files import EXTERNAL_RESOURCES, _read_member, require_runtime_path
 
 ROOT = Path(__file__).resolve().parent
-EXTERNAL_RESOURCES = ('isostat',)
 SOFTWARE = ('orca', 'openmpi', 'crest', 'shermo', 'obabel')
 OPTIONAL_SOFTWARE = ('xtb', 'multiwfn', 'vmd', 'gmx')
 EXTERNAL_WORKBOOKS = ()

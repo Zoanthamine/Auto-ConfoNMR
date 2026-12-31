@@ -269,8 +269,8 @@ def verify(row, mode, layer):
         check_transport(row['transport'])
     equal(row['release']['rejections'], dict(address="simulation residue", key="simulation residue",
           marker="simulation residue", queue="queue double", config="reserved root"), "SIM-16/release")
-    # The ten reviewed PBS client modules belong to the desktop only.
-    equal(row['release']['packages'], dict(desktop=227, remote=140, snapshot=96), 'package inventory')
+    # All reviewed PBS client modules belong to the desktop only.
+    equal(row['release']['packages'], dict(desktop=230, remote=140, snapshot=96), 'package inventory')
 
 
 def corruptions(row, extra):

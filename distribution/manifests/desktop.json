@@ -90,6 +90,9 @@
     "pbs_readonly.py",
     "pbs_receipts.py",
     "pbs_release.py",
+    "pbs_report_library.py",
+    "pbs_report_site.py",
+    "pbs_reports.py",
     "pbs_resources.py",
     "pbs_scheduler.py",
     "pbs_site_policy.py",
@@ -231,7 +234,7 @@
   "role": "desktop",
   "schema": 1,
   "tree": {
-    "bytes": 3131916,
-    "sha256": "63786a93bda1c0a5b4a694ebf36a926f4d8ebafb0f7367000e96b9c392fb68b8"
+    "bytes": 3176199,
+    "sha256": "f533da2fb7c45dc82e76e111df10b228281ba91692b335e62fc6cf30aa868b9b"
   }
 }

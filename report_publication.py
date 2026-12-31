@@ -12,13 +12,12 @@ from project_files import atomic_text
 from publication_case import PublicationPorts, publish, recorded, render_samples
 import report_store as store
 from evidence_files import _checked, _read_member
-from runtime_files import runtime_paths, verify_report_runtime
+from runtime_files import report_resource_paths, verify_report_runtime
 
 
 def render_resources():
     root = Path(__file__).resolve().parent
-    return {name: v5.digest(root / name) for name in sorted(runtime_paths(pbs=False))
-            if name.endswith((".json", ".py")) or name == "VERSION"}
+    return {name: v5.digest(root / name) for name in report_resource_paths()}
 
 
 def _job(project):

@@ -56,9 +56,18 @@ _LISTEN = """limit => {
         pending = item
         main.querySelectorAll('button,input,select').forEach(el => el.disabled = true)
     }
-    return {take: async () => {
+    return {take: async reportsClosed => {
         const item = pending
-        if (!item) return null
+        if (!item) {
+            // Keep this listener alive across close. Even a click arriving just
+            // after the poll must survive until the next tick.
+            if (reportsClosed) {
+                main.querySelector('[data-report-notice]')?.remove()
+                main.querySelectorAll('[data-action=status],[data-action=reports]')
+                    .forEach(b => b.disabled = false)
+            }
+            return null
+        }
         if (item.file) {
             const reader = new FileReader()
             item.content = await new Promise(resolve => {
@@ -74,12 +83,17 @@ _LISTEN = """limit => {
 
 
 class ProjectPanel:
-    def __init__(self, make_model, *, site_tag=None):
+    def __init__(self, make_model, reports=None, *, site_tag=None):
         self.site_tag = site_tag
         self.make_model = make_model
+        self.reports = reports
+        self.child = None
         self.window = self.model = self.listener = None
 
     def close(self):
+        if self.child:
+            self.child.close()
+            self.child = None
         if self.model:
             view = self.model.view()
             self.model.act("logout", view["revision"])
@@ -96,7 +110,9 @@ class ProjectPanel:
     def _render(self, *, failure=None, busy=False):
         self.guard()
         state = self.model.view()
-        state['site_tag'] = self.site_tag or ''
+        state["site_tag"] = self.site_tag or ""
+        state["reports"] = self.reports is not None
+        state["reports_open"] = self.child is not None
         self.revision = state["revision"]
         if self.listener is not None:
             self.listener.dispose()
@@ -113,6 +129,33 @@ class ProjectPanel:
             self.english = not self.english
             self._render()
             return
+        if self.child and action in ("status", "reports"):
+            self._render()
+            return
+        if action == "reports" and self.reports:
+            state = self.model.view()
+            if state["step"] not in ("offline", "complete", "missing") or revision != state["revision"]:
+                raise PermissionError
+            proof = self.model.frozen_proof
+            if state["step"] != "offline" and not proof:
+                raise PermissionError
+            # The factory is synchronous. A failed child must not close its
+            # parent or leave an unowned blank page in this isolated context.
+            existing = set(self.window.context.pages)
+            try:
+                self.child = self.reports(self.window, self.guard, proof, self.english)
+            except Exception:
+                for page in self.window.context.pages:
+                    if page not in existing and not page.is_closed():
+                        page.close()
+                self.guard()  # Identity failures still terminate the session.
+                self._render(failure="reports")
+                return
+            self._render()
+            return
+        if self.child:
+            self.child.close()
+            self.child = None
         kwargs = {}
         self._render(busy=True)
         if action == "preview":
@@ -141,9 +184,20 @@ class ProjectPanel:
         try:
             self.guard()
             if self.model.view()["revision"] != self.revision:
+                if self.child:
+                    self.child.close()
+                    self.child = None
                 self._render()
                 return
-            item = self.listener.evaluate("listener => listener.take()")
+            reports_closed = False
+            if self.child:
+                if not self.child.page.is_closed():
+                    self.child.tick()
+                if self.child.page.is_closed():
+                    self.child.close()
+                    self.child = None
+                    reports_closed = True
+            item = self.listener.evaluate("(listener, closed) => listener.take(closed)", reports_closed)
             if item is not None:
                 self.guard()
                 self._process(item)
@@ -155,7 +209,14 @@ class ProjectPanel:
 
 
 def gui(profile):
-    panel = ProjectPanel(lambda: session(profile), site_tag=profile.site_tag())
+    from pbs_reports import Reports, local_library
+
+    def reports(window, guard, proof, english):
+        library = local_library()
+        return Reports(window.context.new_page(), guard, library,
+                       lambda action, **kw: exchange(profile, action, **kw), proof, english)
+
+    panel = ProjectPanel(lambda: session(profile), reports, site_tag=profile.site_tag())
     try:
         with desktop_host.session(Path.home() / "Downloads/Auto-ConfoNMR",
                                   remote_panel=panel.bind) as (page, windows, browser):
