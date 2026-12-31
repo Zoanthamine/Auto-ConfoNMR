@@ -130,8 +130,8 @@
       "distribution": "bundle",
       "license": "LICENSE + LICENSE_NOTICE.md",
       "observed": {
-        "bytes": 2301581,
-        "sha256": "6038545f8f03fddfba5b5ef172e525a8cf0205bd35d5cac91bf11087bab82a7b"
+        "bytes": 2301584,
+        "sha256": "f20ecde7cf4fedc49b6ccc6f9c3c8b05ae0ef5c3d9e6a939be496cd47b7ebc0b"
       },
       "review": {
         "acquisition": "disabled",
@@ -145,7 +145,7 @@
           "xyz-noe-spectrum",
           "xyz-refine"
         ],
-        "bytes": 2301581,
+        "bytes": 2301584,
         "fallback": "keep previous verified version, recheck matching offline kit",
         "license_basis": "LICENSE + LICENSE_NOTICE.md",
         "measurement": "observed",
@@ -153,7 +153,7 @@
         "platform": "ubuntu-compute",
         "route": "bundle",
         "scope": "qualification evidence only, consult the actual INTERNAL-TEST image for installed versions",
-        "sha256": "6038545f8f03fddfba5b5ef172e525a8cf0205bd35d5cac91bf11087bab82a7b"
+        "sha256": "f20ecde7cf4fedc49b6ccc6f9c3c8b05ae0ef5c3d9e6a939be496cd47b7ebc0b"
       },
       "rollback": null,
       "source": "manifests/remote.json",
