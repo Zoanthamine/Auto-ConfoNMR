@@ -46,9 +46,16 @@ sites keep the default behavior. Use a new project after changing either option.
   inside `scheduler`, using the actual execution queues approved by the site.
   Verify that `qstat -f -1 JOB` works on the login and worker nodes. A routed
   record must also have one unambiguous `PBS_O_QUEUE=pub_cpu` inside
-  `Variable_List`. If the site requires `PBS_SERVER`, set its hostname in
-  the login environment before preview, submission and inspection. The submitter
+  `Variable_List`. The desktop inspection and project gateways both discard
+  inherited `PBS_SERVER`. Set `server` explicitly in the private registration
+  for a specific service. Omitting it selects the PBS client default. For
+  standalone CLI use, set the same value in the login environment. The submitter
   passes that binding to the worker. Keep the normal queue and resource rules.
+  Once completed jobs have left the queue, this Torque mode also recognizes
+  status 153 with empty stdout and only `qstat: Unknown Job Id Error <full-id>`
+  on stderr, for the exact queried identifier. An active listing still blocks
+  the guard. A missing record does not establish success. Retain the matched
+  terminal record, worker exit status and report evidence at the site.
 * For a private shared volume without exclusive directory rename, set the
   top-level key `"pbs_publication": "private_reserved"` only if the volume
   supports exclusive mkdir and hard links. Use an existing private parent
@@ -106,6 +113,20 @@ memory plus **more than 4 GiB** of headroom. Stop if the budget is unsuitable.
    Check `运行日志/run_*.log` for a successful preflight, the correct project
    after spooling and exit 0. Check the candidate's `conformers.json` under
    `过程文件` for electronic weights. This case does not exercise DFT refinement.
+
+## Separate one-conformer NMR check
+
+Only after the quick test and a separate resource and software review, create a
+new project for a single explicit-H neutral singlet SDF. Use the same sampling
+engine, disable OpenConf and choose `--task-preset economy_nmr --cap 1 --solvent chloroform`
+in place of the conformer-only preset and electronic weighting. Use the site's
+trusted source tree to check it with
+`"$PY" -IB tests/check_pbs_site.py --single-fast "$PROJECT"`.
+The default check continues to reject DFT work. The alternate check requires
+one capped refinement, gas-phase B97-3c, ALPB chloroform sampling, NMR_fast only,
+and no additional ECD, coupling, ANN or DP5 stages. Review the actual generated
+decks, software, memory and wall time separately. One selected geometry still
+needs multiple ORCA invocations. Neither static check submits work.
 
 ## Share a redacted result
 

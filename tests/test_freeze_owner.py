@@ -34,14 +34,14 @@ $$$$
                        sampling_engine="crest_gfn2_quick", openconf_enabled=False)
         self.workflow = self.project / "workflow"
 
-    def check(self, expected):
+    def check(self, expected, *flags):
         def snapshot():
             return {p: (p.stat().st_mtime_ns, p.stat().st_size) for p in self.project.rglob("*")}
 
         before = snapshot()
         output = io.StringIO()
         with contextlib.redirect_stdout(output), contextlib.redirect_stderr(output):
-            code = check_pbs_site.main([str(self.project)])
+            code = check_pbs_site.main([*flags, str(self.project)])
         self.assertEqual(output.getvalue().strip(), expected)
         self.assertEqual(code, 0 if expected.startswith("PASS") else 1)
         self.assertEqual(snapshot(), before)
@@ -72,6 +72,18 @@ $$$$
         with contextlib.redirect_stdout(io.StringIO()):
             pc.prepare(self.project, [source])
         self.check("FAIL job")
+        self.check("FAIL job", "--single-fast")
+
+    def test_single_fast_is_explicit_and_capped(self):
+        self.check("FAIL job", "--single-fast")
+        source = self.project.parent / "A.sdf"
+        for cap in (1, 2):
+            self.project = self.project.parent / ("fast"+str(cap))
+            with contextlib.redirect_stdout(io.StringIO()):
+                pc.prepare(self.project, [source], task_preset="economy_nmr", cap=cap,
+                           sampling_engine="crest_gfn2_quick", openconf_enabled=False)
+            self.check("FAIL job")
+            self.check("PASS PBS single-fast snapshot" if cap == 1 else "FAIL job", "--single-fast")
 
     def test_extra_entry_command_even_with_correct_final_line(self):
         entry = self.project / "01_submit.sh"

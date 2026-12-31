@@ -1,12 +1,40 @@
 """Single-job qstat replies, independent of scheduling and locking."""
 
+import subprocess
 import unittest
+from unittest.mock import Mock
 
-from pbs_qstat import JobState, classify_job, listed_jobs
+from pbs_qstat import JobState, classify_job, listed_jobs, query_job
 
 
 class QstatReplyTests(unittest.TestCase):
     missing = "qstat: Unknown Job Id 42.test"
+
+    def test_torque_expired_history_requires_exact_diagnostic(self):
+        job = "42.test"
+        msg = f"qstat: Unknown Job Id Error {job}\n"
+        for unfolded, rc, out, err, expected in (
+            (True, 153, "", msg, JobState.MISSING),
+            (True, 153, "", msg.rstrip(), JobState.MISSING),
+            (False, 153, "", msg, JobState.UNKNOWN),
+            (True, 1, "", msg, JobState.UNKNOWN),
+            (True, 0, "", msg, JobState.UNKNOWN),
+            (True, -9, "", msg, JobState.UNKNOWN),
+            (True, 153, msg, "", JobState.UNKNOWN),
+            (True, 153, "Unauthorized", msg, JobState.UNKNOWN),
+            (True, 153, "job_state = R", msg, JobState.UNKNOWN),
+            (True, 153, "", msg + "qstat: cannot connect", JobState.UNKNOWN),
+            (True, 153, "", msg + msg, JobState.UNKNOWN),
+            (True, 153, "", msg.replace(job, "42"), JobState.UNKNOWN),
+            (True, 153, "", msg.replace(job, "42.other"), JobState.UNKNOWN),
+            (True, 153, "", msg.replace(job, "420.test"), JobState.UNKNOWN),
+        ):
+            with self.subTest(unfolded=unfolded, rc=rc, out=out, err=err):
+                result = subprocess.CompletedProcess([], rc, out, err)
+                run = Mock(return_value=result)
+                self.assertEqual(query_job(job, run=run, unfolded=unfolded), (expected, result))
+                args = ["qstat", "-f", "-1", job] if unfolded else ["qstat", "-f", job]
+                run.assert_called_once_with(args, capture_output=True, text=True, timeout=15)
 
     def test_torque_label_requires_the_full_table_and_matching_server(self):
         header = ("\nlab: \n   Req'd    Req'd    Elap\n"
