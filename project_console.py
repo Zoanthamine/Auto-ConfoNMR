@@ -46,7 +46,7 @@ set -Eeuo pipefail
 IFS=$'\\n\\t'
 PROJECT_DIR="$(cd -- "$(dirname -- "${{BASH_SOURCE[0]}}")" && pwd)"
 readonly PROJECT_DIR
-exec {python} "$PROJECT_DIR/workflow/project_console.py" {action} "$PROJECT_DIR" "$@"
+exec {python} -B "$PROJECT_DIR/workflow/project_console.py" {action} "$PROJECT_DIR" "$@"
 '''.format(python=shlex.quote(python or PY),action=action)
         note = {'compare':'# 自动检查所有实验表后逐一比较；仅检查用：bash 03_compare.sh --check-only\n', 'collect':'# 收集所有已完成样品及历史比较结果，不提交计算。\n'}.get(action, '')
         script=script.replace('set -Eeuo pipefail',note+'set -Eeuo pipefail')
