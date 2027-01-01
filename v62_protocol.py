@@ -1,6 +1,7 @@
 """Frozen CPU protocol and deterministic selections. Energies are Eh, gates kcal/mol."""
 import math
 import json
+import re
 
 from science_runtime import digest, require
 
@@ -28,6 +29,29 @@ def parse_cores(text):
     if not text.isascii() or not text.isdecimal() or not valid_cores(int(text)):
         raise ValueError('Expected a parallel CPU count of at least 2')
     return int(text)
+
+
+def check_crest_threads(log, cores, *, receipt=None):
+    """Require every CREST CPU report to agree, including after stage resume."""
+    fields = re.findall(r'\bCPUs[ \t]*/[ \t]*threads[ \t]*:[ \t]*(\S*)', log, re.I)
+    if not fields and cores == 8 and receipt is not None and receipt.is_file():
+        # Only pre-check 8-core runs may omit this field. A new failed run must
+        # stay rejected when its saved command receipt is read a second time.
+        saved = json.loads(receipt.read_bytes())
+        argv = saved['argv']
+        if 'crest_thread_check' not in saved and any(
+                a == '-T' and b == '8' for a, b in zip(argv, argv[1:])):
+            return
+    reported = sorted({s if re.fullmatch(r'[0-9]{1,7}', s) else 'invalid' for s in fields})
+    require(reported == [str(cores)],
+            f'CREST thread count: expected {cores}, reported {", ".join(reported) or "missing"}')
+
+
+def validate_cached_threads(run, manifest):
+    """Check a completed candidate before execution reuse, not historical viewing."""
+    stage = run/'sampling/crest_v4'
+    check_crest_threads((stage/'run.log').read_text(errors='replace'), manifest['config']['cores'],
+                        receipt=stage/'receipt.json')
 
 
 def enabled(cfg):

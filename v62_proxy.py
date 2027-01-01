@@ -17,7 +17,7 @@ from science_formats import NUMBER, xyz_read, xyz_text
 from science_runtime import command, digest, require, save
 from solvent_options import crest_alpb_solvent
 from v62_geometry import check_frame, cluster, coords_num, enforce, hbkey
-from v62_protocol import KCAL, MODEL_SHA256, rank_proxy, stratify
+from v62_protocol import KCAL, MODEL_SHA256, check_crest_threads, rank_proxy, stratify
 
 
 def read_modes(s, n):
@@ -152,8 +152,11 @@ def _stage(directory, argv, files, geom=None, *, cores, crest=False):
             if crest and (isinstance(exc, TimeoutError) or str(exc).startswith('Command failed (124)')):
                 save(directory/'timeout.json', dict(status='timeout', stage='crest_v4'))
             raise
-        save(receipt, dict(identity, wall_s=time.monotonic()-start,
-                           outputs={p: digest(directory/p) for p in ['run.log', *files]}))
+        record = dict(identity, wall_s=time.monotonic()-start,
+                      outputs={p: digest(directory/p) for p in ['run.log', *files]})
+        if crest:
+            record['crest_thread_check'] = 1
+        save(receipt, record)
     record = json.loads(receipt.read_text())
     require(all(record[k] == v for k, v in identity.items())
             and (geom is None or (directory/name).read_bytes() == inp)
@@ -166,10 +169,11 @@ def check_xtb(log):
     require(re.search(r'\bxtb version\s+6\.6\.1(?![.\d])', log, re.I), 'Require Linux xTB 6.6.1')
 
 
-def read_crest(directory, log):
+def read_crest(directory, log, *, cores):
     require(re.search(r'\bVersion\s+3\.1\.0\b', log) and 'CREST terminated normally' in log
             and 'Static metadynamics (sMTD)' in log and 'Genetic crossing (GC)' not in log,
             'Expected CREST 3.1.0 V4 sMTD normal termination without GC')
+    check_crest_threads(log, cores, receipt=directory/'receipt.json')
     frames = xyz_read(directory/'crest_conformers.xyz')
     levels = [l.split() for l in (directory/'crest.energies').read_text().splitlines() if l.strip()]
     energies = []
@@ -276,7 +280,7 @@ def sample(cfg, directory, source, timing):
             '--ewin', '6', '--norestart', '-T', str(cores), '--alpb', crest_alpb_solvent(cfg), '--noextxyz']
     with timing('CREST_B2'):
         log = _stage(crest, argv, ['crest_conformers.xyz', 'crest.energies'], initial, cores=cores, crest=True)
-        frames = read_crest(crest, log)
+        frames = read_crest(crest, log, cores=cores)
         save(directory/'crest_status.json', dict(status='normal', stage='crest_v4'))
         audit['ensemble_total'] = len(frames)
         starts = gated(mol, frames, 'crest_energy', 'B2', audit, pre=True)

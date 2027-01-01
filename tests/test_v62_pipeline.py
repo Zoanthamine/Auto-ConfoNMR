@@ -42,6 +42,26 @@ def config(layer=False, **kwargs):
 
 
 class ProtocolTests(unittest.TestCase):
+    def test_crest_thread_reports_and_legacy_receipts(self):
+        log = 'CPUs / threads : 12\ncpus/THREADS\t:\t12\n'
+        v.check_crest_threads(log, 12)
+        for bad in ('', 'CPUs / threads : \n8', 'CPUs / threads : 8.5', 'CPUs / threads : -8'):
+            with self.subTest(bad=bad), self.assertRaisesRegex(ValueError, 'expected 8'):
+                v.check_crest_threads(bad, 8)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            stage = root/'sampling/crest_v4'
+            stage.mkdir(parents=True)
+            (stage/'run.log').write_text('CREST terminated normally')
+            receipt = stage/'receipt.json'
+            receipt.write_text(json.dumps(dict(argv=['crest', '-T', '8'])))
+            v.validate_cached_threads(root, dict(config=dict(cores=8)))
+            with self.assertRaisesRegex(ValueError, 'expected 16, reported missing'):
+                v.validate_cached_threads(root, dict(config=dict(cores=16)))
+            (stage/'run.log').write_text('CPUs / threads : 16')
+            with self.assertRaisesRegex(ValueError, 'expected 8, reported 16'):
+                v.validate_cached_threads(root, dict(config=dict(cores=8)))
+
     def test_budget_and_roundtrip(self):
         for layer, n, m in [(False, 15, 40), (True, 20, 60)]:
             cfg = config(layer)
@@ -256,7 +276,8 @@ class SimulatedRuntime:
             (cwd/'crest_conformers.xyz').write_text(proxy.xyz_text(self.geom, 'energy= -10.0')
                                                     +proxy.xyz_text(self.geom, '-10.0'))
             (cwd/'crest.energies').write_text('1 0 42\n2 0 99\n')
-            log.write_text('Version 3.1.0\nStatic metadynamics (sMTD)\nCREST terminated normally')
+            log.write_text(f'Version 3.1.0\nCPUs / threads : {self.cores}\n'
+                           'Static metadynamics (sMTD)\nCREST terminated normally')
         elif '-E' in argv:
             log.write_text('Shermo 2.4.1\nSum of electronic energy and thermal correction to G: -9.8')
         else:
@@ -356,7 +377,35 @@ class OfflinePipeline(unittest.TestCase):
             proxy.check_xtb('xtb version 6.7.1')
         with self.assertRaisesRegex(ValueError, 'sMTD'):
             proxy.read_crest(self.root, 'Version 3.1.0 CREST terminated normally '
-                            'Static metadynamics (sMTD) Genetic crossing (GC)')
+                            'Static metadynamics (sMTD) Genetic crossing (GC)', cores=8)
+
+    def test_crest_thread_failure_stops_before_gfn2_and_rejects_resume(self):
+        for layer in (False, True):
+            for i, (cores, report, reason) in enumerate((
+                    (16, 'CPUs / threads : 8', 'reported 8'),
+                    (16, 'CPUs / threads : 16\nCPUs / threads : 8', 'reported 16, 8'),
+                    (16, '', 'reported missing'), (8, '', 'reported missing'))):
+                with self.subTest(layer=layer, report=report, cores=cores):
+                    cfg = dict(config(layer), cores=cores)
+                    cfg['candidates'][0]['input'] = str(self.path)
+                    run = self.root/f'case-{layer}-{i}'/'A'
+                    port = SimulatedRuntime(self.geom, cores=cores)
+                    original = port.command
+
+                    def altered(argv, cwd, log, **kwargs):
+                        original(argv, cwd, log, **kwargs)
+                        if '--v4' in argv:
+                            log.write_text(log.read_text().replace(f'CPUs / threads : {cores}', report))
+
+                    with science_runtime._bind(port), patch.object(proxy, 'preflight'), \
+                            patch.object(port, 'command', altered):
+                        for _ in range(2):
+                            with self.assertRaisesRegex(ValueError, f'expected {cores}, {reason}'):
+                                nmrflow.run_candidate(cfg['candidates'][0], cfg, run, self.root)
+                            self.assertEqual(port.calls, ['xtb_version', 'crest_v4'])
+                            self.assertFalse((run/'sampling/crest_status.json').exists())
+                            self.assertIn(report, (run/'sampling/crest_v4/run.log').read_text())
+                            self.assertFalse(nmrflow.candidate_complete(run))
 
     def test_wrong_sph_thread_count(self):
         cfg = dict(config(), cores=16)

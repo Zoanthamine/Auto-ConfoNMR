@@ -1,14 +1,20 @@
 // Keep the legacy Studio v1 payload and its defaults independent of the PBS v6.2 plan.
 el('pbsSolvent').querySelector('[value="pyridine"]')?.remove();
 const pbsText = (zh,en) => window._studioLang==='en' ? en : zh;
+let exportedPbsPlan = null;
+function showPbsExport(plan) {
+  exportedPbsPlan=plan;
+  el('pbsFeedback').textContent=plan ?
+    pbsText('方案已导出。请在 PBS 向导复核，尚未提交。','Exported. Review in the PBS wizard. No submission.') : '';
+}
 function pbsCoreCount() {
   const preset=el('pbsCores').value;
   const raw=preset==='custom' ? el('pbsCustomCores').value : preset;
-  return /^[1-9][0-9]*$/.test(raw) && Number(raw)>=2 && Number(raw)<=1000000 ? Number(raw) : null;
+  return /^[1-9][0-9]{0,6}$/.test(raw) && Number(raw)>=2 && Number(raw)<=1000000 ? Number(raw) : null;
 }
 function pbsPlan() {
   const cores=pbsCoreCount();
-  if (!cores) throw Error(pbsText('手动核数须为至少 2 的整数。','Enter a whole number of at least 2 cores.'));
+  if (!cores) throw Error(pbsText('手动核数须为 2 到 1000000 的整数。','Enter a whole number from 2 to 1000000 cores.'));
   const chosen=selectedVariants(), v=chosen[0];
   if (state.importing || state.pendingCandidates.size || chosen.length!==1 || !v.sdf_text)
     throw Error(pbsText('请在第 2 步只选择一个带显式氢的三维 SDF 候选。','Choose one explicit-H 3D SDF in step 2.'));
@@ -39,11 +45,13 @@ function renderPbsPlan() {
   el('legacyPlan').hidden=visible;
   const manual=visible && el('pbsCores').value==='custom';
   el('pbsCustomCoreField').hidden=el('pbsCustomCores').disabled=!manual;
-  if(!visible)return;
+  if(!visible){showPbsExport(null);return;}
   el('pbsCoreBadge').textContent='PBS · '+(pbsCoreCount()??'—')+' CPU';
   const label=el('pbsPreview');
   try {
     const q=pbsPlan(), poly=q.mode==='v62_polyol', n=q.n_dft;
+    // A language change preserves the receipt. Any change to the exported data clears it.
+    showPbsExport(exportedPbsPlan && JSON.stringify(q)===exportedPbsPlan ? exportedPbsPlan : null);
     const sph=Math.max(poly?60:40,n*(poly?3:2));
     const v=selectedVariants()[0];
     const hint=!poly && (v.hbond_donors??state.structureDescriptors?.hbond_donors)>=2 &&
@@ -53,13 +61,13 @@ function renderPbsPlan() {
       'B97-3c '+(poly?'CPCM':'gas')+' → SMD → Shermo → PBE0/pcSseg-1 · CPCM',hint];
     label.replaceChildren(...parts.filter(Boolean).map(text=>{const p=document.createElement('p');p.textContent=text;return p;}));
     el('pbsPlanSave').disabled=false;
-  } catch(e) { label.textContent=e.message;el('pbsPlanSave').disabled=true; }
+  } catch(e) { showPbsExport(null);label.textContent=e.message;el('pbsPlanSave').disabled=true; }
 }
 el('pbsPlanOpen').onclick=()=>el('openEnvironment').click();
 el('pbsPlanSave').onclick=()=>{
   try{
-    const q=pbsPlan();
-    downloadBlob(q.candidate+'.v62.json', new Blob([JSON.stringify(q)+'\n'],{type:'application/json'}));
-    el('pbsFeedback').textContent=pbsText('方案已导出。请在 PBS 向导复核，尚未提交。','Exported. Review in the PBS wizard. No submission.');
-  }catch(e){el('pbsFeedback').textContent=e.message;}
+    const q=pbsPlan(), data=JSON.stringify(q);
+    downloadBlob(q.candidate+'.v62.json', new Blob([data+'\n'],{type:'application/json'}));
+    showPbsExport(data);
+  }catch(e){showPbsExport(null);el('pbsFeedback').textContent=e.message;}
 };
