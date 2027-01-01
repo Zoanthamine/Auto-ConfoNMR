@@ -1,6 +1,12 @@
 // Keep the legacy Studio v1 payload and its defaults independent of the PBS v6.2 plan.
 el('pbsSolvent').querySelector('[value="pyridine"]')?.remove();
 const pbsText = (zh,en) => window._studioLang==='en' ? en : zh;
+let exportedPbsPlan = null;
+function showPbsExport(plan) {
+  exportedPbsPlan=plan;
+  el('pbsFeedback').textContent=plan ?
+    pbsText('方案已导出。请在 PBS 向导复核，尚未提交。','Exported. Review in the PBS wizard. No submission.') : '';
+}
 function pbsPlan() {
   const chosen=selectedVariants(), v=chosen[0];
   if (state.importing || state.pendingCandidates.size || chosen.length!==1 || !v.sdf_text)
@@ -13,6 +19,8 @@ function pbsPlan() {
   const n=el('pbsDft').valueAsNumber, candidate=el('pbsCID').value.trim()||candidateId(v);
   if (!/^[A-Za-z][A-Za-z0-9_]{0,23}$/.test(candidate))
     throw Error(pbsText('请填入以英文字母开头的编号，最多 24 位字母、数字或下划线。','Enter an ID starting with a letter, up to 24 letters, digits or underscores.'));
+  if (/^(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])$/i.test(candidate))
+    throw Error(pbsText('该编号是 Windows 保留名称，请更换候选编号。','Choose a candidate ID that is not a reserved Windows name.'));
   if (el('studioTarget').value!=='pbs' || !['v62','v62_polyol'].includes(mode) || !solvent ||
       !Number.isInteger(n) || n<1 || n>9999)
     throw Error(pbsText('请核对协议、溶剂和 DFT 上限。','Check the protocol, solvent and DFT budget.'));
@@ -28,10 +36,12 @@ function renderPbsPlan() {
   el('pbsRoute').hidden=!pbs;
   el('pbsV62').hidden=!visible;
   el('legacyPlan').hidden=visible;
-  if(!visible)return;
+  if(!visible){showPbsExport(null);return;}
   const label=el('pbsPreview');
   try {
     const q=pbsPlan(), poly=q.mode==='v62_polyol', n=q.n_dft;
+    // A language change preserves the receipt. Any change to the exported data clears it.
+    showPbsExport(exportedPbsPlan && Object.keys(q).every(k=>q[k]===exportedPbsPlan[k]) ? exportedPbsPlan : null);
     const sph=Math.max(poly?60:40,n*(poly?3:2));
     const v=selectedVariants()[0];
     const hint=!poly && (v.hbond_donors??state.structureDescriptors?.hbond_donors)>=2 &&
@@ -41,13 +51,13 @@ function renderPbsPlan() {
       'B97-3c '+(poly?'CPCM':'gas')+' → SMD → Shermo → PBE0/pcSseg-1 · CPCM',hint];
     label.replaceChildren(...parts.filter(Boolean).map(text=>{const p=document.createElement('p');p.textContent=text;return p;}));
     el('pbsPlanSave').disabled=false;
-  } catch(e) { label.textContent=e.message;el('pbsPlanSave').disabled=true; }
+  } catch(e) { showPbsExport(null);label.textContent=e.message;el('pbsPlanSave').disabled=true; }
 }
 el('pbsPlanOpen').onclick=()=>el('openEnvironment').click();
 el('pbsPlanSave').onclick=()=>{
   try{
     const q=pbsPlan();
     downloadBlob(q.candidate+'.v62.json', new Blob([JSON.stringify(q)+'\n'],{type:'application/json'}));
-    el('pbsFeedback').textContent=pbsText('方案已导出。请在 PBS 向导复核，尚未提交。','Exported. Review in the PBS wizard. No submission.');
-  }catch(e){el('pbsFeedback').textContent=e.message;}
+    showPbsExport(q);
+  }catch(e){showPbsExport(null);el('pbsFeedback').textContent=e.message;}
 };

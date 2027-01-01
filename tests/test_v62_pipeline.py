@@ -83,15 +83,20 @@ class ProtocolTests(unittest.TestCase):
                     path.write_bytes(data)
                     recorded[str(Path(name))] = site.sha256(data).hexdigest()
                 owner = {'site': recorded[str(Path('config/cluster.json'))]}
-                def check():
-                    receipt = {'workflow_sha256': site.fingerprint(recorded)}
+                def check(kind='refine'):
+                    receipt = {'workflow_sha256': site.fingerprint(recorded), 'kind': kind}
                     resources = {n: recorded[str(Path(n))] for n in runtime_files.report_resource_paths()
                                  if str(Path(n)) in recorded}
                     site._check_workflow(root, recorded, receipt, owner, resources)
                 check()
                 if legacy:
+                    for mode in ('v62', 'v62_polyol'):
+                        with self.assertRaisesRegex(ValueError, 'workflow'):
+                            check(mode)
                     recorded['v62_geometry.py'] = site.sha256(b'fixture').hexdigest()
                 else:
+                    check('v62')
+                    check('v62_polyol')
                     recorded.pop('v62_geometry.py')
                 with self.assertRaises(ValueError):
                     check()
@@ -103,6 +108,11 @@ class ProtocolTests(unittest.TestCase):
                 project_options.validate_config(dict(config(), **{key: value}))
         with self.assertRaisesRegex(ValueError, 'COSMO-RS'):
             nmrflow.orca_input(config(True, sp_solvation='cosmors'))
+
+    def test_no_external_gfn2_marker_on_v62_sdf(self):
+        for layer in (False, True):
+            with self.assertRaisesRegex(ValueError, 'GFN2'):
+                project_options.validate_config(dict(config(layer), input_energy_model='gfn2'))
 
     def test_routes(self):
         for layer in (True, False):
@@ -292,6 +302,18 @@ class OfflinePipeline(unittest.TestCase):
         energies = {i: .15*i/v.KCAL for i in frames}
         self.assertEqual(geometry.cluster(self.mol, frames, energies), {0: 0, 1: 0, 2: 2})
         self.assertEqual(geometry.cluster(self.mol, frames, energies, True), {0: 0, 1: 1, 2: 2})
+
+    def test_complete_v5_ensemble_cannot_be_relabelled_v62(self):
+        from ensemble_cases import bundle
+        from portable_archive import read_zip
+        import verified_ensemble
+        raw, ensemble = bundle()
+        files = read_zip(raw)
+        old = dict(input_energy_model='gfn2', candidates=[dict(id=cid, input=f'inputs/{cid}.xyz')
+                                                          for cid in ('A', 'B')])
+        for layer in (False, True):
+            with self.assertRaisesRegex(ValueError, 'V6.2'):
+                verified_ensemble.verify(ensemble, files, dict(config(layer), **old))
 
     def test_cli_and_snapshot(self):
         import project_console

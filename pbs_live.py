@@ -38,20 +38,43 @@ _LISTEN = """limit => {
         }
         mode.onchange = sync
         sync()
-        field('structure').onchange = async () => {
-            const file = field('structure').files[0]
-            if (!file || file.size>limit || !file.name.toLowerCase().endsWith('.json')) return
-            try {
-                const plan = JSON.parse(await file.text())
-                if (pending || file!==field('structure').files[0] || !main.isConnected ||
-                    plan.format!=='AutoConfoNMR-PBS-V6.2-1' ||
-                    !Array.from(mode.options).some(o => o.value===plan.mode)) return
-                field('candidate').value = plan.candidate
-                mode.value = plan.mode
-                field('v62Solvent').value = plan.solvent
-                field('v62Dft').value = plan.n_dft
+        const structure = field('structure'), preview = main.querySelector('[data-action=preview]')
+        const inputs = ['candidate','mode','v62Solvent','v62Dft','preset'].map(field)
+        const allowed = (select, value) => Array.from(select.options).some(o => o.value===value)
+        let manual = null
+        // Scope autofill to a single file, including the implicit switch to an 8-core preset.
+        structure.onchange = structure.oncancel = async event => {
+            if (pending) return
+            if (event.type==='cancel') structure.value = ''
+            if (manual) {
+                inputs.forEach((input, i) => input.value = manual[i])
+                manual = null
                 sync()
-            } catch { /* Host decoder rejects malformed requests before connecting. */ }
+            }
+            field('planError').hidden = true
+            const file = structure.files[0]
+            preview.disabled = Boolean(file && file.name.toLowerCase().endsWith('.json'))
+            if (!preview.disabled) return
+            let plan
+            try {
+                if (file.size<=limit) plan = JSON.parse(await file.text())
+            } catch { /* Show the same local message for unreadable or invalid JSON. */ }
+            if (pending || file!==structure.files[0] || !main.isConnected) return
+            // The host checks the full file and equality with the reviewed choices before preview.
+            if (plan?.format!=='AutoConfoNMR-PBS-V6.2-1' || typeof plan.candidate!=='string' ||
+                !['v62','v62_polyol'].includes(plan.mode) || !allowed(mode, plan.mode) ||
+                !allowed(field('v62Solvent'), plan.solvent) || !Number.isInteger(plan.n_dft) ||
+                plan.n_dft<1 || plan.n_dft>Number(field('v62Dft').max)) {
+                field('planError').hidden = false
+                return
+            }
+            manual = inputs.map(input => input.value)
+            field('candidate').value = plan.candidate
+            mode.value = plan.mode
+            field('v62Solvent').value = plan.solvent
+            field('v62Dft').value = plan.n_dft
+            sync()
+            preview.disabled = false
         }
     }
     const approve = field('approve')

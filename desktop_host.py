@@ -278,6 +278,7 @@ def session(exports, *, projects=None, observe=None, on_blocked=None, remote_pan
             yield page, wizards, browser
         finally:
             try:
+                models.close()
                 browser.close()
             finally:
                 for server, thread in servers:

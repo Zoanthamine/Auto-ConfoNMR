@@ -13,15 +13,27 @@ class Models:
         self.source = Path.home() / 'Downloads' / setup.FILENAME
         self.worker = None
         self.result = 'idle'
+        self.failure = None
         self.progress = 0
+        self.stopping = threading.Event()
+
+    def close(self):
+        """Closing only the wizard leaves the transfer available to a new wizard."""
+        self.stopping.set()
+        if self.busy():
+            self.worker.join(timeout=2)
 
     def _obtain(self, action):
         def progress(done):
             self.progress = min(99, int(done*100/setup.SIZE))
         try:
             setup.acquire(self.folder, source=self.source if action == 'import' else None,
-                          download=action == 'download', accepted=action == 'download', progress=progress)
+                          download=action == 'download', accepted=action == 'download',
+                          progress=progress, stopping=self.stopping.is_set)
             self.result = 'ready'
+        except setup.ModelError as exc:
+            self.failure = exc.reason
+            self.result = 'failed'
         except Exception:
             self.result = 'failed'
 
@@ -40,8 +52,10 @@ class Models:
             except (ValueError, OSError):
                 return dict(state='invalid')
             return dict(state='ready')
-        return dict(state='failed' if self.result == 'failed' else 'missing',
-                    offline=self.source.is_file() and not self.source.is_symlink())
+        offline = self.source.is_file() and not self.source.is_symlink()
+        if self.result == 'failed':
+            return dict(state='failed', reason=self.failure or 'other', offline=offline)
+        return dict(state='missing', offline=offline)
 
     def session(self, guard):
         """A review can only be consumed once in the session that requested it."""
@@ -49,6 +63,8 @@ class Models:
 
         def invoke(token, message):
             nonlocal pending
+            if self.stopping.is_set():
+                raise PermissionError
             guard(token)
             if type(message) is not dict:
                 raise ValueError
@@ -73,6 +89,7 @@ class Models:
                 raise PermissionError
             guard(token)
             self.result = 'idle'
+            self.failure = None
             self.progress = 0
             self.worker = threading.Thread(target=self._obtain, args=(prior[2],), daemon=True)
             self.worker.start()
