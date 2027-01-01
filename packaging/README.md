@@ -45,3 +45,8 @@ Use `INTERNAL-TEST` only for authorized, isolated testing. These installers have
 ```
 
 缺少组件时示例为 `{"error":"missing_kit","repair":"重新选择匹配的完整离线包"}`。来源、摘要或签名不匹配时拒绝激活。空间不足时先释放目标卷空间。另有安装在进行时等待其结束。状态或身份变化时重新预览。作业未明时只核对原站点台账。中断后重开原安装程序，逐件复核暂存，仅补齐未通过项。
+
+
+### V6.2 PBS 试用包
+
+从已核验的源码根目录运行 `python packaging/pbs/build.py Auto-ConfoNMR-V6.2-PBS.tar.gz`。脚本按 PBS 快照清单添加向导、说明与配置示例，打印整包 SHA-256。将摘要经可信渠道提供给使用者。交付前在干净目录解压，执行 `sha256sum -c code.sha256 --quiet`，再按 [PBS 首次使用](pbs/README.md) 操作。此试用包没有正式发布签名。

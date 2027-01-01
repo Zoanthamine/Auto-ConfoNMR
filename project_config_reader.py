@@ -213,6 +213,17 @@ experiment = {experiment_path}
             experiment_path=cfg.get('experiment', 'experiment.csv'),
             assignments_path=cfg.get('assignments', 'assignments.csv'),
             exploratory=exploratory)+mo.settings_text(cfg)
+    if cfg.get('v62'):
+        params = cfg['v62']
+        # V5 comments describe inactive samplers, tiers and selection criteria.
+        text = ''.join(line for line in text.splitlines(keepends=True) if not line.startswith('#'))
+        text = ('# V6.2 · CREST V4 → GFN2/ALPB → OMol + SPH → B97-3c → NMR_fast CPCM\n'
+                '# max_conformers 为 N_dft，需满足 1 ≤ N_dft ≤ N_sph。变更协议请新建工程。\n'
+                '# 低于 1% 的单态在累计布居达到 95% 后才截断。\n' + text)
+        extra = (f"n_sph = {params['N_sph']}\n"
+                 f"loose_opt_window_kcal = {params['loose_opt_window_kcal']}\n"
+                 f"lowe_imag_rescue_kcal = {params['lowE_imag_rescue_kcal']}\n")
+        text = text.replace('[计算]\n', '[计算]\n'+extra, 1)
     if plan is None:
         return text
     # Do not give a frozen local project the PBS editor's instructions.
@@ -288,6 +299,8 @@ def parse(project, *, rules, frozen=False, append_methods=(), dp5=None, extend=N
     optional_post={'calibration','allow_cross_class_candidates','auto_swap_diastereotopic','ch2_pairing','locked_ch2_sites','exclude_exchangeable_h','auto_assign_unassigned'}
     if p.has_section('对比'):
         optional_post.update(key for key in p['对比'] if mo.sample_evidence_option(key))
+    if cfg.get('v62'):
+        known_calc.update(('n_sph', 'loose_opt_window_kcal', 'lowe_imag_rescue_kcal'))
     required_post={'allow_exploratory','assignments','experiment'}
     known_protocol={'clustering_profile','nmr_profile','solvent','sampling_engine','sampling_solvation',
                     'opt_engine','opt_solvation','hbond_profile'}
@@ -308,6 +321,10 @@ def parse(project, *, rules, frozen=False, append_methods=(), dp5=None, extend=N
     apply_choices(cfg,p.get('方案','nmr_profile').strip(),p.get('方案','clustering_profile').strip())
     job_task = {key: cfg[key] for key in ('modules','methods','task_preset') if key in cfg}
     for key in ['charge','multiplicity','max_conformers','cores','memory_gb','orca_maxcore_mb']:cfg[key]=p.getint('计算',key)
+    if cfg.get('v62'):
+        cfg['v62'].update(N_dft=cfg['max_conformers'], N_sph=p.getint('计算', 'n_sph'),
+                          loose_opt_window_kcal=p.getfloat('计算', 'loose_opt_window_kcal'),
+                          lowE_imag_rescue_kcal=p.getfloat('计算', 'lowe_imag_rescue_kcal'))
     slots = p.get('计算', 'hbond_reserve_slots', fallback='auto').strip().lower()
     if hbond_profile == 'polyol' and slots not in ('', 'auto'):
         cfg['hbond_reserve_slots'] = int(slots)

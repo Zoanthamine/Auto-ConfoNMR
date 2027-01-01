@@ -86,6 +86,12 @@ def replay():
             expected = manifest(role)
             if clients.intersection(expected) != (clients if role == "desktop" else set()):
                 raise ValueError("PBS client allocation differs from the reviewed inventory")
+            kernel = {"v62_protocol.py", "v62_geometry.py", "v62_proxy.py", "v62_dft_funnel.py"}
+            setup = {"v62_request.py", "v62_setup.py"}
+            gui = {"v62_desktop.py", "studio_assets/pbs-plan.js", "studio_assets/model-setup.js"}
+            approved = {"snapshot": kernel, "remote": kernel | setup, "desktop": kernel | setup | gui}
+            if (kernel | setup | gui).intersection(expected) != approved[role]:
+                raise ValueError("V6.2 files differ from their approved distribution roles")
             package = root / role
             for name in expected:
                 dest = package / name

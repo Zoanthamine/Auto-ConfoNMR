@@ -326,6 +326,9 @@ def run_pbs(path, cfg, candidate_id, batch, *, event, automatic):
         if program is not None:
             tools = {str(flow.ROOT / "resources/isostat"), sys.executable}
             tools.update(cfg["software"].get(k) for k in ("crest", "obabel", "shermo"))
+            from v62_protocol import enabled
+            if enabled(cfg):
+                tools.add(cfg["software"]["xtb"])
             if program not in tools and cfg["software"].get("orca"):
                 tools.add(flow._orca_driver(cfg))
             require(program in tools, "Unexpected PBS tool")

@@ -101,7 +101,8 @@ def build(project,cfg=None,out=None,live=None,*,display_root=None):
         files[str(path)]=(path,group)
     for candidate in candidates:
         cid=candidate['id'];run=out/cid
-        for folder,label in [('sampling','CREST iMTD-GC采样、OpenConf补采与GFN2聚类'),('dft_dedup','DFT后聚类'),('shermo','热校正与自由能分布')]:
+        sampling_label = 'CREST V4、GFN2、OMol 与 SPH' if cfg.get('v62') else 'CREST iMTD-GC采样、OpenConf补采与GFN2聚类'
+        for folder,label in [('sampling',sampling_label),('dft_dedup','DFT后聚类'),('shermo','热校正与自由能分布')]:
             root=run/folder
             if root.is_dir():
                 for p in sorted(root.rglob('*')):add(p,cid+' / '+label,static=folder=='sampling')
@@ -133,7 +134,8 @@ def build(project,cfg=None,out=None,live=None,*,display_root=None):
     lines=['Auto ConfoNMR 总流程日志',
            '更新时间：'+datetime.now().isoformat(timespec='seconds'),
            '项目：'+str(display(project)),
-           '范围：CREST iMTD-GC 采样、OpenConf 补采、聚类、能量表、Shermo 与布居等辅助过程的原始文本。',
+           ('V6.2 记录含 CREST V4、GFN2、OMol、SPH、Shermo 与布居。' if cfg.get('v62') else
+            '范围：CREST iMTD-GC 采样、OpenConf 补采、聚类、能量表、Shermo 与布居等辅助过程的原始文本。'),
            'Gaussian/ORCA正文保留在独立文件；本日志仅列出其位置。轨迹与结构数据保留原文件。',
            '这是当前可用输出的汇总快照，正在写入的阶段可能尚未完成。',
            '\n[计算条件]',json.dumps({k:cfg.get(k) for k in ('protocol','charge','multiplicity','max_conformers','clustering_profile','clustering','sampling_engine','sampling_solvation','sampling_tier','openconf','shermo','modules')},ensure_ascii=False,indent=2)]

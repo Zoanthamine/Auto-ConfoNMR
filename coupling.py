@@ -13,7 +13,7 @@ from module_options import analysis
 from protocol_options import coupling_mode
 from science_config import manifest_matches_config
 from science_formats import parse_fc
-from science_runtime import digest, require, save
+from science_runtime import digest, publish_directory, require, save
 
 # Audited default cells from the authors' calculator bundled by EasyCalcNMR.
 # Excel TDIST truncates its degrees-of-freedom argument to an integer.
@@ -813,4 +813,4 @@ def export_all(cfg,output,config_dir,destination=None,*,evidence=None,shift_data
         book.save(pending/'dJ_DP4_tables.xlsx')
     save(pending/'comparison_status.json',status)
     if final.exists():final.rename(parent/('coupling_previous_'+time.strftime('%Y%m%d_%H%M%S')+'_'+pending.name[-6:]))
-    pending.rename(final)
+    publish_directory(pending, final)

@@ -121,6 +121,8 @@ def session(exports, *, projects=None, observe=None, on_blocked=None, remote_pan
     from playwright.sync_api import sync_playwright
     import web_studio
     import studio_setup
+    from v62_desktop import Models
+    models = Models(exports)
     owner = identity()
     with sync_playwright() as driver:
         # A new user-data directory is allocated and reclaimed by Playwright.
@@ -202,6 +204,7 @@ def session(exports, *, projects=None, observe=None, on_blocked=None, remote_pan
                                       : (en ? 'Save failed. Check Downloads.' : '保存失败，请检查下载目录。');
                                 }""", name)
                     ctx.on("page", lambda popup: popup.on("download", lambda d: export_report(popup, d)))
+                    models.bind(wizard, server, owner, identity)
                     studio_setup.connect(wizard, server, owner, target, identify=identity)
                     current_target = target
                     wizards.append(wizard)

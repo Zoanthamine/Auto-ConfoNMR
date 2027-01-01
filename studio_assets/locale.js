@@ -1,4 +1,13 @@
 var STUDIO_ZH_EN={
+  'PBS 计算协议':'PBS protocol','V5 · 原有建项与导出':'V5 · standard setup and export',
+  'V6.2 · 普通':'V6.2 · standard','V6.2 · 多氢键':'V6.2 · multiple H bonds',
+  '每项 CPU 核数':'CPU cores per job','手动核数':'Custom core count','手动设置':'Custom',
+  '8 核（默认）':'8 cores (default)','16 核':'16 cores',
+  '核数应用于每个 PBS 作业。使用受管向导时须匹配站点批准的资源档。':'Cores apply per PBS job. A managed wizard requires a matching approved allocation.',
+  'PBS 候选编号':'PBS candidate ID','DFT 起点上限':'DFT starting structures',
+  '导出 V6.2 方案 (.json)':'Export V6.2 plan (.json)','打开 PBS 向导':'Open PBS wizard',
+  '只携带一个显式氢三维结构和计算选项。实验表、模型、账户和提交权限均不随方案导出。':'Only one explicit-H 3D structure and calculation settings are exported. No experiments, weights, account or permissions.',
+  '已登记站点可在向导载入方案。其他站点请在试用包中执行 bash 00_v62.sh，选择新建工程并输入方案路径。':'Load the plan in a registered PBS wizard or run bash 00_v62.sh in the PBS package, choose New project and enter the plan path.',
   '建项工作台':'Project Studio','报告查看器':'Report viewer','选择任务':'Choose a task',
   '高级设置':'Advanced','环境管理':'Environments','仅建模':'Model only','添加结构，核对编号':'Add structures and check atom IDs',
   '本机计算':'Local calculation','选择已有计算环境':'Use a registered environment',
@@ -473,6 +482,7 @@ function applyStudioLang(lang,opts){
       item.setAttribute(attr,lang==='en'?translateStudioText(store[attr]):store[attr]);
     });
   });
+  if(el('pbsProtocol').value!=='v5') renderPbsPlan();
   var cmdBox=el('clusterCommands');
   if(cmdBox){
     if(!cmdBox.dataset.zhCmd)cmdBox.dataset.zhCmd=cmdBox.textContent;

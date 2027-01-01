@@ -17,7 +17,7 @@ from test_supply_verify import TARGETS
 
 # Human-reviewed additions to the existing project snapshot. Never glob membership.
 COMMON = """
-project_freeze managed_publication
+project_freeze managed_publication v62_setup v62_request
 attempt_artifacts candidate_accounting candidate_evidence candidate_identity candidate_refinement
 effective_plan ledger_capacity ledger_dispatch ledger_project ledger_store local_ledger local_project
 managed_host managed_jobs managed_recovery managed_reports managed_resources managed_unit managed_v5
@@ -26,6 +26,7 @@ managed_contract managed_service managed_linux verified_ensemble wsl_control wsl
 local_compute local_compute_checks local_provision local_maintenance local_target local_refine local_refine_mpi local_refine_archive
 """
 DESKTOP = """
+v62_desktop
 studio_engine site_service site_adapters native_task_reader release_summary studio_control studio_delivery studio_projects
 studio_reports studio_runs studio_setup studio_tasks studio_viewer studio_wizard task_host
 task_page task_query web_studio wsl_channel wsl_jobs wsl_mirror wsl_storage
@@ -40,8 +41,8 @@ pbs_station pbs_site_policy pbs_preflight pbs_live_status
 pbs_report_site pbs_report_library pbs_reports
 """
 PAGES = """
-assignments.js destination.js locale.js model-options.js model-payload.js model-state.js
-environment.css environment.html environment.js
+assignments.js destination.js locale.js model-options.js model-payload.js model-state.js pbs-plan.js
+environment.css environment.html environment.js model-setup.js
 local-setup.css local-setup.html local-setup.js
 portable.js report-preview.js report-zip.js requests.js tasks.css tasks.html tasks.js wizard-requests.js
 wizard-state.js wizard.css wizard.html wizard.js workbench.css workbench.html workbench.js

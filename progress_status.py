@@ -61,7 +61,15 @@ def stage_label(cwd,run):
     labels={'freq':'频率','sp':'ORCA单点','crest_gff':'CREST GFN-FF搜索','crest_gfn2':'CREST GFN2搜索',
             'gfn2_crest':'CREST 池 GFN2 精修','gfn2_openconf':'OpenConf 池 GFN2 精修','gfn2':'GFN2聚类',
             'coupling':'J耦合','coupling_du4':'CH2 DU4耦合','coupling_shielding':'J分支屏蔽'}
-    if re.fullmatch(r'nmr\d+',stage):label=stage.upper()
+    if len(parts) == 3 and parts[0] == 'sampling' and re.fullmatch(r'c\d+', parts[1]):
+        label = {'opt':'GFN2/ALPB 优化', 'alpb':'GFN2 溶液单点', 'gas':'GFN2 气相单点',
+                 'sph':'代理 SPH'}.get(stage, stage)
+    elif stage == 'crest_v4':label='CREST V4 搜索'
+    elif stage == 'sph':label='终点 SPH'
+    elif stage == 'rescue_freq':label='补救频率'
+    elif stage == 'rescue_sp':label='补救单点'
+    elif stage.startswith('nmrNMR_'):label=stage[3:]
+    elif re.fullmatch(r'nmr\d+',stage):label=stage.upper()
     elif re.fullmatch(r'opt\d*',stage):label='DFT优化'+stage[3:]
     elif re.fullmatch(r'ecd\d+',stage):label=stage.upper()
     else:label=labels.get(stage,stage or '阶段切换')
@@ -90,6 +98,16 @@ def candidate_snapshot(candidate,cfg,output,events):
             key='opt' if re.fullmatch(r'opt\d*',stage.name) else stage.name
             stages.setdefault(key,set()).add(d.name)
     gfn2=manifest.get('ensemble_total') if manifest else None
+    if cfg.get('v62'):
+        audit=read_json(run/'v62_audit.json',warnings)
+        gfn2=audit.get('gfn2_count') if isinstance(audit,dict) else None
+        if gfn2 is None and manifest:
+            gfn2=manifest.get('v62_summary',{}).get('GFN2')
+        for key, original in [('rescue_freq','freq'), ('rescue_sp','sp')]:
+            recovered=stages.get(key,set())
+            stages.setdefault(original,set()).update(recovered)
+            if original=='freq':
+                rejected.difference_update(recovered)
     if gfn2 is None:
         ensemble=next((f for f in (run/'sampling/gfn2.xyz',run/'sampling/gfn2/cluster.xyz') if f.is_file()),None)
         if ensemble:gfn2=xyz_count(ensemble,warnings)
@@ -143,12 +161,31 @@ def snapshot(project,cfg=None,output=None):
         cfg=json.loads(f.read_text(encoding='utf-8'))
     output=Path(output) if output else (project/cfg['output']).resolve()
     events=recent_events(project)
-    return {'project':str(project),'checked_at':datetime.now().isoformat(timespec='seconds'),
-            'candidates':[candidate_snapshot(c,cfg,output,events) for c in cfg['candidates']]}
+    rows = [candidate_snapshot(c, cfg, output, events) for c in cfg['candidates']]
+    result = {'project':str(project),'checked_at':datetime.now().isoformat(timespec='seconds'),
+              'candidates': rows}
+    if cfg.get('v62'):
+        outcomes = set()
+        for row in rows:
+            run = output/row['id']
+            for name in ('crest_status.json', 'crest_v4/timeout.json'):
+                status = read_json(run/'sampling'/name, row['warnings'])
+                if isinstance(status, dict) and status.get('stage') == 'crest_v4':
+                    outcomes.add(status.get('status'))
+            audit = read_json(run/'v62_audit.json', row['warnings']) or {}
+            row['warnings'].extend(audit.get('flags', []))
+            if 'K' in audit:
+                row.update(gfn2=audit['gfn2_count'],
+                           optimized=len(audit['endpoints']), positive_frequencies=len(audit['thermal']),
+                           rejected_frequencies=sum('imag_dropped' in x['reason'] for x in audit['exclusions']))
+        result['asymmetric_timeout'] = {'normal', 'timeout'} <= outcomes
+    return result
 
 
 def format_snapshot(data):
     lines=['项目：'+data['project'],'读取时间：'+data['checked_at']]
+    if data.get('asymmetric_timeout'):
+        lines.append('asymmetric_timeout · 部分候选 CREST 超时，禁止比较不完整候选集合')
     for r in data['candidates']:
         coverage='{:.2f}%'.format(r['coverage_percent']) if r['coverage_percent'] is not None else '待最终汇总'
         tasks=str(r['nmr_tasks'])+'/'+str(r['nmr_target_tasks']) if r['nmr_target_tasks'] is not None else str(r['nmr_tasks'])+'（目标待汇总）'
@@ -191,6 +228,8 @@ def main(argv=None):
     if args.html:
         project=Path(data['project'])
         text='<!doctype html><html lang="zh-CN"><meta charset="utf-8"><title>实时计算进度</title><style>body{font:16px sans-serif;margin:32px;line-height:1.6}pre{white-space:pre-wrap;overflow-wrap:anywhere}</style><h1>实时计算进度</h1><p>本页是02入口最近一次读取的快照；再次运行02后刷新本页。完整文件索引见计算总览.html。</p><pre>'+html.escape(format_snapshot(data)+'\n'+queue)+'</pre></html>'
+        if data.get('asymmetric_timeout'):
+            text = text.replace('<pre>', '<pre style="color:#b42318">', 1)
         fd,name=tempfile.mkstemp(prefix='.live_progress_',dir=str(project))
         try:
             with os.fdopen(fd,'w',encoding='utf-8') as f:f.write(text)

@@ -229,9 +229,13 @@ def _orca_frequencies(text, natoms):
         if match:
             started = True
             all_modes.append((int(match.group(1)), float(match.group(2))))
+        elif re.match(r'^\s*\d+:', line):
+            raise ValueError('Incomplete ORCA frequency mode row')
         elif started and (line.strip().startswith('NORMAL MODES') or line.strip().startswith('----')):
             break
     require(len(all_modes) == 3 * natoms, 'Incomplete ORCA frequency mode count')
+    require(all(index == i for i, (index, _) in enumerate(all_modes)),
+            'Invalid ORCA frequency mode indices')
     # Strip the 5 (linear) or 6 (nonlinear) translational/rotational zero modes.
     zero_count = 0
     for idx, val in all_modes[:6]:
@@ -245,26 +249,61 @@ def _orca_frequencies(text, natoms):
     return vib
 
 
-def orca_read(path, stage, xyz_path=None):
+class NonpositiveFrequency(ValueError):
+    """A complete ORCA mode list with a nonpositive vibrational minimum."""
+    def __init__(self, path, minimum):
+        self.minimum_cm1 = minimum
+        super().__init__('{}: imaginary/zero frequencies {}'.format(path, minimum))
+
+
+class UnverifiedOrcaResult(ValueError):
+    """Conflicting process or SCF evidence is not a scientific exclusion."""
+
+
+def _orca_energy(text, stage):
+    normal = re.search(r'^[ \t*]*ORCA TERMINATED NORMALLY[ \t*]*$', text, re.M)
+    if (not normal or text.count('ORCA TERMINATED NORMALLY') != 1
+            or re.search(r'error termination|aborting the run|ORCA terminated abnormally|'
+                         r'CP[- ]?SCF\b[^\n]*(?:not (?:fully )?converge|failed)', text, re.I)):
+        raise UnverifiedOrcaResult('ORCA output invalid: missing or conflicting termination')
+    energies = list(re.finditer(r'FINAL SINGLE POINT ENERGY[ \t]+(' + NUMBER + r')(?=\s|$)', text))
+    if (not energies or (stage == 'sp' and text.count('FINAL SINGLE POINT ENERGY') != 1)
+            or energies[-1].start() != text.rfind('FINAL SINGLE POINT ENERGY')
+            or energies[-1].end() > normal.start()):
+        raise UnverifiedOrcaResult('ORCA output invalid: missing or ambiguous final energy')
+    # A retried SCF may recover. A later normal termination or optimization
+    # banner alone does not prove that the final energy was converged.
+    failure = re.compile(r'\bSCF[ \t]+(?:(?:(?:DID|HAS)[ \t]+)?NOT[ \t]+(?:FULLY[ \t]+)?CONVERGED?'
+                         r'|(?:CONVERGENCE[ \t]+)?(?:FAILED|FAILURE))\b', re.I)
+    recovery = re.compile(r'^[ \t*]*SCF[ \t]+CONVERGED\b', re.I | re.M)
+    last_failure = max((m.end() for m in failure.finditer(text)), default=None)
+    if last_failure is not None and not recovery.search(text, last_failure, energies[-1].start()):
+        raise UnverifiedOrcaResult('ORCA output invalid: SCF not converged')
+    energy = float(energies[-1][1].replace('D', 'E').replace('d', 'e'))
+    require(math.isfinite(energy), 'Nonfinite ORCA energy')
+    return energy
+
+
+def orca_read(path, stage, xyz_path=None, *, expected_geometry=None):
     text = Path(path).read_text(errors='replace')
     require(re.search(r'Program Version\s+7\.0\.0\b',text), 'ORCA 7.0.0 required')
-    require('ORCA TERMINATED NORMALLY' in text and 'aborting the run' not in text.lower(),
-            '{}: ORCA did not terminate normally'.format(path))
-    energies = re.findall(r'FINAL SINGLE POINT ENERGY\s+(' + NUMBER + ')', text)
-    require(bool(energies), '{}: missing ORCA SCF energy'.format(path))
-    energy = float(energies[-1].replace('D', 'E').replace('d', 'e'))
-    require(math.isfinite(energy), 'Nonfinite ORCA energy')
+    energy = _orca_energy(text, stage)
     if stage == 'opt':
         require('THE OPTIMIZATION HAS CONVERGED' in text, '{}: ORCA optimization not converged'.format(path))
-    if xyz_path is not None and Path(xyz_path).is_file():
+    if stage == 'opt' and xyz_path is not None and Path(xyz_path).is_file():
         geom = xyz_read(xyz_path)[-1][1]
     else:
         geom = _orca_last_cartesian(text)
+    if expected_geometry is not None:
+        if stage == 'opt':
+            require(rms(expected_geometry, geom) < 100, 'ORCA optimization geometry changed excessively')
+        else:
+            require(rms(expected_geometry, geom) < 1e-4, f'ORCA {stage} geometry changed')
     frequencies = []
     if stage == 'freq':
         frequencies = _orca_frequencies(text, len(geom))
         if min(frequencies) <= 0:
-            raise ValueError('{}: imaginary/zero frequencies {}'.format(path, min(frequencies)))
+            raise NonpositiveFrequency(path, min(frequencies))
     return {'geometry': geom, 'energy': energy, 'frequencies': frequencies, 'shielding': {}}
 
 
@@ -297,7 +336,15 @@ def artifact_stem(directory, cfg, software, stage):
 
 def orca_input(cfg, geom, template):
     from solvent_options import orca_text
+    from v62_protocol import enabled
     text = orca_text(Path(template).read_text(encoding='utf-8'),cfg)
+    if enabled(cfg):
+        from solvent_options import canonical_solvent
+        require(cfg['sp_solvation'] == 'smd', 'COSMO-RS adapter pending site validation')
+        solvent = canonical_solvent(cfg['solvent'])
+        block = ' CPCM\n%cpcm\n  smd true\n  smdsolvent "'+solvent+'"\nend'
+        text, count = re.subn(r'(?i)[ \t]+CPCM\([^)]+\)', block, text)
+        require(count == 1 and 'wB97M-V' in text, 'Expected V6.2 single-point template')
     text = re.sub(r'%maxcore\s+\d+', '%maxcore {}'.format(cfg['orca_maxcore_mb']), text, flags=re.I)
     text = re.sub(r'nprocs\s+\d+', 'nprocs {}'.format(cfg['cores']), text, flags=re.I)
     text = re.sub(r'\* xyz\s+0\s+1', '* xyz {} {}'.format(cfg['charge'], cfg['multiplicity']), text)
@@ -306,7 +353,7 @@ def orca_input(cfg, geom, template):
     return text
 
 
-def orca_opt_freq_input(template, cfg, geom=None):
+def orca_opt_freq_input(template, cfg, geom=None, *, variant=None):
     from solvent_options import orca_text
     text = Path(template).read_text(encoding='utf-8').replace('\r\n', '\n')
     engine = cfg.get('opt_engine', 'orca_r2scan3c')
@@ -315,6 +362,17 @@ def orca_opt_freq_input(template, cfg, geom=None):
     method_line = routes[0]
     if engine in ORCA_OPT_ENGINES and ORCA_OPT_ENGINES[engine] != 'r2SCAN-3c':
         method_line = method_line.replace('r2SCAN-3c', ORCA_OPT_ENGINES[engine], 1)
+    if variant is not None:
+        from v62_protocol import enabled
+        if variant == 'rescue_freq':
+            # Match the integration grid used by opt3. Initial frequencies keep their original grid.
+            require(enabled(cfg) and 'B97-3c Freq' in method_line and 'DEFGRID' not in method_line.upper(),
+                    'Invalid V6.2 rescue frequency template')
+            method_line = method_line.replace('B97-3c Freq', 'B97-3c DEFGRID3 Freq', 1)
+        else:
+            require(enabled(cfg) and 'B97-3c Opt' in method_line, 'Invalid V6.2 optimization template')
+            route = {'opt1': 'DEFGRID1 LooseOpt', 'opt2': 'Opt', 'opt3': 'DEFGRID3 TightOpt'}[variant]
+            method_line = method_line.replace('B97-3c Opt', 'B97-3c '+route, 1)
     if method_line != routes[0]:
         text = text.replace(routes[0], method_line, 1)
     opt_model = {'model': 'CPCM'} if cfg.get('opt_solvation', 'none') == 'cpcm' else None

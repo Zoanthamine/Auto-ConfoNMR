@@ -179,7 +179,9 @@
     "studio_assets/locale.js",
     "studio_assets/model-options.js",
     "studio_assets/model-payload.js",
+    "studio_assets/model-setup.js",
     "studio_assets/model-state.js",
+    "studio_assets/pbs-plan.js",
     "studio_assets/portable.js",
     "studio_assets/report-preview.js",
     "studio_assets/report-zip.js",
@@ -217,6 +219,13 @@
     "task_query.py",
     "task_requirements.py",
     "v5_workbook.py",
+    "v62_desktop.py",
+    "v62_dft_funnel.py",
+    "v62_geometry.py",
+    "v62_protocol.py",
+    "v62_proxy.py",
+    "v62_request.py",
+    "v62_setup.py",
     "verified_ensemble.py",
     "web_studio.py",
     "workflow_cli.py",
@@ -234,7 +243,7 @@
   "role": "desktop",
   "schema": 1,
   "tree": {
-    "bytes": 3176199,
-    "sha256": "f533da2fb7c45dc82e76e111df10b228281ba91692b335e62fc6cf30aa868b9b"
+    "bytes": 3309456,
+    "sha256": "e1c2122f98dd0cb51778ab7c1f1b547a574cf3686fdfaf62541bef00544e733f"
   }
 }

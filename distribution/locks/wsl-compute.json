@@ -384,8 +384,8 @@
       "distribution": "bundle",
       "license": "LICENSE + LICENSE_NOTICE.md",
       "observed": {
-        "bytes": 2304129,
-        "sha256": "2172cc9d3799c0132efa7bc0c974cf4d3783875aed6b73ed6b34c93c87b4217e"
+        "bytes": 2398132,
+        "sha256": "344a941ded1774a92b0a43f4dcc0e735db44f7cf28b918450c44cff296b0cba3"
       },
       "review": {
         "acquisition": "disabled",
@@ -399,7 +399,7 @@
           "xyz-noe-spectrum",
           "xyz-refine"
         ],
-        "bytes": 2304129,
+        "bytes": 2398132,
         "fallback": "keep previous verified version, recheck matching offline kit",
         "license_basis": "LICENSE + LICENSE_NOTICE.md",
         "measurement": "observed",
@@ -407,7 +407,7 @@
         "platform": "wsl-compute",
         "route": "bundle",
         "scope": "qualification evidence only, consult the actual INTERNAL-TEST image for installed versions",
-        "sha256": "2172cc9d3799c0132efa7bc0c974cf4d3783875aed6b73ed6b34c93c87b4217e"
+        "sha256": "344a941ded1774a92b0a43f4dcc0e735db44f7cf28b918450c44cff296b0cba3"
       },
       "rollback": null,
       "source": "manifests/remote.json",

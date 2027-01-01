@@ -6,6 +6,7 @@ import re
 import calibration_profiles
 import module_options
 import polyol
+import v62_protocol
 from protocol_options import (BUDGET_PROFILES, apply_choices, coupling_mode, infer_task_preset,
                               task_selection, validate_choices)
 from sampling_chemistry import openconf_max_out
@@ -26,6 +27,7 @@ def validate_optimization(cfg):
 
 
 def validate_config(cfg, *, root=ROOT):
+    v62_protocol.validate(cfg)
     polyol.validate(cfg)
     module_options.validate(cfg)
     require(cfg.get('output_layout') in (None,'direct_v1'), 'Unknown output layout')
@@ -65,7 +67,7 @@ def validate_config(cfg, *, root=ROOT):
     mode = coupling_mode(cfg)
     require(mode=='JHH_fast','Only JHH_fast is supported')
     sampling_engine = cfg.get('sampling_engine', 'crest_gff_gfn2')
-    require(sampling_engine in ('crest_gff_gfn2', 'crest_gfn2_quick'),
+    require(v62_protocol.enabled(cfg) or sampling_engine in ('crest_gff_gfn2', 'crest_gfn2_quick'),
             'sampling_engine must be crest_gff_gfn2 or crest_gfn2_quick')
     sampling_solvation = cfg.get('sampling_solvation', 'alpb')
     require(sampling_solvation in ('alpb', 'none'),

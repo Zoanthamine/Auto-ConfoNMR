@@ -14,6 +14,7 @@ from report_origin import fingerprint
 from runtime_files import (EXTERNAL_RESOURCES, _checked, _read_member, pbs_frozen_names,
                            report_resource_paths, runtime_paths)
 import report_index
+import v62_request
 
 
 LIMIT = 32 * 1024 * 1024
@@ -99,10 +100,15 @@ def _check_workflow(project, recorded, receipt, owner, resources):
     # runtime. Verify the project's own snapshot without importing any of it.
     names = runtime_paths(pbs=True) | {"config/cluster.json", "cluster_runtime.sh",
                                       *("resources/" + name for name in EXTERNAL_RESOURCES)}
+    # The pre-V6.2 snapshot on af311d5e has a distinct, pinned file enumerator.
+    # Keep checking the complete signed inventory and every recorded file.
+    legacy = '577e6dfaeafaf7e04ee4732a2b779a62030f912dfddb9ac0bb666614d50ae72f'
+    if isinstance(recorded, dict) and recorded.get('runtime_files.py') == legacy:
+        names = names - {'v62_protocol.py', 'v62_geometry.py', 'v62_proxy.py', 'v62_dft_funnel.py'}
     require(isinstance(recorded, dict) and recorded.keys() == {str(Path(n)) for n in names}
             and fingerprint(recorded) == receipt["workflow_sha256"]
             and recorded[str(Path("config/cluster.json"))] == owner["site"], "Different frozen workflow")
-    expected = {name: recorded[str(Path(name))] for name in report_resource_paths()}
+    expected = {name: recorded[str(Path(name))] for name in report_resource_paths() if name in names}
     require(resources == expected, "Published resources differ from frozen workflow")
     for name in sorted(names):
         raw = _read_member(project, "workflow/" + name)
@@ -124,15 +130,26 @@ def _check_freeze(project, owner, record, inputs, kind, cid):
             and receipt["candidates"] == 1 and receipt["scope"] == "structures", "Different frozen project")
     require(receipt["kind"] == kind, "Callback mode differs from freeze")
     modules = job["modules"]
-    expected = ("conformers", "gfn2_energy", [], 4) if kind == "quick" else ("nmr", "free_energy", ["NMR_fast"], 1)
-    require((modules["base"], modules["conformer_weight"], job["methods"], job["max_conformers"]) == expected
-            and not any(modules[k] for k in ("coupling", "ecd", "ann_pra", "dp5"))
-            and job["sampling_engine"] == "crest_gfn2_quick" and job["opt_engine"] == "orca_b97_3c"
-            and job["solvent"] == "chloroform" and job["sampling_solvation"] == "alpb"
-            and job["opt_solvation"] == "none" and not job["openconf"]["enabled"]
-            and job["gfn2_energy_window_kcal"] == 4.0 and job["shermo"]["T"] == 298.15
-            and not job.get("allow_local_compute") and job.get("hbond_profile", "off") == "off"
-            and job["charge"] == 0 and job["multiplicity"] == 1, "Unsupported wizard protocol")
+    if kind in v62_request.MODES:
+        from v62_protocol import MODEL_SHA256
+        selected = v62_request.review(receipt["v62"])
+        require(selected == receipt["v62"] and selected["mode"] == kind, "Different V6.2 review")
+        v62_request.check_job(job, selected)
+        expected = dict(protocol=job["protocol"], model_sha256=MODEL_SHA256, solvent=job["solvent"],
+                        charge=0, multiplicity=1, methods=job["methods"], **job["v62"])
+        require(all(record["scientific"].get(k) == v for k, v in expected.items()),
+                "Different V6.2 preflight")
+    else:
+        require("v62" not in receipt and "v62" not in job, "Unexpected V6.2 review")
+        expected = ("conformers", "gfn2_energy", [], 4) if kind == "quick" else ("nmr", "free_energy", ["NMR_fast"], 1)
+        require((modules["base"], modules["conformer_weight"], job["methods"], job["max_conformers"]) == expected
+                and not any(modules[k] for k in ("coupling", "ecd", "ann_pra", "dp5"))
+                and job["sampling_engine"] == "crest_gfn2_quick" and job["opt_engine"] == "orca_b97_3c"
+                and job["solvent"] == "chloroform" and job["sampling_solvation"] == "alpb"
+                and job["opt_solvation"] == "none" and not job["openconf"]["enabled"]
+                and job["gfn2_energy_window_kcal"] == 4.0 and job["shermo"]["T"] == 298.15
+                and not job.get("allow_local_compute") and job.get("hbond_profile", "off") == "off"
+                and job["charge"] == 0 and job["multiplicity"] == 1, "Unsupported wizard protocol")
     candidate, = job["candidates"]
     require(candidate["id"] == cid and re.fullmatch(r"[A-Za-z][A-Za-z0-9_]{0,23}", cid)
             and job["output"] == "过程文件", "Different candidate or output")
@@ -169,6 +186,8 @@ def inspect_project(project, owner, authorize):
     inputs = manifest["inputs"]
     auto = json.loads(_read_member(project, "过程文件/automatic_postprocess.json"))
     kind = {"conformers_only": "quick", "prediction": "refine"}.get(auto["result"].get("status"))
+    if kind == "refine" and record.get("receipt",{}).get("kind") in v62_request.MODES:
+        kind = record["receipt"]["kind"]
     require(kind is not None, "Missing or unsupported callback status")
     require(auto["status"] == "complete" and auto["result"]["version"] == pointer["version"]
             and auto["result"]["input_sha256"] == pointer["input_sha256"]
@@ -207,7 +226,7 @@ class ReportDesk:
         private(root, directory=True)
         for row in g["entries"]:
             require(row.keys() == {"project", "pin", "proof", "mode"} and digest(row["pin"])
-                    and digest(row["proof"]) and row["mode"] in ("quick", "refine")
+                    and digest(row["proof"]) and row["mode"] in ("quick", "refine", *v62_request.MODES)
                     and re.fullmatch(r"p-[0-9a-f]{24}", row["project"]), "Unapproved report")
         return g
 

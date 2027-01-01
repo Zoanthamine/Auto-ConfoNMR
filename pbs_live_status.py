@@ -5,6 +5,7 @@ import re
 
 import nmrflow
 import orca7
+import v62_request
 import pbs_qstat
 import pbs_receipts
 import pbs_scheduler
@@ -40,10 +41,25 @@ def _science(p, work, spec, result):
                 and len(result["records"]) == result["ensemble_total"] > 0)
         return
     cfg = json.loads(_read_member(p, "job.json"))
+    if spec["mode"] in v62_request.MODES:
+        v62_request.check_job(cfg, v62_request.review(spec))
+        ids = result["nmr_ids"]
+        rows = {item["id"]:item for item in result["records"]}
+        require(len(rows) == len(result["records"]) and 0 < len(ids) == len(set(ids))
+                and set(ids) <= rows.keys() and len(rows) <= result["dft_selected"] <= spec["n_dft"]
+                and result["weight_model"] == "orca_shermo_free_energy")
+        for name in ids:
+            _shielding(work, cfg, rows[name])
+        return
     row, = result["records"]
+    require(cfg["methods"] == ["NMR_fast"] and result["dft_selected"] == 1
+            and result["nmr_ids"] == [row["id"]])
+    _shielding(work, cfg, row)
+
+
+def _shielding(work, cfg, row):
     name = row["id"]
-    require(cfg["methods"] == ["NMR_fast"] and re.fullmatch(r"c[0-9]{4,}", name)
-            and result["dft_selected"] == 1 and result["nmr_ids"] == [name])
+    require(re.fullmatch(r"c[0-9]{4,}", name))
     folder = work / "conformers" / name / "nmrNMR_fast"
     log = folder / "nmr.log"
     require(row["nmr"] == {"NMR_fast": str(log)})
@@ -62,10 +78,16 @@ def _report(p, spec, job):
     _checked(work / "state.json", directory=False)
     result = json.loads(_read_member(work, "conformers.json"))
     require(nmrflow.candidate_complete(work))
-    receipt = json.loads(_read_member(work, "sampling/receipt.json"))
-    require(receipt["source_sha256"] == spec["sha256"]
-            and sha256(_read_member(p, f"inputs/{cid}.sdf")).hexdigest() == spec["sha256"]
-            and receipt["output_sha256"] == sha256(_read_member(work, "sampling/gfn2.xyz")).hexdigest())
+    require(sha256(_read_member(p, f"inputs/{cid}.sdf")).hexdigest() == spec["sha256"])
+    if spec["mode"] in v62_request.MODES:
+        state = json.loads(_read_member(work, "state.json"))
+        require(state["identity"]["input_sha256"] == spec["sha256"])
+        cfg = json.loads(_read_member(p, "job.json"))
+        require(result["config"] == nmrflow.resolve_calculation_paths(cfg,p))
+    else:
+        receipt = json.loads(_read_member(work,"sampling/receipt.json"))
+        require(receipt["source_sha256"] == spec["sha256"]
+                and receipt["output_sha256"] == sha256(_read_member(work, "sampling/gfn2.xyz")).hexdigest())
     _science(p, work, spec, result)
     pointer = json.loads(_read_member(p, "results/latest.json"))
     manifest = report_store.verified(p / "results", pointer)

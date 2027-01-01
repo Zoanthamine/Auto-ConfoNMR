@@ -10,7 +10,7 @@ from module_options import analysis,options
 from science_config import ROOT, manifest_matches_config
 from science_formats import (HC_EV_NM, orca_ecd_read, parse_orca_transitions,
                              parse_transitions, rms, table, write_csv)
-from science_runtime import digest, require, save
+from science_runtime import digest, publish_directory, require, save
 
 
 def experimental(path):
@@ -96,4 +96,4 @@ def export_all(cfg,output,config_dir,destination=None,*,evidence=None):
          'broadening_reference':'https://doi.org/10.1007/s11418-013-0768-x',
          'notes':['No experimental clipping/smoothing/baseline replacement/mirroring','No automatic shift, scale or candidate probability fit','Finite roots may not cover the requested short-wavelength range; inspect transitions and convergence']})
     if final.exists():final.rename(parent/('ecd_previous_'+time.strftime('%Y%m%d_%H%M%S')+'_'+pending.name[-6:]))
-    pending.rename(final)
+    publish_directory(pending, final)

@@ -9,3 +9,26 @@
   <div id="inventory"></div>
   <p id="nextStep" class="muted"></p>
 </section>
+<section id="omolAssist" hidden class="stack">
+  <div class="row"><h2><small>PBS</small> V6.2 · MACE-OMol-0</h2>
+    <span class="muted" data-en="Optional · CPU inference">按需准备 · CPU 推理</span></div>
+  <p data-en="Skip this step if the cluster has the model. This checks the desktop only.">站点已有模型可跳过。这里准备本机文件，集群环境会单独核对。</p>
+  <div id="omolState" role="status" aria-live="polite"></div>
+  <div class="row">
+    <button id="omolCheck" data-en="Check local model">检查本机模型</button>
+    <button id="omolImport" hidden data-en="Import from Downloads">从下载目录导入</button>
+    <button id="omolDownload" hidden data-en="Review download · 403 MiB">复核下载 · 403 MiB</button>
+  </div>
+  <div class="stack" id="omolReview" hidden>
+    <div id="omolFacts"></div>
+    <label id="omolLicense"><input type="checkbox" id="omolAccept">
+      <span data-en="I have read and accept the ASL terms for this model.">我已阅读并接受该模型的 ASL 许可条款。</span></label>
+    <button class="primary" id="omolConfirm" disabled data-en="Confirm and prepare">确认并准备</button>
+    <button id="omolCancel" data-en="Cancel">取消</button>
+  </div>
+  <details><summary data-en="Offline preparation and cluster setup">离线准备与集群安装</summary>
+    <p data-en="Place the original file in Downloads and check again. After verification the copy is in Downloads/Auto-ConfoNMR/models.">将下列原文件放入下载目录，点击检查后导入。校验后保存于 Downloads/Auto-ConfoNMR/models。</p>
+    <code>MACE-omol-0-extra-large-1024.model</code>
+    <p data-en="Use the approved transfer route. At the login node run bash 00_v62.sh, choose the model and check the environment. No automatic upload or submission.">按站点规定转入，在登录节点运行 bash 00_v62.sh，选择已有模型并复检环境。向导不会自动上传或提交作业。</p>
+  </details>
+</section>

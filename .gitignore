@@ -1,5 +1,10 @@
 # Local installations and unpublished validation records
 config/cluster.json
+config/cluster.v62.json
+config/v62-venv-*/
+config/v62-python-*
+*.model
+*.model.checked
 config/dp5_runtime.json
 .site-resources/
 .venv/

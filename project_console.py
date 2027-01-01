@@ -17,6 +17,7 @@ import shlex
 import tempfile
 from cluster_config import EXTERNAL_WORKBOOKS, load_site, install_resources, runtime_text, missing_resources
 from project_inputs import candidate_id
+from v62_protocol import parse_cores, valid_cores
 from project_render import (initialize, manifest, preview_inputs, publish_overview,
                             settings_text, write_module_selection)
 from pbs_qstat import classify_job, job_record_exists
@@ -76,7 +77,19 @@ def render_pbs(template: str, project: Path) -> str:
 
 def prepare(project,structures,charge=0,multiplicity=1,cap=None,nmr_profile='orca7',clustering_profile='coarse',modules=None,module_analysis=None,solvent='chloroform',budget_profile='rigid',opt_engine='orca_b97_3c',opt_solvation='none',sampling_engine='crest_gff_gfn2',sampling_solvation='alpb',openconf_enabled=True,gfn2_energy_window_kcal=None,experiment=None,task_preset=None,nmr_methods=None,*,pdb_companions=(),assignments=None,studio_commands=None,
             hbond_profile='off',hbond_reserve_slots=None,sp_freq_window_kcal=None,calibration=calibration_profiles.DEFAULT,
-            _pbs_target=None):
+            _pbs_target=None, v62=None, cores=None):
+    if cores is not None:
+        if _pbs_target is not None or not valid_cores(cores):
+            raise ValueError('核数选项限个人命令行建项，受管工程请使用站点授权资源')
+    if v62 is not None:
+        if ((_pbs_target is not None and getattr(_pbs_target, 'v62_options', None) != v62)
+                or task_preset not in (None, 'economy_nmr')
+                or nmr_methods not in (None, ['NMR_fast']) or cap is not None or
+                sampling_engine != 'crest_gff_gfn2' or sampling_solvation != 'alpb'
+                or opt_engine != 'orca_b97_3c' or opt_solvation != 'none'
+                or gfn2_energy_window_kcal is not None or sp_freq_window_kcal is not None):
+            raise ValueError('V6.2 使用固定计算路线，请通过 --n-dft 和 --n-sph 调整预算')
+        task_preset = 'economy_nmr'
     if nmr_profile not in NMR_PROFILES or clustering_profile not in CLUSTERS:raise ValueError('无效方案，尚未建立项目')
     final = destination(project, ROOT)
     structures=[Path(p).resolve() for p in structures]
@@ -96,7 +109,11 @@ def prepare(project,structures,charge=0,multiplicity=1,cap=None,nmr_profile='orc
     if len(structures)==1 and needs_workbooks:
         checks = [name for key, name in (('dp5', 'DP5'), ('ann_pra', 'ANN-PRA')) if task['modules'][key]]
         print('单候选报告会列出可用的位移误差。已选独立质检为 '+('、'.join(checks) or '无')+'。')
-    site=load_site() if _pbs_target is None else _pbs_target.configuration(final)
+    v62_site = ROOT/'config/cluster.v62.json'
+    if v62 is not None and _pbs_target is None and v62_site.is_file():
+        site = load_site(v62_site)
+    else:
+        site = load_site() if _pbs_target is None else _pbs_target.configuration(final)
     missing=missing_resources(site,needs_workbooks)
     if missing:raise ValueError('外部资源缺少：'+', '.join(missing))
     reserved = (site.get('pbs_publication') == 'private_reserved' and
@@ -116,8 +133,21 @@ def prepare(project,structures,charge=0,multiplicity=1,cap=None,nmr_profile='orc
         cfg=json.loads((project/'job.json').read_text(encoding='utf-8'))
         cfg['software'] = dict(site['software'])
         cfg = project_config(cfg, task)
+        if cores is not None:
+            cfg['cores'] = cores
+            # Retain the total memory budget. Only lower a new project's per-process
+            # cap if the stock template would breach the strict 85% safety margin.
+            if cores * cfg['orca_maxcore_mb'] * 100 >= cfg['memory_gb'] * 1024 * 85:
+                cfg['orca_maxcore_mb'] = cfg['memory_gb'] * 1024 * 80 // (100 * cores)
+                print(f"保留工程内存预算，每核 MaxCore 调整为 {cfg['orca_maxcore_mb']} MB，请复核。")
         if _pbs_target is not None:
             cfg.update(_pbs_target.budget())
+        if v62 is not None:
+            from v62_protocol import configure
+            configure(cfg, **v62)
+        if v62 is not None or cores is not None:
+            from project_options import validate_config
+            validate_config(cfg)
         atomic_text(project/'job.json',json.dumps(cfg,ensure_ascii=False,indent=2)+'\n')
         atomic_text(project/'project.ini',settings_text(cfg))
         publish_overview(project, cfg)
@@ -138,7 +168,7 @@ def prepare(project,structures,charge=0,multiplicity=1,cap=None,nmr_profile='orc
         preview_inputs(project,cfg,wf)
         install_entries(project,wf,site['python']);manifest(project,wf)
         try:
-            guide = _read_member(ROOT, 'docs/V5_ORCA7.md')
+            guide = _read_member(ROOT, 'docs/V6.2-kernel.zh-CN.md' if v62 is not None else 'docs/V5_ORCA7.md')
         except ValueError as exc:
             if not isinstance(exc.__cause__, FileNotFoundError):
                 raise
@@ -161,6 +191,8 @@ def prepare(project,structures,charge=0,multiplicity=1,cap=None,nmr_profile='orc
         version = (wf / 'VERSION').read_text(encoding='utf-8-sig').strip()
         if _pbs_target is not None:
             _pbs_target.seal(project, final)
+    if v62 is not None:
+        version += ' · 计算内核 V6.2'
     print(f'\nConfoNMR {version} 项目已建好：'+str(final)
           +'\n先核对 project.ini 和 计算方案.md，再运行 01_submit.sh 提交。'
           +'\n实验 CSV 可稍后补齐。操作步骤见 使用说明.md。')
@@ -324,7 +356,7 @@ def _pending_candidates(project, cfg, out):
     for candidate in cfg['candidates']:
         cid = candidate['id']
         run = out/cid
-        if candidate_complete(run, expected):
+        if candidate_complete(run, expected, for_reuse=True):
             continue
         if 'task_preset' not in cfg and candidate_complete(run):
             old = json.loads((run/'state.json').read_text(encoding='utf-8'))
@@ -439,7 +471,7 @@ def automatic_post(project, cfg, output):
     """The last PBS batch may publish. The marker is a receipt, never cache authority."""
     from nmrflow import candidate_complete, resolve_calculation_paths
     expected = {'config': resolve_calculation_paths(cfg, project)}
-    if not all(candidate_complete(output/c['id'], expected) for c in cfg['candidates']):
+    if not all(candidate_complete(output/c['id'], expected, for_reuse=True) for c in cfg['candidates']):
         return
     try:
         return compare_ready(project, cfg, None, automatic=True)
@@ -491,7 +523,22 @@ def main():
     p.add_argument('--auto-assign',action='store_true',dest='auto_assign',help='缺assignments.csv时按SELF-02单调排序自动归属后比较')
     p.add_argument('--batch-size',type=int,default=4,dest='batch_size',help='提交时每批候选数，默认4；候选更多时拆成多作业并发')
     p.add_argument('--calibration', choices=calibration_profiles.PROFILES, help='建项标定档，或本次比较临时覆盖 INI')
+    p.add_argument('--cores', type=parse_cores, metavar='N', help='个人 PBS 新建工程核数，默认 8，至少 2')
+    p.add_argument('--protocol', choices=['v5', 'v6.2'], help='prepare --inputs 的计算内核，默认 v5')
+    p.add_argument('--n-dft', type=int, help='V6.2 DFT 数量，普通 15，多氢键 20')
+    p.add_argument('--n-sph', type=int, help='V6.2 代理 SPH 数量')
+    p.add_argument('--loose-opt-window-kcal', type=float)
+    p.add_argument('--lowe-imag-rescue-kcal', type=float)
+    p.add_argument('--sp-solvation', choices=['smd', 'cosmors'], help='COSMO-RS 保留接口，尚未开放计算')
     a=p.parse_args()
+    overrides = dict(N_dft=a.n_dft, N_sph=a.n_sph, loose_opt_window_kcal=a.loose_opt_window_kcal,
+                     lowE_imag_rescue_kcal=a.lowe_imag_rescue_kcal, sp_solvation=a.sp_solvation)
+    overrides = {k: v for k, v in overrides.items() if v is not None}
+    if overrides and a.protocol != 'v6.2':
+        p.error('V6.2 参数需要 --protocol v6.2')
+    if (a.protocol or a.cores is not None) and (a.action != 'prepare' or not a.project or not a.inputs or a.from_export):
+        p.error('--protocol 与 --cores 仅用于 prepare 新项目 --inputs ...')
+    v62 = overrides if a.protocol == 'v6.2' else None
     if a.action!='reconcile' and any(x is not None for x in (a.request,a.batch,a.finding,a.evidence,a.job_id)):
         p.error('核实参数仅限 reconcile')
     if a.prediction_only and (a.action != 'compare' or a.check_only or a.auto_assign):
@@ -512,7 +559,7 @@ def main():
                  if getattr(a, key) is not None}
             methods = ([mid.strip() for mid in a.nmr_methods.split(',')] if a.nmr_methods else []
                        ) if a.nmr_methods is not None else None
-            return prepare(a.project,a.inputs,a.charge,a.multiplicity,a.cap,a.nmr_profile,a.clustering_profile,m,{'top_n':a.top_n},solvent=a.solvent,budget_profile=a.budget_profile,opt_engine=a.opt_engine,opt_solvation=a.opt_solvation,sampling_engine=a.sampling_engine,sampling_solvation=a.sampling_solvation,openconf_enabled=(not a.no_openconf),gfn2_energy_window_kcal=a.gfn2_window,task_preset=a.task_preset,nmr_methods=methods,hbond_profile=a.hbond_profile,hbond_reserve_slots=a.hbond_slots,sp_freq_window_kcal=a.sp_freq_window,calibration=a.calibration or calibration_profiles.DEFAULT)
+            return prepare(a.project,a.inputs,a.charge,a.multiplicity,a.cap,a.nmr_profile,a.clustering_profile,m,{'top_n':a.top_n},solvent=a.solvent,budget_profile=a.budget_profile,opt_engine=a.opt_engine,opt_solvation=a.opt_solvation,sampling_engine=a.sampling_engine,sampling_solvation=a.sampling_solvation,openconf_enabled=(not a.no_openconf),gfn2_energy_window_kcal=a.gfn2_window,task_preset=a.task_preset,nmr_methods=methods,hbond_profile=a.hbond_profile,hbond_reserve_slots=a.hbond_slots,sp_freq_window_kcal=a.sp_freq_window,calibration=a.calibration or calibration_profiles.DEFAULT,v62=v62,cores=a.cores)
         project=input('新项目英文名称（例如NMR_Molecule_20261013）：').strip()
         if not re.fullmatch(r'[A-Za-z0-9_-]+',project):raise ValueError('项目名称只能含英文、数字、下划线或短横线')
         folder=Path(input('已上传PDB所在目录：').strip()).expanduser();files=sorted(folder.glob('*.pdb'))

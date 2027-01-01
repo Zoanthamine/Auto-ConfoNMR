@@ -1,4 +1,5 @@
 {{model-state.js}}
+{{pbs-plan.js}}
 {{destination.js}}
 {{requests.js}}
 function structure(){return document.getElementById('smiles').value}
@@ -137,6 +138,7 @@ function experimentPreview(chosen){
   catch(error){return {error:error.message,experiment_rows:[],assignment_rows:[]}}
 }
 function updatePrepareSummary(){
+  renderPbsPlan();
   el('targetSummary').textContent=el('mode').value==='prepare'?
     '目录操作将按旧版 PBS 设置建项，不提交作业。':targetHints[el('studioTarget').value];
   var chosen=selectedVariants(),data=experimentPreview(chosen),rows=data.experiment_rows;

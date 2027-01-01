@@ -54,6 +54,7 @@ report_store report_origin report_publication report_evidence report_validation 
 science_runtime workflow_execution workflow_cli workflow_lock
 runtime_files sampling sc03_core solvent_options spectrum stereo_enum stereocheck
 stereocheck_v03 studio_export task_requirements v5_workbook workflow_log
+v62_protocol v62_geometry v62_proxy v62_dft_funnel
 """.split()
 _PROFILES = (
     "v5_registry.json", "tms_6solv.json", "stereocheck_v02_model.json",

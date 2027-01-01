@@ -603,6 +603,7 @@ def collect(destination, residuals=None, report=None, warnings=None):
             'absolute': result.get('absolute_quality') or {},
             'statistics': result.get('statistics') or {},
             'polyol': result.get('polyol') or {},
+            'v62': result.get('v62') or _read_json(destination/'comparison_status.json').get('v62') or {},
             'descriptive': result.get('descriptive_fits') or {},
             'hala': result.get('hala_warnings') or [],
             'calibration': result.get('calibration', 'official'),
@@ -2333,6 +2334,29 @@ DESIGN_TOKENS = """
 """
 
 
+def _v62_section(data, escape):
+    if not data.get('v62'):
+        return ''
+    rows = []
+    review = (data.get('polyol') or {}).get('weight_robustness', {})
+    for cid, item in data['v62'].items():
+        flags = list(item['flags']) + [key for key in ('weight_sensitive', 'scaled_combined_conflict')
+                                       if review.get(key)]
+        counts = ' → '.join(str(item[k]) for k in ('ensemble_total', 'B2', 'GFN2', 'D', 'A', 'valid', 'K'))
+        gap = item['deltaG_proxy_N']
+        gap_text = f'{gap:.2f}' if gap is not None else '不可用'
+        bins = ''.join(f'<td>{item["HB_populations"][k]:.1%}</td>' for k in ('0', '1', '2+'))
+        rows.append(f'<tr><td>{escape(cid)}</td><td>{escape(counts)}</td><td>{gap_text}</td>'
+                    f'<td>{item["coverage"]:.1%}</td>{bins}'
+                    f'<td style="color:#b42318"><strong>{escape(", ".join(flags))}</strong></td></tr>')
+    return ('<section class="card"><h2>V6.2 构象与权重审计</h2><table><thead><tr><th>候选</th>'
+            '<th>CREST → B2 → GFN2 → D 起点 → A 去重 → 有效 → NMR</th><th>ΔG 代理 N</th>'
+            '<th>屏蔽覆盖</th><th>氢键 0</th><th>氢键 1</th><th>氢键 2+</th><th>需复核</th>'
+            '</tr></thead><tbody>'+''.join(rows)+'</tbody></table>'
+            '<p>氢键占比按全部有效热态计算。代理能隙低于 2 kcal/mol 提示预算可能不足。'
+            '低能虚频补救失败、扰动胜率低于 80% 或碳谱两种评分头名冲突时，请复核结论。</p></section>')
+
+
 def _polyol_section(data, escape):
     polyol = data.get('polyol') or {}
     if not polyol:
@@ -3300,7 +3324,7 @@ setTimeout(reportFrameHeight,100);setTimeout(reportFrameHeight,700);
     if conformers_only:
         body += _conformer_section(data, escape)
     else:
-        body += (('' if preview else _step1(data, escape))+(_dp5_section(data, escape) if data.get('dp5_scores') else '')+_polyol_section(data, escape)
+        body += (('' if preview else _step1(data, escape))+(_dp5_section(data, escape) if data.get('dp5_scores') else '')+_v62_section(data, escape)+_polyol_section(data, escape)
                  +_stereocheck_section(data, escape)+_population_section(data, escape)+_ann_section(data, escape))
         if data['statistics'] and len(data['candidates']) > 1:
             body += _step3(data, escape)

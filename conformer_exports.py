@@ -9,7 +9,7 @@ import time
 from module_options import analysis
 from science_config import calculation_config
 from science_formats import ensemble_energy, xyz_text
-from science_runtime import digest, require, save
+from science_runtime import digest, publish_directory, require, save
 
 
 def electronic_records(blocks,temperature):
@@ -79,4 +79,4 @@ def export_all(cfg,output,destination=None):
     save(pending/'summary.json',result)
     final=parent/'conformers'
     if final.exists():final.rename(parent/('conformers_previous_'+time.strftime('%Y%m%d_%H%M%S')+'_'+pending.name[-6:]))
-    pending.rename(final)
+    publish_directory(pending, final)

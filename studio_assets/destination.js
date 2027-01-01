@@ -20,6 +20,7 @@ function selectTarget(target){
   const hints={local:local[platform],pbs:'跳过本机计算环境。导出 ZIP 后在集群建项，提交后使用集群配额。本页不连接站点。'};
   el('setupHint').textContent=hints[value]||targetHints[value];
   el('environmentHint').textContent='';
+  renderPbsPlan();
 }
 document.querySelectorAll('[data-target]').forEach(button=>{
   button.onclick=()=>{selectTarget(button.dataset.target);updatePrepareSummary()};

@@ -241,6 +241,10 @@ class Reports:
     def mode(self, row):
         if row["mode"] is None:
             return self.t("模式待核对 · 重新核验同版可补齐", "Mode unverified · verify this version again")
+        if row["mode"] == "v62_polyol":
+            return self.t("V6.2 多氢键 · NMR_fast", "V6.2 multiple H bonds · NMR_fast")
+        if row["mode"] == "v62":
+            return self.t("V6.2 普通 · NMR_fast", "V6.2 standard · NMR_fast")
         return self.t("构象快筛", "Quick screen") if row["mode"] == "quick" else "NMR_fast"
 
     def receive(self):

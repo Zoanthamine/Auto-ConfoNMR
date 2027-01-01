@@ -91,6 +91,10 @@ studio_export.py,yes,yes
 submit.sh,no,yes
 task_requirements.py,yes,yes
 v5_workbook.py,yes,yes
+v62_dft_funnel.py,yes,yes
+v62_geometry.py,yes,yes
+v62_protocol.py,yes,yes
+v62_proxy.py,yes,yes
 workflow_cli.py,yes,yes
 workflow_execution.py,yes,yes
 workflow_lock.py,yes,yes

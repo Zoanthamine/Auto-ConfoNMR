@@ -10,7 +10,7 @@ from runtime_files import EXTERNAL_RESOURCES, _read_member, require_runtime_path
 
 ROOT = Path(__file__).resolve().parent
 SOFTWARE = ('orca', 'openmpi', 'crest', 'shermo', 'obabel')
-OPTIONAL_SOFTWARE = ('xtb', 'multiwfn', 'vmd', 'gmx')
+OPTIONAL_SOFTWARE = ('xtb', 'multiwfn', 'vmd', 'gmx', 'mace_model')
 EXTERNAL_WORKBOOKS = ()
 
 

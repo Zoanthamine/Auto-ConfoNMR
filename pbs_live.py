@@ -25,6 +25,98 @@ _LISTEN = """limit => {
     const main = document.querySelector('main')
     const revision = Number(main.dataset.revision)
     const field = id => document.getElementById(id)
+    const mode = field('mode')
+    if (mode && field('v62Dft')) {
+        const coreChoice = field('v62Cores'), custom = field('v62CustomCores')
+        const preset = field('preset'), preview = main.querySelector('[data-action=preview]')
+        const structure = field('structure'), planError = field('planError')
+        const inputs = ['candidate','mode','v62Solvent','v62Dft','v62Cores','v62CustomCores','preset'].map(field)
+        const options = Array.from(preset.options)
+        const approved = (o, n) => o.dataset.v62Ok==='1' && Number(o.dataset.cores)===n
+        const allowed = (select, value) => Array.from(select.options).some(o => o.value===value)
+        let requested = null, previous = null, standardPreset = preset.value
+        let manual = null, reading = false, unapproved = false
+        const setCores = n => {
+            coreChoice.value = n===8 || n===16 ? String(n) : 'custom'
+            custom.value = coreChoice.value==='custom' ? String(n) : ''
+        }
+        setCores(8)
+        const sync = () => {
+            const advanced = ['v62','v62_polyol'].includes(mode.value)
+            main.querySelectorAll('[data-v62]').forEach(x => x.hidden = !advanced)
+            field('v62Solvent').disabled = field('v62Dft').disabled = !advanced
+            const manual = advanced && coreChoice.value === 'custom'
+            field('customCoreField').hidden = custom.disabled = !manual
+            coreChoice.disabled = !advanced
+            const value = manual ? custom.value : coreChoice.value
+            const cores = /^[1-9][0-9]{0,6}$/.test(value) && Number(value)<=1000000 ? Number(value) : 0
+            if (advanced && previous===false) standardPreset = preset.value
+            for (const o of options) {
+                const usable = !advanced || approved(o,cores)
+                o.disabled = o.hidden = !usable
+            }
+            if (!advanced && previous===true) preset.value = standardPreset
+            if (!preset.selectedOptions.length || preset.selectedOptions[0].disabled)
+                preset.value = options.find(o => !o.disabled)?.value ?? ''
+            const blocked = unapproved || (advanced && !preset.value) ||
+                (requested!==null && (!advanced || requested!==cores))
+            field('coreWarning').hidden = !blocked
+            preview.disabled = reading || !planError.hidden || blocked
+            previous = advanced
+        }
+        mode.onchange = coreChoice.onchange = custom.oninput = sync
+        sync()
+        structure.onchange = structure.oncancel = async event => {
+            if (pending) return
+            if (event.type==='cancel') structure.value = ''
+            // Restore the exact allocation, not just its core count. Several can match.
+            if (manual) {
+                inputs.forEach((input, i) => input.value = manual.values[i])
+                standardPreset = manual.standardPreset
+                previous = manual.previous
+                manual = null
+            }
+            requested = null
+            unapproved = false
+            planError.hidden = true
+            const file = structure.files[0]
+            reading = Boolean(file && file.name.toLowerCase().endsWith('.json'))
+            sync()
+            if (!reading) return
+            let plan
+            try {
+                if (file.size<=Math.min(limit,262144)) plan = JSON.parse(await file.text())
+            } catch { /* Report invalid or unreadable JSON before preview. */ }
+            if (pending || file!==structure.files[0] || !main.isConnected) return
+            reading = false
+            const explicit = plan?.format==='AutoConfoNMR-PBS-V6.2-2'
+            // The host still checks the full file and equality with the reviewed choices.
+            if ((!explicit && plan?.format!=='AutoConfoNMR-PBS-V6.2-1') ||
+                typeof plan.candidate!=='string' || !/^[A-Za-z][A-Za-z0-9_]{0,23}$/.test(plan.candidate) ||
+                typeof plan.sdf!=='string' || !plan.sdf || Object.keys(plan).length!==(explicit?7:6) ||
+                !['v62','v62_polyol'].includes(plan.mode) || !allowed(mode,plan.mode) ||
+                !allowed(field('v62Solvent'),plan.solvent) || !Number.isInteger(plan.n_dft) ||
+                plan.n_dft<1 || plan.n_dft>Number(field('v62Dft').max) ||
+                (explicit && (!Number.isInteger(plan.cores) || plan.cores<2 || plan.cores>1000000))) {
+                planError.hidden = false
+                sync()
+                return
+            }
+            if (explicit && !options.some(o => approved(o,plan.cores))) {
+                unapproved = true
+                sync()
+                return
+            }
+            manual = {values:inputs.map(input => input.value), standardPreset, previous}
+            field('candidate').value = plan.candidate
+            mode.value = plan.mode
+            field('v62Solvent').value = plan.solvent
+            field('v62Dft').value = plan.n_dft
+            requested = explicit ? plan.cores : null
+            setCores(requested ?? 8)
+            sync()
+        }
+    }
     const approve = field('approve')
     const submit = main.querySelector('[data-action=submit]')
     // A synthetic click can still produce a trusted downstream change event.
@@ -46,6 +138,12 @@ _LISTEN = """limit => {
                 item.candidate = field('candidate').value
                 item.mode = field('mode').value
                 item.preset = Number(field('preset').value)
+                if (['v62','v62_polyol'].includes(item.mode)) {
+                    const selected = field('v62Cores').value
+                    item.cores = Number(selected==='custom' ? field('v62CustomCores').value : selected)
+                    item.solvent = field('v62Solvent').value
+                    item.n_dft = field('v62Dft').valueAsNumber
+                }
             }
         }
         if (action === 'submit') {
@@ -161,7 +259,9 @@ class ProjectPanel:
         if action == "preview":
             try:
                 raw = base64.b64decode(item["content"], validate=True)
-                spec, data = describe(raw, item["candidate"], item["mode"], item["preset"])
+                spec, data = describe(raw, item["candidate"], item["mode"], item["preset"],
+                                      solvent=item.get("solvent"), n_dft=item.get("n_dft"),
+                                      cores=item.get("cores", 8))
                 kwargs.update(spec=spec, data=data)
             except Exception:
                 self._render(failure="file")
