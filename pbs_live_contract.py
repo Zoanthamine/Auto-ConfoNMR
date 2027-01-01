@@ -11,6 +11,7 @@ from pbs_access import Access, ENTRY, Handshake, Operation, Storage
 from pbs_resources import Policy, preview
 from orca7 import shielding_maxcore
 from v62_request import MODES as V62, portable_candidate, review
+from v62_protocol import CPU_DEFAULT, valid_cores
 
 
 LIMIT = 131072
@@ -51,6 +52,8 @@ def registration(raw):
     advanced = (type(raw) is dict and type(raw.get("modes")) is list
                 and any(mode in V62 for mode in raw["modes"]))
     extra = {"v62_dft_max"} if advanced else set()
+    if advanced and "v62_cores" in raw:
+        extra.add("v62_cores")
     if (type(raw) is not dict or raw.keys() != extra | {
             "seal", "ttl", "publication", "modes", "options", "node_gib", "walltime", "template"}
             or not digest(raw["seal"]) or not _integer(raw["ttl"], 1, 900)
@@ -64,15 +67,24 @@ def registration(raw):
         raise ValueError("Unverified PBS policy")
     for i in range(len(raw["options"])):
         preview_resources(raw, i)
-    if advanced and (not _integer(raw["v62_dft_max"], 1, 9999)
-                     or not any(r["cores"] == 8 for r in raw["options"])):
-        raise ValueError("V6.2 requires an 8-core preset and approved DFT budget")
+    if advanced:
+        # An old mixed-mode grant only approved 8 for V6.2, even if V5 had larger presets.
+        allowed = raw.get("v62_cores", [CPU_DEFAULT])
+        if (not _integer(raw["v62_dft_max"], 1, 9999) or type(allowed) is not list
+                or not 1 <= len(allowed) <= len(raw["options"]) or not all(map(valid_cores, allowed))
+                or len(set(allowed)) != len(allowed)
+                or not set(allowed) <= {r["cores"] for r in raw["options"]}):
+            raise ValueError("V6.2 needs explicitly approved CPU presets and a DFT budget")
     return copy.deepcopy(raw)
 
 
 def selection(spec, grant, data=None):
     advanced = type(spec) is dict and spec.get("mode") in V62
     extra = {"solvent", "n_dft"} if advanced else set()
+    if advanced and "cores" in spec:
+        if not valid_cores(spec["cores"]) or spec["cores"] == CPU_DEFAULT:
+            raise ValueError("Invalid or redundant CPU override")
+        extra.add("cores")
     if (type(spec) is not dict or spec.keys() != extra | {"candidate", "mode", "preset", "atoms", "size", "sha256"}
             or type(spec["candidate"]) is not str
             or not re.fullmatch("[A-Za-z][A-Za-z0-9_]{0,23}", spec["candidate"])
@@ -86,8 +98,10 @@ def selection(spec, grant, data=None):
         if not portable_candidate(spec["candidate"]):
             raise ValueError("Choose a portable candidate name")
         plan = review(spec)
-        if resource["cores"] != 8 or plan["n_dft"] > grant["v62_dft_max"]:
-            raise ValueError("V6.2 needs an approved 8-core allocation and DFT limit")
+        if (resource["cores"] != plan.get("cores", CPU_DEFAULT)
+                or resource["cores"] not in grant.get("v62_cores", [CPU_DEFAULT])
+                or plan["n_dft"] > grant["v62_dft_max"]):
+            raise ValueError("V6.2 needs a matching approved CPU allocation and DFT limit")
     return resource
 
 
@@ -145,6 +159,7 @@ class ProjectSession:
                      walltime=self.grant["walltime"], node_gib=self.grant["node_gib"])
             if "v62_dft_max" in self.grant:
                 v["v62_dft_max"] = self.grant["v62_dft_max"]
+                v["v62_cores"] = self.grant.get("v62_cores", [CPU_DEFAULT])
         if self.spec:
             v.update(candidate=self.spec["candidate"], atoms=self.spec["atoms"],
                      mode=self.spec["mode"], size=self.spec["size"], tag=self.spec["sha256"][:12],

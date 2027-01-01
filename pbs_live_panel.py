@@ -119,8 +119,8 @@ def project_panel(s, *, english=False, busy=False, failure=None):
                                       "Choose one neutral, singlet 3D structure with explicit hydrogens."),
                  '</p><form><label class="full">', t("结构文件", "Structure file"),
                  '<input id="structure" type="file" accept=".sdf,.zip' + (',.json' if "v62_dft_max" in s else '') + '" required><small>',
-                 t("单份 SDF 或 Studio 单候选 ZIP，最大 2 MiB。只提取 SDF，忽略实验表和原计算设置。",
-                   "One SDF or single-candidate Studio ZIP, up to 2 MiB. Only SDF is used. Tables and previous settings are excluded."),
+                 t("单份 SDF 或 Studio 单候选 ZIP，最大 2 MiB。ZIP 中只取 SDF。",
+                   "One SDF or single-candidate Studio ZIP up to 2 MiB. Only the SDF is extracted from ZIP."),
                  '</small></label><label>', t("候选编号", "Candidate ID"),
                  '<input id="candidate" required maxlength="24" value="Sample1" pattern="[A-Za-z][A-Za-z0-9_]{0,23}"><small>',
                  t("字母开头，限英文、数字和下划线。", "Start with a letter. Use ASCII letters, digits and underscores."),
@@ -130,21 +130,40 @@ def project_panel(s, *, english=False, busy=False, failure=None):
         view += ['</select></label>']
         if "v62_dft_max" in s:
             ceiling = s["v62_dft_max"]
-            view += ['<div class="full"><small>', t("可导入工作台 V6.2 JSON。站点 OMol 已核验，V6.2 使用 8 核。",
-                     "Studio V6.2 JSON supported. Station OMol verified. V6.2 requires 8 cores."), '</small>',
+            choices = sorted(s.get("v62_cores", [8]))
+            view += ['<div class="full"><small>', t("可导入工作台 V6.2 JSON，自动回填计算选项。站点 OMol 已核验。",
+                     "Studio V6.2 JSON fills in your calculation settings. Station OMol verified."), '</small>',
                      '<small id="planError" class="alert" role="alert" hidden>',
-                     t("无法载入此方案。请核对 JSON、站点批准的模式、溶剂与 DFT 上限，或重新选择结构文件。",
-                       "Cannot load this plan. Check the JSON, approved mode, solvent and DFT limit, or select another structure."),
+                     t("无法载入此方案。请核对 JSON、候选编号、批准的模式、溶剂、核数与 DFT 上限，或重新选择结构文件。",
+                       "Cannot load this plan. Check the JSON, candidate ID, approved mode, solvent, cores and DFT limit, or select another structure."),
                      '</small></div>',
                      '<label data-v62 hidden>', t("溶剂","Solvent"), '<select id="v62Solvent">']
             for name in CREST_ALPB_SOLVENTS:
                 view.append(f'<option value="{name}">{name}</option>')
             view += ['</select></label><label data-v62 hidden>',t("DFT 起点上限","DFT budget"),
                      f'<input id="v62Dft" type="number" min="1" max="{ceiling}" required value="{min(6,ceiling)}"></label>']
-        view += ['<label class="full">', t("站点资源档", "Approved allocation"), '<select id="preset">']
+            view += ['<label data-v62 hidden>', t("每项 CPU 核数","CPU cores per job"),
+                     '<select id="v62Cores" aria-describedby="cpuHint">']
+            for n in (8, 16):
+                suffix = t(" 核", " cores") + (t("（默认）", " (default)") if n == 8 else "")
+                disabled = "" if n in choices else " disabled"
+                view.append(f'<option value="{n}"{disabled}>{n}{suffix}</option>')
+            view += ['<option value="custom">', t("手动设置","Custom"), '</option></select></label>',
+                     '<label id="customCoreField" data-v62 hidden>', t("手动核数","Custom core count"),
+                     '<input id="v62CustomCores" inputmode="numeric" pattern="[0-9]+" '
+                     'aria-describedby="cpuHint" required></label>',
+                     '<small class="full" data-v62 id="cpuHint" hidden>',
+                     t("站点已批准的核数为 ", "Approved CPU counts are "), ", ".join(map(str, choices)),
+                     t("。核数相同时，请按内存选择资源档。", ". For matching counts, choose the memory preset."),
+                     '</small><small class="full warn" id="coreWarning" role="status" hidden>',
+                     t("请选择站点已批准的核数。修改带核数的导出方案请回工作台重新导出。",
+                       "Choose an approved core count. Re-export a plan to change its explicit CPU request."),
+                     '</small>']
+        view += ['<label class="full">', t("站点资源档", "Approved allocation"), '<select id="preset" required>']
         for i, item in enumerate(s["options"]):
             label = f'{item["cores"]} CPU · {item["memory_gb"]} GiB · MaxCore {item["maxcore"]} MB · {s["walltime"]}'
-            view.append(f'<option data-cores="{item["cores"]}" value="{i}">{label}</option>')
+            approved = "1" if item["cores"] in s.get("v62_cores", [8]) else "0"
+            view.append(f'<option data-v62-ok="{approved}" data-cores="{item["cores"]}" value="{i}">{label}</option>')
         view += ['</select></label></form><footer><small>',
                  t("预览只发送编号、结构摘要、大小、原子数和选项。", "Preview sends only ID, digest, size, atom count and selections."),
                  '</small>', button("preview", "预览资源", "Preview resources", True), '</footer>']
@@ -155,7 +174,7 @@ def project_panel(s, *, english=False, busy=False, failure=None):
             n = s["n_dft"]
             sph = max(60, 3*n) if poly else max(40, 2*n)
             view += ['<p class="note">',modes[s["mode"]],' · ',e(s["solvent"]),
-                     f' · CREST V4 → GFN2 → OMol → SPH ≤ {sph} → DFT ≤ {n}</p>',
+                     f' · {r["cores"]} CPU · CREST V4 → GFN2 → OMol → SPH ≤ {sph} → DFT ≤ {n}</p>',
                      '<small>B97-3c · ', 'CPCM' if poly else 'gas', ' → SMD → Shermo → NMR_fast · CPCM</small>']
         else:
             view += ['<p class="note">', modes[s["mode"]], ' · CHCl₃ · CREST GFN2-xTB / ALPB</p>']

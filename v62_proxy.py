@@ -17,7 +17,7 @@ from science_formats import NUMBER, xyz_read, xyz_text
 from science_runtime import command, digest, require, save
 from solvent_options import crest_alpb_solvent
 from v62_geometry import check_frame, cluster, coords_num, enforce, hbkey
-from v62_protocol import KCAL, MODEL_SHA256, rank_proxy, stratify
+from v62_protocol import KCAL, MODEL_SHA256, check_crest_threads, rank_proxy, stratify
 
 
 def read_modes(s, n):
@@ -94,12 +94,13 @@ def _memory():
 
 class Omol:
     """Single-frame directed graph. Use only the reviewed release bytes on CPU."""
-    def __init__(self, path):
+    def __init__(self, path, cores):
         _memory()
         import torch
         data = Path(path).read_bytes()
         require(hashlib.sha256(data).hexdigest() == MODEL_SHA256, 'Unverified OMol weights')
-        torch.set_num_threads(8)
+        torch.set_num_threads(cores)
+        require(torch.get_num_threads() == cores, 'OMol thread count differs from project')
         self.model = torch.load(io.BytesIO(data), map_location='cpu', weights_only=False).double().eval()
         require(self.model.heads == ['omol'] and set(self.model.embedding_specs) ==
                 {'total_spin', 'total_charge'}, 'Unexpected model head')
@@ -129,7 +130,7 @@ class Omol:
         return ev/27.211386245988
 
 
-def _stage(directory, argv, files, geom=None, crest=False):
+def _stage(directory, argv, files, geom=None, *, cores, crest=False):
     """Bind external inputs and outputs to the existing candidate execution scope."""
     import os
     directory.mkdir(parents=True, exist_ok=True)
@@ -142,7 +143,8 @@ def _stage(directory, argv, files, geom=None, crest=False):
         if geom is not None:
             (directory/name).write_bytes(inp)
         env = dict(os.environ, LC_ALL='C', CREST_EXTXYZ='0', MKL_NUM_THREADS='1',
-                   OMP_NUM_THREADS='8,1' if crest else '8', OPENBLAS_NUM_THREADS='1', OMP_STACKSIZE='512M')
+                   OMP_NUM_THREADS=f'{cores},1' if crest else str(cores),
+                   OPENBLAS_NUM_THREADS='1', OMP_STACKSIZE='512M')
         start = time.monotonic()
         try:
             command(argv, directory, log, env=env)
@@ -150,8 +152,11 @@ def _stage(directory, argv, files, geom=None, crest=False):
             if crest and (isinstance(exc, TimeoutError) or str(exc).startswith('Command failed (124)')):
                 save(directory/'timeout.json', dict(status='timeout', stage='crest_v4'))
             raise
-        save(receipt, dict(identity, wall_s=time.monotonic()-start,
-                           outputs={p: digest(directory/p) for p in ['run.log', *files]}))
+        record = dict(identity, wall_s=time.monotonic()-start,
+                      outputs={p: digest(directory/p) for p in ['run.log', *files]})
+        if crest:
+            record['crest_thread_check'] = 1
+        save(receipt, record)
     record = json.loads(receipt.read_text())
     require(all(record[k] == v for k, v in identity.items())
             and (geom is None or (directory/name).read_bytes() == inp)
@@ -164,10 +169,11 @@ def check_xtb(log):
     require(re.search(r'\bxtb version\s+6\.6\.1(?![.\d])', log, re.I), 'Require Linux xTB 6.6.1')
 
 
-def read_crest(directory, log):
+def read_crest(directory, log, *, cores):
     require(re.search(r'\bVersion\s+3\.1\.0\b', log) and 'CREST terminated normally' in log
             and 'Static metadynamics (sMTD)' in log and 'Genetic crossing (GC)' not in log,
             'Expected CREST 3.1.0 V4 sMTD normal termination without GC')
+    check_crest_threads(log, cores, receipt=directory/'receipt.json')
     frames = xyz_read(directory/'crest_conformers.xyz')
     levels = [l.split() for l in (directory/'crest.energies').read_text().splitlines() if l.strip()]
     energies = []
@@ -189,14 +195,18 @@ def xtb(cfg, directory, geom, kind):
     extra = {'opt': ['--opt', 'normal'], 'gas': [], 'alpb': [], 'sph': ['--bhess', 'normal']}[kind]
     solvent = ['--alpb', crest_alpb_solvent(cfg)] if kind in ('opt', 'alpb') else []
     argv = [cfg['software']['xtb'], 's.xyz', '--gfn', '2', *extra, '--chrg', '0', '--uhf', '0',
-            '--norestart', '-P', '8', *solvent]
+            '--norestart', '-P', str(cfg['cores']), *solvent]
     files = {'opt': ['xtbopt.xyz'], 'sph': ['xtbopt.xyz', 'vibspectrum']}.get(kind, [])
-    log = _stage(directory, argv, files, geom)
+    log = _stage(directory, argv, files, geom, cores=cfg['cores'])
     check_xtb(log)
     require('normal termination of xtb' in log.lower(), 'Incomplete xTB '+kind)
+    threads = re.findall(r'omp threads\s*:\s*(\d+)\b', log, re.I)
+    # Older 8-core receipts may omit this line outside SPH.
+    require((threads or cfg['cores'] == 8) and all(t == str(cfg['cores']) for t in threads),
+            'xTB thread count differs from project')
     if kind == 'sph':
         require('Biased Numerical Hessian' in log and '--alpb' not in log.lower() and
-                'internal GFN2-xTB/ALPB' not in log and re.search(r'omp threads\s*:\s*8\b', log, re.I),
+                'internal GFN2-xTB/ALPB' not in log and bool(threads),
                 'Invalid xTB gas SPH')
         return
     if solvent:
@@ -262,14 +272,15 @@ def sample(cfg, directory, source, timing):
     preflight(cfg, executing=True)
     mol, initial = reference(source)
     tools, p = cfg['software'], cfg['v62']
-    check_xtb(_stage(directory/'xtb_version', [tools['xtb'], '--version'], []))
+    cores = cfg['cores']
+    check_xtb(_stage(directory/'xtb_version', [tools['xtb'], '--version'], [], cores=cores))
     audit = dict(model_sha256=MODEL_SHA256, settings=p)
     crest = directory/'crest_v4'
     argv = [tools['crest'], 'input.xyz', '--v4', '--gfn2//gfnff', '--chrg', '0', '--uhf', '0',
-            '--ewin', '6', '--norestart', '-T', '8', '--alpb', crest_alpb_solvent(cfg), '--noextxyz']
+            '--ewin', '6', '--norestart', '-T', str(cores), '--alpb', crest_alpb_solvent(cfg), '--noextxyz']
     with timing('CREST_B2'):
-        log = _stage(crest, argv, ['crest_conformers.xyz', 'crest.energies'], initial, True)
-        frames = read_crest(crest, log)
+        log = _stage(crest, argv, ['crest_conformers.xyz', 'crest.energies'], initial, cores=cores, crest=True)
+        frames = read_crest(crest, log, cores=cores)
         save(directory/'crest_status.json', dict(status='normal', stage='crest_v4'))
         audit['ensemble_total'] = len(frames)
         starts = gated(mol, frames, 'crest_energy', 'B2', audit, pre=True)
@@ -280,7 +291,7 @@ def sample(cfg, directory, source, timing):
             (_, row['geometry']), = xyz_read(folder/'xtbopt.xyz')
         pool = gated(mol, starts, 'gfn2_energy', 'GFN2', audit)
     with timing('OMol_solvation'):
-        model = Omol(tools['mace_model'])
+        model = Omol(tools['mace_model'], cores)
         for i, row in enumerate(pool):
             geom, folder = row['geometry'], directory/row['id']
             row['hb_pattern'] = hb_pattern(cfg, mol, geom)

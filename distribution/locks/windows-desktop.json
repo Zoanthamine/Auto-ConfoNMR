@@ -84,8 +84,8 @@
       "distribution": "bundle",
       "license": "LICENSE + LICENSE_NOTICE.md",
       "observed": {
-        "bytes": 3375511,
-        "sha256": "90d1d4bf463a2e3026d6ef46a88c3556b568ad4096dc9932b86b93a557b34215"
+        "bytes": 3395136,
+        "sha256": "baf277c3be1f0616b285ccc7d4867870649cec66ab5a737847a8967aa48a2e70"
       },
       "review": {
         "acquisition": "disabled",
@@ -93,7 +93,7 @@
           "model",
           "population"
         ],
-        "bytes": 3375511,
+        "bytes": 3395136,
         "fallback": "keep previous verified version, recheck matching offline kit",
         "license_basis": "LICENSE + LICENSE_NOTICE.md",
         "measurement": "observed",
@@ -101,7 +101,7 @@
         "platform": "windows-desktop",
         "route": "bundle",
         "scope": "qualification evidence only, consult the actual INTERNAL-TEST image for installed versions",
-        "sha256": "90d1d4bf463a2e3026d6ef46a88c3556b568ad4096dc9932b86b93a557b34215"
+        "sha256": "baf277c3be1f0616b285ccc7d4867870649cec66ab5a737847a8967aa48a2e70"
       },
       "rollback": null,
       "source": "manifests/desktop.json",

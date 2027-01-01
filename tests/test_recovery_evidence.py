@@ -290,6 +290,7 @@ class RefinedTests(unittest.TestCase):
     def test_receipted_log_still_needs_geometry_mode_numbers_and_mpi_evidence(self):
         self.calculate()
         changes = [(stage, "H 1 0 0", "H 5 0 0") for stage in ("opt1", "sp", "nmrNMR_fast", "coupling")]
+        changes.append(("freq", "6: 1 cm", "7: 1 cm"))
         changes.append(("sp", "parallel MPI-processes", "missing"))
         for stage, old, new in changes:
             with self.subTest(stage=stage, marker=old):
@@ -306,6 +307,20 @@ class RefinedTests(unittest.TestCase):
                     log.write_bytes(data)
                     path.write_bytes(receipt)
 
+    def test_unverified_scf_stops_before_second_optimization(self):
+        tool = self.orca
+
+        def conflicting(cfg, inp, directory, log):
+            tool(cfg, inp, directory, log)
+            if directory.name == "opt1":
+                log.write_text(log.read_text() + "SCF NOT CONVERGED\n")
+
+        self.orca = conflicting
+        with self.assertRaisesRegex(ValueError, "SCF not converged"):
+            self.calculate()
+        self.assertEqual(self.calls, ["opt1"])
+        self.assertFalse((self.work / "opt1/receipt.json").exists())
+
     def test_duplicated_frequency_index_before_receipts_are_written(self):
         tool = self.orca
 
@@ -315,7 +330,10 @@ class RefinedTests(unittest.TestCase):
                 log.write_text(log.read_text().replace("6: 1 cm", "7: 1 cm"))
 
         self.orca = duplicate
-        self.calculate()
+        with self.assertRaisesRegex(ValueError, "Invalid ORCA frequency mode indices"):
+            self.calculate()
+        self.assertTrue((self.work / "freq/job.log").is_file())
+        self.assertFalse((self.work / "freq/receipt.json").exists())
         with self.assertRaises(ValueError):
             inspect(self.project)
 

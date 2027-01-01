@@ -7,7 +7,14 @@ function showPbsExport(plan) {
   el('pbsFeedback').textContent=plan ?
     pbsText('方案已导出。请在 PBS 向导复核，尚未提交。','Exported. Review in the PBS wizard. No submission.') : '';
 }
+function pbsCoreCount() {
+  const preset=el('pbsCores').value;
+  const raw=preset==='custom' ? el('pbsCustomCores').value : preset;
+  return /^[1-9][0-9]{0,6}$/.test(raw) && Number(raw)>=2 && Number(raw)<=1000000 ? Number(raw) : null;
+}
 function pbsPlan() {
+  const cores=pbsCoreCount();
+  if (!cores) throw Error(pbsText('手动核数须为 2 到 1000000 的整数。','Enter a whole number from 2 to 1000000 cores.'));
   const chosen=selectedVariants(), v=chosen[0];
   if (state.importing || state.pendingCandidates.size || chosen.length!==1 || !v.sdf_text)
     throw Error(pbsText('请在第 2 步只选择一个带显式氢的三维 SDF 候选。','Choose one explicit-H 3D SDF in step 2.'));
@@ -28,7 +35,9 @@ function pbsPlan() {
   if (new TextEncoder().encode(sdf).length>131072 || !sdf.trimEnd().endsWith('M  END\n$$$$') ||
       sdf.split('$$$$').length!==2 || sdf.includes('\0'))
     throw Error(pbsText('请用单个无额外属性记录的 SDF，最大 128 KiB。','Use one plain SDF up to 128 KiB.'));
-  return {format:'AutoConfoNMR-PBS-V6.2-1',candidate,mode,solvent,n_dft:n,sdf};
+  const plan={format:'AutoConfoNMR-PBS-V6.2-1',candidate,mode,solvent,n_dft:n,sdf};
+  if(cores!==8) Object.assign(plan,{format:'AutoConfoNMR-PBS-V6.2-2',cores});
+  return plan;
 }
 function renderPbsPlan() {
   const pbs=el('studioTarget').value==='pbs';
@@ -36,17 +45,20 @@ function renderPbsPlan() {
   el('pbsRoute').hidden=!pbs;
   el('pbsV62').hidden=!visible;
   el('legacyPlan').hidden=visible;
+  const manual=visible && el('pbsCores').value==='custom';
+  el('pbsCustomCoreField').hidden=el('pbsCustomCores').disabled=!manual;
   if(!visible){showPbsExport(null);return;}
+  el('pbsCoreBadge').textContent='PBS · '+(pbsCoreCount()??'—')+' CPU';
   const label=el('pbsPreview');
   try {
     const q=pbsPlan(), poly=q.mode==='v62_polyol', n=q.n_dft;
     // A language change preserves the receipt. Any change to the exported data clears it.
-    showPbsExport(exportedPbsPlan && Object.keys(q).every(k=>q[k]===exportedPbsPlan[k]) ? exportedPbsPlan : null);
+    showPbsExport(exportedPbsPlan && JSON.stringify(q)===exportedPbsPlan ? exportedPbsPlan : null);
     const sph=Math.max(poly?60:40,n*(poly?3:2));
     const v=selectedVariants()[0];
     const hint=!poly && (v.hbond_donors??state.structureDescriptors?.hbond_donors)>=2 &&
       polarHbondSolvents.has(q.solvent) ? pbsText('建议复核多氢键模式。','Consider the multiple H bond mode.') : '';
-    const parts=[candidateId(v)+' → '+q.candidate+' · '+q.solvent+' · 0 / 1',
+    const parts=[candidateId(v)+' → '+q.candidate+' · '+q.solvent+' · 0 / 1 · '+(q.cores??8)+' CPU',
       'CREST V4 → GFN2/ALPB → OMol → SPH ≤ '+sph+' → DFT ≤ '+n,
       'B97-3c '+(poly?'CPCM':'gas')+' → SMD → Shermo → PBE0/pcSseg-1 · CPCM',hint];
     label.replaceChildren(...parts.filter(Boolean).map(text=>{const p=document.createElement('p');p.textContent=text;return p;}));
@@ -56,8 +68,8 @@ function renderPbsPlan() {
 el('pbsPlanOpen').onclick=()=>el('openEnvironment').click();
 el('pbsPlanSave').onclick=()=>{
   try{
-    const q=pbsPlan();
-    downloadBlob(q.candidate+'.v62.json', new Blob([JSON.stringify(q)+'\n'],{type:'application/json'}));
-    showPbsExport(q);
+    const q=pbsPlan(), data=JSON.stringify(q);
+    downloadBlob(q.candidate+'.v62.json', new Blob([data+'\n'],{type:'application/json'}));
+    showPbsExport(data);
   }catch(e){showPbsExport(null);el('pbsFeedback').textContent=e.message;}
 };

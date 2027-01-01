@@ -7,7 +7,7 @@ import unittest
 
 import test_pbs_live as live
 import test_v62_plan as plans
-from test_v62_station import grant, payload
+from test_v62_station import expanded, grant, payload
 import v62_request as request
 
 try:
@@ -67,12 +67,18 @@ class Handoff(unittest.TestCase):
         self.assertEqual(self.click("connect"), "edit")
         return self.w
 
-    def round_trip(self, mode, sph, english):
+    def round_trip(self, mode, sph, english, cores=8):
         p = self.bench
         if english:
             p.click("#langToggle")
         p.select_option("#pbsProtocol", mode)
-        label = "multiple H bonds" if english else "普通"
+        if cores != 8:
+            self.grant = expanded()
+            p.select_option("#pbsCores", "custom" if cores == 12 else str(cores))
+            if cores == 12:
+                p.fill("#pbsCustomCores", str(cores))
+        labels = {"v62": ("普通", "standard"), "v62_polyol": ("多氢键", "multiple H bonds")}
+        label = labels[mode][int(english)]
         expect(p.locator("#pbsProtocol option:checked")).to_contain_text(label)
         with p.expect_response("**/api/custom-candidate") as response:
             p.set_input_files("#customFiles", structure_file())
@@ -87,18 +93,26 @@ class Handoff(unittest.TestCase):
         self.assertEqual(result.value.suggested_filename, "Sample_A.v62.json")
         raw = result.value.path().read_bytes()
         options = dict(mode=mode, n_dft=6, solvent="dmso")
-        self.assertEqual(json.loads(raw), dict(format=request.FORMAT, candidate="Sample_A", sdf=sdf, **options))
+        if cores != 8:
+            options["cores"] = cores
+        version = request.FORMAT if cores == 8 else request.FORMAT_CORES
+        self.assertEqual(json.loads(raw), dict(format=version, candidate="Sample_A", sdf=sdf, **options))
         self.assertEqual(request.decode(raw), ("Sample_A", sdf.encode(), options))
         self.assertFalse(self.windows)
         w = self.wizard(english)
         w.set_input_files("#structure", plan_file(raw))
         expect(w.locator("#candidate")).to_have_value("Sample_A")
         expect(w.locator("#mode")).to_have_value(mode)
-        expect(w.locator("#preset")).to_have_value("1")
+        preset = {8: 1, 16: 2, 12: 4}[cores]
+        if cores == 12:
+            expect(w.locator("#v62CustomCores")).to_have_value("12")
+            # The second approved 12-core option carries a different MaxCore.
+            w.select_option("#preset", str(preset))
+        expect(w.locator("#preset")).to_have_value(str(preset))
         self.assertEqual(self.click("preview"), "review")
         expect(w.locator("main")).to_contain_text(label)
         expect(w.locator("main")).to_contain_text(limits)
-        spec = dict(candidate="Sample_A", preset=1, atoms=10, size=len(sdf.encode()),
+        spec = dict(candidate="Sample_A", preset=preset, atoms=10, size=len(sdf.encode()),
                     sha256=sha256(sdf.encode()).hexdigest(), **options)
         self.assertEqual(self.calls[-1], ("preview", dict(spec=spec, seal=live.SHA)))
         self.assertEqual(self.click("create"), "frozen")
@@ -115,6 +129,12 @@ class Handoff(unittest.TestCase):
 
     def test_polyol_english(self):
         self.round_trip("v62_polyol", 60, True)
+
+    def test_sixteen_core_polyol_chinese(self):
+        self.round_trip("v62_polyol", 60, False, 16)
+
+    def test_custom_core_same_cpu_distinct_memory_english(self):
+        self.round_trip("v62", 40, True, 12)
 
     def test_single_selection_and_portable_name(self):
         p = self.bench
@@ -177,6 +197,7 @@ class Handoff(unittest.TestCase):
         w = self.wizard()
         defaults = json.loads(payload())
         for raw in (b"{", json.dumps(dict(defaults, n_dft=7)).encode(),
+                    json.dumps(dict(defaults, candidate="NUL")).encode(),
                     json.dumps(dict(defaults, solvent="pyridine")).encode()):
             w.set_input_files("#structure", plan_file(raw))
             expect(w.locator("#planError")).to_be_visible()

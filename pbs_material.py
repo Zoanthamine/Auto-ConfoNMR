@@ -53,17 +53,18 @@ def material(raw):
     return data, molecule(data).GetNumAtoms()
 
 
-def describe(raw, candidate, mode, preset, *, solvent=None, n_dft=None):
+def describe(raw, candidate, mode, preset, *, solvent=None, n_dft=None, cores=8):
     if type(raw) is bytes and raw.lstrip().startswith(b"{"):
         cid, raw, plan = v62_request.decode(raw)
-        if cid != candidate or plan != v62_request.options(mode, solvent, n_dft):
+        requested = plan.pop("cores", cores)
+        if cid != candidate or requested != cores or plan != v62_request.options(mode, solvent, n_dft):
             raise ValueError("Review the original plan or provide an SDF to change it")
     data, atoms = material(raw)
     spec = dict(candidate=candidate, mode=mode, preset=preset, atoms=atoms,
                 size=len(data), sha256=sha256(data).hexdigest())
     if mode in V62:
-        spec.update(v62_request.options(mode, solvent, n_dft))
-    elif solvent is not None or n_dft is not None:
+        spec.update(v62_request.options(mode, solvent, n_dft, cores))
+    elif solvent is not None or n_dft is not None or cores != 8:
         raise ValueError("Unexpected V6.2 choices")
     return spec, data
 

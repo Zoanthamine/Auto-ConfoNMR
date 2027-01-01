@@ -36,6 +36,10 @@ def load_policy(source, owner, runtime):
     require(type(policy) is dict and type(policy.get("modes")) is list)
     advanced = any(mode in V62 for mode in policy["modes"])
     extra = {"v62_dft_max", "v62_python_sha256"} if advanced else set()
+    cpu = {}
+    if advanced and "v62_cores" in policy:
+        extra.add("v62_cores")
+        cpu["v62_cores"] = policy["v62_cores"]
     config = source / ("config/cluster.v62.json" if advanced else "config/cluster.json")
     private(config, False)
     raw = _read_member(source, config.relative_to(source))
@@ -55,7 +59,7 @@ def load_policy(source, owner, runtime):
                               publication="reserved" if site.get("pbs_publication") == "private_reserved"
                               else "exclusive", modes=policy["modes"], options=policy["options"],
                               node_gib=policy["node_gib"], walltime=queue["walltime"],
-                              template=template[queue["node_resource"]],
+                              template=template[queue["node_resource"]], **cpu,
                               **({"v62_dft_max": policy["v62_dft_max"]} if advanced else {})))
     if advanced:
         # Bind the separately installed Python launcher, even when it is an ML overlay.
