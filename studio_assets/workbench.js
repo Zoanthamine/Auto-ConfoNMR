@@ -693,3 +693,4 @@ el('smiles').addEventListener('input',function(){renderAlignment();updatePrepare
 applyTaskPreset(taskPresets.custom);
 updateTaskControls();updatePrepareSummary();
 {{locale.js}}
+{{settings.js}}

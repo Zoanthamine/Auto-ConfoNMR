@@ -1,5 +1,6 @@
 """Shared, data-only choices for V6.2 project forms and private PBS reservations."""
 import json
+from pathlib import PureWindowsPath
 import re
 
 from solvent_options import CREST_ALPB_SOLVENTS
@@ -34,6 +35,12 @@ def review(spec):
     return options(spec['mode'], spec['solvent'], spec['n_dft'], spec.get('cores', CPU_DEFAULT))
 
 
+def portable_candidate(name):
+    """Match the portable archive's filename rules before a site reservation."""
+    return (type(name) is str and re.fullmatch('[A-Za-z][A-Za-z0-9_]{0,23}', name) is not None
+            and not PureWindowsPath(name + '.sdf').is_reserved())
+
+
 def decode(raw):
     """No project paths, external references, commands, arbitrary fields or implicit overrides."""
     def unique(pairs):
@@ -48,8 +55,7 @@ def decode(raw):
         raise ValueError('Unknown V6.2 plan format')
     extra = {'cores'} if item['format'] == FORMAT_CORES else set()
     if (item.keys() != extra | {'format','candidate','mode','solvent','n_dft','sdf'}
-            or type(item['candidate']) is not str
-            or not re.fullmatch('[A-Za-z][A-Za-z0-9_]{0,23}', item['candidate'])
+            or not portable_candidate(item['candidate'])
             or type(item['sdf']) is not str):
         raise ValueError('Expected one V6.2 Studio structure and its calculation choices')
     data = item['sdf'].replace('\r\n','\n').encode('utf8')

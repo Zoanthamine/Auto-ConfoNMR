@@ -16,12 +16,15 @@ async function buildPrepareBody(requireDir){
   if(chosen.some(function(v){return !v.is_custom||v.is_reference})&&structure()!==state.structure){
     throw new Error('结构文本已修改，请重新渲染并枚举候选后再导出或建项');
   }
-  var capRaw=document.getElementById('cap').value.trim(), winRaw=document.getElementById('gfn2_win').value.trim();
-  var body={directory:requireDir?document.getElementById('dir').value:'',candidates:candidates,
-    experiment_rows:rows,assignment_rows:typed.assignment_rows,
-    solvent:document.getElementById('solvent').value,
-    charge:document.getElementById('charge').value||'0',
-    multiplicity:document.getElementById('multiplicity').value||'1',
+  return {directory:requireDir?el('dir').value:'',candidates,experiment_rows:rows,
+    assignment_rows:typed.assignment_rows,charge:el('charge').value||'0',
+    multiplicity:el('multiplicity').value||'1',mode:requireDir?el('mode').value:'zip',
+    ...projectOptions()};
+}
+// Reusable options never need a sample, peak table, file path or charge state.
+function projectOptions(){
+  var capRaw=el('cap').value.trim(), winRaw=el('gfn2_win').value.trim();
+  var body={solvent:el('solvent').value,
     opt_engine:document.getElementById('opt_engine').value,
     opt_solvation:document.getElementById('opt_solvation').value,
     calibration:el('calibration')?.value||'orca7_stx150_schemeC',
@@ -30,8 +33,7 @@ async function buildPrepareBody(requireDir){
     clustering_profile:el('clustering_profile').value,
     sampling_engine:document.getElementById('sampling_engine').value,
     sampling_solvation:document.getElementById('sampling_solvation').value,
-    openconf_enabled:document.getElementById('openconf_enabled').value==='true',
-    mode:requireDir?document.getElementById('mode').value:'zip'};
+    openconf_enabled:document.getElementById('openconf_enabled').value==='true'};
   Object.assign(body,taskChoices());
   if(body.hbond_profile==='polyol'){
     if(el('hbondSlots').value!=='')body.hbond_reserve_slots=el('hbondSlots').value;

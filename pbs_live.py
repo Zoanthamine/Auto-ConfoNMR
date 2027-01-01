@@ -45,11 +45,11 @@ _LISTEN = """limit => {
             const advanced = ['v62','v62_polyol'].includes(mode.value)
             main.querySelectorAll('[data-v62]').forEach(x => x.hidden = !advanced)
             field('v62Solvent').disabled = field('v62Dft').disabled = !advanced
-            const manual = advanced && coreChoice.value === 'custom'
-            field('customCoreField').hidden = custom.disabled = !manual
+            const isCustom = advanced && coreChoice.value === 'custom'
+            field('customCoreField').hidden = custom.disabled = !isCustom
             coreChoice.disabled = !advanced
-            const value = manual ? custom.value : coreChoice.value
-            const cores = /^[1-9][0-9]{0,6}$/.test(value) && Number(value)<=1000000 ? Number(value) : 0
+            const value = isCustom ? custom.value : coreChoice.value
+            const cores = /^[1-9][0-9]{0,6}$/.test(value) && Number(value)>=2 && Number(value)<=1000000 ? Number(value) : 0
             if (advanced && previous===false) standardPreset = preset.value
             for (const o of options) {
                 const usable = !advanced || approved(o,cores)
@@ -93,6 +93,7 @@ _LISTEN = """limit => {
             // The host still checks the full file and equality with the reviewed choices.
             if ((!explicit && plan?.format!=='AutoConfoNMR-PBS-V6.2-1') ||
                 typeof plan.candidate!=='string' || !/^[A-Za-z][A-Za-z0-9_]{0,23}$/.test(plan.candidate) ||
+                /^(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])$/i.test(plan.candidate) ||
                 typeof plan.sdf!=='string' || !plan.sdf || Object.keys(plan).length!==(explicit?7:6) ||
                 !['v62','v62_polyol'].includes(plan.mode) || !allowed(mode,plan.mode) ||
                 !allowed(field('v62Solvent'),plan.solvent) || !Number.isInteger(plan.n_dft) ||
@@ -326,6 +327,27 @@ def gui(profile):
                     page.wait_for_timeout(200)
     finally:
         panel.close()
+
+
+def choose_site():
+    """One native selection per trusted launch. No registration in the page or command line."""
+    import local_port
+    try:
+        owner = desktop_host.identity()
+        path = local_port.choose_archive(registration=True)
+        if path is None:
+            return 0
+        if (desktop_host.identity() != owner or path.suffix.lower() != ".json"
+                or not path.is_absolute() or path.is_symlink() or not path.is_file()
+                or path.resolve(strict=True) != path):
+            raise ValueError("Expected a private registration")
+        with path.open("rb") as stream:
+            profile = Profile.load(stream.read(8193))
+        gui(profile)
+    except Exception:
+        local_port.registration_error()
+        return 1
+    return 0
 
 
 def main():

@@ -62,6 +62,49 @@ class SetupTests(unittest.TestCase):
         self.assertTrue(stream.closed)
         self.assertEqual(self.opener.return_value.open.call_args.args[0].full_url, setup.URL)
 
+    def test_space_and_link_preflight_precede_network_and_allow_retry(self):
+        for code, blocked in (
+                ('space', patch.object(setup.shutil, 'disk_usage',
+                                       return_value=SimpleNamespace(free=setup.SIZE + 32*setup.BLOCK - 1))),
+                ('link', patch.object(setup.os, 'link', side_effect=OSError('no hard links')))):
+            with self.subTest(code=code), blocked:
+                with self.assertRaises(setup.ModelError) as error:
+                    setup.acquire(self.cache, download=True, accepted=True)
+                self.assertEqual(error.exception.reason, code)
+                self.opener.assert_not_called()
+                self.assertEqual(list(self.cache.iterdir()), [])
+        with patch.object(setup, '_download', return_value=io.BytesIO(self.payload)) as download:
+            self.assertEqual(setup.acquire(self.cache, download=True, accepted=True).read_bytes(),
+                             self.payload)
+            download.assert_called_once_with()
+
+    def test_publish_failure_never_overwrites_a_late_cache_file(self):
+        dest = self.cache/setup.FILENAME
+        def publish_elsewhere(done):
+            if done == len(self.payload):
+                dest.write_bytes(b'keep me')
+        with self.assertRaises(FileExistsError):
+            setup.acquire(self.cache, source=self.source, progress=publish_elsewhere)
+        self.assertEqual(list(self.cache.iterdir()), [dest])
+        self.assertEqual(dest.read_bytes(), b'keep me')
+        self.assertEqual(self.source.read_bytes(), self.payload)
+        self.opener.assert_not_called()
+
+    def test_link_failure_after_validation_allows_fresh_import(self):
+        real_link = os.link
+        def lose_permission(src, dest):
+            if Path(dest).name == setup.FILENAME:
+                raise PermissionError('hard links disabled')
+            return real_link(src, dest)
+        with patch.object(setup.os, 'link', side_effect=lose_permission):
+            with self.assertRaises(setup.ModelError) as error:
+                setup.acquire(self.cache, source=self.source)
+        self.assertEqual(error.exception.reason, 'link')
+        self.assertEqual(self.source.read_bytes(), self.payload)
+        self.assertEqual(list(self.cache.iterdir()), [])
+        self.assertEqual(setup.acquire(self.cache, source=self.source).read_bytes(), self.payload)
+        self.opener.assert_not_called()
+
     def test_rejects_foreign_redirect_and_bad_content_length(self):
         handler = setup._ReleaseRedirect()
         for url in ('http://release-assets.githubusercontent.com/asset', 'https://example.org/f',

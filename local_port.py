@@ -10,6 +10,7 @@ import subprocess
 import tempfile
 
 import component_cache
+import download_sources
 import local_compute
 import local_provision
 from local_windows_channel import WindowsTarget
@@ -17,8 +18,10 @@ from local_windows_native import private_directory, require
 import personal_site
 
 
-def choose_archive(*, ensemble=False):
+def choose_archive(*, ensemble=False, compute=False, registration=False):
     """OS dialog only. File names never pass through a URL, JavaScript or a shell."""
+    require(sum((ensemble, compute, registration)) <= 1, "dialog")
+    caption = "Auto-ConfoNMR PBS · 选择本人登记 / Select private registration (.json)"
     if os.name == "nt":
         from ctypes import wintypes as w
         class Dialog(ctypes.Structure):
@@ -29,17 +32,26 @@ def choose_archive(*, ensemble=False):
                 ("caption","LPCWSTR"), ("flags","DWORD"))] + [("reserved", ctypes.c_byte*64)]
         buf = ctypes.create_unicode_buffer(32768)
         dlg = Dialog(size=152 if ctypes.sizeof(ctypes.c_void_p) == 8 else 88,
-                     filter="GFN2 XYZ\0*.json\0\0" if ensemble else "ORCA Linux\0*.tar.xz\0\0", index=1,
-                     file=ctypes.cast(buf, w.LPWSTR), max=len(buf), flags=0x180C)
-        if ctypes.WinDLL("comdlg32").GetOpenFileNameW(ctypes.byref(dlg)):
+                     caption=caption if registration else None,
+                     filter=("PBS registration\0*.json\0\0" if registration else
+                             "GFN2 XYZ\0*.json\0\0" if ensemble else
+                             "Compute kit\0*.tar.gz\0\0" if compute else "ORCA Linux\0*.tar.xz\0\0"),
+                     index=1,
+                     file=ctypes.cast(buf, w.LPWSTR), max=len(buf),
+                     flags=0x180C | (0x02000000 if registration else 0))  # OFN_DONTADDTORECENT
+        native = ctypes.WinDLL("comdlg32")
+        if native.GetOpenFileNameW(ctypes.byref(dlg)):
             return Path(buf.value)
+        if registration and native.CommDlgExtendedError():
+            raise OSError("PBS file dialog unavailable")
     else:
         gtk = ctypes.CDLL("libgtk-3.so.0")
         if not gtk.gtk_init_check(None, None):
             raise ValueError("dialog")
         gtk.gtk_file_chooser_dialog_new.restype = ctypes.c_void_p
         dialog = ctypes.c_void_p(gtk.gtk_file_chooser_dialog_new(
-            b"GFN2 XYZ (.json)" if ensemble else b"ORCA Linux (.tar.xz)",
+            caption.encode() if registration else
+            b"GFN2 XYZ (.json)" if ensemble else b"Compute kit (.tar.gz)" if compute else b"ORCA Linux (.tar.xz)",
             None, 0, b"Cancel", -6, b"Open", -3, None))
         try:
             if gtk.gtk_dialog_run(dialog) == -3:
@@ -49,7 +61,26 @@ def choose_archive(*, ensemble=False):
             gtk.gtk_widget_destroy(dialog)
             while gtk.gtk_events_pending():
                 gtk.gtk_main_iteration()
+    if registration:
+        return None
     raise ValueError("cancelled")
+
+
+def registration_error():
+    """A graphical launcher may not have a visible console. Never include a file path."""
+    body = ("无法打开 PBS 工作台。请核对本人登记文件与桌面环境。\n"
+            "Cannot open the PBS workbench. Check your private registration and desktop setup.")
+    if os.name == "nt":
+        ctypes.windll.user32.MessageBoxW(None, body, "Auto-ConfoNMR PBS", 0x10)
+        return
+    gtk = ctypes.CDLL("libgtk-3.so.0")
+    if gtk.gtk_init_check(None, None):
+        gtk.gtk_message_dialog_new.restype = ctypes.c_void_p
+        dialog = ctypes.c_void_p(gtk.gtk_message_dialog_new(None, 0, 3, 1, b"%s", body.encode()))
+        try:
+            gtk.gtk_dialog_run(dialog)
+        finally:
+            gtk.gtk_widget_destroy(dialog)
 
 
 def package():
@@ -77,6 +108,8 @@ class Target:
             self.base = local_provision.linux_home()/".local/share/Auto-ConfoNMR"
         self.cache = None
         self._authority = None
+        self._selection = None
+        self._medium = None
         self.ensembles = {}
 
     def volumes(self, storage):
@@ -93,9 +126,21 @@ class Target:
         require(active and active["pin"] == self.spec["pin"], "site_changed")
         return str(compute.root/active["version"]/local_compute.PYTHON)
 
+    def use_sources(self, snapshot):
+        """Only the byte location can vary. The original desktop owns every pin."""
+        snapshot.check()
+        self._authority = None
+        self._medium = (download_sources.check_medium(snapshot.media, self.kit)
+                        if snapshot.media else None)
+        self._selection = snapshot
+
     def _source(self):
-        # The packaged host only offers its own offline image. No page or
-        # session fields choose an origin, verifier or transport.
+        # Bundled and external copies of the same reviewed kit use one cache.
+        if self._selection:
+            self._selection.check()
+            if self._selection.media:
+                require(download_sources.medium_identity(self._selection.media) == self._medium,
+                        "sources_changed")
         return "bundled", None
 
     def _review(self):
@@ -109,7 +154,10 @@ class Target:
     def _archive(self):
         origin, source = self._source()
         target = "wsl-compute" if self.peer else "ubuntu-compute"
-        return component_cache.compute_archive(self.state, target, self.kit, source=source, origin=origin)
+        kit = self.kit
+        if self._selection and self._selection.media:
+            kit = dict(kit, archive=self._selection.media)
+        return component_cache.compute_archive(self.state, target, kit, source=source, origin=origin)
 
     def stage(self):
         self._authority = None

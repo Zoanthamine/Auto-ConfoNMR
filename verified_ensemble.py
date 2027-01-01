@@ -10,6 +10,7 @@ from evidence_files import _checked, _read_member, fingerprint
 from project_inputs import MAX_ZIP_BYTES, validate_relative_path
 import sampling
 from task_requirements import quick_conformers
+import v62_protocol
 
 
 MANIFEST = "inputs/ensemble.json"
@@ -108,6 +109,7 @@ def _frames(row, sdf, charge):
 
 def verify(ensemble, files, cfg):
     """Rebuild the public summary from the exact bytes, including all unselected frames."""
+    require(not v62_protocol.enabled(cfg), "V6.2 requires a new sampling run")
     data = _parse(ensemble)
     require(not quick_conformers(cfg["modules"]), "A verified ensemble requires refinement")
     require(cfg.get("input_energy_model") == "gfn2", "Expected GFN2 input_energy_model")

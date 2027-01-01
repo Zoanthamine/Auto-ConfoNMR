@@ -4,9 +4,11 @@ from contextlib import contextmanager, redirect_stdout
 from copy import deepcopy
 import io
 import json
+import os
 from pathlib import Path
 import shutil
 import tempfile
+import time
 import unittest
 from unittest.mock import patch
 
@@ -19,7 +21,6 @@ from test_recovery_flow import FlowCase
 @contextmanager
 def transient_sharing_conflicts(*modules):
     """Deny the first promotion of each requested output on every test platform."""
-    import os
     rename = Path.rename
     blocked = set()
 
@@ -105,6 +106,37 @@ class PublicationTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             publish_pbs(self.project, dict(self.cfg, candidates=self.cfg["candidates"][:1]))
         self.assertFalse(self.pointer.exists())
+
+    def test_open_latest_pointer_preserves_previous_publication(self):
+        # A real open reader blocks replacement on Windows and keeps its old file on POSIX.
+        from report_publication import publish_pbs
+        import science_runtime
+
+        publish_pbs(self.project, self.cfg)
+        previous, _, report = self.latest()
+        digest = nmrflow.digest(report)
+        with self.pointer.open("rb") as reader, patch.object(science_runtime, "time", wraps=time) as clock:
+            if os.name == "nt":
+                # Only the delay is replaced. Path.replace must fail on the actual open file.
+                clock.sleep.return_value = None
+                with self.assertRaises(PermissionError):
+                    publish_pbs(self.project, self.cfg, prediction=True)
+                self.assertEqual(clock.sleep.call_count, 5)
+                self.assertEqual(self.latest()[0], previous)
+                status = self.pointer.parent / "publication_status.json"
+                self.assertEqual(json.loads(status.read_bytes())["state"], "retry_required")
+                clock.sleep.reset_mock()
+                clock.sleep.side_effect = lambda delay: reader.close()
+            update = publish_pbs(self.project, self.cfg, prediction=True)
+            if os.name == "nt":
+                clock.sleep.assert_called_once_with(.05)
+                self.assertTrue(reader.closed)
+            else:
+                clock.sleep.assert_not_called()
+                self.assertEqual(json.loads(reader.read()), previous)
+        self.assertEqual(self.latest()[0]["version"], update["version"])
+        self.assertNotEqual(update["version"], previous["version"])
+        self.assertEqual(nmrflow.digest(report), digest)
 
     def test_single_candidate_project_can_publish(self):
         from report_publication import publish_pbs

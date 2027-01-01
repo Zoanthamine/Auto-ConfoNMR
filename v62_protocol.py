@@ -84,6 +84,7 @@ def validate(cfg):
     if not enabled(cfg):
         require('v62' not in cfg and 'sp_solvation' not in cfg and cfg.get('sampling_engine') != ENGINE, 'V6.2 protocol mismatch')
         return
+    require('input_energy_model' not in cfg, 'V6.2 cannot use an external GFN2 ensemble')
     p = cfg.get('v62')
     require(isinstance(p, dict) and set(p) == {'N_dft', 'N_sph', 'loose_opt_window_kcal',
                                                'lowE_imag_rescue_kcal'}, 'Invalid V6.2 options')

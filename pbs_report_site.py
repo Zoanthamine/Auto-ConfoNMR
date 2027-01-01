@@ -104,6 +104,7 @@ def _check_workflow(project, recorded, receipt, owner, resources):
     # Keep checking the complete signed inventory and every recorded file.
     legacy = '577e6dfaeafaf7e04ee4732a2b779a62030f912dfddb9ac0bb666614d50ae72f'
     if isinstance(recorded, dict) and recorded.get('runtime_files.py') == legacy:
+        require(receipt["kind"] in ("quick", "refine"), "V6.2 requires a complete V6.2 workflow")
         names = names - {'v62_protocol.py', 'v62_geometry.py', 'v62_proxy.py', 'v62_dft_funnel.py'}
     require(isinstance(recorded, dict) and recorded.keys() == {str(Path(n)) for n in names}
             and fingerprint(recorded) == receipt["workflow_sha256"]

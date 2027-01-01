@@ -29,6 +29,7 @@
       node.textContent = t(node.dataset.zh,node.dataset.en);
     });
     if (current?.record) summary(current.record);
+    if (current?.sourceView) renderSources(current.sourceView);
     renderTasks();
     renderEnvironment();
   };

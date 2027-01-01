@@ -10,7 +10,7 @@ import re
 from pbs_access import Access, ENTRY, Handshake, Operation, Storage
 from pbs_resources import Policy, preview
 from orca7 import shielding_maxcore
-from v62_request import MODES as V62, review
+from v62_request import MODES as V62, portable_candidate, review
 from v62_protocol import CPU_DEFAULT, valid_cores
 
 
@@ -95,6 +95,8 @@ def selection(spec, grant, data=None):
         raise ValueError("Invalid single-candidate input")
     resource = preview_resources(grant, spec["preset"])
     if advanced:
+        if not portable_candidate(spec["candidate"]):
+            raise ValueError("Choose a portable candidate name")
         plan = review(spec)
         if (resource["cores"] != plan.get("cores", CPU_DEFAULT)
                 or resource["cores"] not in grant.get("v62_cores", [CPU_DEFAULT])

@@ -289,6 +289,23 @@ def _service_present():
     return False
 
 
+def _web_install(help_text):
+    """The same option under --update does not establish support for --install."""
+    indent = None
+    for line in help_text.expandtabs().splitlines():
+        body = line.lstrip()
+        if not body.startswith("--"):
+            continue
+        level = len(line) - len(body)
+        if indent is not None and level <= indent:
+            break
+        if re.match(r"--install(?:\s|,|$)", body):
+            indent = level
+        elif indent is not None and re.match(r"--web-download(?:\s|,|$)", body):
+            return True
+    return False
+
+
 def host():
     require(os.name == "nt", "windows_required")
     require(sys.getwindowsversion().build >= 22000 and sys.maxsize > 2**32, "windows11_x64")
@@ -310,12 +327,14 @@ def host():
             raise Blocked("wsl_unavailable")
     else:
         require(not registrations(), "wsl_unavailable")
-    flags = _text(run("--help")) if have_wsl else ""
+    help_result = run("--help") if have_wsl else None
+    flags = _text(help_result) if help_result is not None and not help_result.returncode else ""
     volume = Path.home()
     return dict(build=sys.getwindowsversion().build, account=sha256(_sid().encode()).hexdigest(),
                 boot=details["boot"], vmp=details["vmp"], hypervisor=details["hypervisor"],
                 firmware=details["firmware"], policy=True, wsl=have_wsl,
                 custom=all(v in flags for v in ("--name", "--no-launch", "--version")),
+                web_download=_web_install(flags),
                 free_bytes=shutil.disk_usage(volume).free, options=inventory() if have_wsl else [])
 
 
@@ -344,7 +363,8 @@ def install_system():
         kernel.CloseHandle(handle)
 
 
-def register(name):
+def register(name, *, web=False):
     require(NEW.fullmatch(name), "invalid_selection")
+    require(type(web) is bool, "invalid_selection")
     return run("--install", "Ubuntu-26.04", "--name", name, "--version", "2",
-               "--no-launch", timeout=1200).returncode
+               "--no-launch", *(["--web-download"] if web else []), timeout=1200).returncode

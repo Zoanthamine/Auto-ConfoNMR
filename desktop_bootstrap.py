@@ -114,7 +114,10 @@ if ($read.TargetPath -ne $env:LINK_EXE -or $read.Arguments -ne $env:LINK_ARGS) {
             raise ValueError("Move the desktop image to a plain path")
         with dest.open("x", encoding="utf8") as out:
             out.write("[Desktop Entry]\nType=Application\nName=Auto-ConfoNMR\n"
-                      f'Exec="{path}"\nTerminal=false\nCategories=Science;Chemistry;\n')
+                      f'Exec="{path}"\nTerminal=false\nCategories=Science;Chemistry;\n'
+                      'Actions=PBS;\n\n[Desktop Action PBS]\nName=Open registered PBS site\n'
+                      'Name[zh_CN]=打开已登记的 PBS 站点\n'
+                      f'Exec="{path}-PBS"\n')
         dest.chmod(0o700)
     return dest
 
@@ -135,6 +138,10 @@ def launch():
         print(json.dumps({k:v for k,v in meta.items() if k != "runtime"}))
     elif sys.argv[1:] == ["--shortcut"]:
         print(shortcut(ROOT))
+    elif sys.argv[1:] == ["--pbs"]:
+        import pbs_live
+        if pbs_live.choose_site():
+            raise SystemExit(1)
     elif len(sys.argv) == 3 and sys.argv[1] == "--registration":
         # Only the trusted launcher may opt in. No site or credential is bundled.
         import pbs_live

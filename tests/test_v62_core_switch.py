@@ -114,6 +114,7 @@ class CoreSwitch(unittest.TestCase):
         self.check_draft()
         self.assertEqual(w.locator('#structure').evaluate('el => el.files.length'), 0)
         for bad, warning in [(plan(n_dft=7), '#planError'), (plan(cores=24), '#coreWarning'),
+                             (plan(candidate='lPt1'), '#planError'),
                              (dict(plan(), buffer=b'{'), '#planError')]:
             w.set_input_files('#structure', plan())
             expect(w.locator('#candidate')).to_have_value('G1')

@@ -1,0 +1,47 @@
+Auto-ConfoNMR · Ubuntu 22.04 (Jammy) x86-64 / amd64 · INTERNAL-TEST
+
+安装前请读
+
+仅限获准的隔离内测，软件包没有生产签名。确认系统版本和架构，按独立可信记录核对
+deb 和本说明的版本及 SHA-256。来源不明或不匹配时停止，重新取得整套文件。
+用系统软件安装器打开 deb，查看依赖、空间和权限。依赖齐全时可离线安装，无需换源。
+缺库时记录包名和报错。Ubuntu 的 APT 管理系统依赖，应用不会改写系统源，编辑
+sources.json 无法补齐系统库。
+
+下载慢或受限    等待操作结束或确认已取消。请管理员在「软件和更新 → Ubuntu 软件
+                → 下载自」记下原站点，选获准的同版镜像并刷新索引。仍失败时恢复
+                原站点并刷新索引，或改用离线介质。
+无网络          请管理员按缺项准备同版、同架构的签名离线仓库，包含间接依赖。
+                用系统软件管理器核验并补齐依赖。不要手动替换共享库。
+证书或签名异常  停止安装，请管理员核对时间、网络和来源。不要关闭校验。
+权限或空间不足  申请权限或释放相应磁盘空间。结果未知时先查原记录，勿重复启动。
+
+稍后在软件管理器复查或修复 confonmr-internal 的依赖，再打开已核验的 deb。
+系统安装完成后，以普通用户从应用菜单选择「Auto-ConfoNMR 安装与维护」。
+
+Before installation
+
+Unsigned build for authorized, isolated tests. Check the OS and architecture.
+Compare both files' versions and SHA-256 with an independent trusted record.
+If the source is unclear or a check fails, stop and obtain a verified pair.
+Open the deb in Ubuntu's software installer. Check dependencies, space and access.
+If dependencies are present, install offline without changing mirrors. Record
+missing packages and errors. APT manages Ubuntu libraries. The app leaves system
+sources unchanged. Editing sources.json cannot resolve missing system libraries.
+
+Slow or blocked  Wait for completion or confirmed cancellation. Ask your
+                 administrator to record the mirror under Software & Updates →
+                 Ubuntu Software → Download from, select an approved mirror for
+                 this release and reload the index. If needed, restore the old
+                 mirror and reload the index, or use offline media.
+Offline          Ask for a signed offline repository for this release and
+                 architecture, including indirect dependencies. Verify and install
+                 them via the package manager. Never replace libraries manually.
+Certificate or   Stop. Ask the administrator to check the clock, network and
+signature error  source. Keep verification enabled.
+Access or space  Request permission or free space on the affected volume. If the
+                 last result is unclear, check the original operation first.
+
+To resume, recheck or repair confonmr-internal dependencies in the package manager.
+Reopen the verified deb. After system installation, choose Auto-ConfoNMR Setup
+from Applications as a regular user.

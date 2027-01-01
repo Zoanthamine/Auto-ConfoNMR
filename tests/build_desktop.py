@@ -195,6 +195,20 @@ def attach_compute(root, archive, pin):
     return dict(pin=pin, sha256=sha, bytes=target.stat().st_size, expanded=size)
 
 
+def launchers(windows):
+    """Only fixed actions. Do not forward shell arguments or embed a site's registration."""
+    if windows:
+        template = (b'@echo off\r\nsetlocal\r\ncd /d "%~dp0"\r\n'
+                    b'"%~dp0runtime\\python.exe" -ISB -X utf8 "%~dp0app\\desktop_bootstrap.py"@ACTION@\r\n'
+                    b'if errorlevel 1 pause\r\n')
+    else:
+        template = (b'#!/bin/sh\nset -eu\numask 077\ncd -P -- "$(/usr/bin/dirname -- "$0")"\n'
+                    b'exec "$PWD/runtime/bin/python3.12" -ISB -X utf8 "$PWD/app/desktop_bootstrap.py"@ACTION@\n')
+    return {name + (".cmd" if windows else ""): template.replace(b"@ACTION@", action)
+            for name, action in (("Auto-ConfoNMR", b""), ("Create-Shortcut", b" --shortcut"),
+                                 ("Auto-ConfoNMR-PBS", b" --pbs"))}
+
+
 def assemble(root, pin, archive=None, compute_pin=None, previous_pin=None):
     sys.path.insert(0, str(ROOT))
     import installer
@@ -220,21 +234,13 @@ def assemble(root, pin, archive=None, compute_pin=None, previous_pin=None):
                 raise ValueError("Unrecognized rollback pin")
             data["compute"]["previous_pin"] = previous_pin
     (root / "desktop.json").write_text(json.dumps(data, sort_keys=True), "utf8")
-    if WIN:
-        launcher = root / "Auto-ConfoNMR.cmd"
-        launcher.write_bytes(b'@echo off\r\nsetlocal\r\ncd /d "%~dp0"\r\n'
-            b'"%~dp0runtime\\python.exe" -ISB -X utf8 "%~dp0app\\desktop_bootstrap.py"\r\n'
-            b'if errorlevel 1 pause\r\n')
-    else:
-        launcher = root / "Auto-ConfoNMR"
-        launcher.write_text('#!/bin/sh\nset -eu\numask 077\ncd -P -- "$(/usr/bin/dirname -- "$0")"\n'
-                            'exec "$PWD/runtime/bin/python3.12" -ISB -X utf8 "$PWD/app/desktop_bootstrap.py"\n',
-                            "utf8")
-        launcher.chmod(0o700)
-    create = root / ("Create-Shortcut.cmd" if WIN else "Create-Shortcut")
-    create.write_bytes(launcher.read_bytes().replace(b'desktop_bootstrap.py"', b'desktop_bootstrap.py" --shortcut'))
-    if not WIN:
-        create.chmod(0o700)
+    for name, contents in launchers(WIN).items():
+        entry = root / name
+        with entry.open("xb") as output:
+            output.write(contents)
+        if not WIN:
+            entry.chmod(0o700)
+    launcher = root / ("Auto-ConfoNMR.cmd" if WIN else "Auto-ConfoNMR")
     print(json.dumps({**{k:v for k,v in data.items() if k != "members"}, "files":len(files),
                       "launcher":digest(launcher), "index":digest(root / "desktop.json")}))
 

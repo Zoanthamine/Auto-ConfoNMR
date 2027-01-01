@@ -15,6 +15,7 @@
       <strong>选择任务</strong>
       <button type="button" class="text-link" id="skipSetup">跳过，继续建模</button>
       <button type="button" class="text-link" id="openSetup" aria-controls="setupChoices" aria-expanded="false">高级设置</button>
+      <button type="button" class="text-link" id="openSettings" aria-haspopup="dialog" hidden>设置迁移</button>
       <button type="button" id="openEnvironment">环境管理</button>
     </div>
     <div class="destinations" role="group" aria-label="选择任务">
@@ -451,4 +452,61 @@
   <iframe id="reportFrame" sandbox="allow-scripts allow-downloads" referrerpolicy="no-referrer" allowfullscreen class="report-frame" style="display:none" title="诊断报告预览"></iframe>
 </section>
 </main>
+<dialog id="settingsDialog" aria-labelledby="settingsTitle">
+  <div class="settings-heading">
+    <h2 id="settingsTitle">设置迁移</h2>
+    <button type="button" class="ghost" id="settingsClose">关闭</button>
+  </div>
+  <p class="hint">仅迁移个人设置。工程、样品、凭据和站点权限留在原机。完整工程请用便携 ZIP。</p>
+  <p id="settingsPbsScope" class="hint" hidden>建项参数的导入和导出仅适用于 V5。要保存当前结构、V6.2 模式、溶剂和 DFT 上限，请在第 4 步单独选择「导出 V6.2 方案」。</p>
+  <div id="settingsStart">
+    <div class="toolbar">
+      <label class="chk">导入设置<input id="settingsFile" type="file" accept=".json,application/json"></label>
+      <button type="button" id="settingsRestore" class="ghost">恢复上次备份</button>
+    </div>
+    <p class="hint">选择设置 JSON、旧版 studio_export.json 或预算偏好文件。确认前会显示差异。</p>
+    <fieldset id="settingsExport">
+      <legend>选择导出内容</legend>
+      <label class="chk"><input type="checkbox" value="interface" checked>界面语言与交付目标</label>
+      <label class="chk"><input type="checkbox" value="project" checked>V5 建项参数</label>
+      <label class="chk"><input type="checkbox" value="resources">资源预算偏好</label>
+      <div id="settingsBudgetFields" hidden>
+        <label>每组核心数<input type="number" min="1" step="1" required id="settingsCores"></label>
+        <label>每组内存（GiB）<input type="number" min="1" step="1" required id="settingsMemory"></label>
+        <label>并发组数<input type="number" min="1" step="1" required id="settingsConcurrent"></label>
+        <label>MaxCore (MB)<input type="number" min="1" step="1" required id="settingsMaxCore"></label>
+      </div>
+      <label class="chk"><input type="checkbox" value="source">下载渠道偏好</label>
+      <label id="settingsChannelField" hidden>渠道代号
+        <select id="settingsChannel">
+          <option value="bundled">随包组件</option>
+          <option value="offline">本地介质</option>
+          <option value="official">官方渠道</option>
+        </select>
+      </label>
+      <p class="hint">预算和渠道仅供新机复核。路径与工具需在目标机重新选择。</p>
+      <button type="button" id="settingsDownload">导出设置</button>
+    </fieldset>
+  </div>
+  <div id="settingsPreview" hidden>
+    <h3 id="settingsKind"></h3>
+    <p class="hint">对照已保存的设置。未勾选的组保持不变。资源与来源需在环境管理中另行确认。</p>
+    <div id="settingsGroups" class="toolbar"></div>
+    <div class="settings-diff">
+      <table>
+        <thead><tr><th scope="col">设置项</th><th scope="col">已保存</th><th scope="col">拟导入</th><th scope="col">状态</th></tr></thead>
+        <tbody id="settingsRows"></tbody>
+      </table>
+    </div>
+    <p id="settingsSkipped" hidden><strong>已跳过</strong> <code id="settingsOmitted"></code></p>
+    <p class="hint" id="settingsBudgetState"></p>
+    <div id="settingsSuggestion" hidden><label class="chk"><input type="checkbox" id="settingsSuggested">采用建议预算</label> <span id="settingsSuggestedValue"></span></div>
+    <div id="settingsDraft" hidden><label class="chk"><input type="checkbox" id="settingsApplyHere">同时替换当前草稿的 V5 建项参数</label></div>
+    <div class="toolbar">
+      <button type="button" id="settingsApply">确认导入</button>
+      <button type="button" id="settingsCancel" class="ghost">取消</button>
+    </div>
+  </div>
+  <p role="status" id="settingsStatus"></p>
+</dialog>
 <script>{{workbench.js}}</script></body></html>

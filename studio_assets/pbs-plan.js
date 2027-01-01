@@ -26,6 +26,8 @@ function pbsPlan() {
   const n=el('pbsDft').valueAsNumber, candidate=el('pbsCID').value.trim()||candidateId(v);
   if (!/^[A-Za-z][A-Za-z0-9_]{0,23}$/.test(candidate))
     throw Error(pbsText('请填入以英文字母开头的编号，最多 24 位字母、数字或下划线。','Enter an ID starting with a letter, up to 24 letters, digits or underscores.'));
+  if (/^(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])$/i.test(candidate))
+    throw Error(pbsText('该编号是 Windows 保留名称，请更换候选编号。','Choose a candidate ID that is not a reserved Windows name.'));
   if (el('studioTarget').value!=='pbs' || !['v62','v62_polyol'].includes(mode) || !solvent ||
       !Number.isInteger(n) || n<1 || n>9999)
     throw Error(pbsText('请核对协议、溶剂和 DFT 上限。','Check the protocol, solvent and DFT budget.'));

@@ -7,6 +7,7 @@ import re
 import secrets
 from time import monotonic
 
+import download_sources
 import local_compute
 import local_port
 import local_provision
@@ -15,6 +16,7 @@ import local_refine_mpi
 from local_windows import WindowsSetup, REASONS
 from local_windows_native import checked, private_directory, require
 import personal_site
+import settings_transfer
 from site_probes import fingerprint
 
 
@@ -128,7 +130,11 @@ class Assistant:
     def __init__(self, control, owner, identify):
         self.control, self.owner, self.identify = control, owner, identify
         self.state = Path.home()/"Auto-ConfoNMR-local"
-        self.setup = WindowsSetup(self.state) if os.name == "nt" else None
+        self.sources = download_sources.Sources()
+        self.setup = WindowsSetup(self.state, sources=self.sources) if os.name == "nt" else None
+        self.source_view = None
+        self.settings_root = None
+        self.diagnosis = None
         self.kit = local_port.package()
         self.destination = self.target = self.record = self.pending = None
         self.epoch = 0
@@ -140,6 +146,7 @@ class Assistant:
         self.control.desktop_guard(self.owner, token)
 
     def invalidate(self, token):
+        self.diagnosis = None
         self.epoch += 1
         self.control.local_grants(self.owner, token, stop=True)
 
@@ -162,8 +169,67 @@ class Assistant:
                   dict(state="ready", reason="Ubuntu Linux", options=[]))
         self.host_revision = status.get("revision")
         return dict(state="inspect", host=status, model="ready", verification="unverified",
+                    sources=self.source_status(),
                     kit={k:v for k,v in self.kit.items() if k != "archive"} if self.kit else None,
                     saved=(self.state/"station.json").is_file())
+
+    def source_status(self):
+        current = self.sources.inspect()
+        if self.source_view is None:
+            self.source_view = current
+        return dict(current, windows=bool(self.setup), kit=bool(self.kit),
+                    changed=bool(self.source_view and self.source_view["revision"] != current["revision"]))
+
+    def source_snapshot(self):
+        snap = self.sources.load()
+        current = snap.summary()
+        if self.source_view is None:
+            self.source_view = current
+        require(self.source_view["revision"] == current["revision"], "sources_changed")
+        return snap
+
+    def source_action(self, token, choice):
+        """No launcher, network request or site probe is needed to review a source."""
+        current = self.source_status()
+        if choice == "folder":
+            self.sources.open_folder()
+        if choice in ("status", "folder", "later"):
+            return dict(state="sources", sources=current)
+        if choice == "reload":
+            if not current["valid"] or not current["changed"]:
+                return dict(state="sources", sources=current)
+            snap = self.sources.load()
+            details = dict(before=self.source_view, after=snap.summary())
+            media = download_sources.check_medium(snap.media, self.kit) if snap.media else None
+
+            def apply():
+                snap.check()
+                if snap.media:
+                    require(download_sources.check_medium(snap.media, self.kit) == media, "sources_changed")
+                    snap.check()
+                return details["after"]
+        else:
+            require(choice in ("reset", "create", "local", "bundled", "default", "web",
+                               "offline", "system_default", "system_offline"), "sources_action")
+            if choice not in ("reset", "create"):
+                self.source_snapshot()
+            if choice == "local":
+                require(self.kit, "missing_kit")
+            media = local_port.choose_archive(compute=True) if choice == "local" else None
+            self.guard(token)
+            details, apply = self.sources.plan(choice, media=media, kit=self.kit)
+
+        def accept():
+            self.source_view = apply()
+            self.host_revision = None
+            self.diagnosis = None
+            return dict(state="sources", sources=self.source_status(), accepted=True)
+
+        return self.review(token, "sources", dict(details, choice=choice), accept)
+
+    def preferences(self, token):
+        saved = settings_transfer.SettingsTransfer(self.settings_root, guard=lambda: self.guard(token))
+        return saved.handle({"op": "load"}).get("settings", {})
 
     def configure(self, token, target, record, grants, *, save=False):
         self.guard(token)
@@ -235,17 +301,26 @@ class Assistant:
         if request["action"] == "stop":
             return self.stop(token)
         if self.token != token:
+            self.diagnosis = None
             self.epoch += 1
             self.token = token
             self.host_revision = None
+            self.source_view = None
             self.destination = self.target = self.record = self.pending = None
         pending, self.pending = self.pending, None
         op = request["action"]
+        if op in ("prepare", "plan", "reopen", "recover", "stage", "stop"):
+            self.diagnosis = None
         if op == "confirm":
             require(pending and pending[0] == token and pending[1] == request.get("key")
                     and monotonic() < pending[2] and request.get("confirmed") is True, "expired")
             result = pending[3]()
             self.guard(token)
+            return result
+        if op == "sources":
+            result = self.source_action(token, request["choice"])
+            if request["choice"] == "status":
+                result["suggested_channel"] = self.preferences(token).get("source", {}).get("channel")
             return result
         if op in ("inspect", "cancel"):
             return self.inspect()
@@ -262,6 +337,7 @@ class Assistant:
             return dict(state="history", mounted=True, grants=OFF)
         if op == "prepare" and self.setup:
             name = request["distro"]
+            snap = self.source_snapshot()
             facts = self.setup.inspect()
             # Do not silently replace a selection with a same-name registration
             # that appeared between inventory and opening the review dialog.
@@ -271,6 +347,7 @@ class Assistant:
                 (name != "new" and any(x["name"] == name for x in facts["options"]))), "invalid_selection")
 
             def prepare():
+                snap.check()
                 self.host_revision = None
                 result = self.setup.prepare(name, confirmed=True, expected=facts)
                 self.destination = result.get("target")
@@ -278,25 +355,30 @@ class Assistant:
                 self.invalidate(token)
                 return result
 
-            return self.review(token, op, dict(distro=name, phase=facts.get("pending"),
-                                               reason=facts["reason"]), prepare)
+            return self.review(token, op, dict(distro=name, phase=facts.get("pending"), sources=snap.summary(),
+                                               step=facts.get("code"), reason=facts["reason"]), prepare)
         if op == "stage":
             need = requirements(request["mode"], request["xtb"], request.get("modules", {}))
             if need["mode"] == "model":
                 return dict(state="model", **need, peak_extra_bytes=0,
                             reuse=["python", "rdkit", "playwright", "chromium"], missing=[])
             require(self.kit, "missing_kit")
+            snap = self.source_snapshot()
             target = local_port.Target(self.kit, self.destination, self.state, need["mode"], request["xtb"])
+            target.use_sources(snap)
             known = set(existing(self.state, target))
             selected = set(need["components"])
             need.update(reuse=sorted(selected & known), missing=sorted(selected - known),
-                        source="compute.tar.gz", cache_bytes=self.kit["bytes"] + (16 << 20))
+                        source=snap.summary()["media"] or "compute.tar.gz", sources=snap.summary(),
+                        cache_bytes=self.kit["bytes"] + (16 << 20))
 
             def stage():
+                snap.check()
                 plan = target.stage()
                 self.guard(token)
 
                 def install():
+                    snap.check()
                     self.invalidate(token)
                     runtime = target.install(plan)
                     self.target, self.record = target, None
@@ -356,8 +438,15 @@ class Assistant:
             volumes = target.volumes(plan["storage"])
             details = dict(plan, host_volumes=volumes,
                            output=str(self.state/"reports") if target.peer else plan["site"]["work_root"])
+            if plan.get("limits"):
+                preferred = self.preferences(token).get("resources")
+                if preferred:
+                    details["preferred_budget"] = dict(
+                        settings_transfer.review_budget(preferred, plan["limits"]), requested=preferred)
             if plan["probe"]["status"] == "blocked":
                 return dict(state="blocked", code="site_changed", details=details, reason=HINT["site_changed"])
+            if plan.get("limits"):
+                self.diagnosis = (monotonic()+600, secrets.token_hex(16), dict(plan["limits"]))
 
             def configure():
                 current = target.volumes(plan["storage"])
@@ -421,8 +510,9 @@ class Assistant:
         raise ValueError("target")
 
 
-def bind(page, server, owner, identify):
+def bind(page, server, owner, identify, *, settings_root=None):
     assistant = Assistant(server.control, owner, identify)
+    assistant.settings_root = settings_root
     url = server.url+"/wizard"
 
     def invoke(source, token, request):
@@ -439,8 +529,23 @@ def bind(page, server, owner, identify):
                 code = "check_failed"
             hints = {**REASONS, **local_refine_mpi.REASONS, **HINT}
             result = dict(state="blocked", code=code, reason=hints.get(code, "请检查目标、权限及离线包后复检，仍可建模和快筛。"))
+            if trusted and code.startswith(("sources_", "media_")):
+                result["sources"] = assistant.source_status()
         if trusted:
             result = dict(result, window_grants=server.control.local_grants(owner, token))
         return result
 
     page.expose_binding("localSetup", invoke)
+
+    def current_limits():
+        # Preview only. Reading preferences must never trigger a new host or WSL probe.
+        diagnosis = assistant.diagnosis
+        if (diagnosis and monotonic() < diagnosis[0] and not page.is_closed()
+                and page.url == page.main_frame.url == url):
+            try:
+                assistant.guard(assistant.token)
+            except Exception:
+                return None
+            return diagnosis[1], dict(diagnosis[2])
+
+    return current_limits

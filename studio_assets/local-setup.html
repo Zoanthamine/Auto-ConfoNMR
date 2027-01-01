@@ -6,7 +6,46 @@
 <button data-local="reopen" data-en="Recheck saved site">重开已保存站点</button>
 <button data-local="history" data-en="Offline history">只读离线历史</button>
 <button data-local="recover" data-en="Reconnect to query or cancel">重连查询与取消</button>
+<button data-local="sources" data-choice="status" aria-controls="localSources" data-en="Downloads and offline setup">下载与离线安装</button>
 </div>
+<section id="localSources" aria-labelledby="sourceHeading" hidden>
+<div class="row">
+<b id="sourceHeading" data-en="Download sources">下载来源</b>
+<button data-local="sources" data-choice="later" data-en="Continue later">稍后继续</button>
+</div>
+<p id="sourceCurrent"></p>
+<p id="sourceHint" role="status"></p>
+<code id="sourcePath"></code>
+<div class="row">
+<button data-local="sources" data-choice="create" data-en="Create example">创建示例</button>
+<button data-local="sources" data-choice="folder" data-en="Open config folder">打开配置位置</button>
+<button data-local="sources" data-choice="reload" data-en="Reload and compare">重新读取并比较</button>
+<button data-local="sources" data-choice="reset" data-en="Back up and reset">备份并恢复默认</button>
+</div>
+<p class="muted" data-en="Edit sources.json locally, then reload. Download URLs, versions and checksums cannot be supplied by a project.">可在本机编辑 sources.json，保存后重新读取。项目不能指定下载地址、版本或校验值。</p>
+<div id="sourceWindows" hidden>
+<b data-en="WSL system components">WSL 系统组件</b>
+<div class="row">
+<button data-local="sources" data-choice="system_default" data-en="System default">系统默认</button>
+<button data-local="sources" data-choice="system_offline" data-en="Prepare WSL separately">另行离线准备 WSL</button>
+</div>
+<b data-en="Ubuntu distribution for WSL">WSL 的 Ubuntu 发行版</b>
+<div class="row">
+<button data-local="sources" data-choice="default" data-en="Default installer">默认安装渠道</button>
+<button data-local="sources" data-choice="web" data-en="Official web download">官方网络下载</button>
+<button data-local="sources" data-choice="offline" data-en="Use an existing distribution">使用已准备的发行版</button>
+</div>
+<p id="webAvailability" class="muted"></p>
+<p class="muted" data-en="Windows manages download progress and size. For offline setup, ask your administrator to verify and install the official WSL package or Ubuntu distribution. Return to Check host and select the verified instance.">下载量和进度由 Windows 管理。离线时由管理员核验并安装官方 WSL 包或 Ubuntu 发行版，再点「检查本机」选择已核实的实例。</p>
+</div>
+<p id="sourceLinux" class="muted" data-en="Missing system libraries? Use Ubuntu’s software manager to check the system mirror or offline dependencies, then reopen the approved deb. The app never edits APT sources.">缺少系统库时，请由 Ubuntu 软件管理器检查系统镜像或离线依赖，再打开核准的 deb。应用不会修改 APT 源。</p>
+<b data-en="Compute kit · 0 bytes from the network">计算组件 · 联网下载 0 字节</b>
+<div class="row">
+<button data-local="sources" data-choice="bundled" data-en="Use bundled kit">使用随包组件</button>
+<button data-local="sources" data-choice="local" data-en="Choose matching archive">选择同版离线包</button>
+</div>
+<p class="muted" data-en="Only the matching compute.tar.gz is accepted. Reopen a complete verified installer if the installer itself is damaged. ORCA requires your licensed copy.">只接受与当前桌面匹配的 compute.tar.gz。安装器损坏时须重新取得可信整包。ORCA 仍需本人提供许可原包。</p>
+</section>
 <div id="localGrantState" class="row notice" hidden>
 <b data-en="Current window">当前窗口</b>
 <span id="localSubmitState" data-en=""></span>

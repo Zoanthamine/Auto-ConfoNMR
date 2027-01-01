@@ -116,6 +116,30 @@ class Preparation(unittest.TestCase):
         self.assertEqual(self.system.call_count, 1)
         self.assertFalse(self.register.called)
 
+    def test_restart_without_a_registration_reports_the_new_host_limit(self):
+        self.facts.update(wsl=False, vmp=2)
+        self.assertEqual(self.prepare()["state"], "restart")
+        original = self.desktop.record.read_bytes()
+        self.facts.update(wsl=True, vmp=1, boot="2")
+        for custom, free, code in ((False, 12 << 30, "unsupported_launcher"),
+                                   (True, 1024, "windows_space")):
+            self.facts.update(custom=custom, free_bytes=free)
+            for rows in ([], [instance("old", version=1)]):
+                self.facts["options"] = rows
+                view = self.desktop.resume()
+                self.assertEqual((view["state"], view["code"]), ("blocked", code))
+                self.assertFalse(view["can_install"])
+                self.assertEqual(self.prepare()["code"], code)
+            self.facts["options"] = [instance()]
+            self.assertEqual(self.desktop.resume()["state"], "select")
+            with patch.object(setup, "probe", return_value={"uid": 1000}):
+                self.assertEqual(self.prepare("Ubuntu")["state"], "ready")
+        self.assertEqual(self.desktop.record.read_bytes(), original)
+        self.system.assert_called_once_with()
+        self.register.assert_not_called()
+        self.facts.update(free_bytes=12 << 30, options=[])
+        self.assertEqual(self.desktop.resume()["pending"], "register")
+
     def test_confirmation_is_scoped_to_current_host_and_registration(self):
         self.facts["options"] = [instance()]
         reviewed = deepcopy(self.desktop.inspect())

@@ -2,6 +2,7 @@
 import argparse
 from contextlib import closing
 import hashlib
+from http.client import HTTPException
 import json
 import os
 from pathlib import Path
@@ -26,6 +27,13 @@ URL = 'https://github.com/ACEsuit/mace-foundations/releases/download/mace_omol_0
 BLOCK = 1024*1024
 
 
+class ModelError(ValueError):
+    """Pass a small failure code to the desktop without exposing paths or response text."""
+    def __init__(self, reason, message):
+        super().__init__(message)
+        self.reason = reason
+
+
 def check_model(path):
     path = Path(path).expanduser()
     if not path.is_file() or path.stat().st_size != SIZE:
@@ -35,7 +43,7 @@ def check_model(path):
         for chunk in iter(lambda: f.read(BLOCK), b''):
             digest.update(chunk)
     if digest.hexdigest() != MODEL_SHA256:
-        raise ValueError('OMol SHA-256 校验失败，未启用该文件')
+        raise ModelError('digest', 'OMol SHA-256 校验失败，未启用该文件')
     return path.resolve(strict=True)
 
 
@@ -57,13 +65,13 @@ def _download():
         if (stream.status != 200 or stream.headers.get('Content-Length') != str(SIZE)
                 or stream.headers.get('Content-Encoding', 'identity') != 'identity'):
             stream.close()
-            raise ValueError('模型服务器返回的长度或格式不符')
+            raise ModelError('transfer', '模型服务器返回的长度或格式不符')
         return stream
-    except OSError as exc:
-        raise ValueError('官方模型下载失败。可在联网机获取后离线导入') from exc
+    except (OSError, HTTPException) as exc:
+        raise ModelError('transfer', '官方模型下载失败。可在联网机获取后离线导入') from exc
 
 
-def acquire(folder, *, source=None, download=False, accepted=False, progress=None):
+def acquire(folder, *, source=None, download=False, accepted=False, progress=None, stopping=None):
     """Publish only exact bytes. A damaged cache or conflicting writer never gets overwritten."""
     if (source is not None) == download:
         raise ValueError('请选择离线导入或官方获取中的一种')
@@ -77,27 +85,58 @@ def acquire(folder, *, source=None, download=False, accepted=False, progress=Non
         raise ValueError('请阅读模型许可后确认。'+LICENSE)
     folder.mkdir(mode=0o700, parents=True, exist_ok=True)
     if shutil.disk_usage(folder).free < SIZE + 32*BLOCK:
-        raise ValueError('模型目录空间不足')
-    with closing(_download() if download else Path(source).expanduser().open('rb')) as reader:
-        with tempfile.TemporaryDirectory(prefix='.omol-', dir=folder) as temp:
+        raise ModelError('space', '模型目录空间不足')
+
+    def check_active():
+        if stopping and stopping():
+            raise ModelError('transfer', '已停止准备模型')
+
+    def read(reader, size):
+        check_active()
+        try:
+            part = reader.read(size)
+        except (OSError, HTTPException) as exc:
+            raise ModelError('transfer', '模型传输中断，请重新确认后重试') from exc
+        check_active()
+        return part
+
+    def link(src, target):
+        try:
+            os.link(src, target)
+        except FileExistsError:
+            raise
+        except OSError as exc:
+            raise ModelError('link', '模型缓存需要允许创建硬链接的目录') from exc
+
+    # Check the filesystem before opening the network or copying a large file.
+    check_active()
+    with tempfile.TemporaryDirectory(prefix='.omol-', dir=folder) as temp:
+        probe = Path(temp)/'probe'
+        probe.touch(exist_ok=False)
+        link(probe, Path(temp)/'probe-link')
+        probe.unlink()
+        check_active()
+        with closing(_download() if download else Path(source).expanduser().open('rb')) as reader:
             stage = Path(temp)/'pending'
             with stage.open('xb') as out:
                 remaining = SIZE
                 while remaining:
-                    part = reader.read(min(BLOCK, remaining))
+                    part = read(reader, min(BLOCK, remaining))
                     if not part:
-                        raise ValueError('模型传输不完整')
+                        raise ModelError('transfer', '模型传输不完整')
                     out.write(part)
                     remaining -= len(part)
                     if progress:
                         progress(SIZE-remaining)
-                if reader.read(1):
-                    raise ValueError('模型长度超限')
+                if read(reader, 1):
+                    raise ModelError('transfer', '模型长度超限')
                 out.flush()
                 os.fsync(out.fileno())
-            check_model(stage)
-            # A hard link in the same directory tree is atomic and refuses replacement.
-            os.link(stage, dest)
+        check_active()
+        check_model(stage)
+        check_active()
+        # A hard link in the same directory tree is atomic and refuses replacement.
+        link(stage, dest)
     return check_model(dest)
 
 

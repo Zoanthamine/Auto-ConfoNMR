@@ -91,7 +91,8 @@ def project_panel(s, *, english=False, busy=False, failure=None):
             "reports": t("报告库未能打开。请检查本机目录和读写权限后重试。原工程已保留。",
                          "Could not open reports. Check the local folder and permissions, then retry. Project retained."),
             "file": t("请检查文件、候选编号、显式氢、立体化学和三维坐标。未上传结构。JSON 方案须与所选参数及站点授权一致。",
-                      "Check the file, identifier, explicit H, stereochemistry and 3D coordinates. Nothing uploaded."),
+                      "Check the file, identifier, explicit H, stereochemistry and 3D coordinates. "
+                      "JSON settings must match the original plan and site approval. Nothing uploaded."),
             "preview": t("预览未通过。请核对站点批准的结构、原编号和资源档，重新连接。",
                          "Check the approved structure, original name and allocation before reconnecting."),
             "connect": t("连接未通过。请核对主机指纹、程序版本、授权期限和站点环境。",
@@ -133,8 +134,8 @@ def project_panel(s, *, english=False, busy=False, failure=None):
             view += ['<div class="full"><small>', t("可导入工作台 V6.2 JSON，自动回填计算选项。站点 OMol 已核验。",
                      "Studio V6.2 JSON fills in your calculation settings. Station OMol verified."), '</small>',
                      '<small id="planError" class="alert" role="alert" hidden>',
-                     t("无法载入此方案。请核对 JSON、批准的模式、溶剂、核数与 DFT 上限，或重新选择结构文件。",
-                       "Cannot load this plan. Check the JSON, approved mode, solvent, cores and DFT limit, or select another structure."),
+                     t("无法载入此方案。请核对 JSON、候选编号、批准的模式、溶剂、核数与 DFT 上限，或重新选择结构文件。",
+                       "Cannot load this plan. Check the JSON, candidate ID, approved mode, solvent, cores and DFT limit, or select another structure."),
                      '</small></div>',
                      '<label data-v62 hidden>', t("溶剂","Solvent"), '<select id="v62Solvent">']
             for name in CREST_ALPB_SOLVENTS:
