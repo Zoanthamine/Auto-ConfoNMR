@@ -10,7 +10,7 @@ from rdkit import Chem
 
 import nmrflow
 import v62_request
-from v62_protocol import enabled, MODEL_SHA256
+from v62_protocol import check_crest_threads, enabled, MODEL_SHA256
 from orca7 import shielding_maxcore
 from pbs_material import molecule
 from runtime_files import PBS_ENTRY_SCRIPTS, _read_member, pbs_frozen_names
@@ -33,7 +33,7 @@ def _run(p, *args, folder=None):
 
 
 def _v62_decks(p, cfg):
-    """Rebuild all six reviewed inputs from the frozen workflow, including the rescue deck."""
+    """Rebuild all seven reviewed inputs, including both dense-grid rescue stages."""
     import orca7
     wf = p / "workflow/resources"
     opt = wf / "03_orca_opt_tem1.inp"
@@ -41,14 +41,16 @@ def _v62_decks(p, cfg):
                "优化": nmrflow.orca_opt_freq_input(opt,cfg,variant="opt2"),
                "虚频补救": nmrflow.orca_opt_freq_input(opt,cfg,variant="opt3"),
                "频率": nmrflow.orca_opt_freq_input(wf/"04_orca_freq_tem.inp",cfg),
+               "补救频率": nmrflow.orca_opt_freq_input(wf/"04_orca_freq_tem.inp",cfg,variant="rescue_freq"),
                "单点": nmrflow.orca_input(cfg,template=wf/"05_tem.inp")}
     decks = {"ORCA_"+k+"_模板_含坐标占位符.inp":v for k,v in entries.items()}
     decks["NMR_fast.inp"] = orca7.deck(cfg,"NMR_fast")
     _check({x.name for x in (p/"参数预览").glob("*.inp")} == set(decks))
     for name, expected in decks.items():
         body = _read_member(p, "参数预览/"+name).decode("utf8").replace("\r\n", "\n")
-        _check(body == expected and body.count("* xyz 0 1") == 1 and "%pal nprocs 8 end" in body)
-    _check("smd true" in entries["单点"] and "DEFGRID3 TightOpt" in entries["虚频补救"])
+        _check(body == expected and body.count("* xyz 0 1") == 1 and f"%pal nprocs {cfg['cores']} end" in body)
+    _check("smd true" in entries["单点"] and "DEFGRID3 TightOpt" in entries["虚频补救"]
+           and "DEFGRID3 Freq" in entries["补救频率"])
     settings = nmrflow.shermo_settings(cfg, wf/"shermo_settings.ini")
     return dict(retry_sha256=sha256(entries["虚频补救"].encode()).hexdigest(),
                 shermo_settings_sha256=sha256(settings.encode()).hexdigest(),
@@ -97,7 +99,7 @@ def _dry(p, slot, cfg, mol):
     (dry / "input.xyz").write_bytes(xyz)
     if enabled(cfg):
         from solvent_options import crest_alpb_solvent
-        profile, cores = {"tier":"v4"}, "8"
+        profile, cores = {"tier":"v4"}, str(cfg["cores"])
         solvent = crest_alpb_solvent(cfg)
         args = ["input.xyz", "--v4", "--gfn2//gfnff", "--chrg", "0", "--uhf", "0",
                 "--ewin", "6", "--norestart", "-T", cores, "--alpb", solvent, "--noextxyz", "--dry"]
@@ -113,8 +115,8 @@ def _dry(p, slot, cfg, mol):
     if enabled(cfg):
         _check(all(k in log for k in ("Version 3.1.0", "Dry run was requested", "--v4 : iMTD-sMTD",
                                        "CREST terminated normally")) and
-               re.search(r"CPUs / threads\s*:\s*8\b",log) and
                re.search(r"(?i)Solvent\s*:\s*"+re.escape(solvent)+r"\b",log))
+        check_crest_threads(log, cfg["cores"])
     else:
         _check(all(k in log for k in ("normal dry run termination", f"-T {cores} (CPUs/Threads selected)",
                                       "--alpb chcl3", "GFN2-xTB", f"{window:.4f}")))

@@ -17,12 +17,40 @@ def grant():
                 options=[*live.GRANT["options"], dict(cores=8, memory_gb=32, maxcore=3000)])
 
 
+def expanded():
+    g = grant()
+    # The 16-core option intentionally follows a smaller allocation.
+    return dict(g, v62_cores=[8,12,16], options=[*g["options"],
+                dict(cores=16, memory_gb=48, maxcore=2400),
+                dict(cores=12, memory_gb=40, maxcore=2400),
+                dict(cores=12, memory_gb=36, maxcore=2200)])
+
+
 def payload(mode="v62_polyol"):
     return json.dumps(dict(format=q.FORMAT, mode=mode, n_dft=6, solvent="dmso",
                            candidate="G1", sdf=plans.structure())).encode()
 
 
 class Budget(unittest.TestCase):
+    def test_cpu_scope(self):
+        raw = expanded()
+        g = registration(raw)
+        spec = dict(live.SPEC,mode="v62",solvent="dmso",n_dft=6,preset=2,cores=16)
+        self.assertEqual(selection(spec,g)["cores"],16)
+        for preset in (3,4):
+            self.assertEqual(selection(dict(spec,preset=preset,cores=12),g)["maxcore"],
+                             g["options"][preset]["maxcore"])
+        for bad in ([],[8,8],[8,True],[8,16.0],[8,24],[1],["8"],"8",None):
+            self.assertRaises(ValueError,registration,dict(raw,v62_cores=bad))
+        for override in (dict(preset=1),dict(cores=12),dict(cores=16.0),dict(cores=8),dict(cores=True)):
+            self.assertRaises(ValueError,selection,dict(spec,**override),g)
+        old = dict(raw)
+        del old["v62_cores"]
+        self.assertRaises(ValueError,selection,spec,registration(old))
+        self.assertRaises(ValueError,selection,dict(live.SPEC,cores=16),g)
+        raw["options"][2]["memory_gb"] = 32
+        self.assertRaises(ValueError,registration,raw)
+
     def test_registered_only(self):
         g = registration(grant())
         spec = dict(live.SPEC, mode="v62", solvent="dmso", n_dft=6, preset=1)
@@ -63,17 +91,33 @@ class Station(unittest.TestCase):
         a.install(a.policy)
         a.station = a.open()
 
-    def freeze(self, mode):
+    def freeze(self, mode, cores=8):
         import pbs_preflight
         a = self.lab
-        a.spec, a.data = self.describe(payload(mode), "G1", mode, 1, solvent="dmso", n_dft=6)
+        if cores != 8:
+            g = expanded()
+            a.policy.update(options=g["options"],v62_cores=g["v62_cores"])
+            a.install(a.policy)
+            a.station = a.open()
+        preset = {8:1,16:2,12:3}[cores]
+        raw = payload(mode)
+        if cores != 8:
+            raw = json.dumps(dict(json.loads(raw),format=q.FORMAT_CORES,cores=cores)).encode()
+            self.assertRaises(ValueError,self.describe,raw,"G1",mode,preset,solvent="dmso",n_dft=6,cores=8)
+        a.spec, a.data = self.describe(raw, "G1", mode, preset, solvent="dmso", n_dft=6, cores=cores)
         a.request = dict(seal=a.station.handle("connect", {})["seal"], spec=a.spec)
         req = a.create()
         a.submit.assert_not_called()
         project, = a.root.glob("p-*")
         cfg = json.loads((project / "job.json").read_bytes())
         q.check_job(cfg,q.review(a.spec))
-        self.assertEqual(cfg["cores"],8)
+        self.assertEqual(cfg["cores"],cores)
+        self.assertEqual(cfg["orca_maxcore_mb"],a.policy["options"][preset]["maxcore"])
+        self.assertEqual(cfg["memory_gb"],a.policy["options"][preset]["memory_gb"])
+        record=json.loads((project/"preflight.json").read_bytes())
+        self.assertEqual(record["receipt"]["v62"].get("cores",8),cores)
+        self.assertIn(f"nodes=1:ppn={cores}",record["plan"]["scheduler"])
+        self.assertEqual(a.open().handle("preview",a.request)["stage"],"frozen")
         self.assertEqual(cfg["v62"]["N_sph"],60 if mode=="v62_polyol" else 40)
         self.assertEqual(cfg["opt_solvation"],"cpcm" if mode=="v62_polyol" else "none")
         science = pbs_preflight._decks(project,cfg)
@@ -95,7 +139,7 @@ class Station(unittest.TestCase):
         local = project / "过程文件/G1"
         candidate, = cfg["candidates"]
         _, geom = proxy.reference(Path(candidate["input"]))
-        with science_runtime._bind(SimulatedRuntime(geom)), patch.object(proxy, "preflight"), \
+        with science_runtime._bind(SimulatedRuntime(geom,cores=cfg['cores'])), patch.object(proxy, "preflight"), \
                 patch.object(proxy, "Omol") as model:
             model.return_value.predict.return_value = -10.
             nmrflow.run_candidate(candidate, cfg, local, project)
@@ -133,10 +177,29 @@ class Station(unittest.TestCase):
         self.assertRaises(ValueError,_decks,p,cfg)
 
     def test_polyol(self):
+        self.verify_publication(8)
+
+    def test_custom_publication(self):
+        self.verify_publication(12)
+
+    def test_sixteen_frozen_grant(self):
+        p, cfg = self.freeze("v62",16)
+        a = self.lab
+        previous = dict(a.request)
+        previous["spec"] = dict(a.spec, preset=3, cores=12)
+        with self.assertRaises(PermissionError):
+            a.open().handle("preview",previous)
+        self.assertRaises(ValueError, q.check_job, dict(cfg,cores=8), q.review(a.spec))
+        a.install(dict(a.policy,v62_cores=[8,12]))
+        with self.assertRaises((ValueError,PermissionError)):
+            a.open().handle("preview",a.request)
+        a.submit.assert_not_called()
+
+    def verify_publication(self, cores):
         from runtime_files import pbs_frozen_names
         from pbs_preflight import _decks
         from pbs_report_library import catalog
-        p, cfg = self.freeze("v62_polyol")
+        p, cfg = self.freeze("v62_polyol",cores)
         path = p / "preflight.json"
         record = json.loads(path.read_bytes())
         record["files"] = {k:sha256((p / k).read_bytes()).hexdigest() for k in pbs_frozen_names(p)}
@@ -155,12 +218,81 @@ class Station(unittest.TestCase):
 
     def test_registration_and_plan_drift(self):
         self.assertRaises(ValueError, self.describe,payload(),"G1","v62",1,solvent="dmso",n_dft=6)
+        pinned = json.dumps(dict(json.loads(payload()),format=q.FORMAT_CORES,cores=8)).encode()
+        self.assertRaises(ValueError,self.describe,pinned,"G1","v62_polyol",2,solvent="dmso",n_dft=6,cores=16)
         self.launcher.write_bytes(b"changed")
         self.assertRaises(PermissionError, self.lab.open)
 
 
 @unittest.skipUnless(plans.Chem,"RDKit not installed")
 class Window(unittest.TestCase):
+    def test_requested_cores_follow_approved_presets(self):
+        import desktop_host
+        from pbs_live import ProjectPanel
+        from pbs_live_contract import ProjectSession
+        try:
+            from playwright.sync_api import expect
+        except ImportError:
+            self.skipTest("Playwright not installed")
+        events = []
+        def call(action, **request):
+            events.append((action,request))
+            if action == "connect":
+                return expanded()
+            return dict(stage={"preview":"review", "create":"frozen","submit":"accepted"}[action],
+                        proof="e"*64, files=0, attachments=0)
+        panel = ProjectPanel(lambda: ProjectSession(live.REG, lambda: 0, call))
+        self.addCleanup(panel.close)
+        home = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        with desktop_host.session(home,remote_panel=panel.bind,headless=True) as (bench,windows,_):
+            bench.click('[data-target="pbs"]')
+            bench.click('#openEnvironment')
+            expect(bench.locator("#environmentHint")).to_contain_text("独立窗口")
+            w, = windows
+            w.set_default_timeout(6000)
+            def click(action):
+                w.locator(f'[data-action="{action}"]').click()
+                panel.tick()
+                return panel.model.view()
+            click('connect')
+            w.select_option('#mode','v62')
+            expect(w.locator('#v62Cores')).to_have_value('8')
+            expect(w.locator('#preset')).to_have_value('1')
+            w.select_option('#v62Cores','16')
+            expect(w.locator('#preset')).to_have_value('2')
+            w.select_option('#v62Cores','custom')
+            for invalid in ('','1','2','18','1e1','12.0','-12'):
+                w.fill('#v62CustomCores',invalid)
+                expect(w.locator('[data-action="preview"]')).to_be_disabled()
+                expect(w.locator('#coreWarning')).to_be_visible()
+            w.fill('#v62CustomCores','12')
+            expect(w.locator('#preset')).to_have_value('3')
+            w.select_option('#preset','4')
+            w.set_input_files('#structure',dict(name='G1.sdf',mimeType='chemical/x-mdl-sdfile',
+                                               buffer=plans.structure().encode()))
+            self.assertEqual(len(events),1)
+            view=click('preview')
+            self.assertEqual(view['resources']['core_hours'],4)
+            self.assertEqual(view['resources']['maxcore'],2200)
+            expect(w.locator('main')).to_contain_text('2200 MB × 12 = 26400 MB')
+            self.assertEqual(click('back')['step'],'edit')
+            plan = dict(json.loads(payload()),format=q.FORMAT_CORES,cores=16)
+            w.set_input_files('#structure',dict(name='G1.json',mimeType='application/json',
+                                               buffer=json.dumps(plan).encode()))
+            expect(w.locator('#v62Cores')).to_have_value('16')
+            expect(w.locator('#preset')).to_have_value('2')
+            w.select_option('#v62Cores','8')
+            expect(w.locator('[data-action="preview"]')).to_be_disabled()
+            w.select_option('#v62Cores','16')
+            self.assertEqual(click('preview')['resources']['cores'],16)
+            expect(w.locator('main')).to_contain_text('2400 MB × 16 = 38400 MB')
+            self.assertEqual(click('create')['step'],'frozen')
+            expect(w.locator('[data-action="submit"]')).to_be_disabled()
+            w.check('#approve')
+            self.assertEqual(click('submit')['step'],'accepted')
+            self.assertEqual([x for x,_ in events],['connect','preview','preview','create','submit'])
+            self.assertEqual([r['spec']['cores'] for _,r in events[1:]],[12,16,16,16])
+
     def test_plan_import_and_separate_confirmations(self):
         import desktop_host
         from pbs_live import ProjectPanel
@@ -194,6 +326,12 @@ class Window(unittest.TestCase):
 
             self.assertEqual(click("connect"),"edit")
             expect(w.locator("#v62Dft")).to_be_hidden()
+            unsupported=dict(json.loads(payload()),format=q.FORMAT_CORES,cores=16)
+            w.set_input_files("#structure",dict(name="G16.json",mimeType="application/json",
+                                                buffer=json.dumps(unsupported).encode()))
+            expect(w.locator("#coreWarning")).to_be_visible()
+            expect(w.locator('[data-action="preview"]')).to_be_disabled()
+            self.assertEqual([a for a,_ in events],["connect"])
             w.set_input_files("#structure",dict(name="G1.json",mimeType="application/json",buffer=payload()))
             expect(w.locator("#mode")).to_have_value("v62_polyol")
             expect(w.locator("#v62Solvent")).to_have_value("dmso")
