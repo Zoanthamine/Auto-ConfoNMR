@@ -1,11 +1,11 @@
-"""Two gas optimization levels, SMD energies and a single low-energy repair attempt."""
+"""Two optimization levels, SMD energies and one automatic frequency recovery attempt."""
 from contextlib import contextmanager
 from pathlib import Path
 import re
 import time
 
 import orca7
-from science_formats import artifact_stem
+from science_formats import NonpositiveFrequency, artifact_stem
 from science_runtime import digest, require, save
 from v62_geometry import check_frame
 from v62_protocol import PROTOCOL, evidence, endpoint_gate, loose_gate, select
@@ -51,13 +51,47 @@ def run_pipeline(cfg, candidate, run, resources, *, opt_freq, sp, populations, r
     def frequency(row, name):
         directory = folder(row)/name
         try:
-            opt_freq(resources/'04_orca_freq_tem.inp', row['geometry'], cfg, directory, 'freq')
-        except ValueError as exc:
-            if 'imaginary/zero frequencies' not in str(exc):
-                raise
-            return False
+            result = opt_freq(resources/'04_orca_freq_tem.inp', row['geometry'], cfg, directory, 'freq')
+        except NonpositiveFrequency as exc:
+            return exc.minimum_cm1
+        minimum = min(result['frequencies'])
+        require(minimum > 0, 'Unverified ORCA frequency minimum')
         row['frequency'] = str(directory/(artifact_stem(directory, cfg, 'Orca', 'freq')+'.log'))
-        return True
+        return minimum
+
+    def rescue(row, initial_min):
+        # Only a complete nonpositive frequency result can enter this path.
+        attempt = dict(id=row['id'], gate='optimization_unverified', recovered=False,
+                       initial_smd_rank=row['smd_rank'], initial_deltaE_smd=row['deltaE_smd'],
+                       initial_min_cm1=initial_min, final_min_cm1=None, grid='DEFGRID3')
+        audit.setdefault('rescue', []).append(attempt)
+        counts['rescue_opt'] += 1
+        try:
+            updated = optimize(row, 'opt3')
+        except rejected_opt as exc:
+            if 'ORCA optimization not converged' not in str(exc):
+                raise
+            attempt['gate'] = 'rescue_not_converged'
+            return None
+        gate = check_frame(mol, updated['geometry'])
+        if not gate['valid']:
+            attempt['gate'] = gate['reason']
+            return None
+
+        attempt['gate'] = 'frequency_unverified'
+        counts['rescue_freq'] += 1
+        attempt['final_min_cm1'] = frequency(updated, 'rescue_freq')
+        if attempt['final_min_cm1'] <= 0:
+            attempt['gate'] = 'nonpositive_frequency'
+            return None
+
+        # The original SMD energy belongs to the geometry before opt3.
+        attempt['gate'] = 'smd_unverified'
+        counts['rescue_sp'] += 1
+        updated['sp_energy'] = sp(updated['geometry'], cfg, folder(updated)/'rescue_sp')
+        updated['rescued'] = True
+        attempt.update(gate='accepted', recovered=True)
+        return updated
 
     def exclude(row, reason):
         exclusions.append(dict(id=row['id'], reason=reason))
@@ -66,6 +100,11 @@ def run_pipeline(cfg, candidate, run, resources, *, opt_freq, sp, populations, r
     mol, starts, proxy = sample(cfg, run/'sampling', source, timing)
     audit.update({k: proxy[k] for k in ('ensemble_total', 'deltaG_proxy_N', 'gap_unavailable', 'selected')})
     audit['gfn2_count'] = len(proxy['pool'])
+    counts = dict(crest=proxy['ensemble_total'], gfn2_opt=len(proxy['GFN2']['gates']),
+                  omol=len(proxy['pool']), sph=sum('sph_kcal' in r for r in proxy['pool']),
+                  loose=len(starts), sp=0, freq=0, rescue_opt=0, rescue_freq=0, rescue_sp=0,
+                  thermal=0, nmr=0)
+    audit['counts'] = counts
     if proxy['funnel_saturated']:
         flags.append('funnel_saturated')
     save(run/'sampling/atom_map.json', [dict(input_serial=i, calculation_atom=i, element=a.GetSymbol())
@@ -83,6 +122,7 @@ def run_pipeline(cfg, candidate, run, resources, *, opt_freq, sp, populations, r
             if row not in retained:
                 exclude(row, 'D_energy_window')
         audit['D']['retained'] = [r['id'] for r in retained]
+        counts.update(loose_unique=len(unique), strict=len(retained))
     with timing('A_Opt'):
         strict = [optimize(row, 'opt2') for row in retained]
         endpoints = gated(mol, strict, 'opt_energy', 'A', audit)
@@ -94,6 +134,7 @@ def run_pipeline(cfg, candidate, run, resources, *, opt_freq, sp, populations, r
                                  decrease=sum(x < 0 for x in changes)/len(changes))
     for row in endpoints:
         with timing('SMD'):
+            counts['sp'] += 1
             row['sp_energy'] = sp(row['geometry'], cfg, folder(row)/'sp')
         with timing('endpoint_SPH'):
             row['endpoint_sph_kcal'] = sph(cfg, folder(row)/'sph', row['geometry'], mol)
@@ -105,43 +146,38 @@ def run_pipeline(cfg, candidate, run, resources, *, opt_freq, sp, populations, r
     valid = []
     for row in passed:
         with timing('Freq'):
-            ok = frequency(row, 'freq')
-        if not ok:
+            counts['freq'] += 1
+            initial_min = frequency(row, 'freq')
+        if initial_min <= 0:
             if row['deltaE_smd'] > p['lowE_imag_rescue_kcal']+1e-8 and row['smd_rank'] > 3:
-                exclude(row, 'highE_imag_dropped')
+                exclusions.append(dict(id=row['id'], reason='highE_imag_dropped',
+                                       initial_min_cm1=initial_min, initial_smd_rank=row['smd_rank']))
                 continue
             with timing('rescue'):
-                try:
-                    row = optimize(row, 'opt3')
-                except rejected_opt as exc:
-                    if 'ORCA optimization not converged' not in str(exc):
-                        raise
-                    gate = dict(valid=False, reason='rescue_not_converged')
-                else:
-                    gate = check_frame(mol, row['geometry'])
-                attempt = dict(id=row['id'], gate=gate['reason'], recovered=False)
-                audit.setdefault('rescue', []).append(attempt)
-                if gate['valid']:
-                    row['sp_energy'] = sp(row['geometry'], cfg, folder(row)/'rescue_sp')
-                    row['rescued'] = True
-                    attempt['recovered'] = frequency(row, 'rescue_freq')
-                if not attempt['recovered']:
+                recovered = rescue(row, initial_min)
+                if recovered is None:
                     exclude(row, 'lowE_imag_dropped')
+                    if row['smd_rank'] == 1:
+                        flags.append('lowest_smd_dropped')
                     if 'lowE_imag_dropped' not in flags:
                         flags.append('lowE_imag_dropped')
-                    save(target, audit)
                     continue
+                row = recovered
         row['n_HB'] = len(hb_pattern(cfg, mol, row['geometry']))
         valid.append(row)
-    require(valid, 'No valid V6.2 frequencies')
+    if not valid:
+        save(target, audit)
+        raise ValueError('No valid V6.2 frequencies')
     if audit.get('rescue'):
         valid = gated(mol, valid, 'opt_energy', 'after_rescue', audit)
     with timing('Shermo'):
+        counts['thermal'] = len(valid)
         records = populations(valid, cfg, run/'shermo')
         for r in records:
             require(re.search(r'\b2\.4\.1\b', Path(r['shermo_log']).read_text(errors='replace')),
                     'Shermo 2.4.1 required')
         chosen, coverage = select(records)
+        counts['nmr'] = len(chosen)
         for r in records[len(chosen):]:
             exclude(r, 'dynamic_NMR_cutoff')
     with timing('NMR_fast'):
@@ -155,7 +191,8 @@ def run_pipeline(cfg, candidate, run, resources, *, opt_freq, sp, populations, r
     save(target, audit)
     summary = {k: audit[k] for k in ('flags', 'deltaG_proxy_N', 'gap_unavailable', 'HB_rates',
                                       'stages', 'K', 'coverage', 'ensemble_total', 'HB_populations')}
-    summary.update(B2=len(set(proxy['B2']['representatives'].values())), GFN2=len(proxy['pool']),
+    summary.update(counts=counts, rescue=audit.get('rescue', []),
+                   B2=len(set(proxy['B2']['representatives'].values())), GFN2=len(proxy['pool']),
                    D=len(starts), A=len(endpoints), freq=len(passed), valid=len(records))
     result = dict(candidate=candidate['id'], config=cfg, ensemble_total=proxy['ensemble_total'],
                   dft_selected=len(starts), coverage_within_computed_ensemble=coverage,

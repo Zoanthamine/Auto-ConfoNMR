@@ -150,7 +150,9 @@ def _orca_driver(cfg):
 
 def orca_opt_freq(template, geom, cfg, directory, stage):
     directory.mkdir(parents=True, exist_ok=True)
-    variant = directory.name if stage == 'opt' and v62_protocol.enabled(cfg) else None
+    variant = None
+    if v62_protocol.enabled(cfg) and (stage == 'opt' or (stage == 'freq' and directory.name == 'rescue_freq')):
+        variant = directory.name
     text = orca_opt_freq_input(template, cfg, geom, variant=variant)
     stem = artifact_stem(directory, cfg, 'Orca', stage)
     inp, log = directory / (stem + '.inp'), directory / (stem + '.log')

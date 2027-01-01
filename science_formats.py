@@ -245,6 +245,13 @@ def _orca_frequencies(text, natoms):
     return vib
 
 
+class NonpositiveFrequency(ValueError):
+    """A complete ORCA mode list with a nonpositive vibrational minimum."""
+    def __init__(self, path, minimum):
+        self.minimum_cm1 = minimum
+        super().__init__('{}: imaginary/zero frequencies {}'.format(path, minimum))
+
+
 def orca_read(path, stage, xyz_path=None):
     text = Path(path).read_text(errors='replace')
     require(re.search(r'Program Version\s+7\.0\.0\b',text), 'ORCA 7.0.0 required')
@@ -264,7 +271,7 @@ def orca_read(path, stage, xyz_path=None):
     if stage == 'freq':
         frequencies = _orca_frequencies(text, len(geom))
         if min(frequencies) <= 0:
-            raise ValueError('{}: imaginary/zero frequencies {}'.format(path, min(frequencies)))
+            raise NonpositiveFrequency(path, min(frequencies))
     return {'geometry': geom, 'energy': energy, 'frequencies': frequencies, 'shielding': {}}
 
 
@@ -325,9 +332,15 @@ def orca_opt_freq_input(template, cfg, geom=None, *, variant=None):
         method_line = method_line.replace('r2SCAN-3c', ORCA_OPT_ENGINES[engine], 1)
     if variant is not None:
         from v62_protocol import enabled
-        require(enabled(cfg) and 'B97-3c Opt' in method_line, 'Invalid V6.2 optimization template')
-        route = {'opt1': 'DEFGRID1 LooseOpt', 'opt2': 'Opt', 'opt3': 'DEFGRID3 TightOpt'}[variant]
-        method_line = method_line.replace('B97-3c Opt', 'B97-3c '+route, 1)
+        if variant == 'rescue_freq':
+            # Match the integration grid used by opt3. Initial frequencies keep their original grid.
+            require(enabled(cfg) and 'B97-3c Freq' in method_line and 'DEFGRID' not in method_line.upper(),
+                    'Invalid V6.2 rescue frequency template')
+            method_line = method_line.replace('B97-3c Freq', 'B97-3c DEFGRID3 Freq', 1)
+        else:
+            require(enabled(cfg) and 'B97-3c Opt' in method_line, 'Invalid V6.2 optimization template')
+            route = {'opt1': 'DEFGRID1 LooseOpt', 'opt2': 'Opt', 'opt3': 'DEFGRID3 TightOpt'}[variant]
+            method_line = method_line.replace('B97-3c Opt', 'B97-3c '+route, 1)
     if method_line != routes[0]:
         text = text.replace(routes[0], method_line, 1)
     opt_model = {'model': 'CPCM'} if cfg.get('opt_solvation', 'none') == 'cpcm' else None
