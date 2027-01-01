@@ -6,6 +6,7 @@ import re
 from science_runtime import digest, require
 
 PROTOCOL = 'AutoConfoNMR_V6.2'
+RESCUE_POLICY = 'defgrid3-frequency-before-smd-v1'
 CPU_DEFAULT = 8
 ENGINE = 'crest_v4_gfn2_gfnff'
 KCAL = 627.509474
@@ -270,3 +271,16 @@ def verify(run, manifest):
     chosen, coverage = select(records)
     require([r['id'] for r in chosen] == manifest['nmr_ids'] and records == manifest['records']
             and coverage == manifest['actual_nmr_coverage'], 'Changed V6.2 selection')
+    return audit
+
+
+def require_reusable(run, manifest, audit):
+    """A verified historical result need not qualify for a new calculation."""
+    policy = audit.get('rescue_policy')
+    attempted = (audit.get('rescue') or any(r.get('rescued') for r in manifest['records'])
+                 or any('/opt3/' in key or '/rescue_' in key for key in audit['artifacts']))
+    # Before the switch to DEFGRID3, rejected attempts also affected the final pool.
+    require(policy == RESCUE_POLICY or ('rescue_policy' not in audit and not attempted),
+            'Incompatible V6.2 rescue policy. Keep the original result for read-only review. '
+            'Use a new run_id only after confirming a new calculation.')
+    validate_cached_threads(run, manifest)

@@ -74,6 +74,7 @@ class ProtocolTests(unittest.TestCase):
                 self.assertEqual(loaded, cfg)
                 project_render.preview_inputs(root, cfg, ROOT)
                 self.assertIn('LooseOpt', (root/'参数预览/ORCA_粗优化_模板_含坐标占位符.inp').read_text())
+                self.assertIn('DEFGRID3 Freq', (root/'参数预览/ORCA_补救频率_模板_含坐标占位符.inp').read_text())
         self.assertEqual(config(True, N_dft=23)['v62']['N_sph'], 69)
         self.assertEqual(config(N_dft=23)['v62']['N_sph'], 46)
         for kw in (dict(N_dft=0), dict(N_sph=3), dict(N_dft=True), dict(loose_opt_window_kcal=float('nan'))):
@@ -308,6 +309,7 @@ class SimulatedRuntime:
         if name.startswith('opt'):
             text += 'THE OPTIMIZATION HAS CONVERGED\n'
         if name.endswith('freq'):
+            assert ('DEFGRID3 Freq' in inp.read_text()) == (name == 'rescue_freq')
             sign = -1 if name == 'freq' or self.fail_rescue else 1
             text += 'VIBRATIONAL FREQUENCIES\n'
             text += ''.join(f'{i}: {0 if i < 6 else sign*500} cm**-1\n' for i in range(3*len(self.geom)))
@@ -447,10 +449,16 @@ class OfflinePipeline(unittest.TestCase):
                 self.assertTrue(nmrflow.candidate_complete(run))
         model.assert_called_once_with(cfg['software']['mace_model'], cores)
         self.assertEqual(port.calls.count('opt3'), 1)
-        self.assertEqual(port.calls[-4:], ['rescue_sp', 'rescue_freq', 'shermo', 'nmrNMR_fast'])
+        self.assertEqual(port.calls[-4:], ['rescue_freq', 'rescue_sp', 'shermo', 'nmrNMR_fast'])
         manifest = json.loads((run/'conformers.json').read_text())
         self.assertEqual(manifest['nmr_ids'], ['c0001'])
         self.assertEqual(manifest['config']['cores'], cores)
+        audit = json.loads((run/'v62_audit.json').read_bytes())
+        counts = manifest['v62_summary']['counts']
+        self.assertEqual((counts['rescue_opt'], counts['rescue_freq'], counts['rescue_sp']), (1,1,1))
+        self.assertEqual(manifest['v62_summary']['rescue'], audit['rescue'])
+        self.assertEqual(audit['rescue'][0]['final_min_cm1'], 500.)
+        self.assertTrue(audit['rescue'][0]['recovered'])
         for timing in manifest['v62_summary']['stages'].values():
             self.assertAlmostEqual(timing['allocated_core_h'], timing['wall_s']*cores/3600)
         self.assertAlmostEqual(sum(manifest['v62_summary']['HB_populations'].values()), 1.)
@@ -480,4 +488,12 @@ class OfflinePipeline(unittest.TestCase):
             self.calculate(True, True)
         audit = json.loads((self.root/'A/v62_audit.json').read_text())
         self.assertIn('lowE_imag_dropped', audit['flags'])
+        self.assertIn('lowest_smd_dropped', audit['flags'])
+        attempt, = audit['rescue']
+        self.assertEqual((attempt['initial_smd_rank'], attempt['initial_min_cm1'], attempt['final_min_cm1']),
+                         (1, -500., -500.))
+        self.assertEqual(attempt['gate'], 'nonpositive_frequency')
+        self.assertFalse(attempt['recovered'])
+        self.assertEqual(audit['counts']['rescue_sp'], 0)
+        self.assertFalse((self.root/'A/conformers/c0001/rescue_sp').exists())
         self.assertFalse(nmrflow.candidate_complete(self.root/'A'))

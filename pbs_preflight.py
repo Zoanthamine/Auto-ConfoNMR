@@ -33,7 +33,7 @@ def _run(p, *args, folder=None):
 
 
 def _v62_decks(p, cfg):
-    """Rebuild all six reviewed inputs from the frozen workflow, including the rescue deck."""
+    """Rebuild all seven reviewed inputs, including both dense-grid rescue stages."""
     import orca7
     wf = p / "workflow/resources"
     opt = wf / "03_orca_opt_tem1.inp"
@@ -41,6 +41,7 @@ def _v62_decks(p, cfg):
                "优化": nmrflow.orca_opt_freq_input(opt,cfg,variant="opt2"),
                "虚频补救": nmrflow.orca_opt_freq_input(opt,cfg,variant="opt3"),
                "频率": nmrflow.orca_opt_freq_input(wf/"04_orca_freq_tem.inp",cfg),
+               "补救频率": nmrflow.orca_opt_freq_input(wf/"04_orca_freq_tem.inp",cfg,variant="rescue_freq"),
                "单点": nmrflow.orca_input(cfg,template=wf/"05_tem.inp")}
     decks = {"ORCA_"+k+"_模板_含坐标占位符.inp":v for k,v in entries.items()}
     decks["NMR_fast.inp"] = orca7.deck(cfg,"NMR_fast")
@@ -48,7 +49,8 @@ def _v62_decks(p, cfg):
     for name, expected in decks.items():
         body = _read_member(p, "参数预览/"+name).decode("utf8").replace("\r\n", "\n")
         _check(body == expected and body.count("* xyz 0 1") == 1 and f"%pal nprocs {cfg['cores']} end" in body)
-    _check("smd true" in entries["单点"] and "DEFGRID3 TightOpt" in entries["虚频补救"])
+    _check("smd true" in entries["单点"] and "DEFGRID3 TightOpt" in entries["虚频补救"]
+           and "DEFGRID3 Freq" in entries["补救频率"])
     settings = nmrflow.shermo_settings(cfg, wf/"shermo_settings.ini")
     return dict(retry_sha256=sha256(entries["虚频补救"].encode()).hexdigest(),
                 shermo_settings_sha256=sha256(settings.encode()).hexdigest(),

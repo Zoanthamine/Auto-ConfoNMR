@@ -82,7 +82,8 @@ def preview_inputs(project,cfg,workflow,*,plan=None):
     m = mo.options(cfg)
     methods = cfg['methods'] if m['base'] == 'nmr' else []
     nmr_names = {mid: 'NMR_'+mid+'_模板_含坐标占位符.gjf' for mid in ('01','02','03','04')}
-    orca_names = {'ORCA_'+stage+'_模板_含坐标占位符.inp' for stage in ('单点','优化','频率')}
+    orca_names = {'ORCA_'+stage+'_模板_含坐标占位符.inp'
+                  for stage in ('单点','优化','频率','粗优化','虚频补救','补救频率')}
     coupling_names = ['08_coupling_fc.gjf','08_coupling_du4.gjf','08_coupling_shielding.gjf']
     ecd_names = ['07_orca_tem'+mid+'_ecd.inp' for mid in ('01','02','03')] + ['07_tem'+mid+'_ecd.gjf' for mid in ('01','02','03')]
     managed = set(nmr_names.values()) | orca_names | set(coupling_names+ecd_names+['J_模板说明.txt'])
@@ -103,6 +104,9 @@ def preview_inputs(project,cfg,workflow,*,plan=None):
                         orca_opt_freq_input(Path(workflow)/'resources/03_orca_opt_tem1.inp',cfg))
             from v62_protocol import enabled
             if enabled(cfg):
+                publish('ORCA_补救频率_模板_含坐标占位符.inp',
+                        orca_opt_freq_input(Path(workflow)/'resources/04_orca_freq_tem.inp',
+                                            cfg, variant='rescue_freq'))
                 for variant, label in [('opt1', '粗优化'), ('opt3', '虚频补救')]:
                     publish('ORCA_'+label+'_模板_含坐标占位符.inp',
                             orca_opt_freq_input(Path(workflow)/'resources/03_orca_opt_tem1.inp',

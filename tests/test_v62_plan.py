@@ -100,6 +100,14 @@ class PlanTests(unittest.TestCase):
                 self.check_budget(site, project, cfg, cores)
                 import pbs_preflight
                 pbs_preflight._v62_decks(project, cfg)
+                preview = project/'参数预览/ORCA_补救频率_模板_含坐标占位符.inp'
+                original = preview.read_bytes()
+                self.assertEqual(len(list(preview.parent.glob('*.inp'))), 7)
+                self.assertIn(b'DEFGRID3 Freq', original)
+                preview.write_bytes(original.replace(b'DEFGRID3 Freq', b'Freq'))
+                with self.assertRaisesRegex(ValueError, 'preflight mismatch'):
+                    pbs_preflight._v62_decks(project, cfg)
+                preview.write_bytes(original)
                 mol = Chem.MolFromMolBlock(raw['sdf'], removeHs=False)
                 for reported in (cores, 8 if cores != 8 else 16):
                     slot = root/(project.name+'-dry-'+str(reported))
