@@ -56,8 +56,10 @@ def project_rules():
                  resolve_ch2_pairing)
 
 
-def candidate_complete(run, expected_identity=None):
+def candidate_complete(run, expected_identity=None, *, for_reuse=False):
+    """Read-only status accepts historical evidence. Incompatible reuse must stop, not enqueue."""
     manifest = run/'conformers.json'
+    audit = None
     try:
         state = json.loads((run/'state.json').read_text(encoding='utf-8'))
         if not (isinstance(state, dict) and state.get('status') == 'complete' and manifest.is_file()
@@ -66,14 +68,58 @@ def candidate_complete(run, expected_identity=None):
         if v62_protocol.enabled(state.get('identity', {}).get('config', {})):
             if not state.get('conformers_sha256'):
                 return False
-            v62_protocol.verify(run, json.loads(manifest.read_text(encoding='utf8')))
-        if expected_identity is None:
-            return True
-        identity = state.get('identity', {})
-        return all((calculation_config(identity[key]) == calculation_config(value) if key == 'config'
-                    else identity[key] == value) for key, value in expected_identity.items())
+            result = json.loads(manifest.read_text(encoding='utf8'))
+            audit = v62_protocol.verify(run, result)
+        if expected_identity is not None:
+            identity = state.get('identity', {})
+            if not all((calculation_config(identity[key]) == calculation_config(value) if key == 'config'
+                        else identity[key] == value) for key, value in expected_identity.items()):
+                return False
     except (KeyError, OSError, TypeError, ValueError):
         return False
+    if for_reuse and audit is not None:
+        v62_protocol.require_reusable(run, result, audit)
+        if 'rescue_policy' not in audit:
+            _review_legacy_orca(run, result, audit)
+    return True
+
+
+def _review_legacy_orca(run, manifest, audit):
+    """Recheck pre-policy logs without launching tools or rewriting receipts."""
+    paths = audit['artifacts']
+    cfg = manifest['config']
+    accepted = {row['id'] for row in manifest['records']}
+    checked = set()
+
+    def log_for(directory, stage):
+        log = directory/(artifact_stem(directory, cfg, 'Orca', stage)+'.log')
+        require(log.relative_to(run).as_posix() in paths, 'Missing historical ORCA log')
+        return log
+
+    for name in paths:
+        parts = name.split('/')
+        if len(parts) != 4 or parts[0] != 'conformers' or parts[3] != 'receipt.json':
+            continue
+        _, cid, step, _ = parts
+        if step not in ('opt1', 'opt2'):
+            continue
+        folder = (run/name).parent
+        log = log_for(folder, 'opt')
+        geometry = orca_read(log, 'opt', xyz_path=log.with_suffix('.xyz'))['geometry']
+        if step == 'opt2':
+            for stage in ('sp', 'freq'):
+                directory = folder.parent/stage
+                if (directory/'receipt.json').relative_to(run).as_posix() not in paths:
+                    require(cid not in accepted, 'Missing historical ORCA stage')
+                    continue
+                try:
+                    orca_read(log_for(directory, stage), stage, expected_geometry=geometry)
+                except science_formats.NonpositiveFrequency:
+                    require(cid not in accepted and any(r['id'] == cid and r['reason'] == 'highE_imag_dropped'
+                                                        for r in audit['exclusions']),
+                            'Unverified historical ORCA frequency')
+            checked.add(cid)
+    require(accepted <= checked, 'Missing historical ORCA optimization')
 
 
 class CandidateResult(NamedTuple):
@@ -169,25 +215,23 @@ def orca_opt_freq(template, geom, cfg, directory, stage):
                     'Changed ORCA optimization XYZ in {}; choose a new run directory'.format(directory))
         if stage == 'opt' and old.get('status') == 'rejected_opt':
             raise RejectedOptimization(old['reason'])
-        return orca_read(log, stage, xyz_path=xyz_path)
+        return orca_read(log, stage, xyz_path=xyz_path, expected_geometry=geom)
     require(not log.exists(), 'Unfinished ORCA stage {}; archive it before retrying'.format(directory))
     with inp.open('w', encoding='utf-8', newline='\n') as handle:
         handle.write(text)
     run_orca(cfg, inp, directory, log)
     artifacts = {'xyz_sha256': digest(xyz_out) if xyz_out.is_file() else None} if stage == 'opt' else {}
     try:
-        result = orca_read(log, stage, xyz_path=xyz_path)
-        if stage == 'opt':
-            require(rms(geom, result['geometry']) < 100, 'ORCA optimization geometry changed excessively')
+        result = orca_read(log, stage, xyz_path=xyz_path, expected_geometry=geom)
+    except science_formats.UnverifiedOrcaResult:
+        raise
     except ValueError as exc:
         if stage == 'opt':
             reject_optimization(receipt, log, signature, exc, normal_termination='ORCA TERMINATED NORMALLY',
                                 **artifacts)
-        if stage == 'freq' and 'imaginary/zero frequencies' in str(exc):
+        if stage == 'freq' and isinstance(exc, science_formats.NonpositiveFrequency):
             save(receipt, {'input_sha256': signature, 'output_sha256': digest(log), 'stage': stage, 'status': 'rejected_frequency'})
         raise
-    if stage == 'freq':
-        require(rms(geom, result['geometry']) < 1e-4, 'ORCA freq geometry changed')
     save(receipt, {'input_sha256': signature, 'output_sha256': digest(log), 'stage': stage,
                    'opt_solvation': cfg.get('opt_solvation', 'none'),
                    'solvent': cfg.get('solvent', 'chloroform') if cfg.get('opt_solvation', 'none') == 'cpcm' else None,
@@ -247,15 +291,10 @@ def orca_sp(geom, cfg, directory):
         require(not log.exists(), 'Unfinished ORCA stage {}; archive before retry'.format(directory))
         with inp.open('w',encoding='utf-8',newline='\n') as stream:stream.write(text)
         run_orca(cfg, inp, directory, log)
-    output = log.read_text(errors='replace')
-    values = re.findall(r'FINAL SINGLE POINT ENERGY\s+('+NUMBER+')', output)
-    require('ORCA TERMINATED NORMALLY' in output and len(values) == 1, 'ORCA output invalid')
-    energy = float(values[0])
-    require(math.isfinite(energy), 'Invalid ORCA energy')
+    energy = orca_read(log, 'sp', expected_geometry=geom)['energy']
     from solvent_options import metadata
     solvation = metadata(cfg)
     if v62_protocol.enabled(cfg):
-        require(re.search(r'Program Version\s+7\.0\.0\b', output), 'ORCA 7.0.0 required for SMD')
         solvation = dict(model='SMD', solvent=cfg['solvent'])
     if not cached:
         save(receipt, {'input_sha256': signature, 'output_sha256': digest(log),'solvation':solvation})
@@ -367,7 +406,7 @@ def run_candidate(candidate, cfg, run, config_dir=None):
         require(identity['input_sha256'] == hashlib.sha256(pinned[0]).hexdigest()
                 and identity.get('sdf_sha256') == hashlib.sha256(pinned[1]).hexdigest(),
                 'Changed frozen XYZ or SDF')
-    previous = None
+    saved = previous = None
     if state.exists():
         saved = json.loads(state.read_text(encoding='utf-8'))
         old = saved['identity']
@@ -391,8 +430,9 @@ def run_candidate(candidate, cfg, run, config_dir=None):
         from v62_dft_funnel import run_pipeline
         v62_protocol.validate(cfg)
         runtime.check_sampling(source, cfg, run/'sampling')
-        if previous is not None and saved['status'] == 'complete':
-            require(candidate_complete(run, identity), 'Invalid V6.2 evidence')
+        if saved is not None and saved.get('status') == 'complete':
+            require(previous is not None and candidate_complete(run, identity, for_reuse=True),
+                    'Invalid V6.2 evidence')
             return CandidateResult(run.name, state, previous_hash)
         save(state, running)
         run_pipeline(cfg, candidate, run, _resources(), opt_freq=orca_opt_freq, sp=orca_sp,
@@ -469,6 +509,8 @@ def run_candidate(candidate, cfg, run, config_dir=None):
             attempt_dir = work/('opt'+str(attempt))
             try:
                 candidate_opt = orca_opt_freq(_resources()/template_name, current_geom, cfg, attempt_dir, 'opt')
+            except science_formats.UnverifiedOrcaResult:
+                raise
             except ValueError as exc:
                 if not isinstance(exc, RejectedOptimization) and (
                         (attempt_dir/'receipt.json').exists() or 'Unfinished ORCA stage' in str(exc)

@@ -8,7 +8,7 @@ import orca7
 from science_formats import NonpositiveFrequency, artifact_stem
 from science_runtime import digest, require, save
 from v62_geometry import check_frame
-from v62_protocol import PROTOCOL, evidence, endpoint_gate, loose_gate, select
+from v62_protocol import PROTOCOL, RESCUE_POLICY, evidence, endpoint_gate, loose_gate, select
 from v62_proxy import gated, hb_pattern, sample, sph
 
 
@@ -22,7 +22,8 @@ def run_pipeline(cfg, candidate, run, resources, *, opt_freq, sp, populations, r
     layered = cfg.get('hbond_profile') == 'polyol'
     surface = 'CPCM' if layered else 'gas'
     stages, exclusions, flags = {}, [], []
-    audit = dict(protocol=PROTOCOL, settings=p, stages=stages, flags=flags, exclusions=exclusions,
+    audit = dict(protocol=PROTOCOL, rescue_policy=RESCUE_POLICY, settings=p,
+                 stages=stages, flags=flags, exclusions=exclusions,
                  energy_unit='Eh', relative_energy_unit='kcal/mol',
                  solvation=dict(optimization=surface, frequency=surface, sp='SMD', nmr='CPCM'),
                  timing_scope='current invocation including cache checks')

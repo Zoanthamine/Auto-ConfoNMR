@@ -10,7 +10,7 @@ from rdkit import Chem
 
 import nmrflow
 import v62_request
-from v62_protocol import enabled, MODEL_SHA256
+from v62_protocol import check_crest_threads, enabled, MODEL_SHA256
 from orca7 import shielding_maxcore
 from pbs_material import molecule
 from runtime_files import PBS_ENTRY_SCRIPTS, _read_member, pbs_frozen_names
@@ -115,8 +115,8 @@ def _dry(p, slot, cfg, mol):
     if enabled(cfg):
         _check(all(k in log for k in ("Version 3.1.0", "Dry run was requested", "--v4 : iMTD-sMTD",
                                        "CREST terminated normally")) and
-               set(re.findall(r"CPUs / threads\s*:\s*(\d+)\b", log)) == {cores} and
                re.search(r"(?i)Solvent\s*:\s*"+re.escape(solvent)+r"\b",log))
+        check_crest_threads(log, cfg["cores"])
     else:
         _check(all(k in log for k in ("normal dry run termination", f"-T {cores} (CPUs/Threads selected)",
                                       "--alpb chcl3", "GFN2-xTB", f"{window:.4f}")))

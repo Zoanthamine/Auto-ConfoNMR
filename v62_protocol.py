@@ -1,10 +1,12 @@
 """Frozen CPU protocol and deterministic selections. Energies are Eh, gates kcal/mol."""
 import math
 import json
+import re
 
 from science_runtime import digest, require
 
 PROTOCOL = 'AutoConfoNMR_V6.2'
+RESCUE_POLICY = 'defgrid3-frequency-before-smd-v1'
 CPU_DEFAULT = 8
 ENGINE = 'crest_v4_gfn2_gfnff'
 KCAL = 627.509474
@@ -28,6 +30,29 @@ def parse_cores(text):
     if not text.isascii() or not text.isdecimal() or not valid_cores(int(text)):
         raise ValueError('Expected a parallel CPU count of at least 2')
     return int(text)
+
+
+def check_crest_threads(log, cores, *, receipt=None):
+    """Require every CREST CPU report to agree, including after stage resume."""
+    fields = re.findall(r'\bCPUs[ \t]*/[ \t]*threads[ \t]*:[ \t]*(\S*)', log, re.I)
+    if not fields and cores == 8 and receipt is not None and receipt.is_file():
+        # Only pre-check 8-core runs may omit this field. A new failed run must
+        # stay rejected when its saved command receipt is read a second time.
+        saved = json.loads(receipt.read_bytes())
+        argv = saved['argv']
+        if 'crest_thread_check' not in saved and any(
+                a == '-T' and b == '8' for a, b in zip(argv, argv[1:])):
+            return
+    reported = sorted({s if re.fullmatch(r'[0-9]{1,7}', s) else 'invalid' for s in fields})
+    require(reported == [str(cores)],
+            f'CREST thread count: expected {cores}, reported {", ".join(reported) or "missing"}')
+
+
+def validate_cached_threads(run, manifest):
+    """Check a completed candidate before execution reuse, not historical viewing."""
+    stage = run/'sampling/crest_v4'
+    check_crest_threads((stage/'run.log').read_text(errors='replace'), manifest['config']['cores'],
+                        receipt=stage/'receipt.json')
 
 
 def enabled(cfg):
@@ -246,3 +271,16 @@ def verify(run, manifest):
     chosen, coverage = select(records)
     require([r['id'] for r in chosen] == manifest['nmr_ids'] and records == manifest['records']
             and coverage == manifest['actual_nmr_coverage'], 'Changed V6.2 selection')
+    return audit
+
+
+def require_reusable(run, manifest, audit):
+    """A verified historical result need not qualify for a new calculation."""
+    policy = audit.get('rescue_policy')
+    attempted = (audit.get('rescue') or any(r.get('rescued') for r in manifest['records'])
+                 or any('/opt3/' in key or '/rescue_' in key for key in audit['artifacts']))
+    # Before the switch to DEFGRID3, rejected attempts also affected the final pool.
+    require(policy == RESCUE_POLICY or ('rescue_policy' not in audit and not attempted),
+            'Incompatible V6.2 rescue policy. Keep the original result for read-only review. '
+            'Use a new run_id only after confirming a new calculation.')
+    validate_cached_threads(run, manifest)

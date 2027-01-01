@@ -356,7 +356,7 @@ def _pending_candidates(project, cfg, out):
     for candidate in cfg['candidates']:
         cid = candidate['id']
         run = out/cid
-        if candidate_complete(run, expected):
+        if candidate_complete(run, expected, for_reuse=True):
             continue
         if 'task_preset' not in cfg and candidate_complete(run):
             old = json.loads((run/'state.json').read_text(encoding='utf-8'))
@@ -471,7 +471,7 @@ def automatic_post(project, cfg, output):
     """The last PBS batch may publish. The marker is a receipt, never cache authority."""
     from nmrflow import candidate_complete, resolve_calculation_paths
     expected = {'config': resolve_calculation_paths(cfg, project)}
-    if not all(candidate_complete(output/c['id'], expected) for c in cfg['candidates']):
+    if not all(candidate_complete(output/c['id'], expected, for_reuse=True) for c in cfg['candidates']):
         return
     try:
         return compare_ready(project, cfg, None, automatic=True)

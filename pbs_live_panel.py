@@ -131,7 +131,11 @@ def project_panel(s, *, english=False, busy=False, failure=None):
             ceiling = s["v62_dft_max"]
             choices = sorted(s.get("v62_cores", [8]))
             view += ['<div class="full"><small>', t("可导入工作台 V6.2 JSON，自动回填计算选项。站点 OMol 已核验。",
-                     "Studio V6.2 JSON fills in your calculation settings. Station OMol verified."), '</small></div>',
+                     "Studio V6.2 JSON fills in your calculation settings. Station OMol verified."), '</small>',
+                     '<small id="planError" class="alert" role="alert" hidden>',
+                     t("无法载入此方案。请核对 JSON、批准的模式、溶剂、核数与 DFT 上限，或重新选择结构文件。",
+                       "Cannot load this plan. Check the JSON, approved mode, solvent, cores and DFT limit, or select another structure."),
+                     '</small></div>',
                      '<label data-v62 hidden>', t("溶剂","Solvent"), '<select id="v62Solvent">']
             for name in CREST_ALPB_SOLVENTS:
                 view.append(f'<option value="{name}">{name}</option>')
@@ -145,7 +149,7 @@ def project_panel(s, *, english=False, busy=False, failure=None):
                 view.append(f'<option value="{n}"{disabled}>{n}{suffix}</option>')
             view += ['<option value="custom">', t("手动设置","Custom"), '</option></select></label>',
                      '<label id="customCoreField" data-v62 hidden>', t("手动核数","Custom core count"),
-                     '<input id="v62CustomCores" inputmode="numeric" pattern="[0-9]+" maxlength="7" '
+                     '<input id="v62CustomCores" inputmode="numeric" pattern="[0-9]+" '
                      'aria-describedby="cpuHint" required></label>',
                      '<small class="full" data-v62 id="cpuHint" hidden>',
                      t("站点已批准的核数为 ", "Approved CPU counts are "), ", ".join(map(str, choices)),
