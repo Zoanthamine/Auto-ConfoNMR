@@ -168,8 +168,38 @@ def _changes(prev, now):
     return out
 
 
-def _tree(root, identity, seen, previous, hz, candidates):
+def _member(read, pid, parent, identity, seen):
+    """Recheck a transient exec/exit on the same pinned proc directory, once."""
     uid, group, job = identity
+    for attempt in range(2):
+        if attempt:
+            time.sleep(.01)
+        kind, state, ppid, birth, ticks, count = _stat(read("stat"))
+        born, seq = seen.setdefault(pid, (birth, len(seen) + 1))
+        _require(born == birth)
+        if state in ("Z", "X", "x"):
+            return None
+        _require(parent is None or parent == ppid)
+        status = read("status")
+        _require(_field(status, b"Uid").split() == [str(uid).encode()] * 4
+                 and read("cgroup") == group)
+        try:
+            jobs, initial, mpi = _initial(read("environ"))
+        except PermissionError:
+            continue
+        if not jobs:
+            continue
+        _require(jobs == [job])  # A conflicting job is never retried.
+        try:
+            cwd = read("cwd") if kind in ("xtb", "orca", "crest") else None
+        except PermissionError:
+            continue
+        return kind, state, birth, ticks, count, seq, status, initial, mpi, cwd
+    raise PermissionError
+
+
+def _tree(root, identity, seen, previous, hz, candidates):
+    group = identity[1]
     pending, rows, current, masks = [(root, None)], [], {}, {}
     while pending:
         pid, parent = pending.pop()
@@ -177,23 +207,12 @@ def _tree(root, identity, seen, previous, hz, candidates):
             continue
         try:
             with _process(pid) as (read, tasks):
-                kind, state, ppid, birth, ticks, count = _stat(read("stat"))
-                born, seq = seen.setdefault(pid, (birth, len(seen) + 1))
-                _require(born == birth)
-                if state in ("Z", "X", "x"):
+                member = _member(read, pid, parent, identity, seen)
+                if member is None:
                     continue
-                _require(parent is None or parent == ppid)
-                status = read("status")
-                _require(_field(status, b"Uid").split() == [str(uid).encode()] * 4
-                         and read("cgroup") == group)
-                jobs, initial, mpi = _initial(read("environ"))
-                if not jobs and _stat(read("stat"))[1] in ("Z", "X", "x"):
-                    continue  # A child can release its environment as it exits.
-                _require(jobs == [job])
+                kind, state, birth, ticks, count, seq, status, initial, mpi, cwd = member
                 role = "orca_mpi" if kind == "orca" and mpi else kind
-                stage, candidate = "other", None
-                if kind in ("xtb", "orca", "crest"):
-                    stage, candidate = _stage(read("cwd"), candidates)
+                stage, candidate = _stage(cwd, candidates) if cwd else ("other", None)
                 stamp = time.monotonic()
                 data, states, allowed, children, union = {}, Counter(), [], [], set()
                 for tid in tasks():

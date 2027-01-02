@@ -3,7 +3,7 @@ from contextlib import contextmanager, redirect_stdout
 import io
 import json
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import observe
 
@@ -185,6 +185,42 @@ class ObserveTests(unittest.TestCase):
         rows, _ = self.tree()
         self.assertEqual(len(rows), 1)
         self.assertNotIn("xtb", self.roles)
+
+    @patch.object(observe.time, "sleep")
+    def test_transient_identity_is_rechecked_on_same_handle(self, sleep):
+        child = self.table[12342]
+        good = child["environ"]
+        for transient in (b"", PermissionError()):
+            with self.subTest(transient=transient):
+                self.opens.clear()
+                sleep.reset_mock()
+                child["environ"] = Mock(side_effect=[transient, good])
+                rows, _ = self.tree()
+                self.assertEqual(self.opens, [12341, 12342])
+                sleep.assert_called_once_with(.01)
+                self.assertEqual(rows[1]["role"], "xtb")
+        child["environ"] = Mock(side_effect=[PermissionError(), FileNotFoundError()])
+        rows, _ = self.tree()
+        self.assertEqual(len(rows), 1)
+
+    @patch.object(observe.time, "sleep")
+    def test_retry_cannot_bypass_membership(self, sleep):
+        child = self.table[12342]
+        for value, attempts in ((b"PBS_JOBID=1.other", 1), (b"", 2), (PermissionError(), 2)):
+            with self.subTest(value=value):
+                changed = Mock(side_effect=[value, value])
+                with patch.dict(child, environ=changed), self.assertRaises(PermissionError):
+                    self.tree()
+                self.assertEqual(changed.call_count, attempts)
+        for key, value in (("stat", stat("xtb", 12341, born=11112)),
+                           ("stat", stat("xtb", 12343)), ("cgroup", b"0::/other"),
+                           ("status", STATUS.replace(b"77777", b"44444"))):
+            with self.subTest(key=key):
+                changed = Mock(side_effect=[child[key], value])
+                env = Mock(side_effect=[b"", child["environ"]])
+                with patch.dict(child, {key: changed, "environ": env}), self.assertRaises(PermissionError):
+                    self.tree()
+                self.assertEqual(env.call_count, 1)
 
     def test_anonymous_json(self):
         node = dict(pbs_hosts=1, pbs_matches_node=True)

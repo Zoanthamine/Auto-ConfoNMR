@@ -73,7 +73,7 @@ python3 -B bench.py --xyz "$XYZ" --cores 8 --work "$WORK" --op freq \
 python3 -B observe.py --pid "$FLOW_PID" --interval 10 --samples 360 > out/live.jsonl
 ```
 
-观察器不能在登录节点跨机附加。它从 Linux procfs 读取目标进程属性、存活线程和子进程列表。PBS_JOBID 只用于匹配，Open MPI 秩标记只用于分类。无法验证或权限不足就停止。短命 xTB、脱离进程树的 MPI 工作进程可能漏采。计数差只覆盖可比较的存活线程。
+观察器不能在登录节点跨机附加。它从 Linux procfs 读取目标进程属性、存活线程和子进程列表。PBS_JOBID 只用于匹配，Open MPI 秩标记只用于分类。进程切换或退出时，若作业标记暂缺或读取环境、工作目录被拒绝，会在同一个进程目录句柄上等待 10 毫秒后重新核验一次。已退出的进程跳过，身份冲突或仍无法核验则停止。短命 xTB、脱离进程树的 MPI 工作进程可能漏采。计数差只覆盖可比较的存活线程。
 
 - `process_seq`、`parent_seq` 用于串联同一次观察中的父子进程。`first_seen_candidate` 按本次采样中首次看见的目录编号，不能直接当作离线配置序号。请结合阶段和时间核对。`initial_threads` 只保留启动时可识别的线程数、绑定模式和部分变量是否设置，无法反映 Torch 运行时实际线程池。
 - 关注 Python 主线程 `affinity_cpus` 和 `main_affinity_changed`，再看 xTB 的 `thread_affinity_union`。即使 Python 全线程并集很宽，启动外部进程的线程仍可能只允许使用一核。`parent_main_affinity_same` 只表示采样时与直接父进程主线程掩码相同。
