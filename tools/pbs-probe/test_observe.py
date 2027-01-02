@@ -193,6 +193,8 @@ class ObserveTests(unittest.TestCase):
         self.assertEqual(self.roles["orca"]["thread_affinity_union"], 5)
         self.assertEqual(self.roles["orca_mpi"], dict(processes=2, measured_processes=0,
                          thread_affinity_union=2, cpu_pct=None, members_changed=None,
+                         rank_coverage="ambiguous", ranks_seen=1, world_size=None,
+                         main_shared_cpus=None, main_masks_changed=None,
                          thread_affinity_union_changed=None))
         self.table[12346]["task/12346/status"] = STATUS.replace(b"0-3,9", b"2-3")
         with patch.object(observe.time, "monotonic", return_value=1.0):
@@ -221,6 +223,85 @@ class ObserveTests(unittest.TestCase):
         self.tree(second)
         self.assertTrue(self.roles["orca_mpi"]["members_changed"])
         self.assertFalse(self.roles["orca_mpi"]["thread_affinity_union_changed"])
+
+    def mpi_pair(self):
+        self.table[12342] = process(12342, "orca", 12341, b"12345 12346")
+        for rank, pid in enumerate((12345, 12346)):
+            p = self.table[pid] = process(pid, "orca_scf_mpi", 12342)
+            p["cwd"] = "/work/private/conformers/c0001/freq"
+            p["environ"] += b"\0OMPI_COMM_WORLD_RANK=%d\0OMPI_COMM_WORLD_SIZE=2" % rank
+            p["status"] = p[f"task/{pid}/status"] = STATUS.replace(
+                b"0-3,9", (b"8930-8931", b"8932-8933")[rank])
+
+    def test_mpi_coverage_and_leader_swap_without_union_change(self):
+        self.mpi_pair()
+        rows, first = self.tree()
+        role = self.roles["orca_mpi"]
+        self.assertEqual(role["rank_coverage"], "complete")
+        self.assertEqual(role["ranks_seen"], role["world_size"])
+        self.assertEqual(role["main_shared_cpus"], 0)
+        self.assertIsNone(role["main_masks_changed"])
+        self.assertEqual(sorted((r["mpi_rank"], r["mpi_size"]) for r in rows[2:]), [(0, 2), (1, 2)])
+        self.assertNotRegex(json.dumps([role, rows]), r"893[0-3]|1234[1-6]|private|OMPI_COMM")
+        a, b = self.table[12345], self.table[12346]
+        a["status"], b["status"] = b["status"], a["status"]
+        a["task/12345/status"], b["task/12346/status"] = a["status"], b["status"]
+        _, second = self.tree(first)
+        role = self.roles["orca_mpi"]
+        self.assertFalse(role["thread_affinity_union_changed"])
+        self.assertEqual(role["main_masks_changed"], 2)
+        a["status"] = b["status"]
+        _, third = self.tree(second)
+        self.assertEqual(self.roles["orca_mpi"]["main_shared_cpus"], 2)
+        self.assertEqual(self.roles["orca_mpi"]["main_masks_changed"], 1)
+        a["environ"], b["environ"] = b["environ"], a["environ"]
+        rows, _ = self.tree(third)
+        self.assertIsNone(self.roles["orca_mpi"]["main_masks_changed"])
+        self.assertIsNone(rows[-1]["cpu_pct"])
+
+    def test_mpi_subset_and_missing_masks(self):
+        self.mpi_pair()
+        _, first = self.tree()
+        self.table[12342]["task/12342/children"] = b"12346"
+        _, second = self.tree(first)
+        role = self.roles["orca_mpi"]
+        self.assertEqual(role["rank_coverage"], "partial")
+        self.assertEqual((role["ranks_seen"], role["world_size"]), (1, 2))
+        self.assertIsNone(role["main_masks_changed"])
+        self.table[12346]["status"] = STATUS.splitlines(keepends=True)[0]
+        self.tree(second)
+        self.assertIsNone(self.roles["orca_mpi"]["main_shared_cpus"])
+        self.assertIsNone(self.roles["orca_mpi"]["main_masks_changed"])
+
+    def test_mpi_conflicting_or_missing_environment(self):
+        self.mpi_pair()
+        p = self.table[12346]
+        rank = b"\0OMPI_COMM_WORLD_RANK="
+        size = b"\0OMPI_COMM_WORLD_SIZE="
+        for suffix, expected in (
+                (rank+b"1", "unknown"), (rank+b"1"+size+b"0", "unknown"),
+                (rank+b"1"+size+b"2"+size+b"2", "unknown"), (rank+b"1"+size+b"private", "unknown"),
+                (rank+b"1"+size+b"3", "ambiguous"), (rank+b"0"+size+b"2", "ambiguous"),
+                (rank+b"2"+size+b"2", "ambiguous"), (rank+b"1"+rank+b"0"+size+b"2", "ambiguous")):
+            with self.subTest(suffix=suffix):
+                p["environ"] = b"PBS_JOBID=" + JOB + suffix
+                rows, _ = self.tree()
+                role = self.roles["orca_mpi"]
+                self.assertEqual(role["rank_coverage"], expected)
+                self.assertIsNone(role["main_shared_cpus"])
+                self.assertNotIn("private", json.dumps(rows))
+        for bad in (b"1x", b"1\n", b" 1", b"-1", b"12345678"):
+            self.assertIs(observe._initial(rank + bad)[2], False)
+
+    def test_mpi_different_launchers_cannot_make_one_complete_world(self):
+        self.mpi_pair()
+        self.table[12342]["task/12342/children"] = b"12347 12348"
+        for launcher, pid in ((12347, 12345), (12348, 12346)):
+            self.table[launcher] = process(launcher, "mpirun", 12342, str(pid).encode())
+            self.table[pid]["stat"] = stat("orca_scf_mpi", launcher)
+        self.tree()
+        self.assertEqual(self.roles["orca_mpi"]["rank_coverage"], "ambiguous")
+        self.assertIsNone(self.roles["orca_mpi"]["main_shared_cpus"])
 
     def test_worker_thread_moves_without_leader_change(self):
         p = self.table[12342]

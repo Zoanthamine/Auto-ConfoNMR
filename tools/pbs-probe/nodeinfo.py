@@ -159,7 +159,7 @@ def _throttle(folder, version):
                 throttled_usec=micros)
 
 
-def _cpuset():
+def _cpuset(history=None):
     """Width of the effective cpuset, distinct from the observer's affinity."""
     version, folders = _chain("cpuset")
     if not folders:
@@ -178,6 +178,8 @@ def _cpuset():
             return None
         count += end - first + 1
         last = end
+    if history is not None:
+        history.append(raw)
     return count
 
 
@@ -198,7 +200,7 @@ def _pressure(text, prefix):
             for kind in ("some", "full")}
 
 
-def snapshot():
+def snapshot(cpuset_history=None):
     """Sample affinity, visible caps, memory, load and cumulative PSI/CPU counters."""
     result = {**_pbs(), **_cpu()}
     load = _read("/proc/loadavg").split()
@@ -215,12 +217,16 @@ def snapshot():
     limit, mem_owner, mem_state = _limits(mv, mems, False)
     cpu = cpus[0] if cpus else None
     current = "memory.current" if mv == 2 else "memory.usage_in_bytes"
-    result.update(cpu_cgroup_version=cv, memory_cgroup_version=mv, cpuset_cpus=_cpuset(),
+    masks = []
+    result.update(cpu_cgroup_version=cv, memory_cgroup_version=mv, cpuset_cpus=_cpuset(masks),
                   quota_cores=quota, cpu_limit_status=cpu_state,
                   memory_limit_bytes=limit, memory_limit_status=mem_state,
                   memory_current_bytes=_number(_read(mems[0] / current)) if mems else None,
                   memory_at_limit_bytes=_number(_read(mem_owner / current)) if mem_owner else None,
                   quota_is_parent=cpu_owner != cpu if cpu_owner else None)
+    if cpuset_history is not None:
+        result["cpuset_changed"] = masks != cpuset_history if masks and cpuset_history else None
+        cpuset_history[:] = masks  # Only the comparison leaves this process.
     counters = _throttle(cpu, cv)
     counters["cg_cpu_usage_usec"] = _cpu_usage(cpu, cv)
     counters.update({"limit_" + k: v for k, v in _throttle(cpu_owner, cv).items()})

@@ -16,16 +16,28 @@ class PathFixture(PurePosixPath):
         return True
 
 
-def sample(files):
+def sample(files, history=None):
     with patch.object(nodeinfo, "Path", PathFixture), \
             patch.object(nodeinfo, "_read", lambda p: files.get(str(p), "")), \
             patch.object(nodeinfo.socket, "gethostname", return_value="PrivateHost.site"), \
             patch.object(os, "sched_getaffinity", return_value={1, 2, 4}, create=True), \
             patch.dict(os.environ, {"PBS_NODEFILE": "/privatejob/nodefile"}):
-        return nodeinfo.snapshot()
+        return nodeinfo.snapshot(history)
 
 
 class NodeTests(unittest.TestCase):
+    def test_same_width_cpuset_move_and_missing_baseline(self):
+        path = "/cg/job/cpuset.cpus.effective"
+        data = {"/proc/self/cgroup": "0::/job",
+                "/proc/self/mountinfo": "41 40 0:25 / /cg rw - cgroup2 cgroup rw"}
+        history = []
+        for mask, changed in [("500-503", None), ("500-503", False), ("600-603", True),
+                              ("", None), ("500-503", None)]:
+            data[path] = mask
+            node = sample(data, history)
+            self.assertIs(node["cpuset_changed"], changed)
+            self.assertNotRegex(json.dumps(node), "500-503|600-603")
+
     def test_hierarchical_v2(self):
         files = {
             "/privatejob/nodefile": "PrivateHost\nPrivateHost\nPrivateHost",

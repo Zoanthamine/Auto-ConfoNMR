@@ -63,7 +63,8 @@ class FieldTests(unittest.TestCase):
     def test_published_inputs(self):
         self.assertFalse(PLAN["submit_pbs"] or PLAN["upload"])
         self.assertEqual(set(PLAN["files_sha256"]), {"field.py", "observe.py", "nodeinfo.py",
-                                                     "probe.py", "poolcheck.py", "bench.py"})
+                                                     "probe.py", "poolcheck.py", "bench.py",
+                                                     "handoff.py", "driver_log.py", "orca_progress.py"})
         for name, digest in PLAN["files_sha256"].items():
             self.assertEqual(hashlib.sha256((HERE/name).read_bytes()).hexdigest(), digest, name)
         for mode, profile in [("live", PLAN), *PLAN["optional_profiles"].items()]:
@@ -84,7 +85,8 @@ class FieldTests(unittest.TestCase):
         self.assertFalse(result.stdout or self.out.exists())
 
     def test_live_only_and_early_exit(self):
-        def live(pid, interval, samples):
+        def live(pid, interval, samples, *, detail):
+            self.assertTrue(detail)
             self.assertEqual((pid, interval, samples), (424242, 2, 1800))
             for i in (1, 2):
                 print(json.dumps(dict(sample=i, processes=[{"stage": "other"}, {"stage": "orca_freq"}],
@@ -116,11 +118,36 @@ class FieldTests(unittest.TestCase):
             capture.assert_not_called()
         self.assertFalse(self.out.exists())
 
+    def test_detail_summary_has_bounds_and_no_raw_events(self):
+        def live(*args, detail):
+            self.assertTrue(detail)
+            for i, status in enumerate(("baseline", "append", "gap", "unavailable"), 1):
+                print(json.dumps(dict(sample=i, scan_s=i * .125, processes=[
+                    dict(stage="orca_freq", orca_progress=dict(status=status, skipped_bytes=int(i == 1)))],
+                    by_role={"orca_mpi": {"rank_coverage": "complete" if i == 2 else "partial"}},
+                    handoff=dict(extra_checks=7 if i > 1 else 0, events=[
+                        dict(torch_mapping="not_seen" if i < 3 else "seen", child={"stage": "xtb_opt"})]))))
+        with patch.object(field.observe, "observe", live), \
+                patch.object(field.time, "perf_counter", side_effect=(8., 14.)), \
+                patch.object(field.time, "process_time", side_effect=(1., 1.006)):
+            info = self.invoke(self.command(PLAN))
+        self.assertEqual(info["detail"], dict(extra_checks=21, handoff_stages=["xtb_opt"], first_torch_mapping_sample=3,
+                                              orca_log_samples=3, orca_log_gaps=3))
+        self.assertEqual(info["samples_with_full_rank_set"], 1)
+        self.assertEqual(info["max_scan_s"], .5)
+        self.assertEqual(info["observer_cpu_s"], .006)
+        self.assertEqual(info["capture_s"], 6.)
+        self.assertEqual(info["observer_one_core_pct"], .1)
+        self.assertNotIn("events", info["detail"])
+        simple = self.command(PLAN)
+        simple.remove("--detail")
+        self.assertFalse(field.arguments(simple).detail)
+
     def test_interrupted_or_empty_stream_has_no_return_list(self):
-        def interrupted(*unused):
+        def interrupted(*unused, **kwargs):
             print('{"sample":1,"processes":[{"stage":"other"}],"by_role":{}}')
             raise PermissionError
-        for i, reader in enumerate((interrupted, lambda *unused: None)):
+        for i, reader in enumerate((interrupted, lambda *unused, **kwargs: None)):
             self.out = self.root/str(i)
             with patch.object(field.observe, "observe", reader):
                 self.invoke(self.command(PLAN), False)

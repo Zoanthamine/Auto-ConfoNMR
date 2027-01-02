@@ -32,6 +32,8 @@ def arguments(argv):
             mode.add_argument("--pid", type=int, required=True, help="Known nmrflow run PID in this job")
             mode.add_argument("--interval", type=float, default=2.)
             mode.add_argument("--samples", type=int, default=1800)
+            mode.add_argument("--detail", action="store_true",
+                              help="Include bounded handoff checks, Torch mapping and ORCA log markers")
             mode.add_argument("--position", choices=("first", "later", "only", "unknown"), default="unknown")
             continue
         mode.add_argument("--cores", type=int, required=True)
@@ -102,7 +104,7 @@ def capture(args, stream):
         return
     with redirect_stdout(stream):
         if args.mode == "live":
-            observe.observe(args.pid, args.interval, args.samples)
+            observe.observe(args.pid, args.interval, args.samples, detail=args.detail)
         elif benchmark(args) != 0:
             raise ValueError("Benchmark failed")
 
@@ -111,7 +113,10 @@ def inspect_output(args, path):
     """Validate completeness in bounded memory before publishing any return list."""
     digest = hashlib.sha256()
     count = mpi_samples = 0
-    stages = set()
+    mpi_complete = log_samples = log_gaps = pulses = 0
+    max_scan = 0.
+    torch_seen = None
+    stages, handoff_stages = set(), set()
     phases = []
     runs = 0
     expected_runs = 1 if getattr(args, "test", None) == "repeat" else 4
@@ -125,6 +130,22 @@ def inspect_output(args, path):
                     raise ValueError("Incomplete live sample")
                 stages.update(r["stage"] for r in row["processes"] if r["stage"] != "other")
                 mpi_samples += int("orca_mpi" in row["by_role"])
+                mpi_complete += int(row["by_role"].get("orca_mpi", {}).get("rank_coverage") == "complete")
+                max_scan = max(max_scan, row.get("scan_s", 0.))
+                handoff = row.get("handoff", {})
+                pulses += handoff.get("extra_checks", 0)
+                for event in handoff.get("events", []):
+                    if torch_seen is None and event.get("torch_mapping") == "seen":
+                        torch_seen = count
+                    stage = event.get("child", {}).get("stage")
+                    if stage and stage != "other":
+                        handoff_stages.add(stage)
+                for entry in row["processes"]:
+                    log = entry.get("orca_progress")
+                    if log:
+                        log_samples += int(log["status"] != "unavailable")
+                        log_gaps += int(log["status"] in ("gap", "unavailable") or bool(log["skipped_bytes"])
+                                        or any(e["event"] == "truncated" for e in log.get("events", [])))
             elif count == 1:
                 schema = "acn-pool-1" if args.mode == "pool" else "acn-bench-1"
                 if row["schema"] != schema or row["local"] is not False or row["cores"] != args.cores:
@@ -141,7 +162,12 @@ def inspect_output(args, path):
     if args.mode == "live":
         result.update(interval_s=args.interval, samples_requested=args.samples, position=args.position,
                       stages_seen=sorted(stages), samples_with_mpi=mpi_samples,
+                      samples_with_full_rank_set=mpi_complete, max_scan_s=max_scan,
                       ended_before_limit=count < args.samples)
+        if args.detail:
+            result["detail"] = dict(extra_checks=pulses, handoff_stages=sorted(handoff_stages),
+                                    first_torch_mapping_sample=torch_seen,
+                                    orca_log_samples=log_samples, orca_log_gaps=log_gaps)
     elif args.mode == "pool":
         if phases != ["entry", "numpy", "torch_import", "pass1_set_threads", "pass1_forward",
                       "pass1_released", "pass2_entry", "pass2_set_threads", "pass2_forward", "pass2_released"]:
@@ -172,12 +198,17 @@ def collect(args):
     filename = args.mode + ".jsonl"
     temp = out / (filename + ".partial")
     started = time.time()
+    start_clock, start_cpu = time.perf_counter(), time.process_time()
     with temp.open("x", encoding="utf-8", newline="\n") as stream:
         capture(args, stream)
     ended = time.time()
+    wall, cpu = time.perf_counter() - start_clock, time.process_time() - start_cpu
     result = dict(schema="acn-field-result-1", mode=args.mode, label=args.label,
                   started_unix_s=round(started, 3), ended_unix_s=round(ended, 3),
                   review_for_return=["field.json", filename], **inspect_output(args, temp))
+    if args.mode == "live":
+        result.update(observer_cpu_s=round(cpu, 6), capture_s=round(wall, 6),
+                      observer_one_core_pct=round(100 * cpu / wall, 4) if wall > 0 else None)
     temp.rename(out / filename)
     marker = out / "field.json.partial"
     marker.write_text(json.dumps(result, allow_nan=False, indent=2) + "\n", encoding="utf-8")
