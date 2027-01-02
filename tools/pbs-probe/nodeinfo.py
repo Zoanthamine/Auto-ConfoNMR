@@ -159,6 +159,39 @@ def _throttle(folder, version):
                 throttled_usec=micros)
 
 
+def _cpuset():
+    """Width of the effective cpuset, distinct from the observer's affinity."""
+    version, folders = _chain("cpuset")
+    if not folders:
+        return None
+    leaf = folders[0]
+    if version == 1:
+        raw = _read(leaf / "cpuset.effective_cpus") or _read(leaf / "cpuset.cpus")
+    else:
+        raw = _read(leaf / "cpuset.cpus.effective")
+    count, last = 0, -1
+    for item in raw.split(","):
+        if not re.fullmatch(r"\d{1,8}(?:-\d{1,8})?", item):
+            return None
+        first, end = int(item.split("-")[0]), int(item.split("-")[-1])
+        if first <= last or end < first:
+            return None
+        count += end - first + 1
+        last = end
+    return count
+
+
+def _cpu_usage(folder, version):
+    # In a v1 hierarchy cpuacct need not share the cpu controller's mount.
+    acct_version, acct = _chain("cpuacct")
+    if acct_version == 1 and acct:
+        ns = _number(_read(acct[0] / "cpuacct.usage"))
+        return ns // 1000 if ns is not None else None
+    if version == 2 and folder:
+        return _pairs(_read(folder / "cpu.stat")).get("usage_usec")
+    return None
+
+
 def _pressure(text, prefix):
     totals = dict(re.findall(r"^(some|full) .*\btotal=(\d+)\s*$", text, re.M))
     return {prefix + "_" + kind + "_usec": _number(totals.get(kind, ""))
@@ -182,13 +215,14 @@ def snapshot():
     limit, mem_owner, mem_state = _limits(mv, mems, False)
     cpu = cpus[0] if cpus else None
     current = "memory.current" if mv == 2 else "memory.usage_in_bytes"
-    result.update(cpu_cgroup_version=cv, memory_cgroup_version=mv,
+    result.update(cpu_cgroup_version=cv, memory_cgroup_version=mv, cpuset_cpus=_cpuset(),
                   quota_cores=quota, cpu_limit_status=cpu_state,
                   memory_limit_bytes=limit, memory_limit_status=mem_state,
                   memory_current_bytes=_number(_read(mems[0] / current)) if mems else None,
                   memory_at_limit_bytes=_number(_read(mem_owner / current)) if mem_owner else None,
                   quota_is_parent=cpu_owner != cpu if cpu_owner else None)
     counters = _throttle(cpu, cv)
+    counters["cg_cpu_usage_usec"] = _cpu_usage(cpu, cv)
     counters.update({"limit_" + k: v for k, v in _throttle(cpu_owner, cv).items()})
     for resource in ("cpu", "io", "memory"):
         counters.update(_pressure(_read("/proc/pressure/" + resource), "host_" + resource))
@@ -207,6 +241,7 @@ def delta(before, after):
         a, b = first.get(key), last.get(key)
         same = before.get("node_hash") == after.get("node_hash")
         if key.startswith("limit_"):
-            same &= before.get("quota_cores") == after.get("quota_cores")
+            same &= (before.get("quota_cores") == after.get("quota_cores")
+                     and before.get("quota_is_parent") == after.get("quota_is_parent"))
         result[key] = b - a if same and a is not None and b is not None and b >= a else None
     return result

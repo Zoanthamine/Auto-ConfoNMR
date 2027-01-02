@@ -7,14 +7,17 @@ ptrace, scheduler commands, command lines or writes to the observed project.
 import argparse
 from collections import Counter
 from contextlib import contextmanager
+import hashlib
 import json
 import math
 import os
+from pathlib import PurePosixPath
 import re
 import sys
 import time
 
 import nodeinfo
+from probe import stage_kind
 
 
 def _require(condition):
@@ -28,12 +31,10 @@ def _process(pid):
     directory = os.open(f"/proc/{pid}", os.O_RDONLY | os.O_DIRECTORY)
     try:
         def read(name):
+            if name == "cwd":
+                return os.readlink(name, dir_fd=directory)
             fd = os.open(name, os.O_RDONLY, dir_fd=directory)
             with os.fdopen(fd, "rb") as f:
-                if name == "environ":
-                    # Procfs provides no single-key lookup. Retain only PBS_JOBID.
-                    return [entry[10:] for entry in f.read().split(b"\0")
-                            if entry.startswith(b"PBS_JOBID=")]
                 return f.read()
 
         def tasks():
@@ -47,13 +48,40 @@ def _process(pid):
         os.close(directory)
 
 
+def _initial(raw):
+    """Filter /proc/.../environ immediately. This is exec-time, not live BLAS/Torch state."""
+    present = (b"OMP_PLACES", b"GOMP_CPU_AFFINITY", b"KMP_AFFINITY")
+    threads = {key.decode("ascii") + "_set": False for key in present}
+    jobs, mpi = [], False
+    for entry in raw.split(b"\0"):
+        key, _, value = entry.partition(b"=")
+        if key == b"PBS_JOBID":
+            jobs.append(value)
+        elif key == b"OMPI_COMM_WORLD_RANK" and re.fullmatch(rb"[0-9]{1,7}", value):
+            mpi = True
+        elif key in present:
+            threads[key.decode("ascii") + "_set"] = True
+        elif key == b"OMP_PROC_BIND":
+            modes = [v.strip().lower() for v in value.split(b",", 8)]
+            valid = (b"master", b"primary", b"close", b"spread")
+            if modes in ([b"true"], [b"false"]) or (len(modes) <= 8 and all(m in valid for m in modes)):
+                threads["OMP_PROC_BIND"] = [m.decode("ascii") for m in modes]
+        elif key == b"OMP_NUM_THREADS" and re.fullmatch(rb"\s*\d{1,7}(?:\s*,\s*\d{1,7}){0,7}\s*", value):
+            threads["OMP_NUM_THREADS"] = [int(n) for n in value.split(b",")]
+        elif key in (b"OMP_THREAD_LIMIT", b"OMP_MAX_ACTIVE_LEVELS", b"MKL_NUM_THREADS",
+                    b"OPENBLAS_NUM_THREADS", b"BLIS_NUM_THREADS", b"NUMEXPR_NUM_THREADS"):
+            if re.fullmatch(rb"[0-9]{1,7}", value):
+                threads[key.decode("ascii")] = int(value)
+    return jobs, threads, mpi
+
+
 def _job():
     job = os.environ.get("PBS_JOBID", "")
     _require(sys.platform == "linux" and os.getuid() == os.geteuid()
              and re.fullmatch(r"[0-9]+(?:\[[0-9]*\])?(?:\.[a-zA-Z0-9][a-zA-Z0-9_-]*)+", job))
     with _process("self") as (read, _):
         cg = read("cgroup")
-        _require(cg.strip() and read("environ") == [job.encode()])
+        _require(cg.strip() and _initial(read("environ"))[0] == [job.encode()])
     return os.getuid(), cg, job.encode()
 
 
@@ -96,9 +124,21 @@ def _affinity(raw):
     return cpus
 
 
+def _stage(cwd, candidates):
+    """Keep only classified cwd suffixes and a session-local candidate ordinal."""
+    stage = stage_kind(cwd)
+    if stage == "other":
+        return stage, None
+    for folder in PurePosixPath(cwd).parents:
+        if folder.name in ("sampling", "conformers"):
+            key = hashlib.sha256(os.fsencode(str(folder.parent))).digest()
+            return stage, candidates.setdefault(key, len(candidates) + 1)
+    return stage, None
+
+
 def _task(read, tid):
     prefix = f"task/{tid}/"
-    _, state, _, birth, _, _ = _stat(read(prefix + "stat"))
+    _, state, _, birth, ticks, _ = _stat(read(prefix + "stat"))
     status = read(prefix + "status")
     try:
         sched = read(prefix + "schedstat").split()
@@ -106,7 +146,7 @@ def _task(read, tid):
         sched = []  # Optional kernel feature.
     counters = (int(sched[1]) if len(sched) >= 2 else None,
                 *[int(v) if (v := _field(status, key)) else None
-                  for key in (b"voluntary_ctxt_switches", b"nonvoluntary_ctxt_switches")])
+                  for key in (b"voluntary_ctxt_switches", b"nonvoluntary_ctxt_switches")], ticks)
     try:
         children = [int(v) for v in read(prefix + "children").split()]
     except FileNotFoundError:
@@ -118,6 +158,7 @@ def _task(read, tid):
 def _changes(prev, now):
     common = prev.keys() & now.keys()
     out = {"matched_threads": len(common)}
+    out["threads_with_cpu_ticks"] = sum(now[t][3] > prev[t][3] for t in common) if common else None
     for i, key in enumerate(("runqueue_wait_s", "voluntary_switches", "involuntary_switches")):
         pairs = [(prev[t][i], now[t][i]) for t in common]
         out[key] = None
@@ -127,9 +168,9 @@ def _changes(prev, now):
     return out
 
 
-def _tree(root, identity, seen, previous, hz):
+def _tree(root, identity, seen, previous, hz, candidates):
     uid, group, job = identity
-    pending, rows, current = [(root, None)], [], {}
+    pending, rows, current, masks = [(root, None)], [], {}, {}
     while pending:
         pid, parent = pending.pop()
         if pid in current or pid == os.getpid():
@@ -137,13 +178,22 @@ def _tree(root, identity, seen, previous, hz):
         try:
             with _process(pid) as (read, tasks):
                 kind, state, ppid, birth, ticks, count = _stat(read("stat"))
-                _require(seen.setdefault(pid, birth) == birth)
+                born, seq = seen.setdefault(pid, (birth, len(seen) + 1))
+                _require(born == birth)
                 if state in ("Z", "X", "x"):
                     continue
                 _require(parent is None or parent == ppid)
                 status = read("status")
                 _require(_field(status, b"Uid").split() == [str(uid).encode()] * 4
-                         and read("cgroup") == group and read("environ") == [job])
+                         and read("cgroup") == group)
+                jobs, initial, mpi = _initial(read("environ"))
+                if not jobs and _stat(read("stat"))[1] in ("Z", "X", "x"):
+                    continue  # A child can release its environment as it exits.
+                _require(jobs == [job])
+                role = "orca_mpi" if kind == "orca" and mpi else kind
+                stage, candidate = "other", None
+                if kind in ("xtb", "orca", "crest"):
+                    stage, candidate = _stage(read("cwd"), candidates)
                 stamp = time.monotonic()
                 data, states, allowed, children, union = {}, Counter(), [], [], set()
                 for tid in tasks():
@@ -157,40 +207,63 @@ def _tree(root, identity, seen, previous, hz):
                         allowed.append(len(mask))
                         union.update(mask)
                     children.extend(kids)
-                _require(_stat(read("stat"))[3] == birth and read("cgroup") == group)
+                final = _stat(read("stat"))
+                if final[1] in ("Z", "X", "x"):
+                    continue
+                _require(final[3] == birth and read("cgroup") == group)
         except (FileNotFoundError, ProcessLookupError):
             continue
         pending.extend((child, pid) for child in children)
-        current[pid] = stamp, ticks, data, kind
-        start, old, prior, prior_kind = previous.get(pid, (stamp, ticks, {}, kind))
+        # A new role (exec) or a change of stage should not absorb prior CPU time.
+        tag = role, stage, candidate
+        leader = _affinity(status)
+        current[pid] = stamp, ticks, data, tag, leader
+        start, old, prior, prior_tag, last_leader = previous.get(pid, (stamp, ticks, {}, tag, None))
+        parent_leader = current[parent][4] if parent is not None else None
         cpu = None
-        if stamp > start and ticks >= old and kind == prior_kind:
+        if stamp > start and ticks >= old and tag == prior_tag:
             cpu = round(100 * (ticks - old) / hz / (stamp - start), 2)
-        rows.append(dict(kind=kind, state=state, threads=count, thread_states=dict(states),
-                         affinity_cpus=len(_affinity(status)) or None,
+        masks.setdefault(role, set()).update(union)
+        rows.append(dict(kind=kind, role=role, process_seq=seq,
+                         parent_seq=seen[parent][1] if parent is not None else None,
+                         stage=stage, first_seen_candidate=candidate, initial_threads=initial,
+                         state=state, threads=count, thread_states=dict(states),
+                         affinity_cpus=len(leader) or None,
+                         main_affinity_changed=(leader != last_leader if leader and last_leader else None),
+                         parent_main_affinity_same=(leader == parent_leader if leader and parent_leader else None),
                          thread_affinity_union=len(union) or None, thread_affinity_min=min(allowed, default=None),
                          thread_affinity_max=max(allowed, default=None), cpu_pct=cpu,
-                         **_changes(prior if kind == prior_kind else {}, data)))
-    return rows, current
+                         **_changes(prior if tag == prior_tag else {}, data)))
+    # MPI processes can share the same cores. Never add affinity counts.
+    by_role = {}
+    for role, mask in masks.items():
+        members = [r for r in rows if r["role"] == role]
+        cpus = [r["cpu_pct"] for r in members if r["cpu_pct"] is not None]
+        by_role[role] = dict(processes=len(members), measured_processes=len(cpus),
+                             thread_affinity_union=len(mask) or None,
+                             cpu_pct=round(sum(cpus), 2) if cpus else None)
+    return rows, current, by_role
 
 
 def observe(pid, interval, samples):
     identity = _job()
     hz = os.sysconf("SC_CLK_TCK")
-    seen, previous, before = {}, {}, None
+    seen, previous, candidates = {}, {}, {}
+    before, last_start = None, None
     _require(pid != os.getpid())
     for i in range(samples):
         start = time.monotonic()
         node = nodeinfo.snapshot()
         _require(node["pbs_hosts"] == 1 and node["pbs_matches_node"] is True and _job() == identity)
-        rows, previous = _tree(pid, identity, seen, previous, hz)
+        rows, previous, by_role = _tree(pid, identity, seen, previous, hz, candidates)
         if not rows:
             _require(i > 0)
             return
-        payload = dict(sample=i + 1, time_unix_s=round(time.time(), 3), processes=rows,
+        payload = dict(sample=i + 1, time_unix_s=round(time.time(), 3), processes=rows, by_role=by_role,
+                       interval_s=round(start-last_start, 6) if last_start is not None else None,
                        node=node, delta=nodeinfo.delta(before, node) if before else None)
         print(json.dumps(payload, separators=(",", ":"), allow_nan=False), flush=True)
-        before = node
+        before, last_start = node, start
         if i + 1 < samples:
             time.sleep(max(0., interval - (time.monotonic() - start)))
 

@@ -20,7 +20,8 @@ def stat(name, parent, born=11111, ticks=22):
 
 
 def process(pid, name, ppid, children=b""):
-    return {"stat": stat(name, ppid), "status": STATUS, "environ": [JOB], "cgroup": GROUP,
+    return {"stat": stat(name, ppid), "status": STATUS, "environ": b"PBS_JOBID=" + JOB,
+            "cgroup": GROUP, "cwd": "/private/work/first/sampling/c0008/sph",
             f"task/{pid}/stat": stat(name, ppid), f"task/{pid}/status": STATUS,
             f"task/{pid}/schedstat": b"1000 1234 1", f"task/{pid}/children": children}
 
@@ -31,7 +32,7 @@ class ObserveTests(unittest.TestCase):
         self.table = {12341: process(12341, "private)name", 2, b"12342"),
                       12342: process(12342, "xtb", 12341),
                       12343: process(12343, "other", 2)}
-        self.seen, self.opens = {}, []
+        self.seen, self.opens, self.candidates = {}, [], {}
 
         @contextmanager
         def fake(pid):
@@ -41,7 +42,8 @@ class ObserveTests(unittest.TestCase):
             def read(key):
                 if key not in self.table[pid]:
                     raise FileNotFoundError
-                return self.table[pid][key]
+                value = self.table[pid][key]
+                return value() if callable(value) else value
             yield read, lambda: [int(key.split("/")[1]) for key in self.table[pid]
                                  if key.startswith("task/") and key.endswith("/stat")]
         self.enter_patch(patch.object(observe, "_process", fake))
@@ -52,13 +54,16 @@ class ObserveTests(unittest.TestCase):
         self.addCleanup(patcher.stop)
 
     def tree(self, prev=None):
-        return observe._tree(12341, self.identity, self.seen, prev or {}, 100)
+        rows, current, self.roles = observe._tree(12341, self.identity, self.seen, prev or {},
+                                                  100, self.candidates)
+        return rows, current
 
     def test_process_and_thread_deltas(self):
         with patch.object(observe.time, "monotonic", side_effect=[1., 1., 3., 3.]):
             rows, prev = self.tree()
             self.assertIsNone(rows[1]["cpu_pct"])
             self.table[12342].update({"stat": stat("xtb", 12341, ticks=422),
+                                     "task/12342/stat": stat("xtb", 12341, ticks=422),
                                      "task/12342/schedstat": b"9 300001234 3",
                                      "task/12342/status": STATUS.replace(b": 13", b": 16")})
             rows, _ = self.tree(prev)
@@ -67,11 +72,14 @@ class ObserveTests(unittest.TestCase):
         self.assertEqual(rows[1]["cpu_pct"], 200)
         self.assertEqual(rows[1]["involuntary_switches"], 3)
         self.assertEqual(rows[1]["runqueue_wait_s"], 0.3)
+        self.assertEqual(rows[1]["threads_with_cpu_ticks"], 1)
+        self.assertEqual(rows[1]["parent_seq"], rows[0]["process_seq"])
+        self.assertEqual(self.roles["xtb"]["cpu_pct"], 200)
 
     def test_fail_closed(self):
         for key, value in (("status", STATUS.replace(b"77777", b"44444")),
-                           ("cgroup", b"0::/other"), ("environ", [b"44445.private-server"]),
-                           ("environ", []), ("stat", stat("xtb", 12343))):
+                           ("cgroup", b"0::/other"), ("environ", b"PBS_JOBID=44445.private-server"),
+                           ("environ", b""), ("stat", stat("xtb", 12343))):
             with self.subTest(key=key), patch.dict(self.table[12342], {key: value}):
                 with self.assertRaises(PermissionError):
                     self.tree()
@@ -104,6 +112,79 @@ class ObserveTests(unittest.TestCase):
         rows, _ = self.tree()
         self.assertEqual(rows[1]["thread_affinity_union"], 6)
         self.assertEqual(rows[1]["thread_affinity_min"], 2)
+
+    def test_equal_width_affinity_change_and_inheritance(self):
+        rows, previous = self.tree()
+        self.assertTrue(rows[1]["parent_main_affinity_same"])
+        self.assertIsNone(rows[0]["main_affinity_changed"])
+        self.assertIsNone(rows[0]["parent_main_affinity_same"])
+        # Different processors, same count. Process and thread masks need not be equal.
+        self.table[12341]["status"] = STATUS.replace(b"0-3,9", b"5-8,10")
+        changed, _ = self.tree(previous)
+        self.assertEqual(changed[0]["affinity_cpus"], rows[0]["affinity_cpus"])
+        self.assertTrue(changed[0]["main_affinity_changed"])
+        self.assertFalse(changed[1]["parent_main_affinity_same"])
+        self.assertFalse(changed[1]["main_affinity_changed"])
+
+    def test_thread_environment_and_candidate_transitions(self):
+        self.table[12341]["stat"] = stat("python3.12", 2)
+        self.table[12342]["environ"] += (b"\0OMP_NUM_THREADS=8, 1\0MKL_NUM_THREADS=1"
+                                       b"\0OMP_PROC_BIND=SPREAD, close\0OMP_PLACES=private"
+                                       b"\0KMP_AFFINITY=private"
+                                       b"\0OPENBLAS_NUM_THREADS=private\0HOME=/private\0OTHER=98765")
+        rows, last = self.tree()
+        self.assertEqual(rows[1]["initial_threads"], dict(OMP_NUM_THREADS=[8, 1], MKL_NUM_THREADS=1,
+                         OMP_PROC_BIND=["spread", "close"], OMP_PLACES_set=True,
+                         KMP_AFFINITY_set=True, GOMP_CPU_AFFINITY_set=False))
+        for v in (b"private", b"spread,true", b"primary,private", b"close," * 10):
+            self.assertNotIn("OMP_PROC_BIND", observe._initial(b"OMP_PROC_BIND=" + v)[1])
+        self.assertEqual(rows[1]["stage"], "xtb_sph")
+        self.assertEqual(rows[1]["first_seen_candidate"], 1)
+        self.assertEqual(rows[0]["role"], "python")
+        self.assertNotRegex(json.dumps(rows), r"98765|private|first/|44444")
+        self.table[12342]["cwd"] = "/private/work/first/conformers/c0001/sph"
+        changed, last = self.tree(last)
+        self.assertEqual(changed[1]["stage"], "xtb_endpoint_sph")
+        self.assertEqual(changed[1]["first_seen_candidate"], 1)
+        self.assertIsNone(changed[1]["cpu_pct"])
+        self.table[12341]["task/12341/children"] = b"12345"
+        self.table[12345] = process(12345, "xtb", 12341)
+        self.table[12345]["cwd"] = "/private/work/second/sampling/c0001/alpb"
+        new, _ = self.tree(last)
+        self.assertEqual(new[0]["process_seq"], rows[0]["process_seq"])
+        self.assertNotEqual(new[1]["process_seq"], rows[1]["process_seq"])
+        self.assertEqual(new[1]["first_seen_candidate"], 2)
+        self.assertIsNone(new[1]["cpu_pct"])
+
+    def test_orca_mpi_union_excludes_driver_and_avoids_double_count(self):
+        self.table[12342] = process(12342, "orca", 12341, b"12345 12346")
+        for pid in (12345, 12346):
+            p = self.table[pid] = process(pid, "orca_scf_mpi", 12342)
+            p["environ"] += b"\0OMPI_COMM_WORLD_RANK=1"
+            p[f"task/{pid}/status"] = STATUS.replace(b"0-3,9", b"0-1")
+        for pid in (12342, 12345, 12346):
+            self.table[pid]["cwd"] = "/work/name/conformers/c0002/freq"
+        with patch.object(observe.time, "monotonic", return_value=0.0):
+            rows, previous = self.tree()
+        self.assertEqual(rows[1]["stage"], "orca_freq")
+        self.assertEqual(self.roles["orca"]["thread_affinity_union"], 5)
+        self.assertEqual(self.roles["orca_mpi"], dict(processes=2, measured_processes=0,
+                         thread_affinity_union=2, cpu_pct=None))
+        self.table[12346]["task/12346/status"] = STATUS.replace(b"0-3,9", b"2-3")
+        with patch.object(observe.time, "monotonic", return_value=1.0):
+            self.tree(previous)
+        self.assertEqual(self.roles["orca_mpi"]["thread_affinity_union"], 4)
+        self.assertEqual(self.roles["orca_mpi"]["measured_processes"], 2)
+
+    def test_short_lived_child(self):
+        child = self.table[12342]
+        def exiting():
+            child["stat"] = stat("xtb", 12341).replace(b") S ", b") Z ")
+            return b""
+        child["environ"] = exiting
+        rows, _ = self.tree()
+        self.assertEqual(len(rows), 1)
+        self.assertNotIn("xtb", self.roles)
 
     def test_anonymous_json(self):
         node = dict(pbs_hosts=1, pbs_matches_node=True)

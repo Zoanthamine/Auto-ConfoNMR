@@ -25,4 +25,4 @@ if [[ "${ACN_TEST:-}" == storage ]]; then
 fi
 result=$(mktemp "$base/acn-run-XXXXXXXX.jsonl")
 printf 'Probe output: %s\n' "$(basename -- "$result")"
-"${ACN_PYTHON:-python3}" -B "$base/bench.py" "${args[@]}" > "$result"
+"${ACN_PYTHON:-${CONFONMR_PYTHON:-python3}}" -B "$base/bench.py" "${args[@]}" > "$result"

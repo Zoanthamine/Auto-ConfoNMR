@@ -1,6 +1,23 @@
 # 可选的节点复测与观察
 
-[首轮只读扫描](README.md)无需本页操作。以下各项均需单独授权。使用本目录下的整套工具，在工程外的私有工作目录内准备好存放结果的 out 子目录。
+[首轮只读扫描](README.md)无需现场操作。以下节点测试和旁路观察均需单独授权。使用本目录下的整套工具，在工程外的私有工作目录内准备好存放结果的 out 子目录。
+
+## 候选交接和单步耗时
+
+1. 先确认 A、B 是否在同一条 `nmrflow run` 内。逐批 PBS 作业、单候选任务以及前置 `check` 各有自己的解释器。完全命中缓存的候选可能跳过模型。先核对工作量、首次和补救调用数，再比较同一阶段的单次耗时。
+2. 同批次的 `nmrflow.execute` 复用 Python 进程。候选退出时清理了运行上下文。`v62_proxy.Omol` 设置 Torch intra-op 线程数，释放模型后进程内运行库状态可能保留。xTB 和 ORCA 启动独立程序时会获得各自的环境设置，还可能继承启动线程的 CPU 掩码。Open MPI 可以再次绑核。只看 Python 线程总数或 xTB 打印的线程数会漏掉这个差异。
+3. 建议对齐 A 的首轮 GFN2、首次模型加载与预测、后续 ALPB/gas、SPH、ORCA 及 B 的首轮 GFN2。若在获准的测试副本中加只读打点，分别在导入 Torch 前后、设置线程数后、加载模型后、首帧预测和不变性检查后、启动外部命令前及 B 入口记录主线程掩码与线程并集。Torch 已初始化后再查 intra/inter-op，避免测量本身提前加载运行库。旁路采样无法精确定位 Python 内部函数边界。
+4. 对 ORCA 先固定几何、方法、溶剂、网格、MaxCore、核数、构建和续算条件，按 `TOTAL RUN TIME` 看整步。再对照 `scf_iterations` 与原日志收敛循环数，区分循环增多和单轮变慢。频率的 `scf_response`、性质积分 `property_integrals`、启动 `startup` 单独看。优化可能包含多轮 SCF，不能拿最后一次迭代数除整步时间。缺失行或取整为零的分段不做倍数比较。
+
+### 可选的两轮 CPU 对照
+
+仅在独立分配的 Linux PBS 单节点作业内，加载相同的项目环境、NumPy 和 Torch，令示例中的 8 与实际申请一致。不要与正式计算争用资源。此测试执行两轮小矩阵 CPU 运算，不加载 OMol 权重，不读取工程，也不调整绑核。
+
+```bash
+OMP_NUM_THREADS=8 "${CONFONMR_PYTHON:-python3}" -B poolcheck.py --cores 8 > out/pool.jsonl
+```
+
+观察 `entry`、`numpy`、`torch_import`、第一轮设置和前向、释放层及 `pass2_entry`。Linux 上 `main_cpus` 是调用线程可用宽度，`union_cpus` 是所有线程的并集宽度。每个阶段另起一个隔离 Python，`exec_cpus` 和 `exec_matches_main` 用来检查它继承的掩码。这个合成对照只验证运行库机制，不能替代真实 OMol 或 MPI 测量。仅在非集群工作站自测时可加 `--local`，缺少 Linux 接口时省略亲和性字段。
 
 ## 同一节点复测固定输入，按需执行
 
@@ -8,7 +25,7 @@
 
 ### 最短路径
 
-`bench.pbs` 是独立 xTB 示例。默认 pub_cpu、8 核、30 分钟。请按站点修改这份副本，保持 ACN_CORES 与申请一致，使用与原工程相同且可信的站点环境。示例会启动 4 次小样本 SPH。以下命令仅供获准后由合作者在探针目录执行一次。
+`bench.pbs` 是独立 xTB 示例。默认 pub_cpu、8 核、30 分钟。请按站点修改这份副本，保持 ACN_CORES 与申请一致，使用与原工程相同且可信的站点环境。加载环境后优先选用 `ACN_PYTHON`，其次为 `CONFONMR_PYTHON`，最后回退到 `python3`。示例会启动 4 次小样本 SPH。以下命令仅供获准后由合作者在探针目录执行一次。
 
 ```bash
 export ACN_XTB=/absolute/path/to/xtb
@@ -56,10 +73,12 @@ python3 -B bench.py --xyz "$XYZ" --cores 8 --work "$WORK" --op freq \
 python3 -B observe.py --pid "$FLOW_PID" --interval 10 --samples 360 > out/live.jsonl
 ```
 
-观察器不能在登录节点跨机附加。它从 Linux procfs 读取目标进程属性、存活线程和子进程列表，读取环境时仅保留 PBS_JOBID 做匹配。无法验证或权限不足就停止。此时跳过观察，仍可做前两步。短命 xTB、MPI 重托管进程可能漏采。计数差只覆盖可比较的存活线程。
+观察器不能在登录节点跨机附加。它从 Linux procfs 读取目标进程属性、存活线程和子进程列表。PBS_JOBID 只用于匹配，Open MPI 秩标记只用于分类。无法验证或权限不足就停止。短命 xTB、脱离进程树的 MPI 工作进程可能漏采。计数差只覆盖可比较的存活线程。
 
-- `cpu_pct` 中 100 代表一个逻辑 CPU。结合 `thread_affinity_union`、`runqueue_wait_s`、`involuntary_switches` 看线程可用范围和等待。单个线程绑定一核可能正常，应看并集。
-- `quota_cores`、`physical_cores`、`affinity_cpus` 与申请值对照。`nr_throttled`、`throttled_usec` 是所属组增量，`limit_` 前缀是可见最紧 CPU 限制那层。两套可能相同，不能相加。`cg_*` 与 `host_*` 压力含组内或全机其他活动。`cpu_mhz_avg` 只是采样瞬间可见逻辑 CPU 的报告均值。空值表示未知。
+- `process_seq`、`parent_seq` 用于串联同一次观察中的父子进程。`first_seen_candidate` 按本次采样中首次看见的目录编号，不能直接当作离线配置序号。请结合阶段和时间核对。`initial_threads` 只保留启动时可识别的线程数、绑定模式和部分变量是否设置，无法反映 Torch 运行时实际线程池。
+- 关注 Python 主线程 `affinity_cpus` 和 `main_affinity_changed`，再看 xTB 的 `thread_affinity_union`。即使 Python 全线程并集很宽，启动外部进程的线程仍可能只允许使用一核。`parent_main_affinity_same` 只表示采样时与直接父进程主线程掩码相同。
+- `by_role` 分别统计 Python、xTB、ORCA 和带 Open MPI 秩标记的 `orca_mpi`。比较 MPI 进程的掩码并集，勿将宽度相加。无秩标记或未采到的进程不能判定为串行。`cpu_pct` 中 100 代表一个逻辑 CPU，同时看 `measured_processes`、`threads_with_cpu_ticks`、`runqueue_wait_s` 和 `involuntary_switches`。
+- 将有效 `cpuset_cpus`、`quota_cores` 和申请值对照。`node.affinity_cpus` 仅代表观察器本身。`delta.cg_cpu_usage_usec / (interval_s × 1000000)` 估算整组实际使用的逻辑核数。`nr_throttled`、`throttled_usec` 是所属组增量，`limit_` 前缀是可见最紧 CPU 限制那层。两套可能相同，不能相加。可用范围宽但限流增长时查配额，排队和 CPU 压力高时查争用，I/O 压力高时再查存储。`cg_*` 与 `host_*` 压力含组内或全机其他活动。`cpu_mhz_avg` 只是采样瞬间报告均值。空值表示未知。
 - `reported_cpu_wall` 是工具输出的 CPU 时间/墙钟时间。`waited_cpu_wall` 来自系统回收的子进程，可能遗漏 MPI 工作。真加速比用同输入 `T1/TN`，并行效率用 `T1/(N×TN)`。`estimated_wall_min` 是程序中途预估。
 
-**分享前复核。** 只需上述 JSON/JSONL 和简短说明。工具不导出结构、能量、完整路径、原日志、原始主机名、用户名、作业号和环境变量值。文件和节点摘要可跨记录关联，时间及资源信息仍可能敏感。请按站点规则审阅，不要转发 stderr、PBS 标准输出、环境脚本、注册信息或原始工程。
+**分享前复核。** 只需私下提供选做项目的 JSON/JSONL 和简短说明。工具不导出结构、能量、完整路径、原日志、原始主机名、用户名、作业号或完整环境。文件和节点摘要可跨记录关联，线程设置、时间及资源信息仍可能敏感。请按站点规则审阅，不要转发 stderr、PBS 标准输出、环境脚本、注册信息或原始工程。

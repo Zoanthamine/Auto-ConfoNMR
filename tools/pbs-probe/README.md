@@ -31,7 +31,7 @@ python3 -I -B probe.py collect --slow "/path/to/slow" --out acn-report
 
 ### 维护者验证
 
-从仓库根目录运行 `python3 -B -m unittest discover -s tools/pbs-probe -v`。单元测试使用临时工程和模拟节点，不触发实际计算。
+从仓库根目录运行 `python3 -B -m unittest discover -s tools/pbs-probe -v`。Linux 和 Windows CI 在安装应用依赖前独立执行这组测试。测试使用临时工程和模拟节点，不依赖科学软件或 PBS。
 
 ### 如何读结果
 
@@ -41,7 +41,15 @@ python3 -I -B probe.py collect --slow "/path/to/slow" --out acn-report
 | `candidates[].workload`、`audit.counts` | 构象池、精修、频率、补救等工作量。`expected_xtb_fresh` 是无缓存、完整成功运行时的独立 xTB 科学调用估计，排除版本检查和 CREST 内部工作。部分运行仅供参考。|
 | `audit.stages` | 当前审计文件对应的一次流程调用，含缓存检查。`allocated_core_h` 为墙钟小时乘申请核数。|
 | `inventory`、`calls` | 现存原始日志按类型计数，列出正常结束的总计、中位、P95、最大值。`engine_wall_s` 取 xTB 的 total、CREST 的 Wall Time Summary 或 ORCA 的 TOTAL RUN TIME。`receipt_wall_s` 是产生回执那次的命令耗时。`candidate` 从 1 起，`conformer` 为 c 后面的数字。|
-| `events_all_history` | 用目录和日志配对 started 与 finished，时间精度仅为 1 秒。包含多个历史作业，标明失败、缺失和未完成。短调用应看原始日志及回执。|
+| `events_all_history` | 用目录和日志配对 started 与 finished，时间精度仅为 1 秒。`by_candidate` 与 `candidates[].inventory` 均按配置序号归类，无法识别的事件归入 `unassigned`。`first_seen_order` 按历史首次出现排序，可能包含多个作业或续算，不能证明同进程交接。|
 | `compare.json` | 比值为第二份除以第一份。`normal_timed_counts`、`cumulative_ratio`、`median_ratio` 可辅助判断调用数或耗时变化。`matched_cases` 要求同类、相同配置核数、线程声明或输入 nprocs 对得上、相同报告版本且输入摘要一致。ORCA 比较整份输入，xTB 比较 XYZ 与回执参数，未对 CREST 进行精确配对。缺证据则跳过。|
 
-`median_matched_ratio` 先对相同输入的多次测时取各自中位数，再对每个输入的比值取中位数。`max_matched_ratio` 可找尾部异常。`matched_cases = 0` 时不能下单次变慢的结论。有配对仍须核对软件构建、依赖和节点。`normal` 表示日志正常结束，只用于统计时间，虚频等科学判定由原工作流负责。解析器读取日志头尾各 64 KiB，字段缺失时保留未知。不同调用的耗时相加可能包含并行重叠，不能直接当作作业总墙钟。
+### 先看回执，再判断单次耗时
+
+仅当 `input_verification` 与 `log_verification` 均为 `verified`，才使用回执耗时或尝试精确配对。日志核对 xTB 的 `outputs["run.log"]` 或 ORCA 的 `output_sha256`。输入与日志各自区分摘要冲突 `conflict`、读取期间变化或失败 `unstable`、缺少依据 `unverified`。这些记录仍保留在盘点中。**全体中位数和累计比值可能包含冲突记录**。旧报告缺少核验字段，若要精配，请用新版重新扫描两边的原工程，不必重算。
+
+有输出摘要时会顺序读取整份日志计算 SHA-256，大工程请留意共享盘负载。解析仅保留头尾各 64 KiB，连续片段直接拼接，遇到真实空档才加分隔。缺失字段保留未知。`normal` 只表示程序正常结束，科学判定仍由原工作流负责。
+
+`median_matched_ratio` 先对相同输入的多次测时取各自中位数，再对每个输入的比值取中位数。`max_matched_ratio` 可找尾部异常。`matched_cases = 0` 时不能下单次变慢的结论。有配对仍须核对软件构建、依赖和节点。不同调用的耗时相加可能包含并行重叠，不能直接当作作业总墙钟。
+
+阶段名区分排名 `xtb_sph` 和终点 `xtb_endpoint_sph`、`orca_nmrNMR_fast` 和 `orca_nmrNMR_acc`、首次 `orca_freq` 和补救 `orca_rescue_freq`。ORCA 的 `mpi_reports` 仅表示可见日志中的进程数声明，和配置冲突时跳过精配。每条 `orca_modules_s` 只读取末次模块计时表的已知行，`groups.<阶段>.orca_modules` 仅比较两边都有正耗时的已配对输入。各模块有独立样本数。请勿把模块时间再加到总时间上。[单步分析与可选现场观察](ADVANCED.md#候选交接和单步耗时)

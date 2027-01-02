@@ -1,3 +1,4 @@
+import hashlib
 import json
 from pathlib import Path
 import shutil
@@ -143,15 +144,24 @@ class ScanTests(unittest.TestCase):
             run = root/"过程文件/private"
             write(run/"v62_audit.json", dict(counts=dict(gfn2_opt=9, omol=7, sph=4, sp=3),
                   stages=dict(Freq=dict(wall_s=8, allocated_core_h=0.01, debug="private"))))
+            def sha(path):
+                return hashlib.sha256(path.read_bytes()).hexdigest()
+
+            def xtb_receipt(folder):
+                write(folder/"receipt.json", dict(argv=["/private", "s.xyz", "-P", "8"], wall_s=62.5,
+                      input_sha256=sha(folder/"s.xyz"), outputs={"run.log": sha(folder/"run.log")}))
+
             for name in ("sampling/c0001/sph", "conformers/c0002/sph"):
                 folder = run/name
                 write(folder/"run.log", XTB)
                 write(folder/"s.xyz", "private molecule")
-                write(folder/"receipt.json", dict(argv=["/private", "s.xyz", "-P", "8"], wall_s=62.5))
+                xtb_receipt(folder)
             for name in ("freq", "rescue_freq"):
                 folder = run/"conformers/c0002"/name
                 write(folder/"Orca_freq_private.log", ORCA)
                 write(folder/"Orca_freq_private.inp", "%pal nprocs 8 end\nprivate\n" + name)
+                write(folder/"receipt.json", dict(input_sha256=sha(folder/"Orca_freq_private.inp"),
+                      output_sha256=sha(folder/"Orca_freq_private.log")))
             before = probe.scan(root)
             self.assertEqual(before["workflow"]["refresh_hint"], "deferred_if_v62")
             self.assertEqual(before["candidates"][0]["audit"]["expected_xtb_fresh"], 30)
@@ -161,6 +171,7 @@ class ScanTests(unittest.TestCase):
             for sensitive in ("secret", "private", str(root)):
                 self.assertNotIn(sensitive, json.dumps(before))
             write(run/"sampling/c0001/sph/run.log", XTB.replace("1 min,  1.125", "10 min,  11.250"))
+            xtb_receipt(run/"sampling/c0001/sph")
             write(run/"conformers/c0002/freq/Orca_freq_private.inp", "%pal nprocs 8 end\nchanged")
             write(run/"conformers/c0002/rescue_freq/Orca_freq_private.log", ORCA.split("****")[0])
             after = probe.scan(root)
@@ -170,6 +181,7 @@ class ScanTests(unittest.TestCase):
             self.assertEqual(diff["groups"]["orca_freq"]["matched_cases"], 0)
             self.assertEqual(diff["groups"]["orca_rescue_freq"]["normal_timed_counts"], [1,0])
             write(run/"sampling/c0001/sph/run.log", XTB.replace("omp threads : 8", ""))
+            xtb_receipt(run/"sampling/c0001/sph")
             self.assertEqual(probe.compare(before, probe.scan(root))["groups"]["xtb_sph"]["matched_cases"], 0)
             after["config"]["cores"] = 16
             self.assertEqual(probe.compare(before, after)["groups"]["xtb_sph"]["matched_cases"], 0)

@@ -16,6 +16,12 @@ V5 = "AutoConfoNMR_V5.0"
 DURATION = r"(\d+)\s*d,\s*(\d+)\s*h,\s*(\d+)\s*min,\s*([\d.]+)\s*sec"
 ORCA_TIME = (r"TOTAL RUN TIME:\s*(\d+) days?\s+(\d+) hours?\s+(\d+) minutes?"
              r"\s+(\d+) seconds?\s+(\d+) msec")
+ORCA_MODULES = {
+    "startup calculation": "startup", "scf iterations": "scf_iterations",
+    "scf gradient evaluation": "scf_gradient", "scf response": "scf_response",
+    "geometry relaxation": "relaxation", "property integrals": "property_integrals",
+    "property calculations": "properties",
+}
 COUNTS = ("crest gfn2_opt omol sph loose loose_unique strict sp freq rescue_opt "
           "rescue_freq rescue_sp thermal nmr").split()
 STAGES = ("CREST_B2 GFN2_ALPB OMol_solvation SPH_rank D_LooseOpt A_Opt SMD "
@@ -76,14 +82,50 @@ def read_obj(root, path):
     return {}
 
 
-def sample_text(path):
-    # The executable header and final timing block suffice even for huge logs.
+def _stamp(path):
+    s = path.stat()
+    return s.st_dev, s.st_ino, s.st_size, s.st_mtime_ns, s.st_ctime_ns
+
+
+def _verification(expected, digest):
+    if expected is None:
+        return "unverified"
+    return "verified" if expected == digest.hexdigest() else "conflict"
+
+
+def _log_sample(path, expected=None):
+    """Parse bounded windows and, when a receipt exists, hash the same byte stream."""
+    before = _stamp(path)
+    size = before[2]
+    window = 64 * 1024
+    gap = max(0, size - 2 * window)
     with path.open("rb") as f:
-        head = f.read(65536)
-        if len(head) == 65536:
-            f.seek(max(65536, f.seek(0, 2) - 65536))
-            head += b"\n" + f.read(65536)
-    return head.decode("utf-8", errors="replace")
+        head = f.read(window)
+        digest = hashlib.sha256(head) if expected is not None else None
+        if digest is None:
+            if gap:
+                f.seek(gap, 1)
+        else:
+            remaining = gap
+            while remaining:
+                data = f.read(min(remaining, 1024 * 1024))
+                if not data:
+                    break
+                digest.update(data)
+                remaining -= len(data)
+        tail = f.read(window)
+        if digest is not None:
+            digest.update(tail)
+    status = _verification(expected, digest)
+    if _stamp(path) != before or len(head) + gap + len(tail) != size:
+        status = "unstable"
+    # An artificial newline inside contiguous bytes breaks termination markers.
+    sample = head + (b"\n" if gap else b"") + tail
+    return sample.decode("utf-8", errors="replace"), size, status
+
+
+def sample_text(path):
+    return _log_sample(path)[0]
 
 
 def seconds(match):
@@ -91,13 +133,38 @@ def seconds(match):
     return d * 86400 + h * 3600 + m * 60 + s + (ms[0] / 1000 if ms else 0)
 
 
+def orca_modules(text):
+    """Only read the final ORCA summary table, never free-form timings or SCF estimates."""
+    _, found, tail = text.rpartition("Timings for individual modules:")
+    if not found:
+        return {}
+    durations = {}
+    for line in tail.splitlines():
+        if "ORCA TERMINATED" in line or "TOTAL RUN TIME" in line:
+            break
+        label, sep, value = line.partition("...")
+        name = ORCA_MODULES.get(" ".join(label.lower().split()))
+        if name and sep:
+            match = re.match(r"\s*(\d{1,12}(?:\.\d+)?)\s+sec\b", value)
+            # Duplicate entries cannot unambiguously be assigned to a single module.
+            durations[name] = float(match[1]) if match and name not in durations else None
+    return {k: v for k, v in durations.items() if v is not None}
+
+
 def parse_log(text, tool):
     """Select xTB 'total:', never the subsequent SCF timer."""
     row = {}
     if tool == "orca":
-        timing = re.search(ORCA_TIME, text, re.I)
+        timings = list(re.finditer(ORCA_TIME, text, re.I))
+        timing = timings[-1] if timings else None
         row["normal"] = "ORCA TERMINATED NORMALLY" in text
         version = re.search(r"Program Version\s+(\d+\.\d+\.\d+)", text, re.I)
+        ranks = re.findall(r"Program running with\s+(\d{1,7})\s+parallel MPI-processes\b", text, re.I)
+        if ranks:
+            row["mpi_reports"] = sorted(set(map(int, ranks)))
+        modules = orca_modules(text)
+        if modules:
+            row["orca_modules_s"] = modules
     else:
         if tool == "xtb":
             totals = list(re.finditer(r"(?im)^\s*total:[ \t]*\r?$", text))
@@ -150,30 +217,59 @@ def stats(values):
                 p95=a[math.ceil(len(a) * .95) - 1], maximum=a[-1])
 
 
+XTB_STEPS = ("opt", "alpb", "gas", "sph")
+CREST_STEPS = ("crest_v4", "crest_gff", "crest_gfn2", "gfn2_crest", "gfn2_openconf")
+ORCA_STEPS = ("opt1", "opt2", "opt3", "sp", "freq", "rescue_freq", "rescue_sp",
+              "nmrNMR_fast", "nmrNMR_acc")
+
+
+def stage_kind(cwd):
+    """Use the same fixed vocabulary for logs, historical events and live samples."""
+    parts = str(cwd).replace("\\", "/").rstrip("/").split("/")
+    folder = parts[-1]
+    if folder == "xtb_version":
+        return "xtb_version"
+    if folder in CREST_STEPS:
+        return folder
+    if folder in ORCA_STEPS:
+        return "orca_" + folder
+    if folder in XTB_STEPS:
+        if folder == "sph" and len(parts) >= 3 and parts[-3] == "conformers":
+            return "xtb_endpoint_sph"
+        return "xtb_" + folder
+    return "other"
+
+
 def event_class(e):
     argv = e.get("argv") or []
     if not isinstance(argv, list) or not argv or not isinstance(argv[0], str):
         return "other"
-    folder = Path(str(e.get("cwd", ""))).name
-    exe = Path(argv[0]).name.lower()
-    if "--version" in argv:
+    kind = stage_kind(e.get("cwd", ""))
+    if "--version" in argv and kind != "xtb_version":
         return "version"
-    if "s.xyz" in argv and "--gfn" in argv:
-        return "xtb_" + (folder if folder in ("opt","sph","alpb","gas") else "other")
-    if folder in ("freq", "rescue_freq", "opt1", "opt2", "opt3", "sp", "rescue_sp"):
-        return "orca_" + folder
-    if "crest" in exe or folder in ("crest_v4", "crest_gff", "crest_gfn2", "gfn2_crest"):
-        return "crest"
-    return "other"
+    # Legacy CREST and the following clustering pass share a working directory.
+    if str(e.get("log", "")).replace("\\", "/").rsplit("/", 1)[-1] == "isostat.log":
+        return "isostat"
+    return kind
 
 
-def events(root):
+def candidate_index(cwd, indices):
+    # Historical absolute paths can refer to a different mount. Never open them.
+    parts = str(cwd).replace("\\", "/").rstrip("/").split("/")
+    for i in range(len(parts) - 1, 0, -1):
+        if parts[i] in ("sampling", "conformers", "shermo", "dft_dedup"):
+            return indices.get(parts[i-1])
+    return None
+
+
+def events(root, indices=None):
     path = root / "运行日志/software_events.jsonl"
     if not safe_file(root, path):
         return {"present": False}
     opens = {}
     groups = collections.defaultdict(collections.Counter)
     elapsed = collections.defaultdict(list)
+    first_seen = []
     malformed = orphan = duplicates = 0
     with path.open("rb") as f:
         for line in f:
@@ -185,25 +281,36 @@ def events(root):
                     if key in opens:
                         duplicates += 1
                     stage = event_class(e)
-                    opens[key] = t, stage
-                    groups[stage]["started"] += 1
+                    index = candidate_index(e["cwd"], indices or {})
+                    if index is not None and index not in first_seen:
+                        first_seen.append(index)
+                    buckets = (("all", stage), (index, stage))
+                    opens[key] = t, buckets
+                    for bucket in buckets:
+                        groups[bucket]["started"] += 1
                 elif e["event"] == "finished":
                     if key not in opens:
                         orphan += 1
                         continue
-                    begin, stage = opens.pop(key)
+                    begin, buckets = opens.pop(key)
                     dt = (t - begin).total_seconds()
                     if e.get("returncode") != 0:
-                        groups[stage]["failed"] += 1
+                        for bucket in buckets:
+                            groups[bucket]["failed"] += 1
                     elif dt < 0:
                         malformed += 1
                     else:
-                        elapsed[stage].append(dt)
+                        for bucket in buckets:
+                            elapsed[bucket].append(dt)
             except (ValueError, KeyError, TypeError, AttributeError):
                 malformed += 1
+    by_index = collections.defaultdict(dict)
+    for (index, stage), counts in groups.items():
+        by_index[index][stage] = dict(counts, ok_elapsed_whole_s=stats(elapsed[index, stage]))
     return dict(present=True, malformed=malformed, orphan_finishes=orphan,
                 duplicate_starts=duplicates, unfinished=len(opens),
-                by_kind={k: dict(v, ok_elapsed_whole_s=stats(elapsed[k])) for k,v in groups.items()})
+                by_kind=by_index["all"], first_seen_order=first_seen,
+                by_candidate={str(k): by_index[k] for k in first_seen}, unassigned=by_index[None])
 
 
 def workflow(root):
@@ -226,44 +333,69 @@ def workflow(root):
                 matching_reference=next((rev for rev,v in REFERENCE.items() if v == key), None))
 
 
+def _verified(row):
+    # Older acn-scan-1 JSON files lack these checks. Never infer them from a case ID.
+    return (row.get("log_verification") == row.get("input_verification") == "verified"
+            and not row.get("log_conflict") and not row.get("input_conflict"))
+
+
 def collect_call(root, folder, name, tool, stage, cfg):
     path = folder / name
     if not safe_file(root, path):
         return None
-    row = dict(kind=stage, log_bytes=path.stat().st_size, **parse_log(sample_text(path), tool))
+    row = dict(kind=stage, normal=False, log_verification="unverified", input_verification="unverified")
     if re.fullmatch(r"c[0-9]{1,9}", folder.parent.name):
         row["conformer"] = int(folder.parent.name[1:])
-    receipt = read_obj(root, folder / "receipt.json")
-    if tool in ("xtb", "crest") and num(receipt.get("wall_s")) is not None:
-        row["receipt_wall_s"] = receipt["wall_s"]
-    if tool == "orca":
-        inp = path.with_suffix(".inp")
+    source = folder / "receipt.json"
+    inp = path.with_suffix(".inp") if tool == "orca" else folder/("input.xyz" if tool == "crest" else "s.xyz")
+    try:
+        receipt_stamp = _stamp(source) if safe_file(root, source) else None
+        receipt = read_obj(root, source) if receipt_stamp else {}
+        expected_input = receipt.get("input_sha256")
+        if tool == "orca":
+            expected_log = receipt.get("output_sha256")
+            expected_input = receipt.get("actual_input_sha256", expected_input)
+        else:
+            outputs = receipt.get("outputs")
+            expected_log = outputs.get(name) if isinstance(outputs, dict) else None
+        text, size, status = _log_sample(path, expected_log)
+        row.update(log_bytes=size, log_verification=status, **parse_log(text, tool))
         if safe_file(root, inp):
+            before = _stamp(inp)
             deck = inp.read_bytes()
-            expected = receipt.get("actual_input_sha256") or receipt.get("input_sha256")
-            if expected and hashlib.sha256(deck).hexdigest() != expected:
-                row["input_conflict"] = True
-            else:
-                row["case"] = token(deck)
-            for k in ("nprocs", "maxcore"):
-                m = re.search(rb"\b" + k.encode() + rb"\s+(\d+)", deck, re.I)
-                if m:
-                    row[k] = int(m[1])
-            row["defgrid3"] = b"DEFGRID3" in deck.upper()
-            row["cpcm"] = b"CPCM" in deck.upper()
-    elif tool == "xtb":
-        inp = folder / "s.xyz"
+            row["input_verification"] = (_verification(expected_input, hashlib.sha256(deck))
+                                         if _stamp(inp) == before else "unstable")
+            if tool == "orca":
+                for k in ("nprocs", "maxcore"):
+                    m = re.search(rb"\b" + k.encode() + rb"\s+(\d+)", deck, re.I)
+                    if m:
+                        row[k] = int(m[1])
+                row["defgrid3"] = b"DEFGRID3" in deck.upper()
+                row["cpcm"] = b"CPCM" in deck.upper()
+        if receipt_stamp and _stamp(source) != receipt_stamp:
+            row.update(log_verification="unstable", input_verification="unstable")
+    except OSError:
+        # A stage can be replaced while collecting. Keep the inventory entry only.
+        row.update(log_verification="unstable", input_verification="unstable")
+    if row["log_verification"] == "conflict":
+        row["log_conflict"] = True
+    if row["input_verification"] == "conflict":
+        row["input_conflict"] = True
+    if _verified(row):
+        if tool in ("xtb", "crest") and num(receipt.get("wall_s")) is not None:
+            row["receipt_wall_s"] = receipt["wall_s"]
         args = receipt.get("argv")
-        if safe_file(root, inp) and isinstance(args, list) and args:
-            geometry = inp.read_bytes()
-            if receipt.get("input_sha256") and hashlib.sha256(geometry).hexdigest() != receipt["input_sha256"]:
-                row["input_conflict"] = True
-            else:
-                row["case"] = token(geometry + b"\x00" + json.dumps(args[1:]).encode())
+        if tool == "orca":
+            row["case"] = token(deck)
+        elif (tool == "xtb" and isinstance(args, list) and len(args) > 1
+              and all(isinstance(a, str) for a in args)):
+            row["case"] = token(deck + b"\x00" + json.dumps(args[1:]).encode())
     threads = row.get("thread_reports")
     if threads or "nprocs" in row:
         row["thread_mismatch"] = bool(row.get("invalid_thread_report") or
                                       (threads or [row["nprocs"]]) != [cfg.get("cores")])
+    if row.get("mpi_reports") and row["mpi_reports"] != [cfg.get("cores")]:
+        row["thread_mismatch"] = True
     return row
 
 
@@ -282,8 +414,8 @@ def audit_summary(doc):
 
 def collect_candidate(root, run, cfg):
     rows = []
-    def take(folder, name, tool, stage):
-        row = collect_call(root, folder, name, tool, stage, cfg)
+    def take(folder, name, tool):
+        row = collect_call(root, folder, name, tool, stage_kind(folder), cfg)
         if row:
             rows.append(row)
 
@@ -293,24 +425,21 @@ def collect_candidate(root, run, cfg):
             if not safe_dir(root, folder):
                 continue
             if re.fullmatch("c[0-9]+", folder.name):
-                for step in ("opt", "alpb", "gas", "sph"):
-                    take(folder/step, "run.log", "xtb", "xtb_" + step)
-            elif folder.name == "crest_v4":
-                take(folder, "run.log", "crest", "crest_v4")
-            elif folder.name in ("crest_gff", "crest_gfn2", "gfn2_crest", "gfn2_openconf"):
-                take(folder, "crest.log", "crest", folder.name)
+                for step in XTB_STEPS:
+                    take(folder/step, "run.log", "xtb")
+            elif folder.name in CREST_STEPS:
+                take(folder, "run.log" if folder.name == "crest_v4" else "crest.log", "crest")
     confs = run / "conformers"
     if safe_dir(root, confs):
         for folder in sorted(confs.glob("c[0-9]*")):
             if not safe_dir(root, folder):
                 continue
-            take(folder/"sph", "run.log", "xtb", "xtb_endpoint_sph")
-            for step in ("opt1","opt2","opt3","sp","freq","rescue_freq","rescue_sp",
-                         "nmrNMR_fast","nmrNMR_acc"):
+            take(folder/"sph", "run.log", "xtb")
+            for step in ORCA_STEPS:
                 if safe_dir(root, folder/step):
                     for path in sorted((folder/step).glob("*.log")):
                         if path.stem.lower().startswith("orca_") or path.stem in ("nmr", "job"):
-                            take(path.parent, path.name, "orca", "orca_" + step)
+                            take(path.parent, path.name, "orca")
     return rows
 
 
@@ -323,8 +452,13 @@ def summarize(rows):
                             mismatches=sum(bool(r.get("thread_mismatch")) for r in subset),
                             unknown_threads=sum("thread_mismatch" not in r for r in subset),
                             input_conflicts=sum(bool(r.get("input_conflict")) for r in subset),
+                            log_verified=sum(r.get("log_verification") == "verified" for r in subset),
+                            log_conflicts=sum(r.get("log_verification") == "conflict" for r in subset),
+                            log_unstable=sum(r.get("log_verification") == "unstable" for r in subset),
+                            log_unverified=sum(r.get("log_verification", "unverified") == "unverified"
+                                               for r in subset),
                             engine_s=stats(r.get("engine_wall_s") for r in valid),
-                            receipt_s=stats(r.get("receipt_wall_s") for r in valid),
+                            receipt_s=stats(r.get("receipt_wall_s") for r in valid if _verified(r)),
                             cpu_wall_median=stats(r.get("reported_cpu_wall") for r in valid).get("p50"))
     return groups
 
@@ -365,9 +499,12 @@ def scan(root):
                 item["audit"] = audit_summary(doc)
             state = read_obj(root, run/"state.json").get("status")
             item["complete_flag"] = state == "complete"
-            rows.extend(dict(row, candidate=index) for row in collect_candidate(root, run, cfg))
+            calls = collect_candidate(root, run, cfg)
+            item["inventory"] = summarize(calls)
+            rows.extend(dict(row, candidate=index) for row in calls)
+    indices = {c["id"]: i for i, c in enumerate(cfg["candidates"], 1)}
     return dict(schema="acn-scan-1", config=meta, workflow=workflow(root), candidates=candidates,
-                events_all_history=events(root), inventory=summarize(rows), calls=rows)
+                events_all_history=events(root, indices), inventory=summarize(rows), calls=rows)
 
 
 def ratio(a, b):
@@ -380,10 +517,21 @@ def compare(a, b):
     def paired(x, kind):
         cases = collections.defaultdict(list)
         for r in x["calls"]:
-            if (r["kind"] == kind and r.get("case") and r.get("normal") and
+            if (r["kind"] == kind and _verified(r) and r.get("case") and r.get("normal") and
                     r.get("engine_wall_s", 0) > 0 and r.get("version") and r.get("thread_mismatch") is False):
-                cases[(r["case"], r["version"])].append(r["engine_wall_s"])
+                cases[(r["case"], r["version"])].append(r)
         return cases
+    def matched_ratios(p, q, module=None):
+        def durations(rows):
+            if module is None:
+                return [r["engine_wall_s"] for r in rows]
+            return [v for r in rows if (v := num(r.get("orca_modules_s", {}).get(module))) is not None and v > 0]
+        ratios = []
+        for key in p.keys() & q.keys():
+            old, new = durations(p[key]), durations(q[key])
+            if old and new:
+                ratios.append(ratio(statistics.median(new), statistics.median(old)))
+        return ratios
     def sources(x):
         keys = [c.get("source") for c in x["candidates"]]
         return sorted(keys) if keys and all(keys) else None
@@ -393,14 +541,18 @@ def compare(a, b):
     for kind in sorted(set(a["inventory"]) | set(b["inventory"])):
         old, new = [x["inventory"].get(kind, {}).get("engine_s", {"n":0}) for x in (a,b)]
         p, q = paired(a, kind), paired(b, kind)
-        pairs = [ratio(statistics.median(q[k]), statistics.median(p[k]))
-                 for k in p.keys() & q.keys()] if same else []
+        pairs = matched_ratios(p, q) if same else []
         groups[kind] = dict(normal_timed_counts=[old["n"], new["n"]],
                             cumulative_ratio=ratio(new.get("total"), old.get("total")),
                             median_ratio=ratio(new.get("p50"), old.get("p50")),
                             matched_cases=len(pairs),
                             median_matched_ratio=statistics.median(pairs) if pairs else None,
                             max_matched_ratio=max(pairs, default=None))
+        if pairs and kind.startswith("orca_"):
+            groups[kind]["orca_modules"] = {
+                module: dict(matched_cases=len(values), median_matched_ratio=statistics.median(values))
+                for module in ORCA_MODULES.values() if (values := matched_ratios(p, q, module))
+            }
     return dict(schema="acn-comparison-1", ratio_direction="second/first", same_core_count=same,
                 same_sources=(sources(a) == sources(b) if sources(a) and sources(b) else None),
                 configs=[a["config"], b["config"]], groups=groups)
