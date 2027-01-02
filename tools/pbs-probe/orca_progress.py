@@ -15,6 +15,7 @@ _HEADERS = {
 }
 _CYCLE = re.compile(rb"geometry optimization cycle ([1-9]\d{0,6})")
 _CONVERGED = re.compile(rb"scf converged after ([1-9]\d{0,6}) cycles?")
+_SMART_CONVERGED = re.compile(rb"smartscf converged after ([1-9]\d{0,6}) macroiterations?")
 _NUMBER = rb"\d{1,12}(?:\.\d{1,9})?"
 _TIME = re.compile(
     rb"total (scf|gradient) time: "
@@ -63,6 +64,8 @@ class Progress:
             return dict(event="geometry_cycle", cycle=int(match[1]))
         if match := _CONVERGED.fullmatch(line):
             return dict(event="scf_converged", cycles=int(match[1]))
+        if match := _SMART_CONVERGED.fullmatch(line):
+            return dict(event="smartscf_converged", macroiterations=int(match[1]))
         if match := _TIME.fullmatch(line):
             kind, days, hours, minutes, seconds, ms = match.groups()
             total = float(seconds)

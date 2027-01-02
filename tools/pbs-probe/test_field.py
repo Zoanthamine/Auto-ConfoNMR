@@ -64,7 +64,8 @@ class FieldTests(unittest.TestCase):
         self.assertFalse(PLAN["submit_pbs"] or PLAN["upload"])
         self.assertEqual(set(PLAN["files_sha256"]), {"field.py", "observe.py", "nodeinfo.py",
                                                      "probe.py", "poolcheck.py", "bench.py",
-                                                     "handoff.py", "driver_log.py", "orca_progress.py"})
+                                                     "handoff.py", "driver_log.py", "orca_progress.py",
+                                                     "numa_topology.py", "align.py"})
         for name, digest in PLAN["files_sha256"].items():
             self.assertEqual(hashlib.sha256((HERE/name).read_bytes()).hexdigest(), digest, name)
         for mode, profile in [("live", PLAN), *PLAN["optional_profiles"].items()]:
@@ -75,6 +76,45 @@ class FieldTests(unittest.TestCase):
                 self.assertIs(profile["auto_run"], False)
             if mode in ("xtb", "freq"):
                 self.assertEqual(options.test, "repeat")
+
+    def test_local_boundary_command_from_manifest(self):
+        import align
+        config = PLAN["optional_boundary_alignment"]
+        self.assertFalse(config["auto_run"] or config["return_files"])
+        self.assertTrue(config["offline_only"])
+        self.assertEqual(set(config["operations"]) |
+                         {k + end for k in config["event_names"] for end in config["event_suffixes"]},
+                         align.EVENTS)
+        self.assertEqual(set(PLAN["numa"]["roles"]), set(field.observe._NUMA_ROLES))
+        events = self.root / "local boundaries.jsonl"
+        aligned = self.root / "outside live.jsonl"
+        values = dict(out=self.out, boundary_jsonl=events, aligned_jsonl=aligned)
+        events.write_bytes(b'{"event":"torch_import_before","time_unix_s":101}\n')
+
+        def synthetic(*args, **kwargs):
+            for i in (1, 2):
+                print(json.dumps(dict(sample=i, processes=[dict(stage="other")], by_role={},
+                                      interval_s=2 if i > 1 else None, scan_s=.01, time_unix_s=98 + 2*i)))
+        with patch.object(field.observe, "observe", synthetic):
+            info = self.invoke(self.command(PLAN))
+        argv = [value.format(**values) for value in config["absolute_argv"]]
+        self.assertEqual(argv[:4], ["python3", "-I", "-B", "align.py"])
+        result = subprocess.run([sys.executable, *argv[1:]], cwd=HERE, capture_output=True, check=True)
+        summary = json.loads(result.stdout)
+        self.assertEqual(summary["schema"], config["stdout_schema"])
+        self.assertEqual(summary["between"], 1)
+        self.assertEqual(json.loads(aligned.read_bytes())["right_sample"], 2)
+        events.write_bytes(b'{"t_rel_ms":35,"operation":"torch_threads","candidate":"A"}\n')
+        for anchored in (False, True):
+            values.update(aligned_jsonl=self.root / f"relative-{anchored}.jsonl", origin_unix_ms=101000)
+            argv = list(config["argv"])
+            if anchored:
+                argv.extend(config["append_only_with_verified_subsecond_origin"])
+            result = subprocess.run([sys.executable, *(v.format(**values) for v in argv[1:])],
+                                    cwd=HERE, capture_output=True, check=True)
+            self.assertEqual(json.loads(result.stdout)["between" if anchored else "order_only"], 1)
+        self.assertEqual(set(info["review_for_return"]), {f.name for f in self.out.iterdir()})
+        self.assertEqual(info, json.loads((self.out/"field.json").read_bytes()))
 
     def test_isolated_launcher_without_allocation(self):
         env = {k: v for k, v in os.environ.items() if not k.startswith("PBS_")}

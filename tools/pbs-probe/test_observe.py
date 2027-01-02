@@ -56,9 +56,9 @@ class ObserveTests(unittest.TestCase):
         patcher.start()
         self.addCleanup(patcher.stop)
 
-    def tree(self, prev=None):
+    def tree(self, prev=None, topology=None):
         rows, current, self.roles = observe._tree(12341, self.identity, self.seen, prev or {},
-                                                  100, self.candidates)
+                                                  100, self.candidates, topology=topology)
         return rows, current
 
     def test_process_and_thread_deltas(self):
@@ -195,6 +195,7 @@ class ObserveTests(unittest.TestCase):
                          thread_affinity_union=2, cpu_pct=None, members_changed=None,
                          rank_coverage="ambiguous", ranks_seen=1, world_size=None,
                          main_shared_cpus=None, main_masks_changed=None,
+                         numa=dict(assessed_threads=0, disjoint_threads=0, unknown_threads=2, changed=None),
                          thread_affinity_union_changed=None))
         self.table[12346]["task/12346/status"] = STATUS.replace(b"0-3,9", b"2-3")
         with patch.object(observe.time, "monotonic", return_value=1.0):
@@ -302,6 +303,123 @@ class ObserveTests(unittest.TestCase):
         self.tree()
         self.assertEqual(self.roles["orca_mpi"]["rank_coverage"], "ambiguous")
         self.assertIsNone(self.roles["orca_mpi"]["main_shared_cpus"])
+
+    def topology(self, reverse=False):
+        files = {"cpu/online": b"0-3", "node/online": b"713-714", "node/has_memory": b"713-714",
+                 "node/node713/cpulist": b"2-3" if reverse else b"0-1",
+                 "node/node714/cpulist": b"0-1" if reverse else b"2-3"}
+        with patch.object(observe.numa_topology, "_read", side_effect=files.__getitem__):
+            snapshot = observe.numa_topology.Topology().snapshot()
+        self.assertIsNotNone(snapshot)
+        return snapshot
+
+    def masks(self, pid, cpus, mems, tid=None):
+        status = STATUS.replace(b"0-3,9", cpus) + b"Mems_allowed_list:\t" + mems + b"\n"
+        if tid is None:
+            self.table[pid]["status"] = status
+        self.table[pid][f"task/{tid or pid}/status"] = status
+
+    def expect_numa(self, role, assessed, disjoint, unknown, changed):
+        self.assertEqual(self.roles[role]["numa"], dict(assessed_threads=assessed, disjoint_threads=disjoint,
+                                                        unknown_threads=unknown, changed=changed))
+
+    def test_numa_only_memory_mask_changes_and_no_raw_export(self):
+        topo = self.topology()
+        last = None
+        for mems, disjoint, changed in [(b"713", 0, None), (b"714", 1, True), (b"714", 1, False),
+                                        (b"713-714", 0, True), (b"713", 0, True)]:
+            self.masks(12342, b"0-1", mems)
+            rows, last = self.tree(last, topo)
+            self.expect_numa("xtb", 1, disjoint, 0, changed)
+            self.assertNotIn("numa", rows[1])
+            self.assertNotRegex(json.dumps([rows, self.roles]), r"713|714|0-1|Mems|private|12342")
+            if changed is not None:
+                self.assertFalse(rows[1]["main_affinity_changed"])
+                self.assertFalse(self.roles["xtb"]["thread_affinity_union_changed"])
+        _, last = self.tree(last, self.topology(reverse=True))
+        self.expect_numa("xtb", 1, 1, 0, None)
+        _, last = self.tree(last, None)
+        self.expect_numa("xtb", 0, 0, 1, None)
+        self.tree(last, topo)
+        self.expect_numa("xtb", 1, 0, 0, None)
+
+    def test_numa_per_thread_not_union_and_equal_count_swaps(self):
+        topo = self.topology()
+        p = self.table[12342]
+        p.update({"stat": stat("xtb", 12341, threads=2), "task/12344/stat": stat("xtb", 12341),
+                  "task/12344/children": b""})
+        self.masks(12342, b"0-1", b"714")
+        self.masks(12342, b"2-3", b"713", 12344)
+        _, prev = self.tree(topology=topo)
+        self.expect_numa("xtb", 2, 2, 0, None)
+        self.masks(12342, b"2-3", b"713")
+        self.masks(12342, b"0-1", b"714", 12344)
+        _, prev = self.tree(prev, topo)
+        self.expect_numa("xtb", 2, 2, 0, True)
+        p["task/12344/stat"] = stat("xtb", 12341, born=22222)
+        _, prev = self.tree(prev, topo)
+        self.expect_numa("xtb", 2, 2, 0, None)
+        p["cwd"] = "/private/B/sampling/c0008/sph"
+        _, prev = self.tree(prev, topo)
+        self.expect_numa("xtb", 2, 2, 0, None)
+        for failure in (PermissionError, FileNotFoundError):
+            p["task/12344/status"] = Mock(side_effect=failure)
+            _, prev = self.tree(prev, topo)
+            self.expect_numa("xtb", 1, 1, 1, None)
+        p["status"] = Mock(side_effect=PermissionError)
+        with self.assertRaises(PermissionError):
+            self.tree(prev, topo)
+
+    def test_numa_ambiguous_leader_and_missing_threads(self):
+        topo = self.topology()
+        self.masks(12342, b"0", b"713")
+        _, prev = self.tree(topology=topo)
+        self.masks(12342, b"0", b"714", 12342)  # Leader changed within a scan.
+        _, prev = self.tree(prev, topo)
+        self.expect_numa("xtb", 0, 0, 1, None)
+        self.masks(12342, b"0", b"714")
+        self.table[12342]["stat"] = stat("xtb", 12341, threads=3)
+        self.tree(prev, topo)
+        self.expect_numa("xtb", 1, 1, 2, None)
+
+    def test_numa_mpi_coverage_and_driver_are_separate(self):
+        self.mpi_pair()
+        topo = self.topology()
+        self.masks(12342, b"0,3", b"713")
+        self.masks(12345, b"0", b"713")
+        self.masks(12346, b"1", b"714")
+        _, prev = self.tree(topology=topo)
+        self.expect_numa("orca", 1, 0, 0, None)
+        self.expect_numa("orca_mpi", 2, 1, 0, None)
+        self.masks(12345, b"0", b"714")
+        _, prev = self.tree(prev, topo)
+        self.expect_numa("orca", 1, 0, 0, False)
+        self.expect_numa("orca_mpi", 2, 2, 0, True)
+        self.table[12342]["task/12342/children"] = b"12345"
+        _, prev = self.tree(prev, topo)
+        self.expect_numa("orca_mpi", 1, 1, 0, None)
+        self.masks(12345, b"0", b"713")
+        self.tree(prev, topo)
+        self.expect_numa("orca_mpi", 1, 0, 0, None)
+
+    def test_numa_live_reads_existing_status_once_and_one_topology(self):
+        topo = self.topology()
+        self.masks(12342, b"2", b"713")
+        p = self.table[12342]
+        value = p["task/12342/status"]
+        p["task/12342/status"] = Mock(return_value=value)
+        stream = io.StringIO()
+        node = dict(pbs_hosts=1, pbs_matches_node=True)
+        with patch.object(observe, "_job", return_value=self.identity), \
+                patch.object(observe.numa_topology.Topology, "snapshot", return_value=topo) as snapshot, \
+                patch.object(observe.nodeinfo, "snapshot", return_value=node), \
+                patch.object(observe.os, "sysconf", return_value=100, create=True), redirect_stdout(stream):
+            observe.observe(12341, 2., 1)
+        snapshot.assert_called_once_with()
+        p["task/12342/status"].assert_called_once_with()
+        self.roles = json.loads(stream.getvalue())["by_role"]
+        self.expect_numa("xtb", 1, 1, 0, None)
+        self.assertNotIn("numa", self.roles["other"])
 
     def test_worker_thread_moves_without_leader_change(self):
         p = self.table[12342]

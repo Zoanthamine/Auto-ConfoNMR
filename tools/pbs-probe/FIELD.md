@@ -4,7 +4,7 @@
 
 ## 让自动化工具执行
 
-1. 读取 [PR #26](https://github.com/Zoanthamine/Auto-ConfoNMR/pull/26) 正文的 `acn-pbs-field-1` JSON。按 `base_url + 文件名` 在可联网的准备机下载 `files_sha256` 中的全部九个文件。逐个按原始字节核对 SHA-256，缺文件或不一致即停止。保留文件名，放进工程外、可信、私有的空目录，整体带到节点。也可从同一固定提交取 [round2.json](round2.json) 和其中列出的文件。本地清单用 `source_path` 相对于仓库根定位，PR 额外提供提交号和下载前缀。
+1. 读取 [PR #26](https://github.com/Zoanthamine/Auto-ConfoNMR/pull/26) 正文的 `acn-pbs-field-1` JSON。按 `base_url + 文件名` 在可联网的准备机下载 `files_sha256` 中的全部 11 个文件。逐个按原始字节核对 SHA-256，缺文件或不一致即停止。保留文件名，放进工程外、可信、私有的空目录，整体带到节点。也可从同一固定提交取 [round2.json](round2.json) 和其中列出的文件。本地清单用 `source_path` 相对于仓库根定位，PR 额外提供提交号和下载前缀。
 2. 节点需 Linux、Python 3.9+ 和现有单节点 PBS 分配。使用站点准许的同作业内旁路机制，在上述目录按数组逐项替换占位符，直接执行 `argv`。只选择一项，不用 shell 拼接。不要从登录节点跨机附加，不要修改冻结脚本、伪造 PBS 变量或遍历系统进程。运行阶段不联网、不提交作业、不自动上传。
 3. `{flow_pid}` 由作业内已有的启动器或站点工具提供，是当前 `nmrflow.py run` 的 Python PID。避免选到 `check`、外层 bash、tee 或旧作业 PID。现场观察校验同一用户、PBS_JOBID、cgroup 和节点。`{out}` 是工程外尚不存在的新目录，父目录须存在。每个正常、慢、复测窗口各用新目录，保留分组。
 4. 仅当退出码为 0 时，解析 stdout 的唯一 JSON，确认 `schema=acn-field-result-1`、`mode`、`review_for_return` 与所选清单的 `return_files` 一致。目录内的 `field.json` 保存同一结果，`data_sha256` 校验对应 JSONL。正常提前结束会标记 `ended_before_limit`。非零退出、缺少完成清单或摘要不符都不回传。保留本机 stderr 排错，不上传残留文件或 `.partial`，不要自动重试付费计算。
@@ -30,13 +30,41 @@ python3 -I -B field.py live --pid "$FLOW_PID" --detail --out acn-field-live
 
 `first_seen_candidate` 是本次采样按目录首次出现编号，不能直接当作工程候选序号。`samples_with_mpi=0` 仅表示没有捕获带秩标记的进程。用 `stages_seen` 核对完整扫描，另查 `detail.handoff_stages` 是否发现短命令。`detail.orca_log_gaps` 统计读取失败、跳过字节、日志重置或事件截断的记录数。若没有采到目标阶段或只有一个快照，请注明覆盖不足。
 
+### NUMA 放置风险
+
+基础和详细模式都记录 `by_role.xtb.numa`、`by_role.orca.numa` 和 `by_role.orca_mpi.numa`，仅针对实际看到的角色。每次完整扫描读取一份 Linux 节点拓扑，复用各线程已有的 `status`。先逐线程求允许 CPU 所属节点与允许内存节点的交集，再按角色统计。间隙检查不读拓扑。不采集原始页分布，不输出 CPU 掩码、节点号、线程 ID 或路径。
+
+| 字段 | 含义 |
+|---|---|
+| `assessed_threads` | 该角色中可以判定的线程数 |
+| `disjoint_threads` | 其中两组节点无交集的线程数，已包含在上一项内 |
+| `unknown_threads` | 缺读、掩码冲突、CPU 映射不明或线程在扫描中消失等导致的未知数。完全漏采的进程无法计数 |
+| `changed` | 比较相邻帧同一批线程的 CPU 和允许内存集合。任一集合变更为 true，包括互换后总数不变。首帧、换成员或阶段、拓扑变化、任一帧覆盖不全、MPI 秩不能确认齐全时为 null |
+
+只把无交集当作风险提示。有交集也可能访问远端页。对齐正常、慢段和恢复窗口的工作量、活跃线程、MPI 成员、绑核、限流、调度等待及 I/O。若站内已有监控，可进一步核对忙秩实际运行节点、内存页分布与远端访存占比是否同步变化。不需要额外启动性能分析器。
+
 ### 找到 xTB 交接窗口
 
 - `--detail` 在两次完整扫描之间最多加 7 次轻量检查，默认间隔约 250 ms。只检查已核验的 Python 主线程和单个新出现或尚待识别的直接子进程。变化记录随下一帧写入 `handoff.events`，按事件自己的 `time_unix_s` 排序。`previous_check_s` 是与上一次检查的间隔。任务结束前未写出的间隙、很短的命令、多个并发子进程或由其他线程启动的命令仍可能漏掉。
 - 找到事件中 `child.stage` 的 `xtb_opt`、`xtb_alpb`、`xtb_gas`、`xtb_sph` 及下一候选的首次命令。结合 `process_seq`，比较 `previous_parent_cpus`、`parent_cpus`、`child.affinity_cpus` 和 `child.previous_parent_same`。上一检查已经变窄且新子进程掩码相同，支持状态延续。观察点可能晚于 fork，不能证明继承。`reaped_children_cpu_s` 是两次完整扫描间新回收的子进程累计 CPU 秒数，可能包含此前很长时间的工作，不能当作当前利用率，也不能与 MPI 用时相加。
 - `detail.first_torch_mapping_sample` 指首次看到 Torch 库映射的事件所在帧。探针在基线、观察到优化后的空档及后续阶段有限检查，每次最多 1 MiB，全程至多 11 次，命中即停。仅输出 `torch_mapping` 的 `seen`、`not_seen`、`limited` 或 `unavailable`，不输出地址和路径。若基线已命中，就无法判定何时加载。未命中、截断或缺权限均不能排除运行库影响。精确区分设线程、加载权重和首次预测仍需[获准的进程内打点](ADVANCED.md#候选交接和单步耗时)。
 
+### 可选的站内边界对齐
+
+不要求部署工作流埋点。若已有同一作业、同一时钟的独立边界 JSONL，可在采样完成后离线运行清单的 `optional_boundary_alignment.argv`。只替换 `{out}`（已完成的 live 目录）、`{boundary_jsonl}`（单次运行的时间有序记录）和 `{aligned_jsonl}`（工程外、live 目录外的新文件）。保留原有回传两文件，边界输入和对齐输出均留在站内。
+
+```bash
+python3 -I -B align.py --live acn-field-live --events boundaries.jsonl --out aligned.jsonl --relative
+```
+
+- 可直接读取[合作者的六行样例](https://github.com/Zoanthamine/Auto-ConfoNMR/pull/26#issuecomment-8303873821)，例如 `{"t_rel_ms":35,"candidate":"A","operation":"torch_threads"}`。候选名仅用于标记连续分组 `candidate_group`，与采样中的候选序号不保证一致。仅有相对毫秒或秒级日历时，保留 `order_only`，不推断时钟原点。
+- 只有明确知道同机 `t_rel_ms=0` 的精确 Unix 毫秒时，才追加 `--origin-unix-ms "$ORIGIN_MS"`。不可拿首帧、首次 Torch 映射或取整到秒的日历时间代替。已有亚秒 Unix 时间的独立记录可改用 `absolute_argv`，省去 `--relative`，每行提供 `time_unix_s`、`event`。两种形式都支持清单中的六个操作名及成对的 `_before`、`_after` 标签。自定义顶层字段可用 `--time-key`、`--event-key`，标签别名可用 `--event-map aliases.json`，例如 `{"my_load":"torch_load"}`。
+- 工具复核 `field.json`、`live.jsonl` 摘要和帧序，使用带 `scan_s` 的采样记录。核对相邻采样的墙钟和单调时钟间隔，遇到明显跳时、事件倒序、未知标签或摘要不符会失败。它无法独自验证两个来源是否属于同一作业，请在站内按候选、操作顺序和独立时钟复核。
+- 退出码为 0 时 stdout 为 `acn-boundary-alignment-1` 计数。输出每行的 `index` 为原记录行号。`between` 仅表示在 `left_sample` 与 `right_sample` 两帧之间，若有间隙事件，`left_handoff` 和 `right_handoff` 为右帧 `handoff.events` 中从 1 起的相邻序号，缺侧留空。扫描期间或距观测时间 1 毫秒以内按 `overlap` 处理，窗口外为 `outside`，均不指定归属帧。不能据此将两次观测之间的收窄归到某一个调用。
+
 ### ORCA 的判读顺序
+
+- 详细模式分开记录普通 SCF 循环（`{"event":"scf_converged","cycles":7}`）和 SMARTSCF 宏迭代（`{"event":"smartscf_converged","macroiterations":7}`）。缺少完整收敛行时不补零。两者不能相加或直接换算。
 
 - 先查 `by_role.orca_mpi.rank_coverage` 和 `samples_with_full_rank_set`。`complete` 仅表示同一可见启动来源、同一阶段构象、声明规模一致且采到完整秩编号集合。`partial` 为只见部分，重复或冲突为 `ambiguous`，证据不足为 `unknown`。即使编号齐全也要核对 `world_size` 与申请值。`main_masks_changed` 在可比成员间计数，可识别总并集不变的换核。`main_shared_cpus` 是至少两个秩主线程均获准使用的逻辑 CPU 数。范围重叠不等于实际争用。若 `node.cpuset_changed` 同步变化，先查作业可用集合是否整体被调换。
 - `--detail` 给直接启动的 ORCA 驱动添加 `orca_progress`。只检查与驱动标准输出一致、属主相同的已知普通日志，每次最多读取 16 KiB。管道、重定向到其他位置或权限不足会标为 `unavailable`。`baseline` 内的事件可能早已发生，`gap` 表示缺口或文件重置，仅在 `append` 时按相邻采样窗口对齐新行。每次最多 32 项，超限末项为 `truncated`。查 `geometry_cycle`、`scf_converged`，有明确秒数时参考 `scf_time` 和 `gradient_time`。`module_time` 是整次模块汇总。输出缓冲、驱动在下一帧前退出和格式差异都会漏标，不能用日志到达时间推算单步耗时。最终结果仍看首轮报告。

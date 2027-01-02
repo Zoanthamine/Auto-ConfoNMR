@@ -17,6 +17,7 @@ import sys
 import time
 
 import nodeinfo
+import numa_topology
 from probe import stage_kind
 
 
@@ -131,13 +132,7 @@ def _field(raw, name):
 
 def _affinity(raw):
     # Use processor numbers transiently to distinguish threads pinned together.
-    value = _field(raw, b"Cpus_allowed_list")
-    cpus = set()
-    if value:
-        for part in value.split(b","):
-            bounds = part.split(b"-")
-            cpus.update(range(int(bounds[0]), int(bounds[-1]) + 1))
-    return cpus
+    return numa_topology.cpulist(_field(raw, b"Cpus_allowed_list"))
 
 
 def _stage(cwd, candidates):
@@ -159,7 +154,12 @@ def _task(read, tid):
     # delayacct_blkio_ticks is field 42. Use per-task values, not just the leader.
     fields = raw.rpartition(b") ")[2].split()
     blocked = int(fields[39]) if len(fields) > 39 and fields[39].isdigit() else None
-    status = read(prefix + "status")
+    try:
+        status = read(prefix + "status")
+    except PermissionError:
+        # Optional per-thread counters. Process identity is checked separately
+        # by _member and must still succeed, as must the children interface.
+        status = b""
     try:
         sched = read(prefix + "schedstat").split()
     except (FileNotFoundError, PermissionError):
@@ -173,7 +173,7 @@ def _task(read, tid):
     except FileNotFoundError:
         read(prefix + "stat")  # If the task exited, the caller skips it.
         raise PermissionError from None  # Live kernel lacks the children interface.
-    return (tid, birth), state, _affinity(status), counters, children
+    return (tid, birth), state, _affinity(status), counters, children, status
 
 
 def _changes(prev, now, hz):
@@ -208,7 +208,32 @@ def _io_changes(old, new):
             and val >= old[key] else None for key, val in new.items()}
 
 
-_Reading = namedtuple("_Reading", "stamp ticks data tag leader union io")
+_Reading = namedtuple("_Reading", "stamp ticks data tag leader union io numa")
+_Placement = namedtuple("_Placement", "topology total known stable")
+_NUMA_ROLES = ("xtb", "orca", "orca_mpi")
+
+
+def _numa_summary(previous, current, earlier, later, *, ranks_complete):
+    """Compare actual thread identities and masks in memory. Publish counts only."""
+    assessed = disjoint = unknown = 0
+    comparable = ranks_complete and earlier.keys() == later.keys()
+    if comparable:
+        # All processes in a scan share one topology. Compare it once per role.
+        first = next(iter(later))
+        comparable = previous[first].numa.topology == current[first].numa.topology
+    changed = False
+    for pid in later:
+        now = current[pid].numa
+        assessed += len(now.known)
+        disjoint += sum(value[2] for value in now.known.values())
+        unknown += now.total - len(now.known)
+        if comparable:
+            old = previous[pid].numa
+            comparable = (old.stable and now.stable and previous[pid].tag == current[pid].tag
+                          and old.known.keys() == now.known.keys())
+            changed |= old.known != now.known
+    return dict(assessed_threads=assessed, disjoint_threads=disjoint,
+                unknown_threads=unknown, changed=changed if comparable else None)
 
 
 def _member(read, pid, parent, identity, seen):
@@ -273,7 +298,7 @@ def _mpi_summary(previous, current, earlier, later):
     return result
 
 
-def _tree(root, identity, seen, previous, hz, candidates, detail=None):
+def _tree(root, identity, seen, previous, hz, candidates, detail=None, topology=None):
     group = identity[1]
     pending, rows, current, masks = [(root, None, None)], [], {}, {}
     while pending:
@@ -296,10 +321,13 @@ def _tree(root, identity, seen, previous, hz, candidates, detail=None):
                 stamp = time.monotonic()
                 io = _io_counts(read)
                 data, states, allowed, children, union = {}, Counter(), [], [], set()
+                known = {}
+                leader = _affinity(status)
                 main_children = None
-                for tid in tasks():
+                tids = tasks()
+                for tid in tids:
                     try:
-                        key, tstate, mask, values, kids = _task(read, tid)
+                        key, tstate, mask, values, kids, thread_status = _task(read, tid)
                     except (FileNotFoundError, ProcessLookupError):
                         continue
                     states[tstate] += 1
@@ -310,6 +338,14 @@ def _tree(root, identity, seen, previous, hz, candidates, detail=None):
                     children.extend(kids)
                     if tid == pid:
                         main_children = kids
+                    if topology is not None and role in _NUMA_ROLES:
+                        placement = numa_topology.placement(thread_status, mask, topology)
+                        if placement is not None and tid == pid and status != thread_status:
+                            # A leader rebind during this scan makes the observation ambiguous.
+                            if placement != numa_topology.placement(status, leader, topology):
+                                placement = None
+                        if placement is not None:
+                            known[key] = placement
                 final_raw = read("stat")
                 final = _stat(final_raw)
                 if final[1] in ("Z", "X", "x"):
@@ -330,10 +366,15 @@ def _tree(root, identity, seen, previous, hz, candidates, detail=None):
         tag = role, stage, candidate, conformer
         if role == "orca_mpi":
             tag += (launcher, mpi)
-        leader = _affinity(status)
         # Retain the mask only in memory. A partial thread list cannot prove a change.
         complete = union if len(data) == len(allowed) == count == final[5] and union else None
-        current[pid] = _Reading(stamp, ticks, data, tag, leader, complete, io)
+        numa = None
+        if role in _NUMA_ROLES:
+            # Count vanished tasks as unknown. Never manufacture a zero-risk sample.
+            total = max(count, final[5], len(tids))
+            stable = (main_children is not None and len(known) == count == final[5] == len(tids))
+            numa = _Placement(topology, total, known, stable)
+        current[pid] = _Reading(stamp, ticks, data, tag, leader, complete, io, numa)
         old = previous.get(pid)
         last_leader = old.leader if old else None
         parent_leader = current[parent].leader if parent is not None else None
@@ -378,6 +419,10 @@ def _tree(root, identity, seen, previous, hz, candidates, detail=None):
                              cpu_pct=round(sum(cpus), 2) if cpus else None)
         if role == "orca_mpi":
             by_role[role].update(_mpi_summary(previous, current, earlier, later))
+        if role in _NUMA_ROLES:
+            ranks_complete = role != "orca_mpi" or by_role[role]["rank_coverage"] == "complete"
+            by_role[role]["numa"] = _numa_summary(previous, current, earlier, later,
+                                                  ranks_complete=ranks_complete)
     return rows, current, by_role
 
 
@@ -392,11 +437,13 @@ def observe(pid, interval, samples, *, detail=False):
         from handoff import Handoff
         tracking = Handoff(pid, identity, seen, candidates)
     cpuset_history = []
+    topology = numa_topology.Topology()
     for i in range(samples):
         start = time.monotonic()
         node = nodeinfo.snapshot(cpuset_history)
         _require(node["pbs_hosts"] == 1 and node["pbs_matches_node"] is True and _job() == identity)
-        rows, previous, by_role = _tree(pid, identity, seen, previous, hz, candidates, tracking)
+        rows, previous, by_role = _tree(pid, identity, seen, previous, hz, candidates,
+                                        tracking, topology.snapshot())
         if not rows:
             _require(i > 0)
             return

@@ -90,6 +90,26 @@ class HandoffTests(unittest.TestCase):
         self.assertIsNone(a["reaped_children_cpu_s"])
         self.assertEqual(b["reaped_children_cpu_s"], .32)
 
+    def test_detail_memory_only_difference_with_same_clock_and_cpu_masks(self):
+        files = {"cpu/online": b"0-3,9", "node/online": b"0-1", "node/has_memory": b"0-1",
+                 "node/node0/cpulist": b"0-3,9", "node/node1/cpulist": b"\n"}
+        def select(node):
+            raw = STATUS + b"Mems_allowed_list:\t" + node + b"\n"
+            self.child["status"] = self.child["task/10002/status"] = raw
+        with patch.object(observe.numa_topology, "_read", side_effect=files.__getitem__) as read, \
+                patch.object(handoff, "_mapping", return_value="not_seen"):
+            select(b"0")
+            base = self.capture(lambda: None)
+            self.clock = 0.
+            changed = self.capture(lambda: select(b"1"))
+        self.assertEqual(read.call_count, 4 * 8)  # Full scans only, no topology I/O in pulses.
+        self.assertEqual(base[0], changed[0])
+        old = base[1]["by_role"]["xtb"].pop("numa")
+        new = changed[1]["by_role"]["xtb"].pop("numa")
+        self.assertEqual((old["disjoint_threads"], old["changed"]), (0, False))
+        self.assertEqual((new["disjoint_threads"], new["changed"]), (1, True))
+        self.assertEqual(base, changed)
+
     def test_mismatched_child_never_observed_in_pulse(self):
         def change():
             self.root["task/10001/children"] = b"10003"

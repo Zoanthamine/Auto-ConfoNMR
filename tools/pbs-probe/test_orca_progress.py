@@ -8,6 +8,7 @@ class OrcaProgressTests(unittest.TestCase):
     def test_all_chunk_boundaries(self):
         data = (b"\xff\xfe unrelated\n  * GEOMETRY OPTIMIZATION CYCLE    5  *\r\n"
                 b"SCF ITERATIONS\n *** SCF CONVERGED AFTER 12 CYCLES ***\r\n"
+                b"*** SMARTSCF CONVERGED AFTER    1 MACROITERATION ***\r\n"
                 b"Total SCF time: 0 days 0 hours 1 min 5 sec 284 msec\n"
                 b"Total gradient time: 3.05 seconds\n"
                 b" * THE OPTIMIZATION HAS CONVERGED *\n"
@@ -15,7 +16,8 @@ class OrcaProgressTests(unittest.TestCase):
                 b"****ORCA TERMINATED NORMALLY****\n")
         expected = [
             dict(event="geometry_cycle", cycle=5), dict(event="scf_iterations_header"),
-            dict(event="scf_converged", cycles=12), dict(event="scf_time", seconds=65.284),
+            dict(event="scf_converged", cycles=12), dict(event="smartscf_converged", macroiterations=1),
+            dict(event="scf_time", seconds=65.284),
             dict(event="gradient_time", seconds=3.05), dict(event="optimization_converged"),
             dict(event="vibrational_frequencies"), dict(event="shielding_summary"),
             dict(event="normal_termination"),
@@ -23,6 +25,29 @@ class OrcaProgressTests(unittest.TestCase):
         for i in range(len(data) + 1):
             stream = Progress()
             self.assertEqual(stream.feed(data[:i]) + stream.feed(data[i:]), expected)
+
+    def test_smartscf_distinct_across_read_windows(self):
+        for size in (1024, 16 * 1024):
+            with self.subTest(size=size):
+                stream = Progress()
+                prefix = b"SMARTSCF CONVERGED AFTER 7 MACRO"
+                chunk = b"x" * (size - len(prefix) - 1) + b"\n" + prefix
+                self.assertEqual(stream.feed(chunk), [])
+                self.assertEqual(stream.feed(b"ITERATIONS"), [])
+                self.assertEqual(stream.feed(b"\nSCF CONVERGED AFTER 7 CYCLES\n"), [
+                    dict(event="smartscf_converged", macroiterations=7),
+                    dict(event="scf_converged", cycles=7),
+                ])
+
+    def test_smartscf_missing_or_ambiguous(self):
+        self.assertEqual(Progress().feed(
+            b"SMARTSCF CONVERGED AFTER 7 CYCLES\nSCF CONVERGED AFTER 7 MACROITERATIONS\n"
+            b"SMARTSCF NOT CONVERGED AFTER 7 MACROITERATIONS\n"
+            b"CP-SMARTSCF CONVERGED AFTER 7 MACROITERATIONS\n"
+            b"SMARTSCF CONVERGED AFTER MACROITERATIONS\n"
+            b"SMARTSCF CONVERGED AFTER 7 MACROITERATIONS /private/path\n"
+            b"SMARTSCF CONVERGED AFTER 7\nMACROITERATIONS\n"
+            b"SMARTSCF CONVERGED AFTER 7 MACROITERATIONS"), [])
 
     def test_summary_rows_are_explicitly_separate(self):
         stream = Progress()
