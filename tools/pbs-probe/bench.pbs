@@ -1,0 +1,28 @@
+#!/usr/bin/env bash
+#PBS -N acn-probe
+#PBS -S /bin/bash
+#PBS -j oe
+#PBS -q pub_cpu
+#PBS -l nodes=1:ppn=8
+#PBS -l walltime=00:30:00
+# Standalone example for an authorized site. Review queue, slots and time first.
+set -eo pipefail
+umask 077
+cd -- "${PBS_O_WORKDIR:?}"
+base=$PWD
+: "${PBS_JOBID:?}" "${ACN_XTB:?Set ACN_XTB to the absolute xTB 6.6.1 executable}"
+if [[ -n "${ACN_RUNTIME:-}" ]]; then
+  # Use only a trusted site environment, never a file received for inspection.
+  source "$ACN_RUNTIME"
+fi
+set -u
+ulimit -s unlimited 2>/dev/null || ulimit -s 2097152 2>/dev/null || true
+args=(--xtb "$ACN_XTB" --cores "${ACN_CORES:-8}" --op "${ACN_OP:-sph}"
+      --work "${ACN_WORK:-$base}" --xyz "${ACN_XYZ:-$base/smoke.xyz}"
+      --test "${ACN_TEST:-scale}" --cycles "${ACN_CYCLES:-1}" --solvent "${ACN_SOLVENT:-chcl3}")
+if [[ "${ACN_TEST:-}" == storage ]]; then
+  args+=(--other-work "${ACN_OTHER_WORK:-${TMPDIR:?Set ACN_OTHER_WORK to node scratch}}")
+fi
+result=$(mktemp "$base/acn-run-XXXXXXXX.jsonl")
+printf 'Probe output: %s\n' "$(basename -- "$result")"
+"${ACN_PYTHON:-python3}" -B "$base/bench.py" "${args[@]}" > "$result"
