@@ -1,0 +1,82 @@
+{
+  "schema": "acn-pbs-field-1",
+  "source_path": "tools/pbs-probe/",
+  "files_sha256": {
+    "field.py": "22698b5c19fa0e69460c65f16411a88d85e7056d66c42af63cab948e4939b65d",
+    "observe.py": "7dbcc9a94fbf4217aa0e98a3d3978e972cc30ba609ab0a1d6c17ac919e31bf77",
+    "nodeinfo.py": "5db5967b7d03cc57f078f6f9e4a2c2f1e76e358fd2cab7a80e54e9190358dd06",
+    "probe.py": "9a6b68e1c26590635ec150e0a217a63fc441b1ee960694940ccde9d17a045e96",
+    "poolcheck.py": "d51c10cb04c68788c43386356930a226739ed93bd590edd502d6d285b47188c8",
+    "bench.py": "1d7a48b3385514c408a3a654ed5440a2b4375ddd18cc7f8c473f8bfd5b75825f",
+    "handoff.py": "3b6258e853dfa270ea292fbff14e4213a0dcdc35360b3b8dad27f9d55e250f9e",
+    "driver_log.py": "480b3915f42f2ce564fb7eea0ad4d8c79278c91f4dea0371c3e33d852694cede",
+    "orca_progress.py": "f7d745f06358764349e948043bf5440e42d049420a8c2e641dfd38d8c93a44c9",
+    "numa_topology.py": "4cbdbcad83df17369fc06952347125432aa666c328ce2b532eb2457c683bcc7f",
+    "align.py": "3ec9ab4a1a84c707f9fcc4a6d09ad79d4e2cb1a4f185b1ef95e9337f0db95644"
+  },
+  "python_min": "3.9",
+  "platform": "linux",
+  "cwd": "private_staging_directory_outside_projects",
+  "requires": ["site_authorization","existing_single_node_PBS_allocation","matching_host"],
+  "detail": {
+    "requires": ["permission_for_target_library_maps_and_ORCA_stdout_log"],
+    "omit_flag_if_not_permitted": "--detail",
+    "max_extra_checks_per_interval": 7,
+    "max_ORCA_bytes_per_driver_per_sample": 16384,
+    "max_mapping_checks": 11,
+    "max_mapping_bytes_per_check": 1048576
+  },
+  "submit_pbs": false,
+  "upload": false,
+  "run_one_profile_only": true,
+  "mode": "live",
+  "target": "known_nmrflow_run_pid_same_user_job_cgroup",
+  "argv": ["python3","-I","-B","field.py","live","--pid","{flow_pid}","--interval","2","--samples","1800","--detail","--out","{out}"],
+  "stdout_schema": "acn-field-result-1",
+  "review_field": "review_for_return",
+  "return_files": ["field.json","live.jsonl"],
+  "numa": {
+    "roles": ["xtb","orca","orca_mpi"],
+    "sample_path": "by_role.{role}.numa",
+    "fields": ["assessed_threads","disjoint_threads","unknown_threads","changed"],
+    "scope": "allowed_cpu_and_memory_nodes_only"
+  },
+  "optional_boundary_alignment": {
+    "auto_run": false,
+    "offline_only": true,
+    "requires": ["completed_live_with_scan_s","same_run_and_host_clock","chronological_boundary_jsonl"],
+    "argv": ["python3","-I","-B","align.py","--live","{out}","--events","{boundary_jsonl}","--out","{aligned_jsonl}","--relative"],
+    "input_keys": ["t_rel_ms","operation"],
+    "without_origin": "order_only",
+    "append_only_with_verified_subsecond_origin": ["--origin-unix-ms","{origin_unix_ms}"],
+    "absolute_argv": ["python3","-I","-B","align.py","--live","{out}","--events","{boundary_jsonl}","--out","{aligned_jsonl}"],
+    "absolute_keys": ["time_unix_s","event"],
+    "operations": ["torch_import","torch_threads","torch_load","omol_predict","omol_release","external_opt"],
+    "event_names": ["candidate","torch_import","set_threads","load_weights","first_predict","validation","release_model","command"],
+    "event_suffixes": ["_before","_after"],
+    "key_overrides": ["--time-key","--event-key"],
+    "alias_option": "--event-map",
+    "stdout_schema": "acn-boundary-alignment-1",
+    "return_files": []
+  },
+  "optional_profiles": {
+    "pool": {
+      "auto_run": false,
+      "requires": ["separate_authorized_control_job","trusted_project_python_with_numpy_torch"],
+      "argv": ["python3","-I","-B","field.py","pool","--cores","{cores}","--out","{out}"],
+      "return_files": ["field.json","pool.jsonl"]
+    },
+    "xtb": {
+      "auto_run": false,
+      "requires": ["separate_authorized_control_job","xtb_6.6.1","neutral_singlet_single_frame_xyz","matching_alpb_solvent"],
+      "argv": ["python3","-I","-B","field.py","xtb","--cores","{cores}","--xtb","{xtb}","--op","opt","--solvent","{solvent}","--xyz","{xyz}","--work","{work}","--test","repeat","--out","{out}"],
+      "return_files": ["field.json","xtb.jsonl"]
+    },
+    "freq": {
+      "auto_run": false,
+      "requires": ["separate_authorized_control_job","orca_7.0.0_and_compatible_OpenMPI","neutral_singlet_single_frame_xyz","gas_B97-3c_Freq_only"],
+      "argv": ["python3","-I","-B","field.py","freq","--cores","{cores}","--orca","{orca}","--openmpi","{openmpi}","--maxcore","{maxcore}","--xyz","{xyz}","--work","{work}","--test","repeat","--out","{out}"],
+      "return_files": ["field.json","freq.jsonl"]
+    }
+  }
+}
