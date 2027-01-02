@@ -1,4 +1,7 @@
 /acn-report*/
+/acn-field*/
+/field.json
+*.partial
 /out/
 *.jsonl
 normal.json

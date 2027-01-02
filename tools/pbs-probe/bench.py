@@ -112,10 +112,13 @@ def measure(args, tool, folder, n, body, threads, mode):
         threads_ok = fields.get("thread_reports") == [threads] and not fields.get("invalid_thread_report")
         version_ok = fields.get("version") == "6.6.1"
     else:
-        threads_ok = None  # no inference of active MPI ranks from the input
+        threads_ok = None  # A declared rank count does not measure active CPUs.
+        reports = fields.get("mpi_reports")
+        fields["mpi_report_ok"] = reports == [threads] if reports else None
         version_ok = fields.get("version") == "7.0.0"
     output_ok = completed(folder, args.op)
-    ok = code == 0 and output_ok and fields.get("normal") and threads_ok is not False and version_ok
+    ok = (code == 0 and output_ok and fields.get("normal") and version_ok
+          and threads_ok is not False and fields.get("mpi_report_ok") is not False)
     return dict(returncode=code, ok=bool(ok), output_ok=output_ok, version_ok=version_ok, threads_ok=threads_ok,
                 wall_s=round(elapsed, 6), waited_cpu_s=round(cpu, 6),
                 waited_cpu_wall=ratio(cpu, elapsed), log_bytes=log.stat().st_size,
@@ -165,8 +168,7 @@ def limits(info, cores, local):
             if info[k] is not None and info[k] < cores]
 
 
-def main():
-    import resource
+def main(argv=None):
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--xyz", required=True, type=Path)
     p.add_argument("--cores", required=True, type=int)
@@ -181,7 +183,7 @@ def main():
     p.add_argument("--test", choices=("scale","logs","storage","repeat"), default="scale")
     p.add_argument("--cycles", type=int, default=1)
     p.add_argument("--local", action="store_true", help="Off-cluster Linux smoke tests only")
-    args = p.parse_args()
+    args = p.parse_args(argv)
     if args.cores < 2 or not (1 <= args.cycles <= 100) or args.maxcore < 1:
         p.error("Require at least two cores, positive MaxCore and 1..100 cycles")
     if not re.fullmatch("[a-zA-Z0-9._-]+", args.solvent) or args.solvent.startswith("-"):
@@ -200,6 +202,7 @@ def main():
         work.append(args.other_work)
     if not all(w.is_dir() for w in work):
         p.error("Create working directories first")
+    import resource
     info = nodeinfo.snapshot()
     warnings = limits(info, args.cores, args.local)
     n, body = geometry(args.xyz)
@@ -225,7 +228,7 @@ def main():
             emit(record="run", **row)
             rows.append(row)
             if not row["ok"]:
-                print("Stopped after unsuccessful run. Check returncode, version, threads and site runtime.",
+                print("Stopped after unsuccessful run. Check returncode, version, threads, MPI reports and site runtime.",
                       file=sys.stderr)
                 return 1
     emit(record="summary", **summary(rows, args.test, args.cores))

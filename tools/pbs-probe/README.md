@@ -27,7 +27,7 @@ python3 -I -B probe.py collect --slow "/path/to/slow" --out acn-report
 - 退出码 0 时 stdout 为一份 `acn-collect-1` JSON。按 `files` 在输出目录中读取生成物，`review_for_return` 列出可供人工核对的回传文件。若 `no_stage_logs` 非空，请核对对应工程的计算目录。非零退出时检查本机 stderr，忽略不完整结果。工具不自动发送任何内容。
 - 单工程文件采用 `acn-scan-1` 结构。双工程额外生成 `acn-comparison-1` 格式的 `compare.json`，方向为异常除以正常。已有文件可直接运行 `python3 -I -B probe.py compare normal.json slow.json`，结果写到 stdout。原有 `scan PROJECT` 也继续输出单个 JSON。
 - JSON 不包含分子坐标、能量、原始日志、完整路径、账号或原始作业号。文件摘要、工作量和计时仍能关联不同记录，请按站点要求审阅。不要转发原始工程、环境文件、stderr、完整 qstat 或注册信息。
-- 首轮到此结束。只有需要进一步定位且另获站点授权时，才参考[可选的节点复测与观察](ADVANCED.md)。自动化首轮不运行其他脚本，不执行 qsub。
+- 首轮到此结束。只有需要进一步定位且另获站点授权时，才使用[第二轮自动化入口和回传清单](FIELD.md)及[节点复测与观察说明](ADVANCED.md)。自动化首轮不运行其他脚本，不执行 qsub。
 
 ### 维护者验证
 

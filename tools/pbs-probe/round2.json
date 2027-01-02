@@ -1,0 +1,45 @@
+{
+  "schema": "acn-pbs-field-1",
+  "source_path": "tools/pbs-probe/",
+  "files_sha256": {
+    "field.py": "301beea24fac0fa5ae065a30c46512d9de01facc22698f7d1d8b3546907e791e",
+    "observe.py": "a9fcaf68a6366821ffd2cd5a87d15019230abaecc5a6fe86d727230ac3404952",
+    "nodeinfo.py": "5890d6cdb022a8a5232dd00ea20fadabb2b89c3c292dbc4b54d6c1885e0fca67",
+    "probe.py": "9a6b68e1c26590635ec150e0a217a63fc441b1ee960694940ccde9d17a045e96",
+    "poolcheck.py": "d51c10cb04c68788c43386356930a226739ed93bd590edd502d6d285b47188c8",
+    "bench.py": "1d7a48b3385514c408a3a654ed5440a2b4375ddd18cc7f8c473f8bfd5b75825f"
+  },
+  "python_min": "3.9",
+  "platform": "linux",
+  "cwd": "private_staging_directory_outside_projects",
+  "requires": ["site_authorization","existing_single_node_PBS_allocation","matching_host"],
+  "submit_pbs": false,
+  "upload": false,
+  "run_one_profile_only": true,
+  "mode": "live",
+  "target": "known_nmrflow_run_pid_same_user_job_cgroup",
+  "argv": ["python3","-I","-B","field.py","live","--pid","{flow_pid}","--interval","2","--samples","1800","--out","{out}"],
+  "stdout_schema": "acn-field-result-1",
+  "review_field": "review_for_return",
+  "return_files": ["field.json","live.jsonl"],
+  "optional_profiles": {
+    "pool": {
+      "auto_run": false,
+      "requires": ["separate_authorized_control_job","trusted_project_python_with_numpy_torch"],
+      "argv": ["python3","-I","-B","field.py","pool","--cores","{cores}","--out","{out}"],
+      "return_files": ["field.json","pool.jsonl"]
+    },
+    "xtb": {
+      "auto_run": false,
+      "requires": ["separate_authorized_control_job","xtb_6.6.1","neutral_singlet_single_frame_xyz","matching_alpb_solvent"],
+      "argv": ["python3","-I","-B","field.py","xtb","--cores","{cores}","--xtb","{xtb}","--op","opt","--solvent","{solvent}","--xyz","{xyz}","--work","{work}","--test","repeat","--out","{out}"],
+      "return_files": ["field.json","xtb.jsonl"]
+    },
+    "freq": {
+      "auto_run": false,
+      "requires": ["separate_authorized_control_job","orca_7.0.0_and_compatible_OpenMPI","neutral_singlet_single_frame_xyz","gas_B97-3c_Freq_only"],
+      "argv": ["python3","-I","-B","field.py","freq","--cores","{cores}","--orca","{orca}","--openmpi","{openmpi}","--maxcore","{maxcore}","--xyz","{xyz}","--work","{work}","--test","repeat","--out","{out}"],
+      "return_files": ["field.json","freq.jsonl"]
+    }
+  }
+}

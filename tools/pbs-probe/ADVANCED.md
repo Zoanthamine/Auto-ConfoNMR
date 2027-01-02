@@ -2,6 +2,8 @@
 
 [首轮只读扫描](README.md)无需现场操作。以下节点测试和旁路观察均需单独授权。使用本目录下的整套工具，在工程外的私有工作目录内准备好存放结果的 out 子目录。
 
+**自动化优先使用 [第二轮入口](FIELD.md)**。下文的手工命令用于单独调试，无需与自动化命令重复执行。
+
 ## 候选交接和单步耗时
 
 1. 先确认 A、B 是否在同一条 `nmrflow run` 内。逐批 PBS 作业、单候选任务以及前置 `check` 各有自己的解释器。完全命中缓存的候选可能跳过模型。先核对工作量、首次和补救调用数，再比较同一阶段的单次耗时。
@@ -63,7 +65,7 @@ python3 -B bench.py --xyz "$XYZ" --cores 8 --work "$WORK" --op freq \
   --orca "$ORCA" --openmpi "$MPI_PREFIX" --maxcore 3000 --test repeat > out/freq.jsonl
 ```
 
-每次运行记录 `start`、`run`，正常结束有 `summary`。需 xTB 6.6.1 或 ORCA 7.0.0。失败即停，检查返回码、`threads_ok`、`output_ok` 和 `version_ok`。xTB 即使旧版工作流允许 8 核缺线程行，受控对照也要求明确打印。ORCA 无法从输入证明实际 MPI 数，`threads_ok` 留空。临时子目录在正常退出或一般错误后清理，强杀后可能残留结构，请按照站点规则处理。脚本使用 PBS 时限，不另设强杀超时。
+每次运行记录 `start`、`run`，正常结束有 `summary`。需 xTB 6.6.1 或 ORCA 7.0.0。失败即停，检查返回码、`threads_ok`、`output_ok` 和 `version_ok`。xTB 即使旧版工作流允许 8 核缺线程行，受控对照也要求明确打印。ORCA 的 `mpi_report_ok` 仅核对可见日志中的进程数声明，冲突时停止，缺失时为 null。实际用核仍需现场采样，`threads_ok` 留空。临时子目录在正常退出或一般错误后清理，强杀后可能残留结构，请按照站点规则处理。脚本使用 PBS 时限，不另设强杀超时。
 
 ## 偶发问题的现场采样
 

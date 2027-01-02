@@ -15,8 +15,11 @@ STATUS = (b"Uid:\t77777 77777 77777 77777\nCpus_allowed_list:\t0-3,9\n"
           b"voluntary_ctxt_switches: 4\nnonvoluntary_ctxt_switches: 13\n")
 
 
-def stat(name, parent, born=11111, ticks=22):
-    return (f"123 ({name}) S {parent} " + "0 " * 9 + f"{ticks} 0 0 0 0 0 1 0 {born} 0").encode()
+def stat(name, parent, born=11111, ticks=22, threads=1, blocked=None):
+    raw = f"123 ({name}) S {parent} " + "0 " * 9 + f"{ticks} 0 0 0 0 0 {threads} 0 {born} 0"
+    if blocked is not None:
+        raw += " 0" * 18 + f" {blocked} 0"
+    return raw.encode()
 
 
 def process(pid, name, ppid, children=b""):
@@ -139,12 +142,15 @@ class ObserveTests(unittest.TestCase):
         for v in (b"private", b"spread,true", b"primary,private", b"close," * 10):
             self.assertNotIn("OMP_PROC_BIND", observe._initial(b"OMP_PROC_BIND=" + v)[1])
         self.assertEqual(rows[1]["stage"], "xtb_sph")
+        self.assertEqual(rows[1]["conformer"], 8)
+        self.assertNotIn("conformer", rows[0])
         self.assertEqual(rows[1]["first_seen_candidate"], 1)
         self.assertEqual(rows[0]["role"], "python")
         self.assertNotRegex(json.dumps(rows), r"98765|private|first/|44444")
         self.table[12342]["cwd"] = "/private/work/first/conformers/c0001/sph"
         changed, last = self.tree(last)
         self.assertEqual(changed[1]["stage"], "xtb_endpoint_sph")
+        self.assertEqual(changed[1]["conformer"], 1)
         self.assertEqual(changed[1]["first_seen_candidate"], 1)
         self.assertIsNone(changed[1]["cpu_pct"])
         self.table[12341]["task/12341/children"] = b"12345"
@@ -155,6 +161,22 @@ class ObserveTests(unittest.TestCase):
         self.assertNotEqual(new[1]["process_seq"], rows[1]["process_seq"])
         self.assertEqual(new[1]["first_seen_candidate"], 2)
         self.assertIsNone(new[1]["cpu_pct"])
+
+    def test_only_exact_conformer_parent_and_known_tool_stage(self):
+        child = self.table[12342]
+        child["io"] = b"read_bytes: 150\n"
+        _, previous = self.tree()
+        child["cwd"] = "/private/work/first/sampling/c000000017/sph"
+        changed, _ = self.tree(previous)
+        self.assertEqual(changed[1]["conformer"], 17)
+        self.assertEqual(changed[1]["first_seen_candidate"], 1)
+        self.assertIsNone(changed[1]["io_read_bytes"])
+        for suffix in ("c5/tmp/sph", "c5/unknown", "c5/freq", "c5a/sph",
+                       "c0000000001/sph", "c５/sph", "C1/sph"):
+            child["cwd"] = "/private/work/first/sampling/" + suffix
+            rows, _ = self.tree()
+            self.assertNotIn("conformer", rows[1])
+            self.assertNotIn("private", json.dumps(rows))
 
     def test_orca_mpi_union_excludes_driver_and_avoids_double_count(self):
         self.table[12342] = process(12342, "orca", 12341, b"12345 12346")
@@ -167,14 +189,86 @@ class ObserveTests(unittest.TestCase):
         with patch.object(observe.time, "monotonic", return_value=0.0):
             rows, previous = self.tree()
         self.assertEqual(rows[1]["stage"], "orca_freq")
+        self.assertEqual([r["conformer"] for r in rows[1:]], [2, 2, 2])
         self.assertEqual(self.roles["orca"]["thread_affinity_union"], 5)
         self.assertEqual(self.roles["orca_mpi"], dict(processes=2, measured_processes=0,
-                         thread_affinity_union=2, cpu_pct=None))
+                         thread_affinity_union=2, cpu_pct=None, members_changed=None,
+                         thread_affinity_union_changed=None))
         self.table[12346]["task/12346/status"] = STATUS.replace(b"0-3,9", b"2-3")
         with patch.object(observe.time, "monotonic", return_value=1.0):
             self.tree(previous)
         self.assertEqual(self.roles["orca_mpi"]["thread_affinity_union"], 4)
+        self.assertTrue(self.roles["orca_mpi"]["thread_affinity_union_changed"])
+        self.assertFalse(self.roles["orca_mpi"]["members_changed"])
         self.assertEqual(self.roles["orca_mpi"]["measured_processes"], 2)
+
+    def test_equal_width_mpi_rebinding_and_rank_replacement(self):
+        self.table[12342] = process(12342, "orca", 12341, b"12345 12346")
+        for pid in (12345, 12346, 12347):
+            p = self.table[pid] = process(pid, "orca_scf_mpi", 12342)
+            p["environ"] += b"\0OMPI_COMM_WORLD_RANK=1"
+            p[f"task/{pid}/status"] = STATUS.replace(b"0-3,9", b"1-2")
+        _, first = self.tree()
+        for pid in (12345, 12346, 12347):
+            self.table[pid][f"task/{pid}/status"] = STATUS.replace(b"0-3,9", b"8-9")
+        rows, second = self.tree(first)
+        self.assertFalse(self.roles["orca_mpi"]["members_changed"])
+        self.assertEqual(self.roles["orca_mpi"]["thread_affinity_union"], 2)
+        self.assertTrue(self.roles["orca_mpi"]["thread_affinity_union_changed"])
+        self.assertTrue(all(r["thread_affinity_union_changed"] for r in rows if r["role"] == "orca_mpi"))
+        self.assertNotRegex(json.dumps([rows, self.roles]), r"8-9|1-2|1234[1-7]")
+        self.table[12342]["task/12342/children"] = b"12345 12347"
+        self.tree(second)
+        self.assertTrue(self.roles["orca_mpi"]["members_changed"])
+        self.assertFalse(self.roles["orca_mpi"]["thread_affinity_union_changed"])
+
+    def test_worker_thread_moves_without_leader_change(self):
+        p = self.table[12342]
+        p.update({"stat": stat("xtb", 12341, threads=2),
+                  "task/12344/stat": stat("xtb", 12341),
+                  "task/12344/status": STATUS.replace(b"0-3,9", b"7"), "task/12344/children": b""})
+        _, first = self.tree()
+        p["task/12344/status"] = STATUS.replace(b"0-3,9", b"8")
+        rows, second = self.tree(first)
+        self.assertFalse(rows[1]["main_affinity_changed"])
+        self.assertEqual(rows[1]["thread_affinity_union"], 6)
+        self.assertTrue(rows[1]["thread_affinity_union_changed"])
+        p["task/12344/status"] = b""
+        rows, _ = self.tree(second)
+        self.assertIsNone(rows[1]["thread_affinity_union_changed"])
+        self.assertIsNone(self.roles["xtb"]["thread_affinity_union_changed"])
+
+    def test_io_wait_deltas_and_counter_reset(self):
+        p = self.table[12342]
+        p["io"] = b"read_bytes: 80\nwrite_bytes: 3\nrchar: 450\nwchar: 123\n"
+        p["task/12342/stat"] = stat("xtb", 12341, blocked=5)
+        rows, first = self.tree()
+        self.assertIsNone(rows[1]["io_read_bytes"])
+        self.assertIsNone(rows[1]["blkio_delay_s"])
+        p["io"] = b"read_bytes: 108\nwrite_bytes: 3\nrchar: 455\nwchar: 7\n"
+        p["task/12342/stat"] = stat("xtb", 12341, blocked=17)
+        rows, second = self.tree(first)
+        self.assertEqual(rows[1]["io_read_bytes"], 28)
+        self.assertEqual(rows[1]["io_write_bytes"], 0)
+        self.assertEqual(rows[1]["io_rchar"], 5)
+        self.assertIsNone(rows[1]["io_wchar"])
+        self.assertEqual(rows[1]["blkio_delay_s"], .12)
+        p["task/12342/stat"] = stat("xtb", 12341, blocked=1)
+        rows, _ = self.tree(second)
+        self.assertIsNone(rows[1]["blkio_delay_s"])
+
+    def test_optional_counter_denial_is_not_an_identity_failure(self):
+        child = self.table[12342]
+        child["io"] = Mock(side_effect=PermissionError)
+        child["task/12342/schedstat"] = Mock(side_effect=PermissionError)
+        _, first = self.tree()
+        rows, _ = self.tree(first)
+        for field in ("io_read_bytes", "io_write_bytes", "io_rchar", "io_wchar",
+                      "blkio_delay_s", "runqueue_wait_s"):
+            self.assertIsNone(rows[1][field])
+        child["cgroup"] = b"0::/other"
+        with self.assertRaises(PermissionError):
+            self.tree(first)
 
     def test_short_lived_child(self):
         child = self.table[12342]

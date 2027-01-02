@@ -5,7 +5,7 @@ Short-lived children can disappear entirely between snapshots. No signals,
 ptrace, scheduler commands, command lines or writes to the observed project.
 """
 import argparse
-from collections import Counter
+from collections import Counter, namedtuple
 from contextlib import contextmanager
 import hashlib
 import json
@@ -138,15 +138,20 @@ def _stage(cwd, candidates):
 
 def _task(read, tid):
     prefix = f"task/{tid}/"
-    _, state, _, birth, ticks, _ = _stat(read(prefix + "stat"))
+    raw = read(prefix + "stat")
+    _, state, _, birth, ticks, _ = _stat(raw)
+    # delayacct_blkio_ticks is field 42. Use per-task values, not just the leader.
+    fields = raw.rpartition(b") ")[2].split()
+    blocked = int(fields[39]) if len(fields) > 39 and fields[39].isdigit() else None
     status = read(prefix + "status")
     try:
         sched = read(prefix + "schedstat").split()
-    except FileNotFoundError:
+    except (FileNotFoundError, PermissionError):
         sched = []  # Optional kernel feature.
-    counters = (int(sched[1]) if len(sched) >= 2 else None,
+    counters = (int(sched[1]) if len(sched) >= 2 and sched[1].isdigit() else None,
                 *[int(v) if (v := _field(status, key)) else None
-                  for key in (b"voluntary_ctxt_switches", b"nonvoluntary_ctxt_switches")], ticks)
+                  for key in (b"voluntary_ctxt_switches", b"nonvoluntary_ctxt_switches")],
+                ticks, blocked)
     try:
         children = [int(v) for v in read(prefix + "children").split()]
     except FileNotFoundError:
@@ -155,17 +160,39 @@ def _task(read, tid):
     return (tid, birth), state, _affinity(status), counters, children
 
 
-def _changes(prev, now):
+def _changes(prev, now, hz):
     common = prev.keys() & now.keys()
     out = {"matched_threads": len(common)}
     out["threads_with_cpu_ticks"] = sum(now[t][3] > prev[t][3] for t in common) if common else None
-    for i, key in enumerate(("runqueue_wait_s", "voluntary_switches", "involuntary_switches")):
+    for i, key, scale in ((0, "runqueue_wait_s", 1e9), (1, "voluntary_switches", None),
+                          (2, "involuntary_switches", None), (4, "blkio_delay_s", hz)):
         pairs = [(prev[t][i], now[t][i]) for t in common]
         out[key] = None
         if pairs and all(a is not None and b is not None and b >= a for a, b in pairs):
             inc = sum(b - a for a, b in pairs)
-            out[key] = round(inc / 1e9, 6) if i == 0 else inc
+            out[key] = round(inc / scale, 6) if scale else inc
     return out
+
+
+def _io_counts(read):
+    """Process-wide logical and storage counters. Never infer a particular mount."""
+    try:
+        raw = read("io")
+    except (FileNotFoundError, PermissionError):
+        raw = b""
+    counts = {}
+    for key in ("read_bytes", "write_bytes", "rchar", "wchar"):
+        value = _field(raw, key.encode("ascii"))
+        counts["io_" + key] = int(value) if value.isdigit() else None
+    return counts
+
+
+def _io_changes(old, new):
+    return {key: val - old[key] if val is not None and old.get(key) is not None
+            and val >= old[key] else None for key, val in new.items()}
+
+
+_Reading = namedtuple("_Reading", "stamp ticks data tag leader union io")
 
 
 def _member(read, pid, parent, identity, seen):
@@ -213,7 +240,13 @@ def _tree(root, identity, seen, previous, hz, candidates):
                 kind, state, birth, ticks, count, seq, status, initial, mpi, cwd = member
                 role = "orca_mpi" if kind == "orca" and mpi else kind
                 stage, candidate = _stage(cwd, candidates) if cwd else ("other", None)
+                conformer = None
+                if kind in ("xtb", "orca") and stage.startswith(kind + "_"):
+                    folder = PurePosixPath(cwd).parent.name
+                    if re.fullmatch(r"c[0-9]{1,9}", folder):
+                        conformer = int(folder[1:])
                 stamp = time.monotonic()
+                io = _io_counts(read)
                 data, states, allowed, children, union = {}, Counter(), [], [], set()
                 for tid in tasks():
                     try:
@@ -234,14 +267,18 @@ def _tree(root, identity, seen, previous, hz, candidates):
             continue
         pending.extend((child, pid) for child in children)
         # A new role (exec) or a change of stage should not absorb prior CPU time.
-        tag = role, stage, candidate
+        tag = role, stage, candidate, conformer
         leader = _affinity(status)
-        current[pid] = stamp, ticks, data, tag, leader
-        start, old, prior, prior_tag, last_leader = previous.get(pid, (stamp, ticks, {}, tag, None))
-        parent_leader = current[parent][4] if parent is not None else None
+        # Retain the mask only in memory. A partial thread list cannot prove a change.
+        complete = union if len(data) == len(allowed) == count == final[5] and union else None
+        current[pid] = _Reading(stamp, ticks, data, tag, leader, complete, io)
+        old = previous.get(pid)
+        last_leader = old.leader if old else None
+        parent_leader = current[parent].leader if parent is not None else None
+        same = old is not None and tag == old.tag
         cpu = None
-        if stamp > start and ticks >= old and tag == prior_tag:
-            cpu = round(100 * (ticks - old) / hz / (stamp - start), 2)
+        if same and stamp > old.stamp and ticks >= old.ticks:
+            cpu = round(100 * (ticks - old.ticks) / hz / (stamp - old.stamp), 2)
         masks.setdefault(role, set()).update(union)
         rows.append(dict(kind=kind, role=role, process_seq=seq,
                          parent_seq=seen[parent][1] if parent is not None else None,
@@ -249,16 +286,28 @@ def _tree(root, identity, seen, previous, hz, candidates):
                          state=state, threads=count, thread_states=dict(states),
                          affinity_cpus=len(leader) or None,
                          main_affinity_changed=(leader != last_leader if leader and last_leader else None),
+                         thread_affinity_union_changed=(complete != old.union if old and old.union and complete
+                                                        else None),
                          parent_main_affinity_same=(leader == parent_leader if leader and parent_leader else None),
                          thread_affinity_union=len(union) or None, thread_affinity_min=min(allowed, default=None),
                          thread_affinity_max=max(allowed, default=None), cpu_pct=cpu,
-                         **_changes(prior if tag == prior_tag else {}, data)))
+                         **_io_changes(old.io if same else {}, io),
+                         **_changes(old.data if same else {}, data, hz)))
+        if conformer is not None:
+            rows[-1]["conformer"] = conformer
     # MPI processes can share the same cores. Never add affinity counts.
     by_role = {}
     for role, mask in masks.items():
         members = [r for r in rows if r["role"] == role]
         cpus = [r["cpu_pct"] for r in members if r["cpu_pct"] is not None]
+        earlier = {p: r.union for p, r in previous.items() if r.tag[0] == role}
+        later = {p: r.union for p, r in current.items() if r.tag[0] == role}
+        changed = None
+        if earlier and all(earlier.values()) and all(later.values()):
+            changed = set().union(*earlier.values()) != mask
         by_role[role] = dict(processes=len(members), measured_processes=len(cpus),
+                             members_changed=(earlier.keys() != later.keys() if previous else None),
+                             thread_affinity_union_changed=changed,
                              thread_affinity_union=len(mask) or None,
                              cpu_pct=round(sum(cpus), 2) if cpus else None)
     return rows, current, by_role
